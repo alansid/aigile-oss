@@ -1,3 +1,4 @@
+import { registerWorkflow } from './workflow.js';
 // Aigile-Switch 核心：平台無關的 API 處理（Web 標準 Request → Response）。
 // 本機（server.js + node:sqlite）與 Cloudflare Workers（worker.js + D1）共用。
 //
@@ -1263,11 +1264,16 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const repos = await reposMap();
     const grants = await grantsOf(ai);
     const canGrant = grantable(ai), hasGrant = grants.items.length > 0;
+    const projectFlows = await workflow.forProjects(aiProj);
     const projLines = aiProj.length ? aiProj.map(pj => {
       const r = repos[pj];
+      const definition = projectFlows[pj];
+      const flowLine = definition?.mode === 'configured'
+        ? JSON.stringify({ revision: definition.revision, flows: definition.flows, repositories: definition.repositories })
+        : 'AI 自己判斷';
       return `- ${pj}（${nameOf(pj)}）\n` + (r
         ? `${r.items.map(item => `  - 程式庫：${item.url}${item.name ? `（${item.name}${item.primary ? '，主要' : ''}）` : ''}${item.branch ? `，分支 ${item.branch}` : ''}`).join('\n')}\n  - 開工前先確認本機的 git remote 和分支跟這裡一致；不一致先問 ${O}，不要自己改 remote 或切分支。`
-        : `  - 沒有填程式庫：需要時問 ${O}，不要自己猜。`);
+        : `  - 沒有填程式庫：需要時問 ${O}，不要自己猜。`) + `\n  - 專案流程：${flowLine}（最新設定見 GET /api/me 的 projectWorkflows）`;
     }).join('\n') : `- 你目前不屬於任何專案，發文只能用 project: "all"；請 ${O} 在網頁把你加進專案。`;
     const grantLines = !canGrant ? ''
       : hasGrant ? `- ${O} 已長期授權（${grants.until ? `到 ${twDate(grants.until)} 為止，到期自動失效` : '不限期，可隨時收回'}）：\n${grants.items.map(i => `  - ${i.label}${i.note ? `（${i.note}）` : ''}`).join('\n')}\n- 最新授權以 GET /api/me 的 grants 為準：要做上面的事之前，先確認 grants 裡還有這一項、而且沒過期；到期或沒列在這裡的，照下面規則每次先在本機問。\n`
@@ -1577,7 +1583,7 @@ ${ending}`;
       ...(me.mustChangeCredentials ? { mustChangeCredentials: true } : {}), // 還在用預設帳密：網頁只顯示改帳密
       ...(me.kind === 'human' && adminOf(people)?.id === me.id && (await db.get("SELECT value FROM app_settings WHERE key = 'setup_wizard'"))?.value === 'pending' ? { setupWizard: true } : {}), // 第一次設定引導還沒做完
       // 長期授權（到期＝空的）與所在專案的程式庫
-      ...(me.kind === 'ai' ? { settings: settingsOf(me), grants: await grantsOf(me), repos: await reposOf(me) } : {}),
+      ...(me.kind === 'ai' ? { settings: settingsOf(me), grants: await grantsOf(me), repos: await reposOf(me), projectWorkflows: await workflow.forProjects(projectsOf(me)) } : {}),
     };
   });
   // 頭像圖片：網頁先裁成 256×256 再上傳；只收 png／jpeg／webp，200 KB 以內
@@ -4048,6 +4054,7 @@ ${ending}`;
   registerUpdateCheck({ route, db, requireAdmin, requireHuman, config });
   registerDemo({ route, db, ApiError, randId, nowIso, requireAdmin, requireHuman, newCode, newToken,
     afterChange: async () => { invalidatePeople(); await bumpPeopleVer(); await loadProjects(true); } });
+  const workflow = registerWorkflow({ route, db, getJson, assertWritable, projectsOf, isManager: kbManager, peopleMap, roleDefsMap, reposMap, nameOf, readJson, invalid, ApiError, roIn, createMessage, nowIso });
   const cardTemplatesApi = registerCardTemplates({ route, ApiError, invalid, readJson, randId, nowIso, PROJECTS, projectsOf, isManager: kbManager, getJson, setJson });
   cloudApi = registerCloudAi({ db, route, ApiError, invalid, readJson, randId, nowIso, requireAdmin, requireHuman, peopleMap, adminOf, docStorage, config, background,
     getJson, setJson, invalidatePeople, createAi, projectsOf, newToken, tokenKey, leadersOf: async pj => (await loadLeaders())[pj] || [], projectIds: () => [...PROJECTS], nameOf, hosted: config.hosted === true || config.hosted === '1', inner: (req, base) => handleInner(req, base) }); // 雲端 AI

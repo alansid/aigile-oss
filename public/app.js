@@ -10517,6 +10517,278 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const r = p.repo;
     return `<div class="pm-repo small">${code ? `<span>API 代號：<b>${esc(p.id)}</b></span>` : ''}<span class="pm-repo-url">${p.repositories?.length > 1 ? repoLinks(p) : r ? `程式庫：<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>${r.branch ? `（分支 ${esc(r.branch)}）` : ''}` : '<span class="muted">還沒有程式庫連結</span>'}</span>${canEdit ? `<button type="button" class="link small" data-pm-repo="${esc(p.id)}">程式庫設定</button>` : ''}</div>`;
   }
+  async function openWorkflowEditor(pj) {
+    const L = (zh,en) => window.aigileI18n?.lang === 'en' ? en : zh;
+    const project = state.projectList.find(p => p.id === pj);
+    const endpoint = '/api/projects/' + encodeURIComponent(pj) + '/workflow';
+    const draft = await api(endpoint);
+    const editable = () => (isAdmin() || leadersOf(pj).includes(meId())) && !matchMedia('(max-width: 767px)').matches;
+    const body = openModal(L('流程','Flow') + ' · ' + project.name, '');
+    const people = [...state.participants.values()].filter(p => p.projects?.includes(pj) && p.status !== 'disabled');
+    const newId = () => crypto.randomUUID();
+    const actions = {develop:'開發',commit:'提交',pushBranch:'推工作分支',review:'程式審查',ux:'UX 驗收',integrate:'整合測試',pushMain:'推主分支',migrate:'遷移',deploy:'部署',close:'結案',custom:'自訂'};
+    const completion = {manual:'手動標完成',reviewPassed:'審查通過',acceptancePassed:'驗收通過',testsPassed:'測試通過',shaReported:'回報 SHA',releaseVerified:'驗證上線'};
+    const skips = {never:'不跳過',noUiChanges:'沒有介面變更',noDbChanges:'沒有資料庫變更'};
+    const english = {develop:'Code', commit:'Commit', pushBranch:'Push work branch', review:'Code review', ux:'UX check', integrate:'Integration tests', pushMain:'Push main', migrate:'Database migration', deploy:'Deploy', close:'Close card', custom:'Custom step',manual:'Marked done',reviewPassed:'Review passed',acceptancePassed:'Check passed',testsPassed:'All tests pass',shaReported:'Reports SHA',releaseVerified:'Live and version checked',never:'Never',noUiChanges:'No UI changes',noDbChanges:'No database changes',git:'Git host',local:'Local',none:'None',lines:'Line by line',summary:'Summary only'};
+    const optionName = (key, zh) => L(zh,english[key]);
+    const node = (parent,tag,text) => { const el=document.createElement(tag); if (text !== undefined) el.textContent=text; parent.append(el); return el; };
+    const button = (parent,title,fn) => { const el=node(parent,'button',title); el.type='button'; el.className='btn'; el.onclick=fn; return el; };
+    function field(parent,title,obj,key,opts) {
+      const label=node(parent,'label'); label.className='field'; node(label,'span',title);
+      if (!editable()) {
+        const value=obj[key];
+        return node(label,'strong',typeof opts==='object' ? opts[value] : typeof value==='boolean' ? (value?L('是','Yes'):L('否','No')) : String(value ?? ''));
+      }
+      const input=node(label,opts && typeof opts==='object'?'select':'input');
+      if (input.tagName==='SELECT') {
+        for (const [v,name] of Object.entries(opts)) { const o=node(input,'option',name); o.value=v; }
+        input.value=obj[key]; input.dataset.uiSel=''; input.setAttribute('aria-label',title);
+      } else {
+        input.type=opts || 'text';
+        if (input.type==='checkbox') {input.checked=obj[key];input.setAttribute('role','switch');label.classList.add('wf-switch');} else input.value=obj[key] ?? '';
+      }
+      input.oninput=()=>{ obj[key]=input.type==='checkbox'?input.checked:input.type==='number'?input.valueAsNumber:input.value; };
+      if (input.type==='checkbox' || input.tagName==='SELECT') input.onchange=()=>{input.oninput();draw();};
+      return input;
+    }
+    function multi(parent,title,obj,key,choices) {
+      if (!editable()) {
+        const names=choices.filter(([id])=>obj[key].includes(id)).map(([,name])=>name);
+        node(parent,'p',title+' · '+(names.join(L('、',', ')) || L('未指定','Unspecified'))); return;
+      }
+      const box=node(parent,'details'); box.className='ui-fold'; node(box,'summary',title+(key==='eligibleIds' && !obj[key].length ? L(' · 全部符合的人',' · All eligible members') : ' ('+obj[key].length+')'));
+      for (const [id,name] of choices) {
+        const label=node(box,'label'); const input=node(label,'input'); input.type='checkbox'; input.checked=obj[key].includes(id);
+        node(label,'span',name); input.onchange=()=>{ obj[key]=input.checked?[...obj[key],id]:obj[key].filter(x=>x!==id); draw(); };
+      }
+    }
+    const options = dict => Object.fromEntries(Object.entries(dict).map(([k,v])=>[k,optionName(k,v)]));
+    const list = (obj,key) => [...new Set(obj[key].split(',').map(x=>x.trim()).filter(Boolean))];
+    const releaseRole = people.some(p => p.roleKey === 'REL') || project.roles?.some(role => role.key === 'REL')
+      ? 'REL' : 'SRE';
+    const templateSteps = {
+      develop: { action: 'develop', role: 'PG', completion: 'manual', deps: [] },
+      commit: { action: 'commit', role: 'PG', completion: 'shaReported', deps: ['develop'] },
+      review: { action: 'review', role: 'PG', completion: 'reviewPassed', deps: ['commit'] },
+      ux: { action: 'ux', role: 'UX', completion: 'acceptancePassed', deps: ['commit'], skipWhen: 'noUiChanges' },
+      qa: { action: 'custom', role: 'QA', completion: 'testsPassed', deps: ['review', 'ux'], name: 'QA' },
+      integrate: { action: 'integrate', role: releaseRole, completion: 'testsPassed', deps: ['review', 'ux', 'qa'] },
+      pushMain: { action: 'pushMain', role: releaseRole, completion: 'shaReported', deps: ['integrate'], approval: true },
+      deploy: { action: 'deploy', role: releaseRole, completion: 'releaseVerified', deps: ['pushMain', 'review'], approval: true },
+      close: { action: 'close', role: 'PO', completion: 'manual', deps: ['deploy'] },
+    };
+    const templates = [
+      { id: 'platform', name: L('平台現在的流程','Current platform flow'), steps: ['develop','commit','review','ux','integrate','pushMain','deploy','close'] },
+      { id: 'simple', name: L('精簡版','Streamlined'), steps: ['develop','commit','review','deploy','close'] },
+      { id: 'strict', name: L('嚴格版','Strict'), steps: ['develop','commit','review','ux','qa','integrate','pushMain','deploy','close'], extraApprovals: ['qa','commit'] },
+      { id: 'blank', name: L('從空白開始','Start from scratch'), steps: [] },
+    ];
+    const templateApproval = (template, key) => !!(templateSteps[key].approval || template.extraApprovals?.includes(key));
+    const templateStepName = (template, key) => template.id === 'simple' && key === 'deploy'
+      ? L('上線','Release') : templateSteps[key].name || optionName(key, actions[key]);
+    let selectedFlow, selectedStep;
+    function addTemplate(template) {
+      const ids = new Map(template.steps.map(key => [key, newId()]));
+      const steps = template.steps.map(key => {
+        const step = templateSteps[key];
+        const prerequisites = key === 'deploy' && ids.has('pushMain') ? ['pushMain']
+          : key === 'integrate' && ids.has('qa') ? ['qa'] : step.deps;
+        return {
+          id: ids.get(key), name: templateStepName(template, key), action: step.action,
+          assignee: { kind: 'role', id: step.role }, completion: step.completion,
+          skipWhen: step.skipWhen || 'never', dependsOn: prerequisites.filter(dep => ids.has(dep)).map(dep => ids.get(dep)),
+          approval: { required: templateApproval(template, key), count: 1, allowAuthor: false, eligibleIds: [] },
+        };
+      });
+      selectedFlow = newId();
+      selectedStep = null;
+      draft.mode = 'configured';
+      draft.flows.push({
+        id: selectedFlow, name: steps.length ? template.name : L('新流程','New flow'), cardTypes: [],
+        isDefault: !draft.flows.some(flow => flow.isDefault && !flow.emergency), emergency: false, steps,
+      });
+      draw();
+    }
+    function draw() {
+      body.replaceChildren();
+      const form=node(body,'fieldset'); form.className='stack workflow-form'; form.dataset.readonly=String(!editable());
+      if (!editable()) node(form,'p',media.matches?L('改流程請用電腦','Use a computer to edit the flow'):L('流程僅供檢視','Read-only flow'));
+      node(form,'b',L('這個專案怎麼走','How this project runs'));
+      for (const [value,title,description] of [
+        ['auto',L('AI 自己判斷','Let AI decide'),L('依角色、技能和群組慣例執行。','Use project roles, skills and team conventions.')],
+        ['configured',L('照下面設定的流程','Follow the flow below'),L('依卡片類型套用流程及同意條件。','Apply steps and approvals by card type.')]
+      ]) {
+        if (!editable() && value!==draft.mode) continue;
+        const choice=node(form,'label');choice.className='wf-choice';
+        if(editable()){const radio=node(choice,'input');radio.type='radio';radio.name='flow-mode';radio.value=value;radio.checked=draft.mode===value;radio.onchange=()=>{draft.mode=value;draw();};}
+        node(choice,'b',title);node(choice,'small',description);
+      }
+      node(form,'p',L('流程沒寫到的情況：在群組請專案負責人確認。','When the flow does not cover a situation, ask the project lead in the group.'));
+      if (editable()) {
+        const picker=node(form,'details');
+        picker.className='ui-fold wf-template-picker';
+        picker.open=!draft.flows.length;
+        node(picker,'summary',L('先選範本，再自己改','Choose a template, then customize it'));
+        const grid=node(picker,'div'); grid.className='wf-templates';
+        for (const template of templates) {
+          const card=node(grid,'section');
+          node(card,'b',template.name);
+          const approvals = template.steps.filter(key => templateApproval(template, key)).length;
+          const approvalSummary = template.id === 'platform'
+            ? L('1 則發布請示 · 2 項需同意','1 release request · 2 actions require approval')
+            : approvals+L('處要人同意',' require approval');
+          node(card,'small',template.steps.length
+            ? template.steps.length+L('步',' steps')+' · '+approvalSummary
+            : L('自己一步一步加','Add steps yourself'));
+          if (template.steps.length) {
+            const preview=node(card,'p'); preview.className='wf-template-steps';
+            for (const key of template.steps) node(preview,'span',templateStepName(template,key));
+          }
+          const use=button(card,L('用這個','Use this template'),()=>addTemplate(template));
+          use.dataset.flowTemplate=template.id;
+          use.setAttribute('aria-label',L('用這個','Use this template')+' · '+template.name);
+        }
+      }
+      const repos=new Map(draft.repositories.map(r=>[r.url,r]));
+      for (const row of project.repositories || []) if (!repos.has(row.url)) repos.set(row.url,{url:row.url,canPushBranch:false,diffSource:'none',allowContent:false,visibility:'local'});
+      draft.repositories=[...repos.values()].filter(r=>(project.repositories || []).some(x=>x.url===r.url));
+      for (const r of draft.repositories) {
+        const panel=node(form,'details'); panel.className='ui-fold wf-repo'; node(panel,'summary',L('程式庫','Repository')+' · '+r.url+' · '+L('審查看得到：','Review access: ')+({local:L('須在本機審','Local review only'),summary:L('僅摘要','Summary only'),lines:L('逐行','Line by line')}[r.visibility]));
+        field(panel,L('可推工作分支','Allow work branches'),r,'canPushBranch','checkbox');
+        field(panel,L('差異來源','Diff source'),r,'diffSource',options({git:'Git 主機',local:'本機',none:'無'}));
+        field(panel,L('可傳程式內容','Allow code content'),r,'allowContent','checkbox');
+        field(panel,L('可見範圍','Visibility'),r,'visibility',options({lines:'逐行',summary:'僅摘要',local:'本機審查'}));
+      }
+      const layout=node(form,'div'); layout.className='workflow-layout';
+      const nav=node(layout,'nav'); const center=node(layout,'section'); const side=node(layout,'aside');
+      if (!draft.flows.some(f=>f.id===selectedFlow)) selectedFlow=draft.flows[0]?.id;
+      for(const f of draft.flows) {
+        const pick=button(nav,f.name,()=>{selectedFlow=f.id;selectedStep=null;draw();});
+        pick.dataset.navigate='true'; pick.setAttribute('aria-current',String(selectedFlow===f.id));
+        node(pick,'small',f.cardTypes.length ? L('卡片類型：','Card types: ')+f.cardTypes.join(L('、',', ')) : f.isDefault ? L('其他類型的卡','Other card types') : L('未指定類型','No card type assigned'));
+      }
+      for (const flow of draft.flows.filter(f=>f.id===selectedFlow)) {
+        const panel=node(center,'fieldset'); panel.className='stack'; node(panel,'legend',flow.name);
+        const settings=node(panel,'details'); settings.className='ui-fold wf-settings'; node(settings,'summary',L('流程設定','Flow settings'));
+        field(settings,L('流程名稱','Flow name'),flow,'name');
+        const types={text:flow.cardTypes.join(', ')};
+        const input=field(settings,L('卡片類型（逗號分隔）','Card types (comma-separated)'),types,'text');
+        input.addEventListener('input',()=>{flow.cardTypes=list(types,'text');});
+        field(settings,L('預設流程','Default flow'),flow,'isDefault','checkbox');
+        field(settings,L('緊急流程','Emergency flow'),flow,'emergency','checkbox');
+        if(!flow.steps.some(s=>s.id===selectedStep)) selectedStep=flow.steps[0]?.id;
+        const groupOf = s => ['integrate','pushMain','migrate','deploy'].includes(s.action) ? 'batch' : 'card';
+        const parents=new Map();
+        for(const scope of ['card','batch']){
+          const steps=flow.steps.filter(s=>groupOf(s)===scope);
+          if (!steps.length) continue;
+          const group=node(panel,'section');group.className='wf-section '+scope;
+          node(group,'h4',scope==='card'?L('每張卡','Per card'):L('一批一起上線','Release together in a batch'));
+          const seen=new Set();
+          for(const step of steps){
+            if(seen.has(step.id)) continue;
+            if(seen.size) node(group,'div','↓').className='wf-arrow';
+            const deps=s=>JSON.stringify([...s.dependsOn].sort());
+            const peers=['review','ux'].includes(step.action)?steps.filter(s=>['review','ux'].includes(s.action)&&deps(step)===deps(s)):[step];
+            const row=node(group,'div'); row.className='wf-step-row';
+            if(peers.length>1){row.classList.add('parallel'); node(row,'b',(peers.length===2?L('同時進行 · 兩個都過才往下','Run in parallel · Both must pass'):L('同時進行 · 全部通過才往下','Run in parallel · All must pass')));}
+            for(const p of peers){seen.add(p.id);parents.set(p.id,row);}
+          }
+        }
+        const displayNumber = new Map([...parents.keys()].map((id,index) => [id,index+1]));
+        for (const [i,step] of flow.steps.entries()) {
+          const approvalLocked=step.action==='commit' && !flow.steps.some(s=>s.action==='review');
+          if (approvalLocked) step.approval.required=true;
+          const batch=['integrate','pushMain','migrate','deploy'].includes(step.action);
+          const pick=button(parents.get(step.id),displayNumber.get(step.id)+' · '+step.name,()=>{selectedStep=step.id;draw();});
+          pick.dataset.navigate='true'; pick.setAttribute('aria-current',String(selectedStep===step.id));
+          node(pick,'small',(batch?L('專案批次','Project batch'):L('每張卡','Per card'))+' · '+optionName(step.completion,completion[step.completion]));
+          if(step.dependsOn.length) node(pick,'small',L('前置：','Requires ')+step.dependsOn.map(id=>flow.steps.find(s=>s.id===id)?.name).join(L('、',', ')));
+          pick.dataset.stepId=step.id;
+          const tags=node(pick,'span');tags.className='wf-tags';
+          if(['commit','pushBranch','pushMain','migrate','deploy'].includes(step.action)) node(tags,'span',L('系統','System'));
+          if(step.skipWhen!=='never') node(tags,'span',optionName(step.skipWhen,skips[step.skipWhen]));
+          if(step.approval.required){
+            const approvers=people.filter(p=>step.approval.eligibleIds.includes(p.participantId)).map(p=>p.name);
+            node(tags,'span','🙋 '+L('要人同意','Approval')+' · '+(approvers.join(L('、',', '))||L('專案成員','Project members'))+' · '+step.approval.count+L(' 位',' required'));
+          }
+          if (selectedStep!==step.id || !editable()) continue;
+          const box=node(side,'fieldset'); node(box,'legend',displayNumber.get(step.id)+' · '+step.name);
+          field(box,L('步驟名稱','Step name'),step,'name');
+          field(box,L('動作','Action'),step,'action',options(actions));
+          field(box,L('完成條件','Completion'),step,'completion',options(completion));
+          field(box,L('跳過條件','Skip when'),step,'skipWhen',options(skips));
+          const who={value:step.assignee.kind+'/'+step.assignee.id};
+          const roleIds=new Set(['PG','PO','QA','UX','REL',...people.map(p=>p.roleKey).filter(Boolean),...(project.roles || []).map(r=>r.key)]);
+          if(step.assignee.kind==='role') roleIds.add(step.assignee.id);
+          const choices=Object.fromEntries([...Array.from(roleIds,id=>['role/'+id,L('角色：','Role: ')+id]),...people.map(p=>['person/'+p.participantId,L('成員：','Person: ')+p.name])]);
+          const whoField=field(box,L('誰負責','Who is responsible'),who,'value',choices);
+          whoField.onchange=()=>{const [kind,id]=whoField.value.split('/');step.assignee={kind,id};draw();};
+          multi(box,L('前置步驟','Prerequisites'),step,'dependsOn',flow.steps.filter(s=>s!==step).map(s=>[s.id,s.name]));
+          field(box,L('要人同意','Require human approval'),step.approval,'required','checkbox').disabled=approvalLocked;
+          if(step.approval.required){
+          multi(box,L('同意的人','Eligible approvers'),step.approval,'eligibleIds',people.filter(p=>p.memberType==='human').map(p=>[p.participantId,p.name]));
+          const countField=field(box,L('要幾位同意','Required approvals'),step.approval,'count','number');
+          const authors=flow.steps.filter(s=>s.action==='develop' && s.assignee.kind==='person').map(s=>s.assignee.id);
+          const pool=people.filter(p=>p.memberType==='human' && (step.approval.allowAuthor || !authors.includes(p.participantId)) && (!step.approval.eligibleIds.length || step.approval.eligibleIds.includes(p.participantId)));
+          const preview=node(box,'p'); preview.className='wf-count'; const updateCount=()=>{preview.classList.toggle('warn',pool.length<step.approval.count); countField.setCustomValidity(pool.length<step.approval.count?L('符合人數不足','Too few eligible people'):'');preview.textContent=L('符合的人：','Eligible people: ')+pool.length+L(' 位','')+(step.approval.required && pool.length<step.approval.count?L(' · 人數不足，請調整名單或人數',' · Lower the count or expand the list'):'');};
+          countField.addEventListener('input',updateCount);updateCount();
+          }
+          field(box,L('作者本人可以算','Count the author'),step.approval,'allowAuthor','checkbox');
+          if (['review','ux'].includes(step.action)) {
+            step.pass ||= {count:1,minHumans:0,eligibleIds:[]};
+            const passes=field(box,L('要幾位通過','Required passes'),step.pass,'count','number');
+            const preview=node(box,'p'); preview.className='wf-count wf-pass-count';
+            const humans=field(box,L('至少幾位人類','Minimum humans'),step.pass,'minHumans','number');
+            const authors=new Set(flow.steps.filter(s=>s.action==='develop' && s.assignee.kind==='person').map(s=>s.assignee.id));
+            const candidates=draft.reviewCandidates.filter(p=>
+              (step.approval.allowAuthor || (draft.reviewCandidates.length>1 && !authors.has(p.id))) &&
+              (!step.pass.eligibleIds.length || step.pass.eligibleIds.includes(p.id)));
+            const capacity=new Set(candidates.map(p=>p.family)).size;
+            const humanCount=candidates.filter(p=>p.human).length;
+            const updatePasses=()=>{
+              const tooFew=step.pass.count>capacity;
+              const tooFewHumans=step.pass.minHumans>Math.min(step.pass.count,humanCount);
+              const warning=L('人數不足，請調整名單或人數','Lower the count or expand the list');
+              passes.setCustomValidity(tooFew?warning:'');
+              humans.setCustomValidity(tooFewHumans?warning:'');
+              preview.classList.toggle('warn',tooFew || tooFewHumans);
+              preview.textContent=L('符合的：','Eligible: ')+capacity+L(' 位','')+((tooFew || tooFewHumans)?' · '+warning:'');
+            };
+            passes.addEventListener('input',updatePasses);
+            humans.addEventListener('input',updatePasses);
+            updatePasses();
+            multi(box,step.action==='review'?L('可審查的成員','Eligible reviewers'):L('可驗收的成員','Eligible UX reviewers'),step.pass,'eligibleIds',people.filter(p=>draft.reviewCandidates.some(c=>c.id===p.participantId)).map(p=>[p.participantId,p.name]));
+          }
+          if (['pushMain','deploy','migrate'].includes(step.action) && !step.approval.required) {
+            node(box,'p',L('警告：這個動作沒有要求人類同意','Warning: human approval is disabled')).className='error';
+            field(box,L('輸入專案名稱以確認','Confirm the project name'),draft,'confirmProjectName');
+          }
+          const move=offset=>{const j=i+offset; if(j>=0 && j<flow.steps.length){[flow.steps[i],flow.steps[j]]=[flow.steps[j],flow.steps[i]];draw();}};
+          button(box,L('上移','Move up'),()=>move(-1)); button(box,L('下移','Move down'),()=>move(1));
+          button(box,L('移除步驟','Remove step'),()=>{flow.steps.splice(i,1); for(const s of flow.steps)s.dependsOn=s.dependsOn.filter(x=>x!==step.id); draw();}).classList.add('wf-remove');
+        }
+        if (!flow.steps.some(s=>s.action==='pushBranch')) for (const r of draft.repositories.filter(r=>r.diffSource==='git'))
+          node(panel,'p',r.url+' · '+L('未設推工作分支，送審時可能無法取得差異','No work-branch push step; the diff may be unavailable'));
+        if (!flow.steps.some(s=>s.action==='commit') && flow.steps.some(s=>['pushBranch','review'].includes(s.action))) node(panel,'p',L('推工作分支及程式送審需要先提交','Branch push and code review require a commit'));
+        button(panel,L('新增步驟','Add step'),()=>{selectedStep=newId();flow.steps.push({id:selectedStep,name:L('新步驟','New step'),action:'custom',assignee:{kind:'role',id:'PG'},completion:'manual',skipWhen:'never',dependsOn:[],approval:{required:false,count:1,allowAuthor:false,eligibleIds:[]}});draw();});
+        button(panel,L('移除流程','Remove flow'),()=>{draft.flows=draft.flows.filter(f=>f!==flow);draw();});
+      }
+      button(nav,L('新增流程','Add flow'),()=>{selectedFlow=newId();draft.flows.push({id:selectedFlow,name:L('新流程','New flow'),cardTypes:[],isDefault:false,emergency:false,steps:[]});draw();});
+      const error=node(form,'p'); error.className='error'; error.setAttribute('role','alert');
+      const save=button(form,L('儲存','Save'),async()=>{ if(!editable() || Array.from(form.querySelectorAll('input')).some(input=>!input.reportValidity()))return; save.disabled=true;
+        try {await api(endpoint,{method:'PUT',body:{...draft,baseRevision:draft.revision}});closeModal();toast(L('流程已儲存','Flow saved'));}
+        catch(e){error.textContent=e.message;save.disabled=false;}
+      });
+      save.classList.add('primary');
+      if (!editable()) form.querySelectorAll('button:not([data-navigate])').forEach(el=>el.remove());
+      enhanceUiSelects(form); enhanceUiFolds(form);
+    }
+    const media=matchMedia('(max-width: 767px)');
+    const resized=()=>{if(body.isConnected) draw(); else media.removeEventListener('change',resized);};
+    media.addEventListener('change',resized); draw();
+  }
+
   function openRepoEditor(pj) {
     const p = state.projectList.find(x => x.id === pj);
     if (!p) return;
@@ -13353,6 +13625,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   // PLAT-381：該專案 leader 也能改名、改程式庫，跟管理員一樣；封存不放 ⚙，只在專案管理頁的 ⋯（昱志 11/20、11/21 #6483 都選維持）
   function psetItems(pj) {
     const admin = isAdmin(), lead = leadersOf(pj).includes(meId()), it = [];
+    it.push(['workflow', '↳', window.aigileI18n?.lang === 'en' ? 'Flow' : '流程']);
     if (admin || lead) it.push(['rename', '✏️', '改名'], ['repo', '🔗', '程式庫與分支']);
     it.push(['memberRoles', '👥', pageText('成員與角色','Members & roles')]);
     if (admin || lead) it.push(['members', '👥', pageText('管理成員名單','Manage membership')]);
@@ -13431,6 +13704,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (k === 'templates') return openCardTemplates(pj);
       if (k === 'models') return openProjectModels(pj);
       if (k === 'members') return openPermTab('members', { tab: 'members', memView: 'byProject', selProj: pj, mobileDetail: true, pq: '' });
+      if (k === 'workflow') return await openWorkflowEditor(pj);
       if (k === 'repo') return openRepoEditor(pj);
       if (k === 'rename') {
         const name = await promptName('改專案名稱', projName(pj));
