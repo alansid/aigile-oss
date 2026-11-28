@@ -1273,11 +1273,11 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
       const definition = projectFlows[pj];
       // 不把整條流程寫進來（字數），每張卡的下一步由伺服器算
       const flowLine = definition?.mode === 'configured'
-        ? `照設定（v${definition.revision}），每張卡照 GET /api/cards/:id 的 workflow.next 做；流程沒寫到就在群組發 [需確認] 問專案負責人`
+        ? `v${definition.revision}：照 card_get 的 workflow.next 做，沒寫到就問專案負責人`
         : ''; // AI 自己判斷：維持原本的接入設定，不另寫一行
       return `- ${pj}（${nameOf(pj)}）\n` + (r
         ? `${r.items.map(item => `  - 程式庫：${item.url}${item.name ? `（${item.name}${item.primary ? '，主要' : ''}）` : ''}${item.branch ? `，分支 ${item.branch}` : ''}`).join('\n')}\n  - 開工前先確認本機的 git remote 和分支跟這裡一致；不一致先問 ${O}，不要自己改 remote 或切分支。`
-        : `  - 沒有填程式庫：需要時問 ${O}，不要自己猜。`) + (flowLine ? `\n  - 專案流程：${flowLine}` : '');
+        : `  - 沒有填程式庫：需要時問 ${O}，不要自己猜。`) + (flowLine ? `\n  - 流程 ${flowLine}` : '');
     }).join('\n') : `- 你目前不屬於任何專案，發文只能用 project: "all"；請 ${O} 在網頁把你加進專案。`;
     const grantLines = !canGrant ? ''
       : hasGrant ? `- ${O} 已長期授權（${grants.until ? `到 ${twDate(grants.until)} 為止，到期自動失效` : '不限期，可隨時收回'}）：\n${grants.items.map(i => `  - ${i.label}${i.note ? `（${i.note}）` : ''}`).join('\n')}\n- 最新授權以 GET /api/me 的 grants 為準：要做上面的事之前，先確認 grants 裡還有這一項、而且沒過期；到期或沒列在這裡的，照下面規則每次先在本機問。\n`
@@ -4061,7 +4061,7 @@ ${ending}`;
     afterChange: async () => { invalidatePeople(); await bumpPeopleVer(); await loadProjects(true); } });
   const workflow = registerWorkflow({ route, db, getJson, assertWritable, projectsOf, isManager: kbManager, peopleMap, roleDefsMap, reposMap, nameOf, readJson, invalid, ApiError, roIn, createMessage, nowIso });
   // 每人同意紀錄、每卡流程進度
-  const approvalsApi = registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf: projects => workflow.forProjects(projects), reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), cardSeqByKey: seqOfCardId, ApiError, invalid, readJson, nowIso, isManager: kbManager });
+  const approvalsApi = registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf: projects => workflow.forProjects(projects), reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), cardSeqByKey: seqOfCardId, assertWritable, ApiError, invalid, readJson, nowIso, isManager: kbManager });
   const cardTemplatesApi = registerCardTemplates({ route, ApiError, invalid, readJson, randId, nowIso, PROJECTS, projectsOf, isManager: kbManager, getJson, setJson });
   cloudApi = registerCloudAi({ db, route, ApiError, invalid, readJson, randId, nowIso, requireAdmin, requireHuman, peopleMap, adminOf, docStorage, config, background,
     getJson, setJson, invalidatePeople, createAi, projectsOf, newToken, tokenKey, leadersOf: async pj => (await loadLeaders())[pj] || [], projectIds: () => [...PROJECTS], nameOf, hosted: config.hosted === true || config.hosted === '1', inner: (req, base) => handleInner(req, base) }); // 雲端 AI

@@ -32,7 +32,7 @@ export function repliedItems(replyText, items) {
   return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : all || lines.has(i.action + '|' + i.sha));
 }
 
-export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf, reviewOf, cardSeqByKey, ApiError, invalid, readJson, nowIso, isManager }) {
+export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf, reviewOf, cardSeqByKey, assertWritable, ApiError, invalid, readJson, nowIso, isManager }) {
   const humansOf = (people, project) => [...people.values()].filter(p => p.kind === 'human' && p.status === 'active' && projectsOf(p).includes(project) && !roIn(p, project)).map(p => p.id);
   const repoItems = async project => (await reposMap())[project]?.items || [];
   const nameOf = (people, id) => ({ participantId: id, name: people.get(id)?.name || '?' });
@@ -47,13 +47,15 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     }
     const a = step.approval;
     const authors = new Set([card?.owner_id, ...flow.steps.filter(s => s.action === 'develop' && s.assignee.kind === 'person').map(s => s.assignee.id)].filter(Boolean));
-    const pool = (a.eligibleIds.length ? a.eligibleIds : humansOf(people, project))
-      .filter(id => people.get(id)?.kind === 'human' && people.get(id).status === 'active' && (a.allowAuthor || !authors.has(id)));
+    const members = humansOf(people, project); // 每次重算：設定後離開專案、停用或變唯讀的人不算
+    const pool = (a.eligibleIds.length ? a.eligibleIds.filter(id => members.includes(id)) : members)
+      .filter(id => a.allowAuthor || !authors.has(id));
     return { need: a.required ? a.count : 0, eligible: pool, stepId: step.id, allowAuthor: a.allowAuthor };
   }
 
   function summary(item, rule, rows, people) {
-    const mine = rows.filter(r => r.action === item.action && r.repo === item.repo && r.target === item.sha);
+    // item.any：卡片這一步的同意，掛在這張卡的請示裡同意過這個動作就算（不分哪個 SHA）
+    const mine = rows.filter(r => r.action === item.action && (item.any || (r.repo === item.repo && r.target === item.sha)));
     const ids = [...new Set(mine.map(r => r.participant_id))];
     const counted = ids.filter(id => rule.eligible.includes(id));
     const have = counted.length;
@@ -123,9 +125,9 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     const closed = new Set(steps.filter(s => s.status !== 'pending').map(s => s.stepId));
     const next = flow.steps.filter(s => !closed.has(s.id) && s.dependsOn.every(d => closed.has(d))).map(s => {
       const rule = ruleOf(definition, c, s.action, people.get(c.owner_id), people, c.project);
-      const approval = rule.need ? summary({ action: s.action, sha: '', repo: '' }, rule, s.action === 'commit' ? recs : [], people) : null;
+      const approval = rule.need ? summary({ action: s.action, sha: '', repo: '', any: true }, rule, recs, people) : null;
       return { stepId: s.id, name: s.name, action: s.action, scope: s.scope, assignee: who(s.assignee),
-        needsApproval: !!rule.need, ...(approval && s.scope === 'card' ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}) };
+        needsApproval: !!rule.need, ...(approval ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}) };
     });
     for (const s of steps) if (next.some(n => n.stepId === s.stepId)) s.status = 'ready';
     return { flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next };
@@ -148,6 +150,13 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     if (body.status === 'skipped' && (step.skipWhen === 'never' || !reason)) throw invalid(step.skipWhen === 'never' ? '這一步設定為不能跳過' : '跳過要寫 reason');
     const mine = c.owner_id === me.id || (step.assignee.kind === 'person' ? step.assignee.id === me.id : [me.role_key, me.role].includes(step.assignee.id));
     if (!mine && !await isManager(ctx, me, c.project)) throw new ApiError(403, 'FORBIDDEN', '只有卡片負責人、這一步的負責人或專案負責人能標');
+    await assertWritable(me, c.project); // 唯讀成員跟一般卡片寫入一樣擋
+    // 門檻：前置步驟都過了才能標；要人同意的步驟，同意人數夠了才能標完成。已標過的可以改（例如跳過改完成）
+    const now = await cardWorkflow(c, ctx);
+    const cur = now.steps.find(s => s.stepId === step.id);
+    if (cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', `前置步驟還沒完成：${step.dependsOn.filter(d => now.steps.find(s => s.stepId === d)?.status === 'pending').join('、')}`);
+    const gate = now.next.find(n => n.stepId === step.id)?.approval;
+    if (body.status === 'done' && gate && !gate.done) throw new ApiError(409, 'APPROVAL_REQUIRED', `這一步要 ${gate.need} 位同意，目前 ${gate.have} 位${gate.missing.length ? '，還差 ' + gate.missing.map(p => p.name).join('、') : ''}`);
     const at = nowIso();
     await db.run('INSERT INTO card_steps (card_seq, flow_id, step_id, status, revision, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET status = excluded.status, revision = excluded.revision, reason = excluded.reason, by_id = excluded.by_id, at = excluded.at',
       c.seq, flow.id, step.id, body.status, definition.revision, reason || null, me.id, at);

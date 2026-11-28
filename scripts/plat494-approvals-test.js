@@ -28,7 +28,8 @@ try {
   const owner = await join('管理員', 'PO'), other = await join('設計', 'UX');
   const ownerId = owner.participant.participantId, otherId = other.participant.participantId;
   await kit.call(owner.token, `/api/participants/${otherId}/projects`, 'PUT', { projects: [pj] });
-  assert.equal((await kit.call(owner.token, `/api/projects/${P}/repo`, 'PUT', { items: [{ url: 'https://github.com/example/demo', branch: 'main', name: 'Demo', primary: true }] })).status, 200);
+  const DEMO = { url: 'https://github.com/example/demo', branch: 'main', name: 'Demo', primary: true };
+  const setRepos = async items => assert.equal((await kit.call(owner.token, `/api/projects/${P}/repo`, 'PUT', { items })).status, 200);
   const mkAi = async name => {
     const r = await kit.call(owner.token, '/api/my-ais', 'POST', { name, projects: [pj], roleKey: 'PG', role: 'PG', duties: 'd', style: 's', autonomy: 'a', mustConfirm: 'm', handoff: 'h' });
     assert.ok(r.body.participantId, JSON.stringify(r.body));
@@ -37,8 +38,11 @@ try {
   const ai = await mkAi('PG一號'), ai2 = await mkAi('PG二號');
   const probe = await mkAi('量字數'); // 讀接入設定會換發 Token，用另一隻量
   const obLen = async tool => [...(await kit.call(owner.token, `/api/my-ais/${probe.id}/onboarding?tool=${tool}`)).body.text].length;
+  // 字數照 doc-rules 的條件量（專案還沒填程式庫）：沒設流程、設了流程都要在 6,500 字內
   const autoLen = { claude: await obLen('claude'), codex: await obLen('codex') };
   console.log('沒設流程的接入設定：', JSON.stringify(autoLen));
+  for (const [tool, len] of Object.entries(autoLen)) assert.ok(len <= 6500, `${tool} 沒設流程 ${len} 字`);
+  await setRepos([DEMO]);
   let n = 0;
   const post = async (token, text, extra = {}) => { const r = await kit.call(token, '/api/messages', 'POST', { project: pj, text, requestId: 'r494_' + (++n), ...extra }); assert.ok(r.status === 200 || r.status === 201, JSON.stringify(r.body)); return r.body.message || r.body; };
   const read = async id => (await kit.call(ai.token, '/api/messages/' + id)).body;
@@ -74,13 +78,16 @@ try {
   ];
   const saved = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps }], repositories: [] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
-  for (const tool of ["claude", "codex"]) { // 設了流程：接入設定只多一行「照 card_get 的 workflow.next 做」，仍在字數上限內
+  await setRepos([]);
+  for (const tool of ['claude', 'codex']) { // 設了流程：接入設定只多一行「照 card_get 的 workflow.next 做」，仍在字數上限內
     const ob = (await kit.call(owner.token, `/api/my-ais/${probe.id}/onboarding?tool=${tool}`)).body.text;
-    assert.ok(ob.includes('專案流程：照設定（v1），每張卡照 GET /api/cards/:id 的 workflow.next 做；流程沒寫到就在群組發 [需確認] 問專案負責人'), tool);
+    assert.ok(ob.includes('流程 v1：照 card_get 的 workflow.next 做，沒寫到就問專案負責人'), tool);
     const extra = [...ob].length - autoLen[tool];
-    assert.ok(extra > 0 && extra <= 90, `${tool} 設了流程只多一行：多 ${extra} 字`);
+    assert.ok(extra > 0 && extra <= 70, `${tool} 設了流程只多一行：多 ${extra} 字`);
+    assert.ok([...ob].length <= 6500, `${tool} 設了流程 ${[...ob].length} 字`);
     console.log(`設了流程的接入設定（${tool}）：${[...ob].length} 字（沒設流程 ${autoLen[tool]} 字，多 ${extra} 字）`);
   }
+  await setRepos([DEMO]);
   const ask2 = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${B}（Demo）`);
   await reply(owner.token, ask2, '[回覆] 同意照辦');
   ap = (await read(ask2.messageId)).approvals[0];
@@ -105,6 +112,10 @@ try {
   w = marked.body;
   assert.equal(w.steps.find(s => s.stepId === 'dev').revision, 1);
   assert.deepEqual(w.next.map(x => [x.stepId, x.needsApproval, x.approval?.have, x.approval?.need]), [['commit', true, 0, 1]]);
+  let gate = await mark(ai.token, 'commit', 'done');
+  assert.deepEqual([gate.status, gate.body.error?.code], [409, 'APPROVAL_REQUIRED'], '要人同意的步驟：人數不夠不能標完成');
+  gate = await mark(ai.token, 'push', 'done');
+  assert.deepEqual([gate.status, gate.body.error?.code], [409, 'STEP_NOT_READY'], '前置步驟沒過不能標');
   const ask3 = await post(ai.token, '[需確認] 請同意 commit 494', { cardId: cid });
   await reply(owner.token, ask3, '[回覆] 同意照辦');
   w = await flowOf();
@@ -157,6 +168,13 @@ try {
     await js("localStorage.removeItem('aigile-lang'); true");
   }
   void ask4;
+  // 唯讀：設計變唯讀後，他先前的同意不再算數，也不能標自己負責的步驟
+  assert.equal((await kit.call(owner.token, '/api/members/matrix', 'PUT', { changes: [{ id: otherId, readOnlyIn: [pj] }] })).status, 200);
+  ap = (await read(ask2.messageId)).approvals[0];
+  assert.deepEqual([ap.have, ap.need, ap.notCounted?.map(x => x.name)], [1, 2, ['設計']], '失去資格的人重新計算時不算：' + JSON.stringify(ap));
+  gate = await mark(other.token, 'ux', 'skipped', '沒改畫面');
+  assert.deepEqual([gate.status, gate.body.error?.code], [403, 'READ_ONLY'], JSON.stringify(gate.body));
+  assert.equal((await kit.call(owner.token, '/api/members/matrix', 'PUT', { changes: [{ id: otherId, readOnlyIn: [] }] })).status, 200);
   // 5. 沒套到流程的卡
   const note = (await kit.call(ai.token, '/api/cards', 'POST', { project: pj, title: '決策卡', type: '決策', question: 'q', options: ['a', 'b'], requestId: 'c494b' })).body;
   const other2 = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 2, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: false, emergency: false, steps }], repositories: [] });

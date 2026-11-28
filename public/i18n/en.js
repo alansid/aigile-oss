@@ -4695,6 +4695,8 @@ window.AIGILE_EN = {
     "正式庫遷移": "production migration",
     "已同意": "Approved",
     "：已同意": ": Approved",
+    "前置步驟還沒完成：{0}": "Prerequisite steps are not finished: {0}",
+    "這一步要 {0} 位同意，目前 {1} 位{2}": "This step needs {0} approvals and has {1}{2}",
     "，還差": ", waiting for ",
     "這張卡沒套流程，照 AI 自己判斷": "No workflow applies to this card; the AI decides",
     "跳過": "Skipped",
