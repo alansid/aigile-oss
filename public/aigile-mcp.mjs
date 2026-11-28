@@ -185,13 +185,16 @@ async function fetchOriginal(agent, out) {
 
 
 export function reviewRepo(worktree) {
-  const root = fs.realpathSync(WORK || process.cwd());
-  const cwd = fs.realpathSync(path.resolve(root, worktree || process.cwd()));
+  // Windows 的暫存目錄常是 8.3 短檔名（RUNNER~1），兩邊都用 native 展開成同一種寫法再比
+  const root = fs.realpathSync.native(WORK || process.cwd());
+  const cwd = fs.realpathSync.native(path.resolve(root, worktree || process.cwd()));
   const relative = path.relative(root, cwd);
   if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) throw new Error('工作樹超出工作區');
   const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { cwd, windowsHide:true,
     timeout:10000, maxBuffer:16*1024*1024, stdio:['pipe','pipe','ignore'] });
-  if (fs.realpathSync(git('rev-parse','--show-toplevel').toString().trim()) !== cwd) throw new Error('請指定 Git 工作樹根目錄');
+  // 根目錄由 git 自己判斷（在根目錄時 prefix 是空的），不拿 git 印的路徑跟本機路徑比：短檔名、大小寫、斜線寫法都可能不同
+  const [top, prefix = ''] = git('rev-parse','--show-toplevel','--show-prefix').toString().split(/\r?\n/);
+  if (!top.trim() || prefix.trim()) throw new Error('請指定 Git 工作樹根目錄');
   return { git, origin: originOf(git('remote','get-url','origin').toString().trim()) };
 }
 

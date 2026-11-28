@@ -186,6 +186,13 @@ try {
   assert.ok(r.code !== 0 && /--repo 格式/.test(r.err), '短 SHA 擋下');
   r = await run(['--agent', AG, '--card', K2, '--repo', `../outside=${p2}`, '--note', 'x']);
   assert.ok(r.code !== 0, '工作樹在工作區外擋下：' + r.err);
+  fs.mkdirSync(path.join(plat, 'sub'), { recursive: true });
+  r = await run(['--agent', AG, '--card', K2, '--repo', `plat/sub=${p2}`, '--dry-run']);
+  assert.ok(r.code !== 0 && /工作樹根目錄/.test(r.err), '子資料夾不算工作樹根目錄：' + r.err + r.out);
+  if (process.platform === 'win32') { // 路徑寫法跟 git 印的不同（大小寫；CI 的暫存目錄還是 8.3 短檔名）也認得是根目錄
+    r = await run(['--agent', AG, '--card', K2, '--repo', `${plat.toUpperCase()}=${p2}`, '--dry-run']);
+    assert.ok(r.code === 0 && r.json?.version === p2, '大小寫不同的絕對路徑：' + r.err + r.out);
+  }
 
   // 5. 專案開關
   await call(liu.token, PJ + '/review-settings', 'PUT', { cards: 'code', diffUpload: false, localFallback: true });
