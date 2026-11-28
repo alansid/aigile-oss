@@ -1,7 +1,7 @@
 // 每人同意紀錄（伺服器算 1／2、還差誰）與每卡流程進度（card_get 的 workflow.next）
 import assert from 'node:assert/strict';
 import { startKit, until } from './browser-kit.js';
-import { askItems, repliedItems } from '../src/approvals.js';
+import { askItems, repliedItems, typedOk } from '../src/approvals.js';
 
 const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 // 純函式：請示怎麼拆項目、回覆同意了哪幾項
@@ -24,6 +24,13 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
   assert.deepEqual(repliedItems('[回覆] 好', both, repos), [], '泛用文字不入帳');
   assert.deepEqual(repliedItems(`[回覆] 先不要 push：${A}（平台版）`, both, repos), [], '不是同意句不入帳');
   assert.deepEqual(repliedItems(`[回覆] 不同意 push：${A}（平台版）`, both, repos), [], '不同意不入帳');
+  // 逐行、整行完全符合才算：引用、否定、多一碼、非第一行帶 [回覆]、行尾多字都不算；提示只認真的打字「同意照辦」
+  assert.deepEqual(repliedItems(`[回覆] 好\n> 同意 push：${A}（平台版）`, both, repos), [], '引用不算');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}0（平台版）`, both, repos), [], 'SHA 多一碼不算');
+  assert.deepEqual(repliedItems(`[回覆] 好\n[回覆] 同意 push：${A}（平台版）`, both, repos), [], '只有第一行可以帶 [回覆]');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（平台版）請盡快`, both, repos), [], '整行要完全符合');
+  assert.deepEqual(repliedItems(`[回覆] 代答（林）：同意 push：${A}（平台版）`, both, repos).map(i => i.repoName), ['平台版'], '代答前綴照樣認');
+  assert.deepEqual([typedOk('[回覆] 同意照辦'), typedOk('[回覆] 同意照辦。謝謝'), typedOk('[回覆] 代答（林）：同意照辦'), typedOk('[回覆] 我不是說同意照辦'), typedOk('[回覆] 不同意照辦')], [true, true, true, false, false]);
   assert.deepEqual(askItems(`[需確認] 請同意
 請同意 push：${A}`, repos)[0].repo, '', '專案有兩個庫又沒寫庫名：不猜');
   assert.deepEqual(askItems(`[需確認] 請同意
@@ -178,7 +185,7 @@ try {
   // 畫面：請示下方顯示伺服器算的「已同意 2／2」；按鈕列出動作＋庫＋SHA 前 7 碼；卡片有流程進度條與下一步
   const ask4 = await post(ai.token, `[需確認] 請同意部署\n請同意部署：${C}（Demo）`, { replyFrom: [ownerId] });
   const ask5 = await post(ai.token, `[需確認] 請同意正式庫遷移\n請同意正式庫遷移：${C}（Demo）`, { replyFrom: [ownerId] });
-  await reply(owner.token, ask5, '[回覆] 同意照辦');
+  const r5 = await reply(owner.token, ask5, '[回覆] 同意照辦');
   const { login, js } = await kit.browser(1280, 900);
   {
     await login(owner.token, '/p/main/messages');
@@ -187,12 +194,17 @@ try {
     await until(() => js(`[...document.querySelectorAll('button')].some(b => b.innerText.includes('同意部署 Demo ccccccc'))`), 15000, '同意按鈕帶庫名');
     await js(`[...document.querySelectorAll('button')].find(b => b.innerText.includes('同意部署 Demo ccccccc')).click(); true`);
     await until(() => js(`[...document.querySelectorAll('[data-approvals]')].some(x => x.innerText.includes('部署 Demo ccccccc：已同意 1／1'))`), 15000, '按同意後不用重新整理就看到已同意 1／1');
-    // 打字「同意照辦」沒算進遷移：那則下面明白提示，按鈕留著；按了按鈕才算數、提示消失
+    // 打字「同意照辦」沒算進遷移：提示只出現一次、在按鈕下面、對到那則回覆；那則已回覆框改黃、寫「還沒算同意」；按了按鈕才算數
     const m5 = `document.getElementById('msg-${ask5.messageId}')`;
     await until(() => js(`!!${m5}?.querySelector('[data-typed-ok]')`), 15000, '打字同意照辦的提示');
-    assert.match(await js(`${m5}.querySelector('[data-typed-ok]').innerText`), /要按下面的同意按鈕才算數/);
+    assert.equal(await js(`${m5}.querySelectorAll('[data-typed-ok]').length`), 1, '提示只出現一次');
+    assert.equal(await js(`${m5}.querySelector('[data-typed-ok]').dataset.typedOk`), r5.messageId, '提示對到那則回覆');
+    assert.match(await js(`${m5}.querySelector('[data-typed-ok]').innerText`), /打字的同意照辦不算上線同意/);
+    assert.ok(await js(`(() => { const b = [...${m5}.querySelectorAll('button')].find(b => b.innerText.includes('同意正式庫遷移 Demo ccccccc')); const h = ${m5}.querySelector('[data-typed-ok]'); return !!b && !!(b.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING); })()`), '提示在按鈕下面');
+    assert.ok(await js(`${m5}.querySelector('[data-answer-of="${r5.messageId}"]').classList.contains('not-counted')`), '那則已回覆框改黃');
+    assert.match(await js(`${m5}.querySelector('[data-answer-of="${r5.messageId}"]').innerText`), /已回覆（還沒算同意）/);
     await js(`[...${m5}.querySelectorAll('button')].find(b => b.innerText.includes('同意正式庫遷移 Demo ccccccc')).click(); true`);
-    await until(() => js(`${m5}.innerText.includes('正式庫遷移 Demo ccccccc：已同意 1／1') && !${m5}.querySelector('[data-typed-ok]')`), 15000, '按了按鈕才算數、提示消失');
+    await until(() => js(`${m5}.innerText.includes('正式庫遷移 Demo ccccccc：已同意 1／1') && !${m5}.querySelector('[data-typed-ok]') && !${m5}.querySelector('.not-counted')`), 15000, '按了按鈕才算數、提示消失、框變回綠色');
     await login(owner.token, '/p/main/work');
     await until(() => js(`!!document.querySelector('[data-card="${cid}"]')`), 15000, '工作頁卡片');
     await js(`document.querySelector('[data-card="${cid}"]').click(); true`);

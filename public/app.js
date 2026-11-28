@@ -7255,12 +7255,15 @@
       if (work.openId && !work.editing) openCard(work.openId);
     } catch {}
   }
+  // 打字「同意照辦」沒算進上線三項的回覆（伺服器給 replyId）；還沒同意完才算
+  const typedIgnoredIds = m => new Set((m.approvals || []).filter(a => !a.done).flatMap(a => (a.typedOkIgnored || []).map(x => x.replyId)));
+  // 提示只放一處：按鈕下面，標出是哪則回覆（data-typed-ok＝回覆的 messageId）
+  const typedHint = m => { const ids = [...typedIgnoredIds(m)]; return ids.length ? `<div class="approval-warn" role="alert" data-typed-ok="${esc(ids.join(' '))}">${uiTxt('打字的同意照辦不算上線同意，請按上面的按鈕。', 'A typed reply does not count as release approval. Use the button above.')}</div>` : ''; };
   function approvalsNote(m) {
     const ap = m.approvals || [];
-    const typed = ap.some(a => a.typedOkIgnored?.length); // 打字「同意照辦」碰到上線三項：明白說沒算，請按按鈕
+    const typed = ap.some(a => a.typedOkIgnored?.length); // 打字「同意照辦」沒算：照樣列出「已同意 0／1，還差誰」
     if (!ap.length || (!typed && ap.every(a => a.need <= 1 && !a.have))) return '';
-    const warn = typed ? `<div class="approval-warn" role="alert" data-typed-ok>${uiTxt('打字的「同意照辦」不算 push／部署／正式庫遷移：這三項要按下面的同意按鈕才算數（按鈕會送出動作、完整 SHA 和程式庫）。', 'A typed reply does not count for push, deploy or production migration. Use the approve button below; it sends the action, full SHA and repository.')}</div>` : '';
-    return `<div class="muted small approvals-note" data-approvals>${warn}${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
+    return `<div class="muted small approvals-note" data-approvals>${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
   }
   const authBtn = (m, kind, label, sha, plain) => `<button type="button" class="btn auth-btn${plain ? ' plain' : kind === 'push' ? ' push' : ''}" data-auth="${kind}" data-asha="${sha || ''}" data-amsg="${esc(m.messageId)}">${label}</button>`;
   function authConfirm(m, p) {
@@ -7386,7 +7389,7 @@
         <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || q.proxyAsk || (missing && !textOnly) ? 'disabled' : ''}>${q.busy ? '送出中…' : sendLabel}</button>
         <button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''}>暫緩處理</button>
       </div>
-      ${grants.length ? grantNote(grants) : ''}${approvalsNote(m)}
+      ${grants.length ? grantNote(grants) : ''}${approvalsNote(m)}${typedHint(m)}
       ${q.proxyAsk ? (() => { // 代答確認：動態字句用 L() 直接給英文；回覆裡的標記「代答／代為暫緩（名字）」是給 AI 讀的，英文介面也照原文
         const hold = q.proxyAsk === 'hold', who = esc(proxyFor(m).map(pid => state.participants.get(pid)?.name || pid).join('、')), tag = `${hold ? '代為暫緩' : '代答'}（${esc(state.me?.name || '')}）`;
         return `<div class="auth-confirm" role="group" aria-label="${hold ? L('確認暫緩', 'Confirm hold') : L('確認代答', 'Confirm answering for them')}"><b>${hold ? L(`這題是問 ${who} 的，確定要幫忙暫緩嗎？`, `This question is for ${who}. Put it on hold on their behalf?`) : L(`這題是問 ${who} 的，確定要代答嗎？`, `This question is for ${who}. Answer on their behalf?`)}</b>
@@ -7559,7 +7562,8 @@
     const body = r.text.replace(/^\s*\[回覆\]\s*/, '');
     const qs = parseQuestions(m.text), picks = answerPicks(qs, body.replace(PROXY_RE, '')); // 代答的選項照樣標出
     const chosen = qs.map((qq, i) => { const o = picks[i] && qq.opts.find(x => x.key === picks[i]); return o ? `<span class="ans-pick">${qs.length > 1 ? `問題${qq.no} ` : ''}<b>${esc(o.key)}</b> ${esc(o.label)}<span class="ans-tag">已選</span></span>` : ''; }).join('');
-    return `<div class="auth-row sent answered"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>已回覆：</b><span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span><span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${approvalsNote(m)}</div>`;
+    const notYet = typedIgnoredIds(m).has(r.messageId); // 打字同意照辦沒算進上線同意 → 黃框、標題寫還沒算
+    return `<div class="auth-row sent answered${notYet ? ' not-counted' : ''}" data-answer-of="${esc(r.messageId)}"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>${notYet ? uiTxt('已回覆（還沒算同意）：', 'Replied (not counted yet): ') : '已回覆：'}</b><span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span><span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${approvalsNote(m)}</div>`;
   }
   // 收件匣要顯示 [需確認] 的完整題目與選項，原文不在目前載入範圍的先抓回來（只放進 byId，不插進訊息串）
   async function loadConfirmMsgs() {

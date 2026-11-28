@@ -5,7 +5,12 @@ import { selectWorkflow } from './workflow.js';
 const ACTION = { push: 'pushMain', 部署: 'deploy', 正式庫遷移: 'migrate' };
 // 請示一動作一行：「請同意 push：<40 碼 SHA>（程式庫名稱）」；程式庫可省略（專案只有一個庫時）
 const ASK_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
-const REPLY_RE = /(?<!不)同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?(?:[ \t]*[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?/g;
+// 回覆逐行看、整行要完全符合：「同意 push：<40 碼 SHA>（程式庫）」；只有第一行可以帶 [回覆]／代答前綴。引用、否定、SHA 多一碼都不算
+const LINE_RE = /^同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?(?:[ \t]*[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/;
+const PREFIX_RE = /^\[回覆\][ \t]*(?:(?:代答|代為暫緩)（[^）\n]{1,30}）[:：]?[ \t]*)?/;
+const replyLines = text => { const lines = String(text || '').split(/\r?\n/).map(l => l.trim()); if (lines.length) lines[0] = lines[0].replace(PREFIX_RE, ''); return lines; };
+// 真的是打字回「同意照辦」：第一行就是這四個字（後面可以接句號再寫想法）
+export const typedOk = text => /^同意照辦(?:$|[。．.，,；;！!\s])/.test(replyLines(text)[0] || '');
 const isAsk = text => /^\s*\[需確認\]/.test(text || '');
 const SHA_BOUND = new Set(['pushMain', 'deploy', 'migrate']); // 要綁確切版本的動作（執行授權）
 const TYPED_OK = 'typedOk'; // approvals 裡的提示列：打字「同意照辦」碰到上線三項（不算同意，target＝那則回覆）
@@ -29,16 +34,17 @@ export function askItems(text, repos = []) {
 // 人類的回覆同意了哪幾項：「同意照辦」＝這則列出的 commit 等沒有版本的項目；「同意 push：SHA（程式庫）」只同意那一行；「同意 commit」同意 commit
 // 同意行要對到動作、完整 SHA 與程式庫：寫了程式庫就要是同一個；沒寫只有在這則請示裡這個動作＋SHA 只有一項時才算，多庫分不出來就不入帳
 export function repliedItems(replyText, items, repos = []) {
-  const text = String(replyText || '');
-  const all = /同意照辦/.test(text);
+  const all = typedOk(replyText);
+  const first = replyLines(replyText)[0] || '';
   const repoOf = label => repos.find(r => r.name === label || norm(r.url) === norm(label))?.url || null;
-  const lines = [...text.matchAll(REPLY_RE)].map(x => ({ action: ACTION[x[1]], sha: x[2], label: (x[3] || '').trim() }));
+  const lines = replyLines(replyText).map(l => LINE_RE.exec(l)).filter(Boolean).map(x => ({ action: ACTION[x[1]], sha: x[2], label: (x[3] || '').trim() }));
   const same = (l, i) => l.action === i.action && l.sha === i.sha;
+  // 寫了庫名就要認得出是專案裡的哪個庫，而且跟這一項同一個；沒寫只有這個動作＋SHA 在請示裡只有一項時才算
   const hit = i => lines.some(l => same(l, i) && (l.label
-    ? (repoOf(l.label) ?? l.label) === (i.repo || i.repoName)
+    ? !!repoOf(l.label) && repoOf(l.label) === i.repo
     : items.filter(j => same(l, j)).length === 1));
   // push／部署／遷移是執行授權：只認寫明的同意行（按鈕送的就是），打字的「同意照辦」不算
-  return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : SHA_BOUND.has(i.action) ? hit(i) : all || hit(i));
+  return items.filter(i => i.action === 'commit' ? all || /^同意[ \t]*commit(?![a-z])/i.test(first) : SHA_BOUND.has(i.action) ? hit(i) : all || hit(i));
 }
 
 export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf, reviewOf, cardSeqByKey, assertWritable, ApiError, invalid, readJson, nowIso, isManager }) {
@@ -113,7 +119,7 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     const asked = askItems(askRow.text, repos);
     const items = repliedItems(reply.text, asked, repos);
     // 打字「同意照辦」碰到上線三項：不入帳，但記下這則回覆，讓請示與網頁明白顯示「沒算」
-    const typed = /(?<!不)同意照辦/.test(reply.text) && asked.some(i => SHA_BOUND.has(i.action) && !items.includes(i));
+    const typed = typedOk(reply.text) && asked.some(i => SHA_BOUND.has(i.action) && !items.includes(i));
     const rows = [...items.map(i => [i.action, i.repo, i.sha]), ...(typed ? [[TYPED_OK, '', reply.messageId]] : [])];
     if (!rows.length) return;
     await db.batch(rows.map(([action, repo, target]) => ['INSERT OR IGNORE INTO approvals (message_id, reply_id, project, action, repo, target, participant_id, at) VALUES (?,?,?,?,?,?,?,?)',
