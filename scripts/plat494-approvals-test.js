@@ -19,6 +19,16 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（https://github.com/x/oss）`, both, repos).map(i => i.repoName), ['開源版'], '庫名寫網址也認得');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, both, repos), [], '多庫沒寫庫名：分不出是哪個，不入帳');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（行內庫）`, both, repos), [], '寫了不在請示裡的庫：不入帳');
+  // 請示這一項認不出是哪個庫：多庫請示沒寫庫名、請示寫了未設定的庫，回覆再怎麼寫都不入帳
+  const noRepo = askItems(`[需確認] 上線\n請同意 push：${A}`, repos);
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, noRepo, repos), [], '多庫請示沒寫庫名：回覆沒寫庫名也不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（平台版）`, noRepo, repos), [], '多庫請示沒寫庫名：回覆補庫名也不入帳');
+  const unknownRepo = askItems(`[需確認] 上線\n請同意 push：${A}（行內庫）`, repos);
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, unknownRepo, repos), [], '請示寫了未設定的庫：回覆沒寫庫名不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（行內庫）`, unknownRepo, repos), [], '請示寫了未設定的庫：回覆照抄庫名也不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, askItems(`[需確認] 上線\n請同意 push：${A}`, repos.slice(0, 1)), repos.slice(0, 1)).map(i => i.repoName), ['平台版'], '單庫沿用預設');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, askItems(`[需確認] 上線\n請同意 push：${A}`, []), []).length, 1, '專案沒設程式庫：沒寫庫名照算');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（行內庫）`, askItems(`[需確認] 上線\n請同意 push：${A}（行內庫）`, []), []), [], '專案沒設程式庫：寫了庫名認不出，不入帳');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（平台版）\n同意 push：${A}（開源版）`, both, repos).length, 2, '兩庫各自同意');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A.slice(0, 7)}（平台版）`, both, repos), [], '縮寫 SHA 不算');
   assert.deepEqual(repliedItems('[回覆] 好', both, repos), [], '泛用文字不入帳');

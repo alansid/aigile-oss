@@ -39,8 +39,10 @@ export function repliedItems(replyText, items, repos = []) {
   const repoOf = label => repos.find(r => r.name === label || norm(r.url) === norm(label))?.url || null;
   const lines = replyLines(replyText).map(l => LINE_RE.exec(l)).filter(Boolean).map(x => ({ action: ACTION[x[1]], sha: x[2], label: (x[3] || '').trim() }));
   const same = (l, i) => l.action === i.action && l.sha === i.sha;
+  // 請示這一項要認得出是哪個庫（單庫用預設）；多庫沒寫庫名、寫了認不出的庫都不入帳。專案沒設程式庫時只認沒寫庫名的請示
+  const known = i => !!i.repo || (!repos.length && !i.repoName);
   // 寫了庫名就要認得出是專案裡的哪個庫，而且跟這一項同一個；沒寫只有這個動作＋SHA 在請示裡只有一項時才算
-  const hit = i => lines.some(l => same(l, i) && (l.label
+  const hit = i => known(i) && lines.some(l => same(l, i) && (l.label
     ? !!repoOf(l.label) && repoOf(l.label) === i.repo
     : items.filter(j => same(l, j)).length === 1));
   // push／部署／遷移是執行授權：只認寫明的同意行（按鈕送的就是），打字的「同意照辦」不算
