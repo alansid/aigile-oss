@@ -13,7 +13,8 @@ const files = [
   "aigile-hook.mjs",
   "aigile-opencode.mjs",
   "aigile-mcp.mjs",
-  "poll.mjs"
+  "poll.mjs",
+  "aigile-review.mjs"
 ];
 for (const name of files) {
   copyFileSync(new URL('../../../public/' + name, import.meta.url), new URL(name, output));

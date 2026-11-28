@@ -199,7 +199,7 @@ async function syncSkills() {
 if (SKILLS_ONLY) { await syncSkills(); out('完成：技能已同步。'); } else {
 fs.mkdirSync(path.join('.aigile', 'watcher'), { recursive: true });
 let changed = false;
-const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs"];
+const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs"];
 if (bundled && Object.keys(cfg.files || {}).some(name => !bundleFiles.includes(name))) fail('版本', '站台要求未隨 CLI 發行的檔案', '請更新 Aigile CLI');
 const files = bundled ? Object.fromEntries(bundleFiles.filter(name => name !== 'poll.mjs').map(name => [name,true])) : { ...cfg.files };
 if (restMode) {
@@ -224,6 +224,8 @@ if (restMode) {
     '這台電腦沒有可用的 Aigile MCP 工具，請確認公司政策。No Aigile MCP tools available; check company policy.',
     '若貴單位允許平台 API，請由管理者指定 --no-mcp。Administrators may select --no-mcp where REST is permitted.');
 }
+// 選用工具（送審附差異的 aigile-review.mjs 與它用到的 aigile-mcp.mjs）：平台另外列在 extras，舊版 CLI 打包的接入檢查看不懂就略過，不會失敗
+if (!bundled) for (const [f, want] of Object.entries(cfg.extras || {})) if (/^[\w.-]+\.mjs$/.test(f) && /^[a-f0-9]{64}$/.test(want) && !files[f]) files[f] = want;
 for (const [f, want] of Object.entries(files)) {
   if (bundled) {
     const source = new URL('./' + f, import.meta.url);

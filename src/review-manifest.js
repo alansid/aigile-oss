@@ -128,9 +128,13 @@ export function localSnapshot(body, version, origins, content, invalid) {
   const repositories = origins.map(origin => {
     const entry = body.repositories?.find(r => r.origin === origin);
     if (!entry || !/^[a-f0-9]{64}$/.test(entry.fingerprint)) throw invalid('缺少工作樹指紋');
-    return { origin, fingerprint:entry.fingerprint };
+    // 腳本算的已提交範圍：各庫的基底與 SHA（基底 null＝第一個提交）；一個庫時 SHA 就是送審版本
+    const sha40 = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
+    if (entry.sha !== undefined && (!sha40(entry.sha) || (entry.base !== null && !sha40(entry.base)) || (origins.length === 1 && entry.sha !== version))) throw invalid('提交範圍格式不符');
+    return { origin, fingerprint:entry.fingerprint, ...(entry.sha !== undefined ? { base:entry.base, sha:entry.sha } : {}) };
   });
-  const manifest = { version, repositories, source:'local', byteLimit:body.byteLimit === true, files, contentAllowed:content };
+  const single = repositories.length === 1 && repositories[0].sha ? { base:repositories[0].base } : {};
+  const manifest = { version, ...single, repositories, source:'local', byteLimit:body.byteLimit === true, files, contentAllowed:content };
   if (new TextEncoder().encode(JSON.stringify(manifest)).length > 500000) throw invalid('檔案清單超過大小上限');
   return { manifest, patches };
 }

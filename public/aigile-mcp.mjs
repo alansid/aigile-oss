@@ -184,7 +184,7 @@ async function fetchOriginal(agent, out) {
 }
 
 
-function reviewRepo(worktree) {
+export function reviewRepo(worktree) {
   const root = fs.realpathSync(WORK || process.cwd());
   const cwd = fs.realpathSync(path.resolve(root, worktree || process.cwd()));
   const relative = path.relative(root, cwd);
@@ -192,11 +192,30 @@ function reviewRepo(worktree) {
   const git = (...args) => execFileSync('git', ['--no-replace-objects', ...args], { cwd, windowsHide:true,
     timeout:10000, maxBuffer:16*1024*1024, stdio:['pipe','pipe','ignore'] });
   if (fs.realpathSync(git('rev-parse','--show-toplevel').toString().trim()) !== cwd) throw new Error('請指定 Git 工作樹根目錄');
-  const raw = git('remote','get-url','origin').toString().trim();
-  const ssh = /^git@github\.com:([\w.-]+\/[\w.-]+)$/.exec(raw);
-  const url = ssh ? new URL('https://github.com/' + ssh[1]) : new URL(raw);
-  if (!['https:','ssh:'].includes(url.protocol) || url.port || url.hostname !== 'github.com' || !/^\/[\w.-]+\/[\w.-]+\/?$/.test(url.pathname)) throw new Error('不支援的 Git 主機');
-  return { git, origin: 'https://github.com' + url.pathname.replace(/\/$/, '').replace(/\.git$/, '').toLowerCase() };
+  return { git, origin: originOf(git('remote','get-url','origin').toString().trim()) };
+}
+
+// 本機 remote 網址換成跟專案程式庫設定比對用的 https 網址（去掉帳號、.git、結尾 /；主機名稱小寫，路徑只有 GitHub 轉小寫，
+// 其他主機的路徑可能分大小寫，照原樣保留，跟伺服器的 canonicalRepo 一致）。任何 git 主機都通：
+// https://host/path、ssh://user@host[:埠]/path、user@host:path；Azure DevOps 的 ssh（ssh.dev.azure.com:v3/組織/專案/庫）換成 https 的 _git 網址
+export function originOf(raw) {
+  const s = String(raw || '').trim();
+  let host, p;
+  const scp = /^[\w.-]+@([A-Za-z0-9][\w.-]*):(?!\/\/)([^\s]+)$/.exec(s);
+  if (scp) { host = scp[1]; p = '/' + scp[2].replace(/^\/+/, ''); }
+  else {
+    let u;
+    try { u = new URL(s); } catch { throw new Error('不支援的 Git remote 網址'); }
+    if (!['https:', 'ssh:'].includes(u.protocol)) throw new Error('Git remote 只支援 https 或 ssh');
+    host = u.protocol === 'https:' && u.port ? u.hostname + ':' + u.port : u.hostname;
+    p = u.pathname;
+  }
+  p = p.replace(/\/+$/, '').replace(/\.git$/i, '');
+  const az = host.toLowerCase() === 'ssh.dev.azure.com' && /^\/v3\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(p);
+  if (az) { host = 'dev.azure.com'; p = `/${az[1]}/${az[2]}/_git/${az[3]}`; }
+  if (!/^[A-Za-z0-9][\w.-]*(:\d{1,5})?$/.test(host) || !/^\/[^\s?#]+$/.test(p)) throw new Error('不支援的 Git remote 網址');
+  host = host.toLowerCase();
+  return 'https://' + host + (host === 'github.com' ? p.toLowerCase() : p);
 }
 
 export function collectLocalReview(repos, version, includeContent) {
@@ -215,42 +234,91 @@ export function collectLocalReview(repos, version, includeContent) {
     const bytes = git(...cmd);
     hash.update(bytes);
     repositories.push({ origin, fingerprint: createHash("sha256").update(bytes).digest("hex") });
-    const sections = bytes.toString('utf8').split(/^diff --git /m).slice(1);
     const statCmd = commit ? ['show','--format=','--first-parent',...common,'--numstat','-z',version] : ['diff',...common,'--numstat','-z'];
-    const stats = git(...statCmd).toString('utf8').split('\0');
-    let pos = 0;
-    for (const section of sections) {
-      const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(stats[pos++] || '');
-      if (!m) throw new Error('Git 變更已改變，請重新送審');
-      const previousName = m[3] ? undefined : stats[pos++];
-      const name = m[3] || stats[pos++];
-      if (!name || /(^|[\\/])(?:\.git|\.aigile)(?:[\\/]|$)/i.test(name)) throw new Error('變更包含排除的內部路徑');
-      const all = section.replace(/\n$/, '').split('\n');
-      const at = all.findIndex(line=>line.startsWith('@@ '));
-      const rows = at < 0 ? [] : all.slice(at);
-      const file = { origin, name, previousName, status: previousName ? 'R' : all.some(l=>l.startsWith('new file mode ')) ? 'A' : all.some(l=>l.startsWith('deleted file mode ')) ? 'D' : 'M',
-        binary:m[1] === '-', added:Number(m[1]) || 0, removed:Number(m[2]) || 0, totalLines:rows.length };
-      if (includeContent && rows.length) {
-        file.lines = [];
-        for (const line of rows.slice(0,500)) {
-          const size = Buffer.byteLength(JSON.stringify(line)) + 1;
-          if (size > remaining) { byteLimit = true; break; }
-          if (size > 60000) break;
-          remaining -= size;
-          file.lines.push(line);
-        }
-        file.truncated = file.lines.length < rows.length;
-      }
-      files.push(file);
-    }
-    if (stats.slice(pos).some(Boolean) || (!commit && !bytes.equals(git(...cmd)))) throw new Error('工作樹已變更，請重新送審');
+    const budget = { remaining, byteLimit };
+    files.push(...diffFiles(origin, bytes, git(...statCmd), includeContent, budget));
+    ({ remaining, byteLimit } = budget);
+    if (!commit && !bytes.equals(git(...cmd))) throw new Error('工作樹已變更，請重新送審');
   }
   if (!commit && hash.digest('hex') !== version) throw new Error('工作樹與送審指紋不符');
   return { version, files, repositories, byteLimit };
 }
 
+// 一段 git diff 輸出（含 --numstat -z）逐檔整理：檔名、狀態、增刪行數；要內容時每檔最多 500 行、總共 2 MB，二進位只列檔名
+function diffFiles(origin, bytes, statBytes, includeContent, budget) {
+  const sections = bytes.toString('utf8').split(/^diff --git /m).slice(1);
+  const stats = statBytes.toString('utf8').split('\0');
+  const files = [];
+  let pos = 0;
+  for (const section of sections) {
+    const m = /^(\d+|-)\t(\d+|-)\t([\s\S]*)$/.exec(stats[pos++] || '');
+    if (!m) throw new Error('Git 變更已改變，請重新送審');
+    const previousName = m[3] ? undefined : stats[pos++];
+    const name = m[3] || stats[pos++];
+    if (!name || /(^|[\\/])(?:\.git|\.aigile)(?:[\\/]|$)/i.test(name)) throw new Error('變更包含排除的內部路徑');
+    const all = section.replace(/\n$/, '').split('\n');
+    const at = all.findIndex(line=>line.startsWith('@@ '));
+    const rows = at < 0 ? [] : all.slice(at);
+    const file = { origin, name, previousName, status: previousName ? 'R' : all.some(l=>l.startsWith('new file mode ')) ? 'A' : all.some(l=>l.startsWith('deleted file mode ')) ? 'D' : 'M',
+      binary:m[1] === '-', added:Number(m[1]) || 0, removed:Number(m[2]) || 0, totalLines:rows.length };
+    if (includeContent && rows.length) {
+      file.lines = [];
+      for (const line of rows.slice(0,500)) {
+        const size = Buffer.byteLength(JSON.stringify(line)) + 1;
+        if (size > budget.remaining) { budget.byteLimit = true; break; }
+        if (size > 60000) break;
+        budget.remaining -= size;
+        file.lines.push(line);
+      }
+      file.truncated = file.lines.length < rows.length;
+    }
+    files.push(file);
+  }
+  if (stats.slice(pos).some(Boolean)) throw new Error('Git 變更已改變，請重新送審');
+  return files;
+}
+
+const SHA40 = /^[a-f0-9]{40}$/;
+const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
+// 已提交的範圍差異：每個工作樹給 40 碼 SHA，基底選填（沒給＝第一個父提交）；只讀提交內容，不看工作樹。
+// 一個庫的版本＝那個 SHA；兩個庫（平台＋開源）的版本＝兩段差異合起來的 SHA-256 指紋
+export function collectRangeReview(repos, includeContent) {
+  if (!Array.isArray(repos) || repos.length < 1 || repos.length > 2) throw new Error('一次送審 1～2 個工作樹');
+  const hash = createHash('sha256');
+  const budget = { remaining: 2*1024*1024, byteLimit: false };
+  const files = [], repositories = [];
+  for (const repo of repos) {
+    const { git, origin, sha } = repo;
+    if (!SHA40.test(sha || '')) throw new Error('每個工作樹都要給 40 碼 commit SHA');
+    let type = '';
+    try { type = git('cat-file','-t',sha).toString().trim(); } catch {}
+    if (type !== 'commit') throw new Error('工作樹找不到提交 ' + sha.slice(0,12) + '，請先 commit');
+    let base = null;
+    if (repo.base) {
+      if (typeof repo.base !== 'string' || !/^(?!-)[\w.\/^~-]{1,100}$/.test(repo.base)) throw new Error('基底格式不對');
+      try { base = git('rev-parse','--verify','--end-of-options',repo.base + '^{commit}').toString().trim(); } catch { throw new Error('找不到基底 ' + repo.base); }
+      try { git('merge-base','--is-ancestor',base,sha); } catch { throw new Error('基底 ' + repo.base + ' 不是 ' + sha.slice(0,12) + ' 的祖先'); }
+    } else {
+      try { base = git('rev-parse','--verify','-q',sha + '^1').toString().trim(); } catch { base = null; } // 第一個提交沒有父提交
+    }
+    const range = ['diff','--no-ext-diff','--no-textconv','--no-color','-M',base || EMPTY_TREE,sha];
+    const bytes = git(...range);
+    hash.update(bytes);
+    repositories.push({ origin, fingerprint: createHash('sha256').update(bytes).digest('hex'), base, sha });
+    files.push(...diffFiles(origin, bytes, git(...range.slice(0,5),'--numstat','-z',...range.slice(5)), includeContent, budget));
+  }
+  return { version: repos.length === 1 ? repos[0].sha : hash.digest('hex'), files, repositories, byteLimit: budget.byteLimit };
+}
+
 export function prepareReview(input, resolveRepo = reviewRepo) {
-  const {worktree, worktrees, origin, origins, ...args} = input;
+  const {worktree, worktrees, origin, origins, repos: ranges, ...args} = input;
+  if (ranges !== undefined) { // 已提交的範圍：[{ worktree, sha, base? }]，依平台、開源順序
+    if (worktree !== undefined || worktrees !== undefined || !Array.isArray(ranges) || !ranges.length || ranges.length > 2 ||
+        ranges.some(r => !r || typeof r !== 'object' || typeof r.worktree !== 'string' || !r.worktree.trim() || !SHA40.test(r.sha || '') || (r.base !== undefined && typeof r.base !== 'string'))) throw new Error('repos 要 1～2 筆 { worktree, sha（40 碼）, base（選填）}');
+    const repos = ranges.map(r => ({ ...resolveRepo(r.worktree), sha: r.sha, base: r.base || undefined }));
+    if (new Set(repos.map(r => r.origin)).size !== repos.length) throw new Error('兩個工作樹是同一個程式庫');
+    return { args: { ...args, origin: repos[0].origin, origins: repos.map(r => r.origin), local: true }, repos, range: true };
+  }
   if (worktree === undefined && worktrees === undefined) return {args,repos:[]};
   const paths = worktrees === undefined ? [worktree] : worktrees;
   if ((worktree !== undefined && worktrees !== undefined) || !Array.isArray(paths) || !paths.length || paths.length > 2 ||
@@ -319,13 +387,20 @@ async function forward(line) {
       } catch (e) { return reply({ ...text(`失敗：${e.message}`), isError: true }); }
     }
   }
-  let localRepos = [];
+  let localRepos = [], range = false;
   if (method === 'tools/call' && msg.params?.name === 'aigile_review_request') {
     try {
       const prepared = prepareReview(msg.params.arguments || {});
       localRepos = prepared.repos;
+      range = prepared.range === true;
+      if (range) { // 版本由腳本從提交算，不讓 AI 自己填；對不上就不送
+        const version = collectRangeReview(localRepos, false).version;
+        if (prepared.args.version !== undefined && prepared.args.version !== version) throw Object.assign(new Error('version 與工作樹的提交對不上（' + (localRepos.length === 1 ? '一個庫＝那個 SHA' : '兩個庫＝腳本算的指紋 ' + version) + '）'), { mine: true });
+        prepared.args.version = version;
+      }
       line = JSON.stringify({...msg,params:{...msg.params,arguments:prepared.args}});
-    } catch {
+    } catch (e) {
+      if (range || e.mine || /^repos /.test(e.message)) return reply({ ...text('失敗：' + e.message), isError: true });
       return fail('Cannot verify the specified Git worktree. Check its path and origin.');
     }
   }
@@ -340,8 +415,10 @@ async function forward(line) {
       if (result.fallback) {
         try {
           const wantsContent = result.fallback === 'content';
-          if (wantsContent && wakeAgent !== undefined) throw new Error('watcher 回合不能補傳程式內容');
-          const packet = collectLocalReview(localRepos, result.version, wantsContent);
+          // 範圍送審：專案開了「送審可以上傳 diff」就是同意由腳本附上（watcher 回合也一樣）；舊的工作樹補傳照舊要有人看著
+          if (wantsContent && wakeAgent !== undefined && !range) throw new Error('watcher 回合不能補傳程式內容');
+          const packet = range ? collectRangeReview(localRepos, wantsContent) : collectLocalReview(localRepos, result.version, wantsContent);
+          if (packet.version !== result.version) throw new Error('提交在送審途中改變了，請重新送審');
           const token = fs.readFileSync(path.join(dirOf(AGENT), '.token'), 'utf8').trim();
           const response = await fetch(baseOf(AGENT) + '/api/cards/' + encodeURIComponent(result.cardId) + '/review-changes/' + encodeURIComponent(result.messageId), {
             method:'POST', redirect:'error', signal:AbortSignal.timeout(30000),
@@ -349,7 +426,7 @@ async function forward(line) {
           });
           if (!response.ok) throw new Error('補傳未完成（HTTP ' + response.status + '）');
           delete result.warnings;
-          result.changeSource = wantsContent ? '已從本機補傳' : '已從本機補送檔名與行數';
+          result.changeSource = range ? (wantsContent ? '已由腳本附上差異' : '已由腳本附上檔名與行數') : wantsContent ? '已從本機補傳' : '已從本機補送檔名與行數';
         } catch (err) {
           result.warnings = [...(result.warnings || []), err.message.startsWith('Command failed') ? 'Git 無法讀取指定版本' : err.message];
         }

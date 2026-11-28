@@ -22,7 +22,8 @@ try {
   // 1. 規格文件檢查
   assert.ok(rules.includes('同意 commit（針對第 N 則）'), 'ai-integration.md 含同意 commit 規則');
   assert.ok(rules.includes('40 碼 SHA'), 'ai-integration.md 要求完整 40 碼 SHA');
-  assert.ok(rules.includes('開源 GitHub 只留 main、不推工作分支；審查範圍照該輪實際存到的差異：開源沒存到只審平台版，僅摘要只核對摘要，送審說明照寫。'), 'ai-integration.md 寫明開源只留 main，審查範圍照該輪實際存到的差異');
+  assert.ok(rules.includes('開源 GitHub 只留 main、不推工作分支；審查範圍照該輪實際存到的差異。'), 'ai-integration.md 寫明開源只留 main，審查範圍照該輪實際存到的差異');
+  assert.ok(rules.includes('node .aigile/watcher/aigile-review.mjs') && rules.includes('比較只認腳本算的'), 'ai-integration.md 寫明差異由送審腳本附上、不手寫');
   // Codex 不再另開背景回合（codex exec）；真正另開的背景回合（Antigravity agy -p）仍不能 commit
   assert.ok(rules.includes('真正另開的背景回合') && rules.includes('不適用前景授權'), 'ai-integration.md 註明背景回合不適用前景授權（不 commit）');
   assert.match(apiRef, /擋掉 `git commit`／`push`／`merge`/, 'api-reference.md 註明背景回合擋掉 git commit');

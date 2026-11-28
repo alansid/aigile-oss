@@ -12280,11 +12280,13 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           if (manifest.contentExpired) notices.push(cw('已超過 30 天，只保留檔名、行數與審查紀錄。','Over 30 days old. File names, counts and review history are retained.'));
           else if (!manifest.contentAllowed) notices.push(cw('此專案只顯示檔名與增刪行數。請在送審電腦查看內容。','Only file names and line counts are available. View the code on the submitting computer.'));
           if (manifest.byteLimit) notices.push(cw('這次差異超過 2 MB，部分檔案只保留檔名與行數。','The diff exceeded 2 MB. Some files have only names and line counts.'));
-          if (manifest.source === 'local') notices.push(cw('差異由送審電腦補傳，工具已核對工作樹指紋。','The submitting computer supplied the diff after verifying its fingerprint.'));
+          const ranges = manifest.source === 'local' ? (manifest.repositories || []).filter(x => x.sha) : [];
+          if (ranges.length) notices.push(cw('差異由送審電腦的腳本從已提交的版本算好附上：','Computed by the submitter\'s script from committed versions: ') + ranges.map(x => (ranges.length > 1 ? x.origin.replace(/^https:\/\/[^/]+\//, '') + ' ' : '') + (x.base ? x.base.slice(0,7) : cw('第一個提交','root')) + ' → ' + x.sha.slice(0,7)).join('；'));
+          else if (manifest.source === 'local') notices.push(cw('差異由送審電腦補傳，工具已核對工作樹指紋。','The submitting computer supplied the diff after verifying its fingerprint.'));
           for (const text of notices) { const p = document.createElement('p'); p.className=text.includes('2 MB')?'cc-warning':'cc-notice';p.textContent=text;body.append(p); }
           showChangeFiles(body, manifest);
         } else {
-          const p = document.createElement('p'); p.textContent = r.fetchIssue || cw('這次送審只有版本，沒有差異。更新送審工具後再送審。','Only the version is available. Update the submission tool for future diffs.');body.append(p);
+          const p = document.createElement('p'); p.textContent = r.fetchIssue || cw('這次送審沒有附上差異。請送審的 AI 用 aigile-review.mjs（或 MCP 送審帶 repos）重送。','No diff was attached. Ask the submitter to resend with aigile-review.mjs (or MCP with repos).');body.append(p);
         }
         work.rvCache.set(cardId, { at:Date.now(), review:d.review, project:d.project });
         const matchesCard = m => m && myAiMsg(m) && (state.participants.get(m.author.participantId) || m.author).roleKey === 'PG' && rvKeyOf(m) === cardId && /^\s*\[需確認\]/.test(m.text) && parseGitAuth(m.text).commitAsk;

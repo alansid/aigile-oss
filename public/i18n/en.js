@@ -158,7 +158,8 @@ window.AIGILE_EN = {
     "此專案只顯示檔名與增刪行數。請在送審電腦查看內容。": "Only file names and line counts are available. View the code on the submitting computer.",
     "這次差異超過 2 MB，部分檔案只保留檔名與行數。": "The diff exceeded 2 MB. Some files have only names and line counts.",
     "差異由送審電腦補傳，工具已核對工作樹指紋。": "The submitting computer supplied the diff after verifying its fingerprint.",
-    "這次送審只有版本，沒有差異。更新送審工具後再送審。": "Only the version is available. Update the submission tool for future diffs.",
+    "差異由送審電腦的腳本從已提交的版本算好附上：": "Computed by the submitter's script from committed versions: ",
+    "這次送審沒有附上差異。請送審的 AI 用 aigile-review.mjs（或 MCP 送審帶 repos）重送。": "No diff was attached. Ask the submitter to resend with aigile-review.mjs (or MCP with repos).",
     "審查與程式變更": "Review & code changes",
     "輪送審": "review round",
     "[回覆] 同意 commit（針對第": "[回覆] Approve commit (message",
@@ -182,6 +183,8 @@ window.AIGILE_EN = {
     "沒有送審權限": "No permission to submit for review",
     "這一輪目前不能補傳": "This round cannot accept a fallback snapshot",
     "專案沒有允許這次補傳": "This project does not allow this fallback snapshot",
+    "提交範圍格式不符": "Invalid commit range",
+    "local 只能是 true": "local must be true",
 
     "這份變更與本輪審查通過的版本一致": "These changes match the approved review round",
     "這份變更尚未取得本輪審查通過": "These changes are not approved for this round",

@@ -104,7 +104,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
       try {
         const detail = JSON.parse(comment.slice(1));
         if (typeof detail.note === 'string' && Object.hasOwn(detail, 'repo')) {
-          return { note: detail.note, tests:detail.tests || [], branch: detail.branch, repo: detail.repo, ...(detail.fallback ? { fallback: detail.fallback, origins: detail.origins } : {}), ...(detail.fetchIssue ? { fetchIssue: detail.fetchIssue } : {}), ...(detail.summary ? { summary: detail.summary } : {}) };
+          return { note: detail.note, tests:detail.tests || [], branch: detail.branch, repo: detail.repo, ...(detail.fallback ? { fallback: detail.fallback, origins: detail.origins, ...(detail.local ? { local: true } : {}) } : {}), ...(detail.fetchIssue ? { fetchIssue: detail.fetchIssue } : {}), ...(detail.summary ? { summary: detail.summary } : {}) };
         }
       } catch { /* A legacy note can start with the same characters. */ }
     }
@@ -337,10 +337,17 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
       flush();
     }
   }
-  const canonicalRepo = url => String(url || '').replace(/\/$/, '').replace(/\.git$/, '').toLowerCase();
+  // 比對用的程式庫網址：去掉結尾 / 與 .git，主機名稱小寫；路徑只有 GitHub 轉小寫（其他主機可能分大小寫，跟轉接端 originOf 一致）
+  const canonicalRepo = url => {
+    const s = String(url || '').replace(/\/$/, '').replace(/\.git$/, '');
+    const m = /^(https?:\/\/)([^/]+)(.*)$/i.exec(s);
+    if (!m) return s.toLowerCase();
+    const host = m[2].toLowerCase();
+    return m[1].toLowerCase() + host + (host === 'github.com' ? m[3].toLowerCase() : m[3]);
+  };
   function configuredOrigins(config, origins) {
     return Array.isArray(origins) && origins.length >= 1 && origins.length <= 2 && new Set(origins).size === origins.length &&
-      origins.every(o => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/.test(o) && config?.items?.some(item => canonicalRepo(item.url) === o));
+      origins.every(o => typeof o === 'string' && o.length <= 300 && /^https:\/\/[A-Za-z0-9][\w.-]*(:\d{1,5})?\/[^\s?#@]+$/.test(o) && config?.items?.some(item => canonicalRepo(item.url) === o)); // 任何 git 主機都行，只要是專案設定裡的程式庫
   }
   route('POST', '/api/cards/:id/review-changes/:roundId', async ({ ctx, me, req, params }) => {
     const c = await cardOf(params.id, me);
@@ -348,9 +355,9 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const round = roundOf(await eventsOf(c.seq));
     if (round.id !== params.roundId || round.req?.actor_id !== me.id || round.passes.length || round.changes || round.voided ||
         Date.now() - Date.parse(round.req.at) > 600000) throw new ApiError(409,'ROUND_CHANGED','這一輪目前不能補傳');
-    const { fallback, origins } = requestDetails(round.req.comment);
+    const { fallback, origins, local } = requestDetails(round.req.comment);
     const cfg = await cfgOf(c.project);
-    if (!cfg.localFallback || !fallback || !configuredOrigins(await repoOf(c.project),origins)) throw new ApiError(403,'FALLBACK_OFF','專案沒有允許這次補傳');
+    if (!(local ? cfg.diffUpload || cfg.localFallback : cfg.localFallback) || !fallback || !configuredOrigins(await repoOf(c.project),origins)) throw new ApiError(403,'FALLBACK_OFF','專案沒有允許這次補傳');
     const content = fallback === 'content' && cfg.diffUpload;
     const body = await readJson(req, 3 * 1024 * 1024);
     const snapshot = localSnapshot(body,round.req.version,origins,content,invalid);
@@ -407,6 +414,8 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const version = String(body.version ?? '').trim();
     if (!VERSION_RE.test(version)) throw invalid('version 需為 40 碼 SHA 或 diff 指紋（7～80 個英數字）');
     if (body.changeManifest !== undefined || body.worktree !== undefined) throw invalid('送審只需提供版本，請勿傳工作樹或程式差異');
+    if (body.local !== undefined && body.local !== true) throw invalid('local 只能是 true');
+    const local = body.local === true; // 轉接端會附上腳本算的已提交差異
     const tests = body.tests ?? [];
     if (!Array.isArray(tests) || tests.length > 100 || tests.some(t => !t || typeof t.name !== 'string' || !t.name.trim() || t.name.length > 120 || typeof t.passed !== 'boolean')) throw invalid('測試結果格式不符');
     const note = String(body.note ?? '').trim();
@@ -462,16 +471,23 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     if (isCode) {
       try {
         if (!selected?.url) throw new Error('這個專案沒有設定程式庫');
-        if (body.origin !== undefined && (!body.origin || String(selected.url).replace(/\/$/, '').replace(/\.git$/, '').toLowerCase() !== body.origin)) throw new Error('本機 origin 與專案程式庫無法核對，請檢查工作樹與程式庫設定');
-        if (cfg.localFallback && configuredOrigins(config,body.origins)) fallback = !cfg.diffUpload ? 'summary' : 'content';
-        fetched = await fetchChanges(selected, version, { allowContent: cfg.diffUpload, token: await repoKeyOf(c.project, selected.url), fetchImpl: gitFetch }); // 有讀取金鑰就帶
-        fallback = null;
+        if (body.origin !== undefined && (!body.origin || canonicalRepo(selected.url) !== body.origin)) throw new Error('本機 origin 與專案程式庫無法核對，請檢查工作樹與程式庫設定');
+        if (local) { // 不去主機抓：等轉接端附上腳本算的差異（「送審可以上傳 diff」開著＝同意附上）
+          if (!configuredOrigins(config, body.origins)) throw new Error('送審工作樹的 origin 不在專案的程式庫設定裡，請檢查程式庫網址');
+          fallback = cfg.diffUpload ? 'content' : cfg.localFallback ? 'summary' : null;
+          if (!fallback) throw new Error('這個專案沒有開「送審可以上傳 diff」，這輪沒有附上差異');
+        } else {
+          if (cfg.localFallback && configuredOrigins(config,body.origins)) fallback = !cfg.diffUpload ? 'summary' : 'content';
+          fetched = await fetchChanges(selected, version, { allowContent: cfg.diffUpload, token: await repoKeyOf(c.project, selected.url), fetchImpl: gitFetch }); // 有讀取金鑰就帶
+          fallback = null;
+        }
       } catch (error) {
         fetchIssue = error.message;
       }
+      if (!fetched && !fallback && !diffDocId) fetchIssue = (fetchIssue ? fetchIssue + '。' : '') + '這輪沒有附上差異：請用 MCP 送審帶 repos，或跑 node .aigile/watcher/aigile-review.mjs';
     }
     const cmp = compareUrl(selected, version, branch);
-    const requestComment = '\u001e' + JSON.stringify({ note, tests:tests.map(({name,passed})=>({name,passed})), branch: branch || null, repo: selected?.name || null, fetchIssue, fallback, origins: fallback ? body.origins : undefined, summary: fetched && { files: fetched.manifest.files.length, added: fetched.manifest.files.reduce((n,f) => n + f.added, 0), removed: fetched.manifest.files.reduce((n,f) => n + f.removed, 0) } });
+    const requestComment = '\u001e' + JSON.stringify({ note, tests:tests.map(({name,passed})=>({name,passed})), branch: branch || null, repo: selected?.name || null, fetchIssue, fallback, origins: fallback ? body.origins : undefined, ...(local && fallback ? { local: true } : {}), summary: fetched && { files: fetched.manifest.files.length, added: fetched.manifest.files.reduce((n,f) => n + f.added, 0), removed: fetched.manifest.files.reduce((n,f) => n + f.removed, 0) } });
     const text = `[交接] ${names.map(n => '@' + n).join(' ')} ${key} 請你審查：${c.title}\n版本：${version}${branch ? `（分支 ${branch}）` : ''}\n改了什麼、怎麼驗證：${note}${diffDocId ? `\ndiff：專案文件 ${diffDocId}` : cmp ? `\n比較：${cmp}` : ''}\n審完用 aigile_review（cardId ${key}、version 照上面、roundId＝這則訊息的 messageId、result pass／changes、意見）。`;
     const firstAi = reviewers.find(id => people.get(id).kind === 'ai');
     const msg = await createMessage(ctx, me, { project: c.project, text: text.slice(0, 4000), recipientIds: reviewers, ...(firstAi ? { replyFrom: [firstAi] } : {}), requestId: `review:${c.seq}:${version}:${at}` });
