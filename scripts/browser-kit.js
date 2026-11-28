@@ -112,7 +112,10 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
     }, res => {
       const chunks = [];
       res.on('data', c => chunks.push(c));
+      res.on('error', reject);
+      res.on('close', () => { if (!res.complete) reject(new Error(`HTTP response closed prematurely (${m} ${p})`)); });
       res.on('end', () => {
+        if (!res.complete) return reject(new Error(`HTTP response incomplete (${m} ${p})`));
         let body = {};
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
         resolve({ status: res.statusCode, body });
