@@ -724,6 +724,9 @@
     // 專案、成員、訊息同時抓（原本一支等一支，每支都要等資料庫）
     const winP = api(windowUrl());
     winP.catch(() => {});
+    // 團隊狀態、卡片第一頁不用等訊息，先一起發出去；拿到後的處理照舊在訊息畫好之後
+    const teamPre = api('/api/team-status'), cardsPre = api(firstCardsUrl());
+    teamPre.catch(() => {}); cardsPre.catch(() => {});
     await Promise.all([loadProjectList().catch(() => {}), loadParticipants()]);
     const route = parseRoute();
     state.view = route.view || 'hub';
@@ -732,8 +735,8 @@
     drawAvatarMenu(); refreshMyAiCount(); loadAdminTodo(); // 管理員設定的待處理數
     await loadWindow(winP);
     refreshInboxCount();
-    loadTeam();
-    loadCards().then(() => { renderMessages(false); if (state.page === 'work' || state.page === 'hub') renderWork(); }).catch(() => {});
+    loadTeam(teamPre);
+    loadCards(cardsPre).then(() => { renderMessages(false); if (state.page === 'work' || state.page === 'hub') renderWork(); }).catch(() => {});
     connectEvents();
     // 網址帶專案與頁面；多專案成員打開 / 先到第一層「我的專案」，只屬一個專案的人直接進自己的專案
     const savedPage = store.get(PAGE_KEY);
@@ -3844,7 +3847,19 @@
       });
     });
   }
-  new MutationObserver(muts => { for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) { const p = n.parentElement || n; hydrateAvatars(p); enhanceUi(p); } })
+  // 同一批新增只處理一次：一次放進很多元素（例如整個訊息列表）時，原本每個元素都把上一層整個重掃一次。
+  // 照舊從上一層開始找（新元素本身也要處理），但同一個上一層只掃一次；上一層已經在這批裡的，跟著祖先一起掃
+  new MutationObserver(muts => {
+    const roots = new Set();
+    for (const m of muts) for (const n of m.addedNodes) if (n.nodeType === 1) roots.add(n.parentElement || n);
+    for (const r of roots) {
+      if (!r.isConnected) continue;
+      let up = r.parentElement;
+      while (up && !roots.has(up)) up = up.parentElement;
+      if (up) continue;
+      hydrateAvatars(r); enhanceUi(r);
+    }
+  })
     .observe(document.body, { childList: true, subtree: true });
 
   // 更換頭像彈窗（疊在目前彈窗上）：上傳圖片並裁切，或用文字／表情符號
@@ -4435,14 +4450,14 @@
     return `<p class="muted small">${c.waitFor && c.waitFor.participantId !== d.decider?.participantId ? `已請 ${esc(who)} 補充後，再回到 ${esc(d.decider?.name || '決策者')} 決定。` : `等 ${esc(who)} 決定。`}</p>`;
   }
 
-  async function loadCardPages(query, { counts = false, initialSince = null, cap = 100_000 } = {}) {
+  async function loadCardPages(query, { counts = false, initialSince = null, cap = 100_000, first = null } = {}) {
     const items = [];
     let next = initialSince, resCounts = null, more = true, limitCap = cap;
     for (let off = 0; more && items.length < limitCap && off <= 100_000; ) {
       const lim = Math.min(200, limitCap - items.length);
       if (lim <= 0) break;
       const qs = [query, `limit=${lim}`, `offset=${off}`, !off && counts ? 'counts=1' : ''].filter(Boolean).join('&');
-      const d = await api(`/api/cards?${qs}`);
+      const d = await (!off && first ? first : api(`/api/cards?${qs}`));
       if (!off && d.counts) {
         resCounts = d.counts;
         if (counts && d.counts.boardLimit) limitCap = Math.min(limitCap, d.counts.boardLimit);
@@ -4455,10 +4470,21 @@
     if (items.length > limitCap) items.length = limitCap;
     return { items, counts: resCounts, nextSince: next };
   }
-  async function loadCards() {
+  // 開頁先發的第一頁網址，要跟 loadCards 第一次讀的一樣
+  const firstCardsUrl = () => `/api/cards?status=open&limit=${Math.min(200, state.me?.boardLimit || 200)}&offset=0&counts=1`;
+  // 同時有好幾處要卡片（開頁、首頁、收件匣）時共用進行中的那一次；要重讀（改過卡片後）照舊呼叫 loadCards
+  let cardsLoading = null;
+  function loadCards(first) {
+    const p = loadCardsNow(first);
+    cardsLoading = p;
+    p.catch(() => {}).finally(() => { if (cardsLoading === p) cardsLoading = null; });
+    return p;
+  }
+  const ensureCards = () => work.loaded ? Promise.resolve() : (cardsLoading || loadCards());
+  async function loadCardsNow(first) {
     const initCap = state.me?.boardLimit || 200;
     // 上限內左邊未結案欄位優先（待整理／待處理／進行中／待確認／受阻），剩餘名額再放最近已完成
-    const open = await loadCardPages('status=open', { counts: true, cap: initCap });
+    const open = await loadCardPages('status=open', { counts: true, cap: initCap, first });
     const cap = open.counts?.boardLimit ?? initCap;
     const openList = open.items.slice(0, cap);
     const rem = Math.max(0, cap - openList.length);
@@ -4691,7 +4717,7 @@
     const route = '/api/team-status' + (project === 'cross' ? '' : '?project=' + encodeURIComponent(project));
     box.innerHTML = '<p role="status">…</p>';
     try {
-      const [data] = await Promise.all([api(route), work.loaded ? null : loadCards()]);
+      const [data] = await Promise.all([api(route), ensureCards()]);
       if (state.page !== page || projectView() !== project) return;
       const t = teamSummary(data);
       const tdups = dupNameSet([...t.active, ...t.inactive]);
@@ -4802,11 +4828,11 @@
       if (b.dataset.nav === state.page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
     if (state.page === 'work') {
-      return (work.loaded ? Promise.resolve() : loadCards()).then(renderWork).catch(err => toast(err.message));
+      return ensureCards().then(renderWork).catch(err => toast(err.message));
     } else if (state.page === 'team' || state.page === 'overview') {
       return renderTeamPage();
     } else if (state.page === 'hub') {
-      return Promise.all([work.loaded ? null : loadCards(), loadTeam().catch(() => {})]).then(renderWork).catch(err => toast(err.message));
+      return Promise.all([ensureCards(), ensureTeam()]).then(renderWork).catch(err => toast(err.message));
     } else if (state.page === 'files') {
       const box = $('#page-work'); box.classList.remove('is-board');
       box.innerHTML = '<div id="files-pane" class="inline-pane"></div>';
@@ -4820,7 +4846,7 @@
     } else if (state.page === 'perm') {
       return renderPermPage();
     } else if (state.page === 'inbox') {
-      return Promise.all([work.loaded ? null : loadCards(), loadNotes(), loadTeam().catch(() => {})]).then(loadConfirmMsgs).then(() => { updateTodoBadge(); renderWork(); }).catch(err => toast(err.message));
+      return Promise.all([ensureCards(), loadNotes(), ensureTeam()]).then(loadConfirmMsgs).then(() => { updateTodoBadge(); renderWork(); }).catch(err => toast(err.message));
     } else scrollBottom();
     return Promise.resolve();
   }
@@ -7789,9 +7815,18 @@
     return who?.length ? `<span class="tag unanswered" title="指派超過 ${state.team?.unansweredMinutes || 20} 分鐘仍未讀取">尚未回應：${who.map(esc).join('、')}</span>` : '';
   }
 
-  async function loadTeam() {
+  // 首頁、收件匣跟開頁同時要團隊狀態時共用進行中的那一次；回覆、改卡後照舊呼叫 loadTeam 重讀
+  let teamLoading = null;
+  function loadTeam(pre) {
+    const p = loadTeamNow(pre);
+    teamLoading = p;
+    p.finally(() => { if (teamLoading === p) teamLoading = null; });
+    return p;
+  }
+  const ensureTeam = () => teamLoading || loadTeam();
+  async function loadTeamNow(pre) {
     try {
-      const t = await api('/api/team-status');
+      const t = await (pre || api('/api/team-status'));
       state.team = t;
       const before = JSON.stringify([...state.unansweredByMsg]);
       const map = new Map();
@@ -13243,9 +13278,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   }
   const admTodoN = () => admTodo().reduce((n, x) => n + x.n, 0);
   const admBadge = () => { if ($('#av-menu')?.hidden !== false) drawAvatarMenu(); }; // 選單開著時不重畫（焦點會跑掉）
+  // 開頁時管理員待處理和加入申請都要技能清單：同時要的共用一次請求
+  let skillsLoading = null;
+  const skillList = () => skillsLoading || (skillsLoading = api('/api/skills').finally(() => { skillsLoading = null; }));
   async function loadAdminTodo() {
     if (!isAdmin()) return;
-    const [sk, iv] = await Promise.all([api('/api/skills').catch(() => null), api('/api/invites').catch(() => null)]);
+    const [sk, iv] = await Promise.all([skillList().catch(() => null), api('/api/invites').catch(() => null)]);
     if (sk) perm.admSkills = sk.items.filter(x => x.canReview);
     if (iv) perm.invites = iv.items;
     admBadge();
@@ -13897,7 +13935,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   async function loadJoins() {
     const reviews = loadMyReviews(); // 請你審查：跟申請、技能一起抓，不多等一輪
     if (!joinReviewer()) { work.joins = []; await reviews; return; }
-    const [j, k] = await Promise.all([api('/api/join-requests').catch(() => null), api('/api/skills').catch(() => null), reviews]); // 申請、技能一起到，畫面不會先少一件
+    const [j, k] = await Promise.all([api('/api/join-requests').catch(() => null), skillList().catch(() => null), reviews]); // 申請、技能一起到，畫面不會先少一件
     work.joins = j?.items || []; work.skillRev = (k?.items || []).filter(x => x.canReview);
   }
   // PLAT-381：「要你處理」裡直接拒絕加入申請、看技能、核准技能
