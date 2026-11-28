@@ -59,9 +59,9 @@ export function registerHumanIntros({ route, db, readJson, invalid, requireHuman
     const leaders = await loadLeaders(true), roles = await loadProjectRoles(true);
     const rows = await db.all("SELECT participant_id,value,updated_by,updated_at FROM human_intro_fields WHERE project=? AND field='responsibility'",project);
     const details = new Map(rows.map(r => [r.participant_id,r]));
-    const members = [...people.values()].filter(p => p.kind !== 'system' && p.status === 'active' && projectsOf(p).includes(project)).map(p => {
+    const members = [...people.values()].filter(p => p.kind === 'human' && p.status === 'active' && projectsOf(p).includes(project)).map(p => {
       const row = details.get(p.id);
-      return {id:p.id,name:p.name,kind:p.kind,role:p.kind === 'ai' ? p.role : (roles[p.id]?.[project] ?? ''),responsibility:row?.value || '',
+      return {id:p.id,name:p.name,kind:p.kind,role:roles[p.id]?.[project] ?? '',responsibility:row?.value || '',
         updatedAt:row?.updated_at,updatedBy:people.get(row?.updated_by)?.name,updatedByOther:!!row && row.updated_by !== p.id,
         canEdit:me.kind === 'human' && (admin || p.id === me.id || leaders[project]?.includes(me.id))};
     });
@@ -72,16 +72,15 @@ export function registerHumanIntros({ route, db, readJson, invalid, requireHuman
     requireHuman(args.me);
     const {project,id:targetId} = args.params, people = await peopleMap(args.ctx), target = people.get(targetId);
     const self = targetId === args.me.id, admin = adminOf(people)?.id === args.me.id, leaders = await loadLeaders(true);
-    if (!target || target.kind === 'system' || target.status !== 'active' || !projectsOf(target).includes(project) ||
+    if (!target || target.kind !== 'human' || target.status !== 'active' || !projectsOf(target).includes(project) ||
         !(admin || (projectsOf(args.me).includes(project) && (self || leaders[project]?.includes(args.me.id))))) throw new ApiError(403,'FORBIDDEN','Cannot edit this project');
     await assertWritable(args.me,project);
     const body = await readJson(args.req);
     if (typeof body.role !== 'string') throw invalid('Role required');
-    const role = target.kind === 'ai' ? target.role : readRole(body.role);
-    if (target.kind === 'ai' && body.role !== role) throw invalid('AI role is read-only');
+    const role = readRole(body.role);
     await loadProjectRoles(true);
     const raw = (await db.get("SELECT value FROM app_settings WHERE key='project_roles'")).value;
-    const roles = JSON.parse(raw), before = target.kind === 'ai' ? target.role : (roles[target.id]?.[project] ?? '');
+    const roles = JSON.parse(raw), before = roles[target.id]?.[project] ?? '';
     const previous = await db.get("SELECT value FROM human_intro_fields WHERE participant_id=? AND project=? AND field='responsibility'",target.id,project);
     const {value} = validate({project,field:'responsibility',value:body.responsibility === undefined ? (previous?.value || '') : body.responsibility},[project]);
     if (before === role && (previous?.value || '') === value) return {ok:true};

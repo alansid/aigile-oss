@@ -49,9 +49,15 @@ try {
   ai.token = await testToken(db,ai.id);
   assert.ok((await edit(ai,fields)).status >= 400);
   const aiPath = projectPath(a)+'/'+ai.id;
-  const aiRole = (await call(lead,projectPath(a))).body.members.find(m=>m.id===ai.id).role;
-  assert.ok((await call(lead,aiPath,'PATCH',{role:'QA',responsibility:'invalid'})).status >= 400);
-  assert.equal((await call(lead,aiPath,'PATCH',{role:aiRole,responsibility:'triage'})).status,200);
+  await db.run('INSERT INTO human_intro_fields (participant_id,project,field,value,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
+    ai.id,a,'responsibility','legacy triage',lead.id,new Date().toISOString());
+  const memberList = await call(lead,projectPath(a));
+  assert.equal(memberList.status,200);
+  assert.ok(memberList.body.members.every(member => member.kind === 'human'));
+  assert.ok(!memberList.body.members.some(member => member.id === ai.id));
+  assert.equal((await call(lead,aiPath,'PATCH',{role:'Developer',responsibility:'new triage'})).status,403);
+  const legacy = await db.get('SELECT value FROM human_intro_fields WHERE participant_id=? AND project=? AND field=?',ai.id,a,'responsibility');
+  assert.equal(legacy.value,'legacy triage');
   assert.equal((await assign(lead,a,'PG')).status,200);
   assert.equal((await call(lead,projectPath(a))).body.members.find(m=>m.id===author.id).responsibility,'public-project');
   assert.equal((await call(admin,'/api/participants/'+outsider.id+'/intro','PATCH',{edits:[fields[0]]})).status,200);
