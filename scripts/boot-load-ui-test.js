@@ -14,6 +14,11 @@ try {
   const PJ = (await call(liu.token, '/api/projects')).body.items[0].id;
   for (let i = 0; i < 30; i++) assert.equal((await call(liu.token, '/api/messages', 'POST', { requestId: 'm' + i, project: PJ, text: `第 ${i} 則` })).status < 300, true);
   for (let i = 0; i < 5; i++) assert.ok((await call(liu.token, '/api/cards', 'POST', { requestId: 'c' + i, project: PJ, title: `卡 ${i}`, status: '待處理' })).status < 300);
+  const ai = (await call(liu.token, '/api/my-ais', 'POST', { projects: [PJ], roleKey: 'PG', role: '程式開發', name: '程式助手', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;
+  const aiTok = kit.aiToken(ai.participantId);
+  const K = (await call(aiTok, '/api/cards', 'POST', { requestId: 'k', project: PJ, title: '標題版本一', ownerId: ai.participantId, status: '進行中' })).body;
+  assert.ok(K.cardId, '建卡：' + JSON.stringify(K));
+  const retitle = async title => { const c = (await call(aiTok, `/api/cards/${K.cardId}`)).body; assert.equal((await call(aiTok, `/api/cards/${K.cardId}`, 'PATCH', { title, version: c.version })).status, 200); };
 
   const { js, login } = await kit.browser();
   await login(liu.token, '/');
@@ -73,6 +78,47 @@ try {
   })()`);
   assert.equal(r2.wrapped, 1, '巢狀加入的下拉也處理到：' + JSON.stringify(r2));
   assert.ok(r2.scans <= 6, '外層已在這批裡，內層不再另外掃：' + JSON.stringify(r2));
+  // 3. 晚到的舊回覆不蓋掉新結果：先發的讀取故意晚回來（伺服器照常回答，只是瀏覽器晚交給程式）
+  await js(`(() => {
+    const of = window.fetch; window.__holds = [];
+    window.fetch = function (u, o) {
+      const p = of.call(this, u, o), h = window.__holds.find(x => !x.used && x.re.test(String(u)));
+      if (!h) return p;
+      h.used = true;
+      return new Promise(res => { h.release = () => res(p); });
+    };
+    window.__now = Date.now.bind(Date); window.__shift = 0;
+    return true;
+  })()`);
+  const hold = re => js(`window.__holds.push({ re: ${re} }) - 1`);
+  const held = i => until(() => js(`window.__holds[${i}].used`), 15000, '先發的讀取已送出');
+  const release = async i => { await js(`window.__holds[${i}].release(); true`); await new Promise(r => setTimeout(r, 800)); };
+  const poll = ms => js(`window.__shift += ${ms}; Date.now = () => window.__now() + window.__shift; document.dispatchEvent(new Event('visibilitychange')); true`); // 讓輪詢以為過了一段時間：重讀團隊狀態、增量同步卡片
+
+  // 團隊狀態：舊的（程式助手在做「標題版本一」）晚到，不能把新的（「團隊版本二」）蓋回去
+  const aiChip = `[...document.querySelectorAll('#team-bar [data-team]')].some(b => b.title.includes('程式助手') && b.title.includes('團隊版本二'))`;
+  assert.equal(await js(aiChip), false, '一開始程式助手在做標題版本一');
+  const ht = await hold('/\\/api\\/team-status$/');
+  await poll(400_000); await held(ht);
+  await retitle('團隊版本二');
+  await poll(400_000);
+  await until(() => js(aiChip), 15000, '新的團隊狀態顯示程式助手在做團隊版本二');
+  await release(ht);
+  assert.equal(await js(aiChip), true, '舊的團隊狀態晚到，畫面不回到標題版本一');
+
+  // 卡片增量同步：舊的同步（標題版本二）晚到，不能把新的（標題版本三）蓋回去
+  await js(`history.pushState(null, '', '/p/' + encodeURIComponent(${JSON.stringify(PJ)}) + '/work'); dispatchEvent(new PopStateEvent('popstate')); true`); // 換到看板（不重新載入，攔截照舊有效）
+  const boardHas = t => js(`document.querySelector('#page-work')?.innerText.includes(${JSON.stringify(t)})`);
+  await until(async () => await boardHas('團隊版本二') || await boardHas('標題版本一'), 15000, '看板顯示卡片');
+  await retitle('標題版本二');
+  const hc = await hold('/\\/api\\/cards\\?since=/');
+  await poll(100_000); await held(hc);
+  await retitle('標題版本三');
+  await poll(100_000);
+  await until(() => boardHas('標題版本三'), 15000, '新的同步把標題改成版本三');
+  await release(hc);
+  assert.ok(await boardHas('標題版本三') && !(await boardHas('標題版本二')), '舊的同步晚到，看板不回到版本二');
+
   console.log('boot-load-ui-test：通過', JSON.stringify({ boot: boot.length, scans: r.scans, nested: r2.scans }));
 } finally {
   await kit.stop();
