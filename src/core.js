@@ -1,4 +1,5 @@
 import { registerWorkflow } from './workflow.js';
+import { registerApprovals } from './approvals.js';
 // Aigile-Switch 核心：平台無關的 API 處理（Web 標準 Request → Response）。
 // 本機（server.js + node:sqlite）與 Cloudflare Workers（worker.js + D1）共用。
 //
@@ -492,6 +493,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const docsById = new Map(docRows.map(d => [d.id, d]));
     const docRef = (m, id) => { const d = docsById.get(id); return d && !d.deleted_at && !Number(d.hidden) && d.project === m.project
       ? { docId: d.id, name: d.name, ext: d.ext, size: d.size, available: true, downloadUrl: `/api/projects/${encodeURIComponent(d.project)}/docs/${d.id}` } : { docId: id, available: false }; };
+    const approvalsBy = await approvalsApi.forMessages(ctx, rows); // 請示附「已同意 1／2、還差誰」
     const byMsg = new Map();
     for (const r of recRows) {
       if (!byMsg.has(r.message_id)) byMsg.set(r.message_id, []);
@@ -515,6 +517,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
       createdAt: m.created_at,
       ...(AUTO_MSG_RE.test(m.request_id || '') ? { auto: true } : {}), // 平台自動組的通知（卡片異動、退回、交接…）：網頁英文介面照固定句型翻，內容不動
       ...(resBy.has(m.id) ? { resolution: resolutionView(resBy.get(m.id), people) } : {}),
+      ...(approvalsBy.has(m.id) ? { approvals: approvalsBy.get(m.id) } : {}),
     }; });
   }
 
@@ -1268,12 +1271,13 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const projLines = aiProj.length ? aiProj.map(pj => {
       const r = repos[pj];
       const definition = projectFlows[pj];
+      // 不把整條流程寫進來（字數），每張卡的下一步由伺服器算
       const flowLine = definition?.mode === 'configured'
-        ? JSON.stringify({ revision: definition.revision, flows: definition.flows, repositories: definition.repositories })
-        : 'AI 自己判斷';
+        ? `照設定（v${definition.revision}），每張卡照 GET /api/cards/:id 的 workflow.next 做；流程沒寫到就在群組發 [需確認] 問專案負責人`
+        : ''; // AI 自己判斷：維持原本的接入設定，不另寫一行
       return `- ${pj}（${nameOf(pj)}）\n` + (r
         ? `${r.items.map(item => `  - 程式庫：${item.url}${item.name ? `（${item.name}${item.primary ? '，主要' : ''}）` : ''}${item.branch ? `，分支 ${item.branch}` : ''}`).join('\n')}\n  - 開工前先確認本機的 git remote 和分支跟這裡一致；不一致先問 ${O}，不要自己改 remote 或切分支。`
-        : `  - 沒有填程式庫：需要時問 ${O}，不要自己猜。`) + `\n  - 專案流程：${flowLine}（最新設定見 GET /api/me 的 projectWorkflows）`;
+        : `  - 沒有填程式庫：需要時問 ${O}，不要自己猜。`) + (flowLine ? `\n  - 專案流程：${flowLine}` : '');
     }).join('\n') : `- 你目前不屬於任何專案，發文只能用 project: "all"；請 ${O} 在網頁把你加進專案。`;
     const grantLines = !canGrant ? ''
       : hasGrant ? `- ${O} 已長期授權（${grants.until ? `到 ${twDate(grants.until)} 為止，到期自動失效` : '不限期，可隨時收回'}）：\n${grants.items.map(i => `  - ${i.label}${i.note ? `（${i.note}）` : ''}`).join('\n')}\n- 最新授權以 GET /api/me 的 grants 為準：要做上面的事之前，先確認 grants 裡還有這一項、而且沒過期；到期或沒列在這裡的，照下面規則每次先在本機問。\n`
@@ -1435,9 +1439,9 @@ ${reconnect ? again : first}
 ## 三、每一輪怎麼做
 ${mcp ? `1. 用 aigile_me 核對 participantId 是 ${ai.id}，不一致立刻停止並告訴 ${O}。
 2. 用 aigile_inbox 帶已存游標收通知與訊息；hasMore 就續讀，每輪最多 3 頁。
-3. 用 aigile_read 讀全文、照 aigile_card_get 的下一步做。` : `1. 確認身分：GET /api/me 的 participantId 是 ${ai.id}（不一致立刻停止，告訴 ${O}：拿錯 Token 了）。
+3. 用 aigile_read 讀全文、aigile_card_get 讀卡，再依規則 4.1 用 MCP 處理。` : `1. 確認身分：GET /api/me 的 participantId 是 ${ai.id}（不一致立刻停止，告訴 ${O}：拿錯 Token 了）。
 2. 收訊息：GET /api/messages?limit=50&after=<游標>&brief=1，hasMore 就繼續，每輪最多 3 頁；自己發的略過。
-3. 收通知：GET /api/notifications?status=pending&limit=50；讀原文與上下文；照 GET /api/cards/:id 的下一步做。`}
+3. 收通知：GET /api/notifications?status=pending&limit=50；讀原文與上下文再決定。`}
 4. 判斷要不要回：
    - 指定給你、屬於你的職責 → 先 [接單]，做完 [完成]，再 ACK。@所有人 → 與你角色有關才回。
    - 簽到、感謝、確認、重複、別人之間的協調、你只是知會 → 不回，靜默 ACK。
@@ -3369,6 +3373,7 @@ ${ending}`;
     const askChk = await reviewsApi.checkCommitAsk(me, typeof body.text === 'string' ? body.text : '', card); // 專案開了審查，卡片沒通過就不能請人同意 commit
     const r = await createMessage(ctx, me, body, { checkProject: true, fileIds, docIds: readDocIds(body.docIds) });
     const askWarn = askChk && !r.duplicate ? await reviewsApi.recordCommitAsk(me, askChk, r.message.messageId) : null; // 版本比對結果記在這則請示上，網頁照著顯示
+    if (me.kind === 'human' && !r.duplicate && r.message.replyToMessageId) await approvalsApi.recordReply(me, r.message, await db.get('SELECT id, author_id, text, project FROM messages WHERE id = ?', r.message.replyToMessageId)); // 人類回覆請示：記同意
     let cardLinked = cardMismatch ? false : undefined;
     if (cardSeq) {
       const n = (await db.get('SELECT COUNT(*) AS n FROM card_msgs WHERE card_seq = ?', cardSeq)).n;
@@ -4055,11 +4060,13 @@ ${ending}`;
   registerDemo({ route, db, ApiError, randId, nowIso, requireAdmin, requireHuman, newCode, newToken,
     afterChange: async () => { invalidatePeople(); await bumpPeopleVer(); await loadProjects(true); } });
   const workflow = registerWorkflow({ route, db, getJson, assertWritable, projectsOf, isManager: kbManager, peopleMap, roleDefsMap, reposMap, nameOf, readJson, invalid, ApiError, roIn, createMessage, nowIso });
+  // 每人同意紀錄、每卡流程進度
+  const approvalsApi = registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf: projects => workflow.forProjects(projects), reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), cardSeqByKey: seqOfCardId, ApiError, invalid, readJson, nowIso, isManager: kbManager });
   const cardTemplatesApi = registerCardTemplates({ route, ApiError, invalid, readJson, randId, nowIso, PROJECTS, projectsOf, isManager: kbManager, getJson, setJson });
   cloudApi = registerCloudAi({ db, route, ApiError, invalid, readJson, randId, nowIso, requireAdmin, requireHuman, peopleMap, adminOf, docStorage, config, background,
     getJson, setJson, invalidatePeople, createAi, projectsOf, newToken, tokenKey, leadersOf: async pj => (await loadLeaders())[pj] || [], projectIds: () => [...PROJECTS], nameOf, hosted: config.hosted === true || config.hosted === '1', inner: (req, base) => handleInner(req, base) }); // 雲端 AI
   handle.cloudDrain = opts => cloudApi.drain({ maxSteps: 100, ...opts }); // 測試用：把排好的雲端 AI 跑完
-  const cardsApi = registerCards({ route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
+  const cardsApi = registerCards({ route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), workflowOf: (c, ctx) => approvalsApi.cardWorkflow(c, ctx), cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
   // 審查者：設定能改的人跟知識庫一樣（管理員或這個專案的 leader）
   const introSummaries = registerHumanIntros({ route, db, readJson, invalid, requireHuman, assertWritable, projectsOf, nowIso, peopleMap, adminOf, loadLeaders, randId, ApiError, readRole, loadProjectRoles, projEvent, invalidatePeople });
   const reviewsApi = registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager: kbManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, isolatedFrom,

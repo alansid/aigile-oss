@@ -4291,7 +4291,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 .where-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .where-card { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
 .where-card span { font-size: 13px; color: var(--muted); }
-.where-card[aria-checked="true"] { border: 2px solid var(--accent, #2563eb); padding: 9px 11px; background: var(--human-bg, #eef4ff); }
+.where-card[aria-checked="true"] { border: 2px solid var(--primary); padding: 9px 11px; background: var(--human-bg, #eef4ff); }
 .where-card:disabled { opacity: .55; cursor: not-allowed; }
 .where-card .where-why { font-size: 12px; }
 .cloud-fields { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
@@ -4984,3 +4984,14 @@ details.ui-fold[open] > summary > .ui-chev, .ui-fold-btn[aria-expanded="true"] >
 .workflow-form .ui-chev { transition:none }
 .workflow-form .wf-remove { color:var(--danger,#a82121) }
 @media(max-width:767px){.workflow-form .wf-step-row.parallel{grid-template-columns:minmax(0,1fr)}}
+
+/* 卡片流程進度條 */
+.flow-bar { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.flow-bar.none { border-style: dashed; }
+.flow-steps { list-style: none; margin: 6px 0 4px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.flow-step { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); font-size: 13px; }
+.flow-step.done { opacity: .75; }
+.flow-step.skipped { opacity: .6; text-decoration: line-through; }
+.flow-step.ready { border-color: var(--primary); font-weight: 600; }
+.flow-ic { width: 1em; text-align: center; }
+.approvals-note .approval-line.done { opacity: .75; }

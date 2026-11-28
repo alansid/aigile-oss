@@ -1,0 +1,159 @@
+// 每人同意紀錄與每卡流程進度
+// 同意由伺服器算：所屬／符合資格的人類回覆請示才記；同一人回幾次都只算 1 位；綁動作、程式庫、SHA。AI 不能代人同意。
+import { selectWorkflow } from './workflow.js';
+
+const ACTION = { push: 'pushMain', 部署: 'deploy', 正式庫遷移: 'migrate' };
+// 請示一動作一行：「請同意 push：<40 碼 SHA>（程式庫名稱）」；程式庫可省略（專案只有一個庫時）
+const ASK_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
+const REPLY_RE = /同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})/g;
+const isAsk = text => /^\s*\[需確認\]/.test(text || '');
+const norm = url => String(url || '').trim().replace(/\/+$/, '').toLowerCase();
+
+// 一則請示要同意的項目：push／部署／遷移各一行；沒有這些行、也不是選項題，寫到 commit／提交就是請同意 commit
+export function askItems(text, repos = []) {
+  if (!isAsk(text)) return [];
+  const out = [], seen = new Set();
+  for (const x of String(text).matchAll(ASK_RE)) {
+    const label = (x[3] || '').trim();
+    const repo = label ? repos.find(r => r.name === label || norm(r.url) === norm(label)) : repos.length === 1 ? repos[0] : null;
+    const item = { act: x[1], action: ACTION[x[1]], sha: x[2], repo: repo ? repo.url : '', repoName: repo ? repo.name || repo.url : label };
+    const key = item.action + '|' + item.repo + '|' + item.sha;
+    if (!seen.has(key)) { seen.add(key); out.push(item); }
+  }
+  if (!out.length && !/選項[:：]/.test(text) && /commit|提交/i.test(text)) out.push({ act: 'commit', action: 'commit', sha: '', repo: '', repoName: '' });
+  return out;
+}
+
+// 人類的回覆同意了哪幾項：「同意照辦」＝這則列出的每一項；「同意 push：SHA」只同意那一行；「同意 commit」同意 commit
+export function repliedItems(replyText, items) {
+  const text = String(replyText || '');
+  const all = /同意照辦/.test(text);
+  const lines = new Set([...text.matchAll(REPLY_RE)].map(x => ACTION[x[1]] + '|' + x[2]));
+  return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : all || lines.has(i.action + '|' + i.sha));
+}
+
+export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf, reviewOf, cardSeqByKey, ApiError, invalid, readJson, nowIso, isManager }) {
+  const humansOf = (people, project) => [...people.values()].filter(p => p.kind === 'human' && p.status === 'active' && projectsOf(p).includes(project) && !roIn(p, project)).map(p => p.id);
+  const repoItems = async project => (await reposMap())[project]?.items || [];
+  const nameOf = (people, id) => ({ participantId: id, name: people.get(id)?.name || '?' });
+
+  // 誰的同意算數、要幾位：照設定的流程就看該動作那一步；沒套流程照舊只認發請示的 AI 的所屬人類
+  function ruleOf(definition, card, action, author, people, project) {
+    const flow = definition?.mode === 'configured' ? selectWorkflow(definition, card?.type ?? null) : null;
+    const step = flow?.steps.find(s => s.action === action);
+    if (!step) {
+      const owner = author?.kind === 'ai' ? author.owner_id : null;
+      return { need: 1, eligible: owner ? [owner] : humansOf(people, project), stepId: null };
+    }
+    const a = step.approval;
+    const authors = new Set([card?.owner_id, ...flow.steps.filter(s => s.action === 'develop' && s.assignee.kind === 'person').map(s => s.assignee.id)].filter(Boolean));
+    const pool = (a.eligibleIds.length ? a.eligibleIds : humansOf(people, project))
+      .filter(id => people.get(id)?.kind === 'human' && people.get(id).status === 'active' && (a.allowAuthor || !authors.has(id)));
+    return { need: a.required ? a.count : 0, eligible: pool, stepId: step.id, allowAuthor: a.allowAuthor };
+  }
+
+  function summary(item, rule, rows, people) {
+    const mine = rows.filter(r => r.action === item.action && r.repo === item.repo && r.target === item.sha);
+    const ids = [...new Set(mine.map(r => r.participant_id))];
+    const counted = ids.filter(id => rule.eligible.includes(id));
+    const have = counted.length;
+    return {
+      action: item.action, ...(item.sha ? { sha: item.sha } : {}), ...(item.repo || item.repoName ? { repo: item.repo, repoName: item.repoName } : {}),
+      have, need: rule.need, done: have >= rule.need,
+      by: counted.map(id => nameOf(people, id)),
+      ...(ids.length > counted.length ? { notCounted: ids.filter(id => !counted.includes(id)).map(id => nameOf(people, id)) } : {}),
+      missing: have >= rule.need ? [] : rule.eligible.filter(id => !counted.includes(id)).slice(0, 10).map(id => nameOf(people, id)),
+    };
+  }
+
+  // 一批訊息裡的請示附上 approvals（只算 [需確認]，其他訊息不多查）
+  async function forMessages(ctx, rows) {
+    const asks = rows.filter(m => isAsk(m.text));
+    if (!asks.length) return new Map();
+    const ids = JSON.stringify(asks.map(m => m.id));
+    const [recs, links] = await Promise.all([
+      db.all('SELECT message_id, action, repo, target, participant_id FROM approvals WHERE message_id IN (SELECT value FROM json_each(?))', ids),
+      db.all('SELECT cm.message_id, c.type, c.owner_id FROM card_msgs cm JOIN cards c ON c.seq = cm.card_seq WHERE cm.message_id IN (SELECT value FROM json_each(?))', ids),
+    ]);
+    const people = await peopleMap(ctx);
+    const cardOf = new Map(links.map(l => [l.message_id, l]));
+    const [defs, repos] = await Promise.all([workflowOf([...new Set(asks.map(m => m.project).filter(Boolean))]), reposMap()]); // 程式庫設定整批讀一次
+    const out = new Map();
+    for (const m of asks) {
+      const items = askItems(m.text, repos[m.project]?.items || []);
+      if (!items.length) continue;
+      const author = people.get(m.author_id);
+      if (author?.kind !== 'ai') continue; // 只算 AI 的請示：人類之間的 [需確認] 不是授權
+      const mine = recs.filter(r => r.message_id === m.id);
+      out.set(m.id, items.map(i => summary(i, ruleOf(defs[m.project], cardOf.get(m.id), i.action, author, people, m.project), mine, people)));
+    }
+    return out;
+  }
+
+  // 人類回覆請示：照回覆內容記同意（按鈕送的、自己打的都算）。誰都能回，但只有符合資格的人才算進 have
+  async function recordReply(me, reply, askRow) {
+    if (me.kind !== 'human' || !askRow || !isAsk(askRow.text) || askRow.author_id === me.id) return;
+    const items = repliedItems(reply.text, askItems(askRow.text, await repoItems(askRow.project)));
+    if (!items.length) return;
+    await db.batch(items.map(i => ['INSERT OR IGNORE INTO approvals (message_id, reply_id, project, action, repo, target, participant_id, at) VALUES (?,?,?,?,?,?,?,?)',
+      [askRow.id, reply.messageId, askRow.project || null, i.action, i.repo, i.sha, me.id, reply.createdAt]]));
+  }
+
+  // 每張卡的流程進度：每一步完成／跳過（記在哪個 revision）、可以做的下一步、誰負責、要不要人同意
+  async function cardWorkflow(c, ctx) {
+    const definition = (await workflowOf([c.project]))[c.project];
+    if (definition?.mode !== 'configured') return null;
+    const flow = selectWorkflow(definition, c.type);
+    if (!flow) return { flowId: null, note: '這張卡沒套流程，照 AI 自己判斷' };
+    const people = await peopleMap(ctx);
+    const [marks, recs, review] = await Promise.all([
+      db.all('SELECT step_id, status, revision, reason, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', c.seq, flow.id),
+      db.all('SELECT a.message_id, a.action, a.repo, a.target, a.participant_id FROM approvals a JOIN card_msgs cm ON cm.message_id = a.message_id WHERE cm.card_seq = ?', c.seq),
+      reviewOf(c, ctx).catch(() => null),
+    ]);
+    const mark = new Map(marks.map(m => [m.step_id, m]));
+    const auto = s => (s.completion === 'reviewPassed' && review?.state === 'passed') || (s.completion === 'acceptancePassed' && !!c.verified_at);
+    const who = a => a.kind === 'person' ? nameOf(people, a.id) : { role: a.id };
+    const steps = flow.steps.map(s => {
+      const m = mark.get(s.id);
+      const status = m ? m.status : auto(s) ? 'done' : 'pending';
+      return { stepId: s.id, name: s.name, action: s.action, scope: s.scope, assignee: who(s.assignee), completion: s.completion, status,
+        ...(m ? { revision: m.revision, at: m.at, by: nameOf(people, m.by_id), ...(m.reason ? { reason: m.reason } : {}) } : {}) };
+    });
+    const closed = new Set(steps.filter(s => s.status !== 'pending').map(s => s.stepId));
+    const next = flow.steps.filter(s => !closed.has(s.id) && s.dependsOn.every(d => closed.has(d))).map(s => {
+      const rule = ruleOf(definition, c, s.action, people.get(c.owner_id), people, c.project);
+      const approval = rule.need ? summary({ action: s.action, sha: '', repo: '' }, rule, s.action === 'commit' ? recs : [], people) : null;
+      return { stepId: s.id, name: s.name, action: s.action, scope: s.scope, assignee: who(s.assignee),
+        needsApproval: !!rule.need, ...(approval && s.scope === 'card' ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}) };
+    });
+    for (const s of steps) if (next.some(n => n.stepId === s.stepId)) s.status = 'ready';
+    return { flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next };
+  }
+
+  // 標記步驟完成或跳過：卡片負責人、該步負責的人或專案負責人。審查／驗收的完成由平台算；設了「沒改畫面／資料庫就跳過」的可以寫原因跳過
+  route('POST', '/api/cards/:id/steps', async ({ ctx, me, params, req }) => {
+    const body = await readJson(req);
+    const seq = await cardSeqByKey(params.id);
+    const c = seq ? await db.get('SELECT * FROM cards WHERE seq = ?', seq) : null;
+    if (!c || !projectsOf(me).includes(c.project)) throw new ApiError(404, 'NOT_FOUND', '找不到這張卡');
+    const definition = (await workflowOf([c.project]))[c.project];
+    const flow = definition?.mode === 'configured' ? selectWorkflow(definition, c.type) : null;
+    if (!flow) throw new ApiError(409, 'NO_WORKFLOW', '這張卡沒套流程，不用標步驟');
+    const step = flow.steps.find(s => s.id === body?.stepId);
+    if (!step) throw invalid('stepId 不在這張卡的流程裡；可用的見 GET /api/cards/:id 的 workflow.steps');
+    if (!['done', 'skipped'].includes(body.status)) throw invalid('status 只能是 done 或 skipped');
+    if (body.status === 'done' && ['reviewPassed', 'acceptancePassed'].includes(step.completion)) throw invalid('這一步由平台依審查／驗收結果判斷，不能手動標完成');
+    const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
+    if (body.status === 'skipped' && (step.skipWhen === 'never' || !reason)) throw invalid(step.skipWhen === 'never' ? '這一步設定為不能跳過' : '跳過要寫 reason');
+    const mine = c.owner_id === me.id || (step.assignee.kind === 'person' ? step.assignee.id === me.id : [me.role_key, me.role].includes(step.assignee.id));
+    if (!mine && !await isManager(ctx, me, c.project)) throw new ApiError(403, 'FORBIDDEN', '只有卡片負責人、這一步的負責人或專案負責人能標');
+    const at = nowIso();
+    await db.run('INSERT INTO card_steps (card_seq, flow_id, step_id, status, revision, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET status = excluded.status, revision = excluded.revision, reason = excluded.reason, by_id = excluded.by_id, at = excluded.at',
+      c.seq, flow.id, step.id, body.status, definition.revision, reason || null, me.id, at);
+    await db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, at, me.id, 'API', `流程「${step.name}」${body.status === 'done' ? '完成' : '跳過：' + reason}（v${definition.revision}）`);
+    return cardWorkflow(c, ctx);
+  });
+
+  return { forMessages, recordReply, cardWorkflow };
+}

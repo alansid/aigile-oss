@@ -28,7 +28,7 @@ try {
 
   const mA = await post(relTok, `[需確認] DEMO-12 v1.0.9 全套三輪通過，請同意推上去並部署。\n請同意 push：${A}\n請同意部署：${A}\n請同意正式庫遷移：${A}`);
   const mB = await post(pgTok, `[需確認] DEMO-13 兩版都已 commit，請同意推送；平台另要部署。\n- 請同意 push：\`${B}\`\n請同意 push：${C}\n請同意部署：${B}`);
-  const mC = await post(relTok, `[需確認] 請同意 push：d92f98c\n請同意部署：${A.slice(0, 39)}\n請同意 push：${A}（平台）\n[回覆] 同意 push：${A}`);
+  const mC = await post(relTok, `[需確認] 請同意 push：d92f98c\n請同意部署：${A.slice(0, 39)}\n請同意 push：${A} 請盡快\n[回覆] 同意 push：${A}`);
   const mD = await post(relTok, `[需確認] 要先推哪一版？\n請同意 push：${A}\n選項：\nA. 先推平台\nB. 兩版一起`);
   const mE = await post(relTok, `[需確認] DEMO-14 請同意部署。\n請同意部署：${C}`);
 

@@ -1,0 +1,168 @@
+// 每人同意紀錄（伺服器算 1／2、還差誰）與每卡流程進度（card_get 的 workflow.next）
+import assert from 'node:assert/strict';
+import { startKit, until } from './browser-kit.js';
+import { askItems, repliedItems } from '../src/approvals.js';
+
+const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
+// 純函式：請示怎麼拆項目、回覆同意了哪幾項
+{
+  const repos = [{ url: 'https://github.com/x/plat', name: '平台版' }, { url: 'https://github.com/x/oss', name: '開源版' }];
+  const items = askItems(`[需確認] 請同意這批\n請同意 push：${A}（平台版）\n請同意部署：${A}（平台版）\n- 請同意 push：\`${B}\`（https://github.com/x/oss/）`, repos);
+  assert.deepEqual(items.map(i => [i.action, i.repoName, i.sha]), [['pushMain', '平台版', A], ['deploy', '平台版', A], ['pushMain', '開源版', B]]);
+  assert.deepEqual(repliedItems('[回覆] 同意照辦', items).length, 3, '同意照辦＝同意那則列出的每一項');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, items).map(i => i.action + i.sha), ['pushMain' + A], '只同意寫出的那一行');
+  assert.deepEqual(repliedItems('[回覆] 暫緩處理', items), []);
+  assert.deepEqual(askItems(`[需確認] 請同意
+請同意 push：${A}`, repos)[0].repo, '', '專案有兩個庫又沒寫庫名：不猜');
+  assert.deepEqual(askItems(`[需確認] 請同意
+請同意 push：${A}`, repos.slice(0, 1))[0].repoName, '平台版', '只有一個庫就是它');
+  assert.deepEqual(askItems('[需確認] 請同意 commit 兩版', repos).map(i => i.action), ['commit']);
+  assert.deepEqual(askItems('[需確認] 要不要先 commit？\n選項：\n- 要\n- 不要', repos), [], '選項題不是請同意');
+  assert.deepEqual(askItems(`[進度] 請同意 push：${A}`, repos), [], '只認 [需確認]');
+}
+
+const kit = await startKit('plat494');
+try {
+  const pj = '預設專案', P = encodeURIComponent(pj);
+  const join = async (name, role) => (await kit.call(null, '/api/join', 'POST', { name, role })).body;
+  const owner = await join('管理員', 'PO'), other = await join('設計', 'UX');
+  const ownerId = owner.participant.participantId, otherId = other.participant.participantId;
+  await kit.call(owner.token, `/api/participants/${otherId}/projects`, 'PUT', { projects: [pj] });
+  assert.equal((await kit.call(owner.token, `/api/projects/${P}/repo`, 'PUT', { items: [{ url: 'https://github.com/example/demo', branch: 'main', name: 'Demo', primary: true }] })).status, 200);
+  const mkAi = async name => {
+    const r = await kit.call(owner.token, '/api/my-ais', 'POST', { name, projects: [pj], roleKey: 'PG', role: 'PG', duties: 'd', style: 's', autonomy: 'a', mustConfirm: 'm', handoff: 'h' });
+    assert.ok(r.body.participantId, JSON.stringify(r.body));
+    return { id: r.body.participantId, token: await kit.aiToken(r.body.participantId) };
+  };
+  const ai = await mkAi('PG一號'), ai2 = await mkAi('PG二號');
+  const probe = await mkAi('量字數'); // 讀接入設定會換發 Token，用另一隻量
+  const obLen = async tool => [...(await kit.call(owner.token, `/api/my-ais/${probe.id}/onboarding?tool=${tool}`)).body.text].length;
+  const autoLen = { claude: await obLen('claude'), codex: await obLen('codex') };
+  console.log('沒設流程的接入設定：', JSON.stringify(autoLen));
+  let n = 0;
+  const post = async (token, text, extra = {}) => { const r = await kit.call(token, '/api/messages', 'POST', { project: pj, text, requestId: 'r494_' + (++n), ...extra }); assert.ok(r.status === 200 || r.status === 201, JSON.stringify(r.body)); return r.body.message || r.body; };
+  const read = async id => (await kit.call(ai.token, '/api/messages/' + id)).body;
+  const reply = (token, ask, text) => post(token, text, { replyToMessageId: ask.messageId });
+
+  // 1. 沒設流程（AI 自己判斷）：只認所屬人類，同一人回幾次都算 1 位
+  const ask1 = await post(ai.token, `[需確認] 請同意 push 和部署\n請同意 push：${A}\n請同意部署：${A}`, { replyFrom: [ownerId] });
+  let ap = (await read(ask1.messageId)).approvals;
+  assert.deepEqual(ap.map(x => [x.action, x.repoName, x.have, x.need]), [['pushMain', 'Demo', 0, 1], ['deploy', 'Demo', 0, 1]], JSON.stringify(ap));
+  assert.deepEqual(ap[0].missing.map(x => x.name), ['管理員']);
+  await reply(other.token, ask1, '[回覆] 同意照辦');
+  ap = (await read(ask1.messageId)).approvals;
+  assert.equal(ap[0].have, 0, '不是所屬人類：記下但不算');
+  assert.deepEqual(ap[0].notCounted.map(x => x.name), ['設計']);
+  await reply(ai2.token, ask1, '[回覆] 同意照辦');
+  assert.equal(kit.get('SELECT COUNT(*) AS n FROM approvals WHERE participant_id = ?', ai2.id).n, 0, 'AI 不能代人同意');
+  await reply(owner.token, ask1, `[回覆] 同意 push：${A}`);
+  await reply(owner.token, ask1, `[回覆] 同意 push：${A}`);
+  ap = (await read(ask1.messageId)).approvals;
+  assert.deepEqual(ap.map(x => [x.have, x.done]), [[1, true], [0, false]], '只同意 push 那一行；回兩次只算一位');
+  await reply(owner.token, ask1, '[回覆] 同意照辦');
+  assert.ok((await read(ask1.messageId)).approvals.every(x => x.done));
+
+  // 2. 照設定的流程：push main 要 2 位同意；作者本人預設不算
+  const wf = `/api/projects/${P}/workflow`;
+  const base = { dependsOn: [], skipWhen: 'never', approval: { required: false, count: 1, allowAuthor: false, eligibleIds: [] } };
+  const steps = [
+    { ...base, id: 'dev', name: '開發', action: 'develop', assignee: { kind: 'role', id: 'PG' }, completion: 'manual' },
+    { ...base, id: 'commit', name: '提交', action: 'commit', assignee: { kind: 'role', id: 'PG' }, completion: 'shaReported', dependsOn: ['dev'], approval: { ...base.approval, required: true, eligibleIds: [ownerId] } },
+    { ...base, id: 'check', name: '審查', action: 'review', assignee: { kind: 'role', id: 'UX' }, completion: 'reviewPassed', dependsOn: ['commit'] },
+    { ...base, id: 'ux', name: 'UX 驗收', action: 'ux', assignee: { kind: 'person', id: otherId }, completion: 'acceptancePassed', dependsOn: ['commit'], skipWhen: 'noUiChanges' },
+    { ...base, id: 'push', name: 'push main', action: 'pushMain', assignee: { kind: 'role', id: 'PG' }, completion: 'manual', dependsOn: ['check', 'ux'], approval: { ...base.approval, required: true, count: 2 } },
+  ];
+  const saved = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps }], repositories: [] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  for (const tool of ["claude", "codex"]) { // 設了流程：接入設定只多一行「照 card_get 的 workflow.next 做」，仍在字數上限內
+    const ob = (await kit.call(owner.token, `/api/my-ais/${probe.id}/onboarding?tool=${tool}`)).body.text;
+    assert.ok(ob.includes('專案流程：照設定（v1），每張卡照 GET /api/cards/:id 的 workflow.next 做；流程沒寫到就在群組發 [需確認] 問專案負責人'), tool);
+    const extra = [...ob].length - autoLen[tool];
+    assert.ok(extra > 0 && extra <= 90, `${tool} 設了流程只多一行：多 ${extra} 字`);
+    console.log(`設了流程的接入設定（${tool}）：${[...ob].length} 字（沒設流程 ${autoLen[tool]} 字，多 ${extra} 字）`);
+  }
+  const ask2 = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${B}（Demo）`);
+  await reply(owner.token, ask2, '[回覆] 同意照辦');
+  ap = (await read(ask2.messageId)).approvals[0];
+  assert.deepEqual([ap.have, ap.need, ap.missing.map(x => x.name)], [1, 2, ['設計']], JSON.stringify(ap));
+  await reply(other.token, ask2, '[回覆] 同意照辦');
+  ap = (await read(ask2.messageId)).approvals[0];
+  assert.deepEqual([ap.have, ap.done], [2, true]);
+
+  // 3. 每卡進度：下一步由伺服器算；手動步驟標完成會記 revision；審查／驗收不能手動標
+  const card = (await kit.call(ai.token, '/api/cards', 'POST', { project: pj, title: '494 測試卡', requestId: 'c494', ownerId: ai.id, status: '進行中' })).body;
+  const cid = card.cardId;
+  const flowOf = async () => (await kit.call(ai.token, '/api/cards/' + cid)).body.workflow;
+  let w = await flowOf();
+  assert.equal(w.flowId, 'main');
+  assert.deepEqual(w.next.map(x => x.stepId), ['dev']);
+  const mark = (token, stepId, status, reason) => kit.call(token, `/api/cards/${cid}/steps`, 'POST', { stepId, status, reason });
+  assert.equal((await mark(other.token, 'dev', 'done')).status, 403, '不是卡片或這一步的負責人不能標');
+  assert.equal((await mark(ai.token, 'check', 'done')).status, 400, '審查由平台判斷');
+  assert.equal((await mark(ai.token, 'dev', 'skipped', '不用')).status, 400, '設定不能跳過');
+  const marked = await mark(ai.token, 'dev', 'done');
+  assert.equal(marked.status, 200, JSON.stringify(marked.body));
+  w = marked.body;
+  assert.equal(w.steps.find(s => s.stepId === 'dev').revision, 1);
+  assert.deepEqual(w.next.map(x => [x.stepId, x.needsApproval, x.approval?.have, x.approval?.need]), [['commit', true, 0, 1]]);
+  const ask3 = await post(ai.token, '[需確認] 請同意 commit 494', { cardId: cid });
+  await reply(owner.token, ask3, '[回覆] 同意照辦');
+  w = await flowOf();
+  assert.deepEqual(w.next[0].approval.by.map(x => x.name), ['管理員'], '卡片的請示同意了就算進這一步');
+  assert.equal((await mark(ai.token, 'commit', 'done')).status, 200);
+  w = await flowOf();
+  assert.deepEqual(w.next.map(x => x.stepId).sort(), ['check', 'ux'], '審查和 UX 同時進行');
+  assert.equal((await mark(ai.token, 'ux', 'done')).status, 400, 'UX 驗收由平台判斷');
+  assert.equal((await mark(ai.token, 'ux', 'skipped')).status, 400, '跳過要寫原因');
+  assert.equal((await mark(ai.token, 'ux', 'skipped', '沒改畫面')).status, 200, '設了沒改畫面就跳過');
+  w = await flowOf();
+  assert.deepEqual(w.next.map(x => x.stepId), ['check']);
+  assert.equal(w.steps.find(s => s.stepId === 'ux').reason, '沒改畫面');
+  // 4. 改流程（revision 2）：已過的步驟不重來
+  const cur = (await kit.call(owner.token, wf)).body;
+  assert.equal((await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: cur.revision, flows: cur.flows.map(f => ({ ...f, name: '交付 v2' })), repositories: [] })).status, 200);
+  w = await flowOf();
+  assert.equal(w.revision, 2);
+  assert.deepEqual(w.steps.filter(s => s.status === 'done' || s.status === 'skipped').map(s => [s.stepId, s.revision]), [['dev', 1], ['commit', 1], ['ux', 1]]);
+  // 畫面：請示下方顯示伺服器算的「已同意 2／2」；按鈕列出動作＋庫＋SHA 前 7 碼；卡片有流程進度條與下一步
+  const ask4 = await post(ai.token, `[需確認] 請同意部署\n請同意部署：${C}（Demo）`, { replyFrom: [ownerId] });
+  const { login, js } = await kit.browser(1280, 900);
+  {
+    await login(owner.token, '/p/main/messages');
+    await until(() => js(`!!document.querySelector('[data-approvals]')`), 15000, '同意進度');
+    assert.match(await js(`[...document.querySelectorAll('[data-approvals]')].map(x => x.innerText).join('|')`), /push Demo bbbbbbb：已同意 2／2 ✓/);
+    await until(() => js(`[...document.querySelectorAll('button')].some(b => b.innerText.includes('同意部署 Demo ccccccc'))`), 15000, '同意按鈕帶庫名');
+    await login(owner.token, '/p/main/work');
+    await until(() => js(`!!document.querySelector('[data-card="${cid}"]')`), 15000, '工作頁卡片');
+    await js(`document.querySelector('[data-card="${cid}"]').click(); true`);
+    await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, '流程進度條');
+    const bar = await js("document.querySelector('#card-drawer [data-flow]').innerText");
+    assert.match(bar, /交付 v2/);
+    assert.match(bar, /下一步：審查/);
+    assert.equal(await js("document.querySelectorAll('#card-drawer .flow-step.done').length"), 2);
+    assert.equal(await js("document.querySelectorAll('#card-drawer .flow-step.skipped').length"), 1);
+    // 英文介面：同意進度、按鈕、進度條都有英文；步驟名稱、人名照原文
+    await js("localStorage.setItem('aigile-lang', 'en'); true");
+    await login(owner.token, '/p/main/messages');
+    await until(() => js(`!!document.querySelector('[data-approvals]')`), 15000, 'Approval progress');
+    assert.match(await js(`[...document.querySelectorAll('[data-approvals]')].map(x => x.innerText).join('|')`), /push Demo bbbbbbb: Approved 2／2 ✓/);
+    await until(() => js(`[...document.querySelectorAll('button')].some(b => b.innerText.includes('Approve deploy Demo ccccccc'))`), 15000, 'Approve button with repository');
+    await login(owner.token, '/p/main/work');
+    await until(() => js(`!!document.querySelector('[data-card="${cid}"]')`), 15000, 'Work card');
+    await js(`document.querySelector('[data-card="${cid}"]').click(); true`);
+    await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, 'Workflow bar');
+    const barEn = await js("document.querySelector('#card-drawer [data-flow]').innerText");
+    assert.match(barEn, /Workflow 交付 v2/);
+    assert.match(barEn, /Next: 審查/);
+    await js("localStorage.removeItem('aigile-lang'); true");
+  }
+  void ask4;
+  // 5. 沒套到流程的卡
+  const note = (await kit.call(ai.token, '/api/cards', 'POST', { project: pj, title: '決策卡', type: '決策', question: 'q', options: ['a', 'b'], requestId: 'c494b' })).body;
+  const other2 = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 2, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: false, emergency: false, steps }], repositories: [] });
+  assert.equal(other2.status, 200, JSON.stringify(other2.body));
+  assert.match((await kit.call(ai.token, '/api/cards/' + note.cardId)).body.workflow.note, /沒套流程/);
+  console.log('plat494-approvals-test：全部通過');
+} finally {
+  await kit.stop();
+}
