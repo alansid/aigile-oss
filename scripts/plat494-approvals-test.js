@@ -76,7 +76,10 @@ try {
     { ...base, id: 'ux', name: 'UX 驗收', action: 'ux', assignee: { kind: 'person', id: otherId }, completion: 'acceptancePassed', dependsOn: ['commit'], skipWhen: 'noUiChanges' },
     { ...base, id: 'push', name: 'push main', action: 'pushMain', assignee: { kind: 'role', id: 'PG' }, completion: 'manual', dependsOn: ['check', 'ux'], approval: { ...base.approval, required: true, count: 2 } },
   ];
-  const saved = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps }], repositories: [] });
+  const saved = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps }, { id: 'hot', name: '上線', cardTypes: ['阻塞'], isDefault: false, emergency: false, steps: [
+    { ...base, id: 'hdev', name: '開發', action: 'develop', assignee: { kind: 'role', id: 'PG' }, completion: 'manual' },
+    { ...base, id: 'hpush', name: 'push main', action: 'pushMain', assignee: { kind: 'role', id: 'PG' }, completion: 'manual', dependsOn: ['hdev'], skipWhen: 'noDbChanges', approval: { ...base.approval, required: true, count: 1 } },
+  ] }], repositories: [] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   await setRepos([]);
   for (const tool of ['claude', 'codex']) { // 設了流程：接入設定只多一行「照 card_get 的 workflow.next 做」，仍在字數上限內
@@ -129,6 +132,26 @@ try {
   w = await flowOf();
   assert.deepEqual(w.next.map(x => x.stepId), ['check']);
   assert.equal(w.steps.find(s => s.stepId === 'ux').reason, '沒改畫面');
+  // 版本隔離與狀態轉換：push 是執行授權，只對這張卡最新一則請示的程式庫＋確切 SHA；跳過改完成也要過同意
+  const hot = (await kit.call(ai.token, '/api/cards', 'POST', { project: pj, title: '494 版本隔離', type: '阻塞', blocker: '測試', requestId: 'c494h', ownerId: ai.id, status: '進行中' })).body;
+  assert.ok(hot.cardId, JSON.stringify(hot));
+  const hmark = (stepId, status, reason) => kit.call(ai.token, `/api/cards/${hot.cardId}/steps`, 'POST', { stepId, status, reason });
+  const hflow = async () => (await kit.call(ai.token, '/api/cards/' + hot.cardId)).body.workflow;
+  assert.equal((await hmark('hdev', 'done')).status, 200);
+  assert.equal((await hmark('hpush', 'skipped', '這次沒有要上線')).status, 200);
+  gate = await hmark('hpush', 'done');
+  assert.deepEqual([gate.status, gate.body.error?.code], [409, 'APPROVAL_REQUIRED'], '跳過改完成：照這一步的規則檢查同意');
+  const askX = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${A}（Demo）`, { cardId: hot.cardId });
+  await reply(owner.token, askX, '[回覆] 同意照辦');
+  let hstep = (await hflow()).steps.find(s => s.stepId === 'hpush');
+  const askY = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${C}（Demo）`, { cardId: hot.cardId });
+  gate = await hmark('hpush', 'done');
+  assert.deepEqual([gate.status, gate.body.error?.code], [409, 'APPROVAL_REQUIRED'], '換了 SHA：舊 SHA 的同意不算');
+  assert.match(gate.body.error.message, /目前 0 位/);
+  await reply(other.token, askY, `[回覆] 同意 push：${C}（Demo）`);
+  assert.equal((await hmark('hpush', 'done')).status, 200, '新 SHA 有人同意後才能標完成');
+  hstep = (await hflow()).steps.find(s => s.stepId === 'hpush');
+  assert.equal(hstep.status, 'done');
   // 4. 改流程（revision 2）：已過的步驟不重來
   const cur = (await kit.call(owner.token, wf)).body;
   assert.equal((await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: cur.revision, flows: cur.flows.map(f => ({ ...f, name: '交付 v2' })), repositories: [] })).status, 200);

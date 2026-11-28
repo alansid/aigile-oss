@@ -7,6 +7,7 @@ const ACTION = { push: 'pushMain', 部署: 'deploy', 正式庫遷移: 'migrate' 
 const ASK_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
 const REPLY_RE = /同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})/g;
 const isAsk = text => /^\s*\[需確認\]/.test(text || '');
+const SHA_BOUND = new Set(['pushMain', 'deploy', 'migrate']); // 要綁確切版本的動作（執行授權）
 const norm = url => String(url || '').trim().replace(/\/+$/, '').toLowerCase();
 
 // 一則請示要同意的項目：push／部署／遷移各一行；沒有這些行、也不是選項題，寫到 commit／提交就是請同意 commit
@@ -101,18 +102,43 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
       [askRow.id, reply.messageId, askRow.project || null, i.action, i.repo, i.sha, me.id, reply.createdAt]]));
   }
 
-  // 每張卡的流程進度：每一步完成／跳過（記在哪個 revision）、可以做的下一步、誰負責、要不要人同意
-  async function cardWorkflow(c, ctx) {
+  // 這張卡流程要用的資料一次讀齊（進度顯示與標記步驟共用，判斷才會一致）
+  async function loadFlow(c, ctx) {
     const definition = (await workflowOf([c.project]))[c.project];
     if (definition?.mode !== 'configured') return null;
     const flow = selectWorkflow(definition, c.type);
-    if (!flow) return { flowId: null, note: '這張卡沒套流程，照 AI 自己判斷' };
-    const people = await peopleMap(ctx);
-    const [marks, recs, review] = await Promise.all([
+    if (!flow) return { definition, flow: null };
+    const [people, marks, recs, asks, repos, review] = await Promise.all([
+      peopleMap(ctx),
       db.all('SELECT step_id, name, status, revision, reason, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', c.seq, flow.id),
       db.all('SELECT a.message_id, a.action, a.repo, a.target, a.participant_id FROM approvals a JOIN card_msgs cm ON cm.message_id = a.message_id WHERE cm.card_seq = ?', c.seq),
+      db.all("SELECT m.id, m.text FROM card_msgs cm JOIN messages m ON m.id = cm.message_id WHERE cm.card_seq = ? AND m.text LIKE '%[需確認]%' ORDER BY m.seq DESC LIMIT 30", c.seq),
+      reposMap(),
       reviewOf(c, ctx).catch(() => null),
     ]);
+    return { definition, flow, people, marks, recs, asks, repos: repos[c.project]?.items || [], review };
+  }
+  // 這一步的同意：照這一步的規則算。commit 等沒有版本的動作，這張卡的請示裡同意過就算；
+  // push／部署／遷移是執行授權，只看這張卡最新一則請這個動作的請示，逐項對程式庫＋確切 SHA，不同 SHA 或舊請示的人數不合算
+  function stepApproval(c, f, step) {
+    const rule = ruleOf(f.definition, c, step.action, f.people.get(c.owner_id), f.people, c.project);
+    if (!rule.need) return null;
+    if (!SHA_BOUND.has(step.action)) return summary({ action: step.action, sha: '', repo: '', any: true }, rule, f.recs, f.people);
+    for (const a of f.asks) {
+      const items = askItems(a.text, f.repos).filter(i => i.action === step.action);
+      if (!items.length) continue;
+      const per = items.map(i => summary(i, rule, f.recs.filter(r => r.message_id === a.id), f.people));
+      return { ...per[0], messageId: a.id, done: per.every(p => p.done), ...(per.length > 1 ? { items: per } : {}) };
+    }
+    return { action: step.action, have: 0, need: rule.need, done: false, by: [], missing: rule.eligible.slice(0, 10).map(id => nameOf(f.people, id)), note: '還沒有請示' };
+  }
+
+  // 每張卡的流程進度：每一步完成／跳過（記在哪個 revision）、可以做的下一步、誰負責、要不要人同意
+  async function cardWorkflow(c, ctx, loaded = null) {
+    const f = loaded || await loadFlow(c, ctx);
+    if (!f) return null;
+    if (!f.flow) return { flowId: null, note: '這張卡沒套流程，照 AI 自己判斷' };
+    const { definition, flow, people, marks, review } = f;
     const mark = new Map(marks.map(m => [m.step_id, m]));
     const auto = s => (s.completion === 'reviewPassed' && review?.state === 'passed') || (s.completion === 'acceptancePassed' && !!c.verified_at);
     // 負責人顯示名字：指定角色就列專案裡擔任這個角色的成員（找不到人才只給角色）
@@ -126,10 +152,9 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     });
     const closed = new Set(steps.filter(s => s.status !== 'pending').map(s => s.stepId));
     const next = flow.steps.filter(s => !closed.has(s.id) && s.dependsOn.every(d => closed.has(d))).map(s => {
-      const rule = ruleOf(definition, c, s.action, people.get(c.owner_id), people, c.project);
-      const approval = rule.need ? summary({ action: s.action, sha: '', repo: '', any: true }, rule, recs, people) : null;
+      const approval = stepApproval(c, f, s);
       return { stepId: s.id, name: s.name, action: s.action, scope: s.scope, assignee: who(s.assignee),
-        needsApproval: !!rule.need, ...(approval ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}) };
+        needsApproval: !!approval, ...(approval ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}) };
     });
     for (const s of steps) if (next.some(n => n.stepId === s.stepId)) s.status = 'ready';
     // 改流程拿掉的步驟：先前已完成／跳過的紀錄照樣列出，標 removed，不讓「已跳過」整格消失
@@ -157,11 +182,12 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     if (!mine && !await isManager(ctx, me, c.project)) throw new ApiError(403, 'FORBIDDEN', '只有卡片負責人、這一步的負責人或專案負責人能標');
     await assertWritable(me, c.project); // 唯讀成員跟一般卡片寫入一樣擋
     // 門檻：前置步驟都過了才能標；要人同意的步驟，同意人數夠了才能標完成。已標過的可以改（例如跳過改完成）
-    const now = await cardWorkflow(c, ctx);
+    const loaded = await loadFlow(c, ctx);
+    const now = await cardWorkflow(c, ctx, loaded);
     const cur = now.steps.find(s => s.stepId === step.id);
     if (cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', `前置步驟還沒完成：${step.dependsOn.filter(d => now.steps.find(s => s.stepId === d)?.status === 'pending').join('、')}`);
-    const gate = now.next.find(n => n.stepId === step.id)?.approval;
-    if (body.status === 'done' && gate && !gate.done) throw new ApiError(409, 'APPROVAL_REQUIRED', `這一步要 ${gate.need} 位同意，目前 ${gate.have} 位${gate.missing.length ? '，還差 ' + gate.missing.map(p => p.name).join('、') : ''}`);
+    const gate = body.status === 'done' ? stepApproval(c, loaded, step) : null; // 照這一步的規則算，不看畫面的下一步清單（跳過改完成也要過）
+    if (gate && !gate.done) throw new ApiError(409, 'APPROVAL_REQUIRED', `這一步要 ${gate.need} 位同意，目前 ${gate.have} 位${gate.missing.length ? '，還差 ' + gate.missing.map(p => p.name).join('、') : ''}`);
     const at = nowIso();
     await db.run('INSERT INTO card_steps (card_seq, flow_id, step_id, name, status, revision, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET name = excluded.name, status = excluded.status, revision = excluded.revision, reason = excluded.reason, by_id = excluded.by_id, at = excluded.at',
       c.seq, flow.id, step.id, step.name, body.status, definition.revision, reason || null, me.id, at);
