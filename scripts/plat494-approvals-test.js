@@ -12,6 +12,17 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
   assert.deepEqual(repliedItems('[回覆] 同意照辦', items).length, 3, '同意照辦＝同意那則列出的每一項');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, items).map(i => i.action + i.sha), ['pushMain' + A], '只同意寫出的那一行');
   assert.deepEqual(repliedItems('[回覆] 暫緩處理', items), []);
+  // 兩庫同一個 SHA：同意行要對到程式庫；沒寫庫名分不出來就不入帳；泛用或不是同意的文字不入帳
+  const both = askItems(`[需確認] 兩版上線\n請同意 push：${A}（平台版）\n請同意 push：${A}（開源版）`, repos);
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（平台版）`, both, repos).map(i => i.repoName), ['平台版']);
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（https://github.com/x/oss）`, both, repos).map(i => i.repoName), ['開源版'], '庫名寫網址也認得');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, both, repos), [], '多庫沒寫庫名：分不出是哪個，不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（行內庫）`, both, repos), [], '寫了不在請示裡的庫：不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}（平台版）\n同意 push：${A}（開源版）`, both, repos).length, 2, '兩庫各自同意');
+  assert.deepEqual(repliedItems(`[回覆] 同意 push：${A.slice(0, 7)}（平台版）`, both, repos), [], '縮寫 SHA 不算');
+  assert.deepEqual(repliedItems('[回覆] 好', both, repos), [], '泛用文字不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 先不要 push：${A}（平台版）`, both, repos), [], '不是同意句不入帳');
+  assert.deepEqual(repliedItems(`[回覆] 不同意 push：${A}（平台版）`, both, repos), [], '不同意不入帳');
   assert.deepEqual(askItems(`[需確認] 請同意
 請同意 push：${A}`, repos)[0].repo, '', '專案有兩個庫又沒寫庫名：不猜');
   assert.deepEqual(askItems(`[需確認] 請同意

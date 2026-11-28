@@ -5,7 +5,7 @@ import { selectWorkflow } from './workflow.js';
 const ACTION = { push: 'pushMain', 部署: 'deploy', 正式庫遷移: 'migrate' };
 // 請示一動作一行：「請同意 push：<40 碼 SHA>（程式庫名稱）」；程式庫可省略（專案只有一個庫時）
 const ASK_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
-const REPLY_RE = /同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})/g;
+const REPLY_RE = /(?<!不)同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?(?:[ \t]*[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?/g;
 const isAsk = text => /^\s*\[需確認\]/.test(text || '');
 const SHA_BOUND = new Set(['pushMain', 'deploy', 'migrate']); // 要綁確切版本的動作（執行授權）
 const norm = url => String(url || '').trim().replace(/\/+$/, '').toLowerCase();
@@ -25,12 +25,18 @@ export function askItems(text, repos = []) {
   return out;
 }
 
-// 人類的回覆同意了哪幾項：「同意照辦」＝這則列出的每一項；「同意 push：SHA」只同意那一行；「同意 commit」同意 commit
-export function repliedItems(replyText, items) {
+// 人類的回覆同意了哪幾項：「同意照辦」＝這則列出的每一項；「同意 push：SHA（程式庫）」只同意那一行；「同意 commit」同意 commit
+// 同意行要對到動作、完整 SHA 與程式庫：寫了程式庫就要是同一個；沒寫只有在這則請示裡這個動作＋SHA 只有一項時才算，多庫分不出來就不入帳
+export function repliedItems(replyText, items, repos = []) {
   const text = String(replyText || '');
   const all = /同意照辦/.test(text);
-  const lines = new Set([...text.matchAll(REPLY_RE)].map(x => ACTION[x[1]] + '|' + x[2]));
-  return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : all || lines.has(i.action + '|' + i.sha));
+  const repoOf = label => repos.find(r => r.name === label || norm(r.url) === norm(label))?.url || null;
+  const lines = [...text.matchAll(REPLY_RE)].map(x => ({ action: ACTION[x[1]], sha: x[2], label: (x[3] || '').trim() }));
+  const same = (l, i) => l.action === i.action && l.sha === i.sha;
+  const hit = i => lines.some(l => same(l, i) && (l.label
+    ? (repoOf(l.label) ?? l.label) === (i.repo || i.repoName)
+    : items.filter(j => same(l, j)).length === 1));
+  return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : all || hit(i));
 }
 
 export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf, reviewOf, cardSeqByKey, assertWritable, ApiError, invalid, readJson, nowIso, isManager }) {
@@ -96,7 +102,8 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
   // 人類回覆請示：照回覆內容記同意（按鈕送的、自己打的都算）。誰都能回，但只有符合資格的人才算進 have
   async function recordReply(me, reply, askRow) {
     if (me.kind !== 'human' || !askRow || !isAsk(askRow.text) || askRow.author_id === me.id) return;
-    const items = repliedItems(reply.text, askItems(askRow.text, await repoItems(askRow.project)));
+    const repos = await repoItems(askRow.project);
+    const items = repliedItems(reply.text, askItems(askRow.text, repos), repos);
     if (!items.length) return;
     await db.batch(items.map(i => ['INSERT OR IGNORE INTO approvals (message_id, reply_id, project, action, repo, target, participant_id, at) VALUES (?,?,?,?,?,?,?,?)',
       [askRow.id, reply.messageId, askRow.project || null, i.action, i.repo, i.sha, me.id, reply.createdAt]]));
