@@ -44,7 +44,7 @@ try {
   assert.ok(aid,JSON.stringify(agent.body));
   const onboarding=await kit.call(owner.token,'/api/my-ais/'+aid+'/onboarding');
   assert.equal(onboarding.status,200);
-  assert.ok(onboarding.body.text.includes('\"id\":\"new-check\"'));
+  assert.ok(onboarding.body.text.includes('流程 v3：照 card_get 的 workflow.next 做'), '接入設定只寫照 card_get 的下一步做');
   const me=await kit.call(await kit.aiToken(aid),'/api/me');
   assert.equal(me.body.projectWorkflows[pj].revision,3);
   const candidate=(await get()).flows[0];

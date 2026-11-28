@@ -3256,6 +3256,7 @@
     if (parent && /^\s*\[需確認\]/.test(parent.text) && (state.participants.get(m.author.participantId) || m.author).memberType === 'human') {
       work.answered?.add(parent.messageId); updateTodoBadge(); if (state.page === 'inbox') setTimeout(renderWork, 1500); // 先看到「已回覆」，再從收件匣移走
       loadTeam().then(() => { updateTodoBadge(); if (state.page === 'inbox' || state.page === 'hub') renderWork(); }).catch(() => {}); // 回覆後收件匣移除
+      if (parent.approvals || grantAsks(parent.text).length) refreshApprovals(parent.messageId); // 人類回覆後重讀伺服器算的同意進度
     }
     state.messages.push(m);
     state.byId.set(m.messageId, m);
@@ -6643,6 +6644,7 @@
             <div class="row end"><button class="btn" type="button" data-act="cancel-edit">取消</button><button class="btn primary" type="submit">儲存</button></div>
           </form>` : `
           ${handHtml(d.handover)}
+          ${flowHtml(d)}
           ${reviewHtml(d)}
           ${cardFieldsHtml(d)}`}
           ${cardFilesHtml(d)}
@@ -7224,31 +7226,58 @@
   }
   // AI 請示 push／部署／正式庫遷移時一個動作一行「請同意 push：<40 碼 SHA>」「請同意部署：…」「請同意正式庫遷移：…」（規格 4.2）
   // 按「同意」就把這幾行變成「同意 push：<SHA>」等完整句子送出，人不用自己打或複製 SHA
-  const GRANT_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*$/gm;
+  // 行尾可加（程式庫名稱），按鈕與送出的句子都帶上庫名
+  const GRANT_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
   function grantAsks(text) {
     const seen = new Set(), out = [];
-    for (const x of String(text || '').matchAll(GRANT_RE)) if (!seen.has(x[1] + x[2])) { seen.add(x[1] + x[2]); out.push({ act: x[1], sha: x[2] }); }
+    for (const x of String(text || '').matchAll(GRANT_RE)) {
+      const g = { act: x[1], sha: x[2], repo: (x[3] || '').trim() }, k = g.act + g.sha + g.repo;
+      if (!seen.has(k)) { seen.add(k); out.push(g); }
+    }
     return out;
   }
   const GRANT_HEAD = { push: '同意 push：', 部署: '同意部署：', 正式庫遷移: '同意正式庫遷移：' }; // 規格原文，送出與顯示都不翻
   const grantHead = g => GRANT_HEAD[g.act];
-  const grantLine = g => grantHead(g) + g.sha;
-  function grantLabel(gs) { // 同一個 SHA 合併：同意 push＋部署 d92f98c；不同 SHA：同意 push 9f1a2b3、部署 d92f98c
+  const grantLine = g => grantHead(g) + g.sha + (g.repo ? `（${g.repo}）` : '');
+  function grantLabel(gs) { // 同一個庫同一個 SHA 合併：同意 push＋部署 平台版 d92f98c；不同的分開
     const by = new Map();
-    for (const g of gs) by.set(g.sha, [...(by.get(g.sha) || []), g.act]);
-    const zh = [...by].map(([sha, acts]) => `${acts.join('＋')} ${sha.slice(0, 7)}`).join('、');
-    const en = [...by].map(([sha, acts]) => `${acts.map(a => ({ push: 'push', 部署: 'deploy', 正式庫遷移: 'production migration' })[a]).join(' + ')} ${sha.slice(0, 7)}`).join(', ');
+    for (const g of gs) { const k = (g.repo ? g.repo + ' ' : '') + g.sha.slice(0, 7); by.set(k, [...(by.get(k) || []), g.act]); }
+    const zh = [...by].map(([k, acts]) => `${acts.join('＋')} ${k}`).join('、');
+    const en = [...by].map(([k, acts]) => `${acts.map(a => ({ push: 'push', 部署: 'deploy', 正式庫遷移: 'production migration' })[a]).join(' + ')} ${k}`).join(', ');
     return L('同意' + (zh.startsWith('push') ? ' ' : '') + zh, 'Approve ' + en);
   }
   // 送出後的「已回覆」用跟按鈕一樣的短句（同意 push＋部署 d92f98c），完整句子展開回覆看；開頭不是同意句子的照原文
-  const GRANT_REPLY_RE = /^同意[ \t]*(push|部署|正式庫遷移)[:：]([0-9a-f]{40})$/;
+  const GRANT_REPLY_RE = /^同意[ \t]*(push|部署|正式庫遷移)[:：]([0-9a-f]{40})(?:（([^）]{1,80})）)?$/;
   function grantReplyShort(body) {
     const lines = body.split('\n'), gs = [];
-    for (let x; lines.length && (x = GRANT_REPLY_RE.exec(lines[0].trim())); lines.shift()) gs.push({ act: x[1], sha: x[2] });
+    for (let x; lines.length && (x = GRANT_REPLY_RE.exec(lines[0].trim())); lines.shift()) gs.push({ act: x[1], sha: x[2], repo: x[3] || '' });
     const rest = lines.join(' ').trim();
     return gs.length ? grantLabel(gs) + (rest ? '。' + rest : '') : null;
   }
-  const grantNote = gs => `<div class="muted small grant-note"><span>按下會送出：</span>${gs.map(g => `<div class="grant-line" data-nt>${grantHead(g)}<code>${esc(g.sha)}</code></div>`).join('')}</div>`;
+  const grantNote = gs => `<div class="muted small grant-note"><span>按下會送出：</span>${gs.map(g => `<div class="grant-line" data-nt>${grantHead(g)}<code>${esc(g.sha)}</code>${g.repo ? `（${esc(g.repo)}）` : ''}</div>`).join('')}</div>`;
+  // 伺服器算的同意進度（已同意 1／2、還差誰）；誰算數、要幾位都由伺服器給，網頁不自己算。只要一位、還沒人同意時不顯示
+  const APPROVAL_ACT = { commit: 'commit', pushMain: 'push', deploy: L('部署', 'deploy'), migrate: L('正式庫遷移', 'production migration') };
+  // 有人回覆請示後：重讀那則的 approvals 並重畫；卡片抽屜開著就一起重讀（下一步的「已同意 N／M」）
+  async function refreshApprovals(id) {
+    try {
+      const fresh = await api(`/api/messages/${encodeURIComponent(id)}`);
+      const m = state.byId.get(id);
+      if (!m || !fresh) return;
+      m.approvals = fresh.approvals;
+      refreshMsg(id);
+      if (work.openId && !work.editing) openCard(work.openId);
+    } catch {}
+  }
+  // 打字「同意照辦」沒算進上線三項的回覆（伺服器給 replyId）；還沒同意完才算
+  const typedIgnoredIds = m => new Set((m.approvals || []).filter(a => !a.done).flatMap(a => (a.typedOkIgnored || []).map(x => x.replyId)));
+  // 提示只放一處：按鈕下面，標出是哪則回覆（data-typed-ok＝回覆的 messageId）
+  const typedHint = m => { const ids = [...typedIgnoredIds(m)]; return ids.length ? `<div class="approval-warn" role="alert" data-typed-ok="${esc(ids.join(' '))}">${uiTxt('打字的同意照辦不算上線同意，請按上面的按鈕。', 'A typed reply does not count as release approval. Use the button above.')}</div>` : ''; };
+  function approvalsNote(m) {
+    const ap = m.approvals || [];
+    const typed = ap.some(a => a.typedOkIgnored?.length); // 打字「同意照辦」沒算：照樣列出「已同意 0／1，還差誰」
+    if (!ap.length || (!typed && ap.every(a => a.need <= 1 && !a.have))) return '';
+    return `<div class="muted small approvals-note" data-approvals>${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
+  }
   const authBtn = (m, kind, label, sha, plain) => `<button type="button" class="btn auth-btn${plain ? ' plain' : kind === 'push' ? ' push' : ''}" data-auth="${kind}" data-asha="${sha || ''}" data-amsg="${esc(m.messageId)}">${label}</button>`;
   function authConfirm(m, p) {
     const hint = p.text.includes('push')
@@ -7373,7 +7402,7 @@
         <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || q.proxyAsk || (missing && !textOnly) ? 'disabled' : ''}>${q.busy ? '送出中…' : sendLabel}</button>
         <button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''}>暫緩處理</button>
       </div>
-      ${grants.length ? grantNote(grants) : ''}
+      ${grants.length ? grantNote(grants) : ''}${approvalsNote(m)}${typedHint(m)}
       ${q.proxyAsk ? (() => { // 代答確認：動態字句用 L() 直接給英文；回覆裡的標記「代答／代為暫緩（名字）」是給 AI 讀的，英文介面也照原文
         const hold = q.proxyAsk === 'hold', who = esc(proxyFor(m).map(pid => state.participants.get(pid)?.name || pid).join('、')), tag = `${hold ? '代為暫緩' : '代答'}（${esc(state.me?.name || '')}）`;
         return `<div class="auth-confirm" role="group" aria-label="${hold ? L('確認暫緩', 'Confirm hold') : L('確認代答', 'Confirm answering for them')}"><b>${hold ? L(`這題是問 ${who} 的，確定要幫忙暫緩嗎？`, `This question is for ${who}. Put it on hold on their behalf?`) : L(`這題是問 ${who} 的，確定要代答嗎？`, `This question is for ${who}. Answer on their behalf?`)}</b>
@@ -7510,7 +7539,9 @@
       const answered = sent || repliesOf(m.messageId).some(r => !isMine(r) && poRole(r));
       const hasCommit = commitAsk;
       const showQuick = !hasCommit && !pushAsk;
-      if (sent) rows.push(answeredHtml(m, sent));
+      // 打字「同意照辦」沒算進上線三項時，按鈕留著讓人補按
+      const retry = sent && showQuick && (m.approvals || []).some(a => a.typedOkIgnored?.length && !a.done);
+      if (sent) { rows.push(answeredHtml(m, sent)); if (retry) rows.push(quickHtml(m)); }
       else if (pend && (pend.key === 'commit' || (showQuick && pend.key === 'need'))) rows.push(authConfirm(m, pend));
       else if (!answered && (hasCommit || showQuick)) rows.push(hasCommit
         ? ((rv = rvCommitBox(m)) => (rv ? rv.html : '') + (rv?.mismatch ? `<div class="auth-row rv-mm"><button type="button" class="btn auth-btn" data-rv-back="${esc(m.messageId)}">退回重新送審</button>${authBtn(m, 'commit', '仍要同意', '', true)}${reviewChangesLink(rvKeyOf(m),m.messageId)}</div>` : `<div class="auth-row"><span class="auth-title">授權 commit</span>${authBtn(m, 'commit', '💾 同意 commit（只存在本機）')}${reviewChangesLink(rvKeyOf(m), m.messageId)}</div>`))() // 審查欄
@@ -7544,7 +7575,8 @@
     const body = r.text.replace(/^\s*\[回覆\]\s*/, '');
     const qs = parseQuestions(m.text), picks = answerPicks(qs, body.replace(PROXY_RE, '')); // 代答的選項照樣標出
     const chosen = qs.map((qq, i) => { const o = picks[i] && qq.opts.find(x => x.key === picks[i]); return o ? `<span class="ans-pick">${qs.length > 1 ? `問題${qq.no} ` : ''}<b>${esc(o.key)}</b> ${esc(o.label)}<span class="ans-tag">已選</span></span>` : ''; }).join('');
-    return `<div class="auth-row sent answered"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>已回覆：</b><span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span><span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}</div>`;
+    const notYet = typedIgnoredIds(m).has(r.messageId); // 打字同意照辦沒算進上線同意 → 黃框、標題寫還沒算
+    return `<div class="auth-row sent answered${notYet ? ' not-counted' : ''}" data-answer-of="${esc(r.messageId)}"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>${notYet ? uiTxt('已回覆（還沒算同意）：', 'Replied (not counted yet): ') : '已回覆：'}</b><span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span><span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${approvalsNote(m)}</div>`;
   }
   // 收件匣要顯示 [需確認] 的完整題目與選項，原文不在目前載入範圍的先抓回來（只放進 byId，不插進訊息串）
   async function loadConfirmMsgs() {
@@ -12510,7 +12542,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       history.replaceState(history.state, '', location.pathname + location.search + '#diff/' + encodeURIComponent(cardId) + '/' + encodeURIComponent(r.roundId));
       body.innerHTML = '<p>載入中…</p>';
       delete foot.dataset.changeAuth;
-      foot.className='modal-foot cc-readonly'; foot.textContent = cw('只看：這張卡目前沒有人請你同意 commit。','Read only. There is no commit approval request for you.');
+      foot.className='modal-foot cc-readonly'; foot.textContent = ''; // 照新流程先 commit 再送審，不再提「沒有人請你同意 commit」
       try {
         const { manifest } = await api('/api/cards/' + encodeURIComponent(cardId) + '/review-changes/' + encodeURIComponent(r.roundId));
         if (generation !== current || !body.isConnected) return;
@@ -12580,6 +12612,25 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     if (button) openReviewChanges(button.dataset.changeCard, button.dataset.changeMessage, button.dataset.changeRound).catch(err => toast(err.message));
   });
 
+  // 卡片流程進度條（伺服器算好每一步的狀態與下一步，網頁只照著畫）
+  function flowHtml(d) {
+    const w = d.workflow;
+    if (!w || d.type === '決策' || d.type === NOTE) return '';
+    if (!w.flowId) return `<div class="flow-bar none muted small" data-flow>${uiTxt('這張卡沒套流程，照 AI 自己判斷', 'No workflow applies to this card; the AI decides')}</div>`;
+    // 照定稿：一條分段進度條（綠＝完成、藍＝現在、灰＝還沒到、斜線＝跳過），下面標步驟名稱；再寫「現在」哪一步、誰負責
+    const ST = { done: uiTxt('完成', 'Done'), skipped: uiTxt('跳過', 'Skipped'), ready: uiTxt('現在', 'Now'), pending: uiTxt('還沒到', 'Not yet') };
+    const who = a => a?.name || (a?.names?.length ? a.names.join('、') : a?.role || ''); // 角色換成擔任的人
+    const seg = s => `<li class="flow-step ${s.status}" title="${esc(s.name + ' · ' + ST[s.status] + (s.reason ? '：' + s.reason : '') + (s.revision ? ` · v${s.revision}` : ''))}"><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></li>`;
+    const nx = (w.next || []).map(n => `<b data-nt>${esc(n.name)}</b>（<span data-nt>${esc(who(n.assignee))}</span>${n.approval ? `${uiTxt('，已同意', ', approved')} ${n.approval.have}／${n.approval.need}${!n.approval.done && n.approval.missing?.length ? uiTxt('，還差 ', ', waiting for ') + `<span data-nt>${esc(n.approval.missing.map(p => p.name).join('、'))}</span>` : ''}` : n.needsApproval ? uiTxt('，要人同意', ', needs approval') : ''}）`).join('、');
+    const skipLine = s => `<li><span data-nt>${esc(s.name)}</span>${s.reason ? `：<span data-nt>${esc(s.reason)}</span>` : ''}${s.by?.name ? ` <span class="muted">· <span data-nt>${esc(s.by.name)}</span></span>` : ''}</li>`;
+    const skipped = w.steps.filter(s => s.status === 'skipped');
+    const removed = w.removed || [];
+    return `<div class="flow-bar" data-flow><div class="flow-head small"><b>${uiTxt('流程', 'Workflow')}</b> <span data-nt>${esc(w.flowName || '')}</span> <span class="muted">v${w.revision}</span></div>
+      <ol class="flow-steps" style="--flow-n:${w.steps.length}">${w.steps.map(seg).join('')}</ol>
+      ${nx ? `<p class="small flow-next">${uiTxt('現在：', 'Now: ')}${nx}</p>` : `<p class="small flow-next muted">${uiTxt('流程都走完了', 'All steps are complete')}</p>`}
+      ${skipped.length ? `<div class="small flow-skips"><b>${uiTxt('跳過的步驟', 'Skipped steps')}</b><ul>${skipped.map(skipLine).join('')}</ul></div>` : ''}
+      ${removed.length ? `<div class="small flow-skips flow-removed"><b>${uiTxt('流程已拿掉（之前的紀錄）', 'Removed from the workflow (earlier record)')}</b><ul>${removed.map(s => `<li><span data-nt>${esc(s.name)}</span>：${s.status === 'skipped' ? uiTxt('已跳過', 'skipped') : uiTxt('已完成', 'done')}${s.reason ? `（<span data-nt>${esc(s.reason)}</span>）` : ''}</li>`).join('')}</ul></div>` : ''}</div>`;
+  }
   function reviewHtml(d) {
     const r = d.review;
     if (!r || d.type === '決策' || d.type === NOTE) return '';
