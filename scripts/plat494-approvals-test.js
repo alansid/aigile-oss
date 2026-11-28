@@ -9,7 +9,8 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
   const repos = [{ url: 'https://github.com/x/plat', name: '平台版' }, { url: 'https://github.com/x/oss', name: '開源版' }];
   const items = askItems(`[需確認] 請同意這批\n請同意 push：${A}（平台版）\n請同意部署：${A}（平台版）\n- 請同意 push：\`${B}\`（https://github.com/x/oss/）`, repos);
   assert.deepEqual(items.map(i => [i.action, i.repoName, i.sha]), [['pushMain', '平台版', A], ['deploy', '平台版', A], ['pushMain', '開源版', B]]);
-  assert.deepEqual(repliedItems('[回覆] 同意照辦', items).length, 3, '同意照辦＝同意那則列出的每一項');
+  assert.deepEqual(repliedItems('[回覆] 同意照辦', items), [], '上線三項只認寫明的同意行，打字的同意照辦不算');
+  assert.deepEqual(repliedItems('[回覆] 同意照辦', askItems('[需確認] 請同意 commit 兩版', repos)).map(i => i.action), ['commit'], 'commit 照舊認同意照辦');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, items).map(i => i.action + i.sha), ['pushMain' + A], '只同意寫出的那一行');
   assert.deepEqual(repliedItems('[回覆] 暫緩處理', items), []);
   // 兩庫同一個 SHA：同意行要對到程式庫；沒寫庫名分不出來就不入帳；泛用或不是同意的文字不入帳
@@ -64,7 +65,7 @@ try {
   let ap = (await read(ask1.messageId)).approvals;
   assert.deepEqual(ap.map(x => [x.action, x.repoName, x.have, x.need]), [['pushMain', 'Demo', 0, 1], ['deploy', 'Demo', 0, 1]], JSON.stringify(ap));
   assert.deepEqual(ap[0].missing.map(x => x.name), ['管理員']);
-  await reply(other.token, ask1, '[回覆] 同意照辦');
+  await reply(other.token, ask1, `[回覆] 同意 push：${A}\n同意部署：${A}`);
   ap = (await read(ask1.messageId)).approvals;
   assert.equal(ap[0].have, 0, '不是所屬人類：記下但不算');
   assert.deepEqual(ap[0].notCounted.map(x => x.name), ['設計']);
@@ -75,7 +76,12 @@ try {
   ap = (await read(ask1.messageId)).approvals;
   assert.deepEqual(ap.map(x => [x.have, x.done]), [[1, true], [0, false]], '只同意 push 那一行；回兩次只算一位');
   await reply(owner.token, ask1, '[回覆] 同意照辦');
-  assert.ok((await read(ask1.messageId)).approvals.every(x => x.done));
+  ap = (await read(ask1.messageId)).approvals;
+  assert.deepEqual(ap.map(x => [x.action, x.done]), [['pushMain', true], ['deploy', false]], '打字同意照辦：部署不算');
+  assert.deepEqual(ap[1].typedOkIgnored?.map(x => x.by.name), ['管理員'], '請示上標出哪則打字回覆沒算');
+  await reply(owner.token, ask1, `[回覆] 同意部署：${A}`);
+  ap = (await read(ask1.messageId)).approvals;
+  assert.ok(ap.every(x => x.done) && !ap.some(x => x.typedOkIgnored), '補寫明的同意行後算數，提示消失');
 
   // 2. 照設定的流程：push main 要 2 位同意；作者本人預設不算
   const wf = `/api/projects/${P}/workflow`;
@@ -103,10 +109,10 @@ try {
   }
   await setRepos([DEMO]);
   const ask2 = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${B}（Demo）`);
-  await reply(owner.token, ask2, '[回覆] 同意照辦');
+  await reply(owner.token, ask2, `[回覆] 同意 push：${B}（Demo）`);
   ap = (await read(ask2.messageId)).approvals[0];
   assert.deepEqual([ap.have, ap.need, ap.missing.map(x => x.name)], [1, 2, ['設計']], JSON.stringify(ap));
-  await reply(other.token, ask2, '[回覆] 同意照辦');
+  await reply(other.token, ask2, `[回覆] 同意 push：${B}（Demo）`);
   ap = (await read(ask2.messageId)).approvals[0];
   assert.deepEqual([ap.have, ap.done], [2, true]);
 
@@ -153,7 +159,7 @@ try {
   gate = await hmark('hpush', 'done');
   assert.deepEqual([gate.status, gate.body.error?.code], [409, 'APPROVAL_REQUIRED'], '跳過改完成：照這一步的規則檢查同意');
   const askX = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${A}（Demo）`, { cardId: hot.cardId });
-  await reply(owner.token, askX, '[回覆] 同意照辦');
+  await reply(owner.token, askX, `[回覆] 同意 push：${A}（Demo）`);
   let hstep = (await hflow()).steps.find(s => s.stepId === 'hpush');
   const askY = await post(ai.token, `[需確認] 請同意 push\n請同意 push：${C}（Demo）`, { cardId: hot.cardId });
   gate = await hmark('hpush', 'done');
@@ -171,6 +177,8 @@ try {
   assert.deepEqual(w.steps.filter(s => s.status === 'done' || s.status === 'skipped').map(s => [s.stepId, s.revision]), [['dev', 1], ['commit', 1], ['ux', 1]]);
   // 畫面：請示下方顯示伺服器算的「已同意 2／2」；按鈕列出動作＋庫＋SHA 前 7 碼；卡片有流程進度條與下一步
   const ask4 = await post(ai.token, `[需確認] 請同意部署\n請同意部署：${C}（Demo）`, { replyFrom: [ownerId] });
+  const ask5 = await post(ai.token, `[需確認] 請同意正式庫遷移\n請同意正式庫遷移：${C}（Demo）`, { replyFrom: [ownerId] });
+  await reply(owner.token, ask5, '[回覆] 同意照辦');
   const { login, js } = await kit.browser(1280, 900);
   {
     await login(owner.token, '/p/main/messages');
@@ -179,6 +187,12 @@ try {
     await until(() => js(`[...document.querySelectorAll('button')].some(b => b.innerText.includes('同意部署 Demo ccccccc'))`), 15000, '同意按鈕帶庫名');
     await js(`[...document.querySelectorAll('button')].find(b => b.innerText.includes('同意部署 Demo ccccccc')).click(); true`);
     await until(() => js(`[...document.querySelectorAll('[data-approvals]')].some(x => x.innerText.includes('部署 Demo ccccccc：已同意 1／1'))`), 15000, '按同意後不用重新整理就看到已同意 1／1');
+    // 打字「同意照辦」沒算進遷移：那則下面明白提示，按鈕留著；按了按鈕才算數、提示消失
+    const m5 = `document.getElementById('msg-${ask5.messageId}')`;
+    await until(() => js(`!!${m5}?.querySelector('[data-typed-ok]')`), 15000, '打字同意照辦的提示');
+    assert.match(await js(`${m5}.querySelector('[data-typed-ok]').innerText`), /要按下面的同意按鈕才算數/);
+    await js(`[...${m5}.querySelectorAll('button')].find(b => b.innerText.includes('同意正式庫遷移 Demo ccccccc')).click(); true`);
+    await until(() => js(`${m5}.innerText.includes('正式庫遷移 Demo ccccccc：已同意 1／1') && !${m5}.querySelector('[data-typed-ok]')`), 15000, '按了按鈕才算數、提示消失');
     await login(owner.token, '/p/main/work');
     await until(() => js(`!!document.querySelector('[data-card="${cid}"]')`), 15000, '工作頁卡片');
     await js(`document.querySelector('[data-card="${cid}"]').click(); true`);

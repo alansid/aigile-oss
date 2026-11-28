@@ -8,6 +8,7 @@ const ASK_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫�
 const REPLY_RE = /(?<!不)同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?(?:[ \t]*[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?/g;
 const isAsk = text => /^\s*\[需確認\]/.test(text || '');
 const SHA_BOUND = new Set(['pushMain', 'deploy', 'migrate']); // 要綁確切版本的動作（執行授權）
+const TYPED_OK = 'typedOk'; // approvals 裡的提示列：打字「同意照辦」碰到上線三項（不算同意，target＝那則回覆）
 const norm = url => String(url || '').trim().replace(/\/+$/, '').toLowerCase();
 
 // 一則請示要同意的項目：push／部署／遷移各一行；沒有這些行、也不是選項題，寫到 commit／提交就是請同意 commit
@@ -25,7 +26,7 @@ export function askItems(text, repos = []) {
   return out;
 }
 
-// 人類的回覆同意了哪幾項：「同意照辦」＝這則列出的每一項；「同意 push：SHA（程式庫）」只同意那一行；「同意 commit」同意 commit
+// 人類的回覆同意了哪幾項：「同意照辦」＝這則列出的 commit 等沒有版本的項目；「同意 push：SHA（程式庫）」只同意那一行；「同意 commit」同意 commit
 // 同意行要對到動作、完整 SHA 與程式庫：寫了程式庫就要是同一個；沒寫只有在這則請示裡這個動作＋SHA 只有一項時才算，多庫分不出來就不入帳
 export function repliedItems(replyText, items, repos = []) {
   const text = String(replyText || '');
@@ -36,7 +37,8 @@ export function repliedItems(replyText, items, repos = []) {
   const hit = i => lines.some(l => same(l, i) && (l.label
     ? (repoOf(l.label) ?? l.label) === (i.repo || i.repoName)
     : items.filter(j => same(l, j)).length === 1));
-  return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : all || hit(i));
+  // push／部署／遷移是執行授權：只認寫明的同意行（按鈕送的就是），打字的「同意照辦」不算
+  return items.filter(i => i.action === 'commit' ? all || /同意[ \t]*commit/i.test(text) : SHA_BOUND.has(i.action) ? hit(i) : all || hit(i));
 }
 
 export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, reposMap, workflowOf, reviewOf, cardSeqByKey, assertWritable, ApiError, invalid, readJson, nowIso, isManager }) {
@@ -94,7 +96,12 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
       const author = people.get(m.author_id);
       if (author?.kind !== 'ai') continue; // 只算 AI 的請示：人類之間的 [需確認] 不是授權
       const mine = recs.filter(r => r.message_id === m.id);
-      out.set(m.id, items.map(i => summary(i, ruleOf(defs[m.project], cardOf.get(m.id), i.action, author, people, m.project), mine, people)));
+      // 打字回「同意照辦」但沒寫同意行：上線三項不算，標出是哪則回覆，網頁在那則回覆下提示要按按鈕
+      const typed = mine.filter(r => r.action === TYPED_OK).map(r => ({ replyId: r.target, by: nameOf(people, r.participant_id) }));
+      out.set(m.id, items.map(i => {
+        const x = summary(i, ruleOf(defs[m.project], cardOf.get(m.id), i.action, author, people, m.project), mine, people);
+        return SHA_BOUND.has(i.action) && !x.done && typed.length ? { ...x, typedOkIgnored: typed } : x;
+      }));
     }
     return out;
   }
@@ -103,10 +110,14 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
   async function recordReply(me, reply, askRow) {
     if (me.kind !== 'human' || !askRow || !isAsk(askRow.text) || askRow.author_id === me.id) return;
     const repos = await repoItems(askRow.project);
-    const items = repliedItems(reply.text, askItems(askRow.text, repos), repos);
-    if (!items.length) return;
-    await db.batch(items.map(i => ['INSERT OR IGNORE INTO approvals (message_id, reply_id, project, action, repo, target, participant_id, at) VALUES (?,?,?,?,?,?,?,?)',
-      [askRow.id, reply.messageId, askRow.project || null, i.action, i.repo, i.sha, me.id, reply.createdAt]]));
+    const asked = askItems(askRow.text, repos);
+    const items = repliedItems(reply.text, asked, repos);
+    // 打字「同意照辦」碰到上線三項：不入帳，但記下這則回覆，讓請示與網頁明白顯示「沒算」
+    const typed = /(?<!不)同意照辦/.test(reply.text) && asked.some(i => SHA_BOUND.has(i.action) && !items.includes(i));
+    const rows = [...items.map(i => [i.action, i.repo, i.sha]), ...(typed ? [[TYPED_OK, '', reply.messageId]] : [])];
+    if (!rows.length) return;
+    await db.batch(rows.map(([action, repo, target]) => ['INSERT OR IGNORE INTO approvals (message_id, reply_id, project, action, repo, target, participant_id, at) VALUES (?,?,?,?,?,?,?,?)',
+      [askRow.id, reply.messageId, askRow.project || null, action, repo, target, me.id, reply.createdAt]]));
   }
 
   // 這張卡流程要用的資料一次讀齊（進度顯示與標記步驟共用，判斷才會一致）

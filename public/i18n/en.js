@@ -4694,6 +4694,7 @@ window.AIGILE_EN = {
     "正式庫遷移": "production migration",
     "已同意": "Approved",
     "：已同意": ": Approved",
+    "打字的「同意照辦」不算 push／部署／正式庫遷移：這三項要按下面的同意按鈕才算數（按鈕會送出動作、完整 SHA 和程式庫）。": "A typed reply does not count for push, deploy or production migration. Use the approve button below; it sends the action, full SHA and repository.",
     "，已同意": ", approved",
     "現在：": "Now: ",
     "跳過的步驟": "Skipped steps",

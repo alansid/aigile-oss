@@ -7257,8 +7257,10 @@
   }
   function approvalsNote(m) {
     const ap = m.approvals || [];
-    if (!ap.length || ap.every(a => a.need <= 1 && !a.have)) return '';
-    return `<div class="muted small approvals-note" data-approvals>${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
+    const typed = ap.some(a => a.typedOkIgnored?.length); // 打字「同意照辦」碰到上線三項：明白說沒算，請按按鈕
+    if (!ap.length || (!typed && ap.every(a => a.need <= 1 && !a.have))) return '';
+    const warn = typed ? `<div class="approval-warn" role="alert" data-typed-ok>${uiTxt('打字的「同意照辦」不算 push／部署／正式庫遷移：這三項要按下面的同意按鈕才算數（按鈕會送出動作、完整 SHA 和程式庫）。', 'A typed reply does not count for push, deploy or production migration. Use the approve button below; it sends the action, full SHA and repository.')}</div>` : '';
+    return `<div class="muted small approvals-note" data-approvals>${warn}${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
   }
   const authBtn = (m, kind, label, sha, plain) => `<button type="button" class="btn auth-btn${plain ? ' plain' : kind === 'push' ? ' push' : ''}" data-auth="${kind}" data-asha="${sha || ''}" data-amsg="${esc(m.messageId)}">${label}</button>`;
   function authConfirm(m, p) {
@@ -7521,7 +7523,9 @@
       const answered = sent || repliesOf(m.messageId).some(r => !isMine(r) && poRole(r));
       const hasCommit = commitAsk;
       const showQuick = !hasCommit && !pushAsk;
-      if (sent) rows.push(answeredHtml(m, sent));
+      // 打字「同意照辦」沒算進上線三項時，按鈕留著讓人補按
+      const retry = sent && showQuick && (m.approvals || []).some(a => a.typedOkIgnored?.length && !a.done);
+      if (sent) { rows.push(answeredHtml(m, sent)); if (retry) rows.push(quickHtml(m)); }
       else if (pend && (pend.key === 'commit' || (showQuick && pend.key === 'need'))) rows.push(authConfirm(m, pend));
       else if (!answered && (hasCommit || showQuick)) rows.push(hasCommit
         ? ((rv = rvCommitBox(m)) => (rv ? rv.html : '') + (rv?.mismatch ? `<div class="auth-row rv-mm"><button type="button" class="btn auth-btn" data-rv-back="${esc(m.messageId)}">退回重新送審</button>${authBtn(m, 'commit', '仍要同意', '', true)}${reviewChangesLink(rvKeyOf(m),m.messageId)}</div>` : `<div class="auth-row"><span class="auth-title">授權 commit</span>${authBtn(m, 'commit', '💾 同意 commit（只存在本機）')}${reviewChangesLink(rvKeyOf(m), m.messageId)}</div>`))() // 審查欄

@@ -5003,3 +5003,4 @@ details.ui-fold[open] > summary > .ui-chev, .ui-fold-btn[aria-expanded="true"] >
 .flow-removed { color: var(--muted); }
 @media (max-width: 640px) { .flow-lbl { white-space: normal; font-size: 11px; word-break: break-all; } }
 .approvals-note .approval-line.done { opacity: .75; }
+.approval-warn { color: var(--danger); font-weight: 600; margin-bottom: 4px; }
