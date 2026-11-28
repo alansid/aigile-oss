@@ -110,6 +110,7 @@ try {
   await js("document.querySelector('[data-step-id=new-check]').click();document.querySelector('.wf-remove').click();document.querySelector('[data-step-id=submit]').click();true");
   assert.equal(await js("const required=document.querySelector('aside input[role=switch]'); required.checked && required.disabled"),true);
   await js("document.querySelector('.wf-template-picker').open=true;document.querySelector('.wf-template-picker').scrollIntoView({block:'start'});true");
+  assert.match(await js("document.querySelector('[data-flow-template=platform]').closest('section').querySelector('small').textContent"), /1 則發布請示 · 2 項需同意|1 release request · 2 actions require approval/);
   await snapshot('templates');
   for (const [template,count] of [['platform',8],['simple',5],['strict',9],['blank',0]]) {
     await js(`document.querySelector('[data-flow-template="${template}"]').click();true`);

@@ -97,6 +97,7 @@ window.AIGILE_EN = {
     "用這個": "Use this template",
     "步": " steps",
     "處要人同意": " require approval",
+    "1 則發布請示 · 2 項需同意": "1 release request · 2 actions require approval",
     "流程": "Flow",
     "開發": "Code",
     "提交": "Commit",

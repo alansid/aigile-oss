@@ -10586,9 +10586,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         for (const template of templates) {
           const card=node(grid,'section');
           node(card,'b',template.name);
-          const approvals=template.steps.filter(key => templateApproval(template,key)).length;
+          const approvals = template.steps.filter(key => templateApproval(template, key)).length;
+          const approvalSummary = template.id === 'platform'
+            ? L('1 則發布請示 · 2 項需同意','1 release request · 2 actions require approval')
+            : approvals+L('處要人同意',' require approval');
           node(card,'small',template.steps.length
-            ? template.steps.length+L('步',' steps')+' · '+approvals+L('處要人同意',' require approval')
+            ? template.steps.length+L('步',' steps')+' · '+approvalSummary
             : L('自己一步一步加','Add steps yourself'));
           if (template.steps.length) {
             const preview=node(card,'p'); preview.className='wf-template-steps';
