@@ -53,6 +53,8 @@ try {
     assert.equal(await js("document.querySelectorAll('[data-my-intro] textarea').length"),4);
     await js("document.querySelector('[data-intro-project]').click()");
     await until(()=>js("!!document.querySelector('[data-edit-row]')"),8000,'members and roles');
+    assert.deepEqual(await js("[...document.querySelectorAll('.intro-member .role-row > b')].map(row => row.title).sort()"),
+      ['DemoLead', 'DemoMemberWithALongDisplayName', 'DemoReader'], 'members and roles lists human members only');
     await js("document.querySelector('[data-edit-row]').click()");
     const detail = lang==='zh'?'負責驗收範例':'Reviews demo releases';
     await js(`const form=document.querySelector('.intro-member form'); form.elements.role.value='QA';form.elements.responsibility.value=${JSON.stringify(detail)};form.requestSubmit();true`);
@@ -60,6 +62,8 @@ try {
     await capture('PLAT-487-roles-'+suffix);
     await login(user.token,'/p/main/team');
     await until(()=>js("document.querySelectorAll('[data-team-intro]').length >= 2"),8000,'team members');
+    const aiRole = await js(`document.querySelector('.project-member[data-tm-id="${proposer.id}"] summary b > small')?.textContent`);
+    assert.match(aiRole, /^AI · (?:Designer|PG)\b/, 'team page still displays the AI role');
     await js("document.querySelectorAll('details.project-member').forEach(r=>r.open=!!r.querySelector('[data-team-intro]'));true");
     await until(()=>js("!!document.querySelector('.intro-read dd')"),8000,'expanded introduction');
     assert.ok(await js("[...document.querySelectorAll('[data-team-mention]')].some(b=>b.textContent.includes('›'))"));

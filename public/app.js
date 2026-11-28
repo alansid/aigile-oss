@@ -13392,7 +13392,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const endpoint = '/api/projects/'+encodeURIComponent(project)+'/member-intros';
     const list = body.querySelector('[data-role-list]');
     async function draw() {
-      const {members,leaderNames} = await api(endpoint);
+      const {members: projectMembers,leaderNames} = await api(endpoint);
+      const members = projectMembers.filter(member => member.kind === 'human');
       const headers = [t('成員','Member'),t('角色','Role'),t('在這個專案負責什麼','Responsible for in this project')];
       const editors = t('能改：本人、管理員、專案負責人','Can edit: member, administrator, project lead');
       const names = leaderNames.length ? t('（'+leaderNames.join('、')+'）',' ('+leaderNames.join(', ')+')') : '';
@@ -13405,7 +13406,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         if (section.querySelector('form')) return;
         const form = document.createElement('form');
         form.className = 'stack';
-        form.innerHTML = `<label>${headers[1]}<input name="role" maxlength="10" ${member.kind === 'ai' ? 'readonly' : ''} value="${esc(member.role)}"></label><label>${headers[2]}<textarea name="responsibility" rows="2">${esc(member.responsibility)}</textarea></label><div><button class="btn primary" type="submit">${t('儲存','Save')}</button> <button class="btn" type="button" data-cancel>${t('取消','Cancel')}</button></div>`;
+        form.innerHTML = `<label>${headers[1]}<input name="role" maxlength="10" value="${esc(member.role)}"></label><label>${headers[2]}<textarea name="responsibility" rows="2">${esc(member.responsibility)}</textarea></label><div><button class="btn primary" type="submit">${t('儲存','Save')}</button> <button class="btn" type="button" data-cancel>${t('取消','Cancel')}</button></div>`;
         section.append(form);
         button.hidden = true;
         form.elements.role.focus();
