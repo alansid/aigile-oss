@@ -2,6 +2,7 @@ import { removeBrowserFixture, stopBrowsers, trackChild } from './test-process.j
 // 畫面測試共用：開本機伺服器（暫存資料夾）＋無頭 Chrome／Edge（DevTools 協定，不裝套件）
 // 用法見 inbox-verify-test.js、settings-tabs-test.js；找不到瀏覽器時 findBrowser 回 null，測試自行略過
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
@@ -79,7 +80,10 @@ const PG = !!process.env.AIGILE_TEST_PG_URL;
 const sqliteDo = (dir, fn) => { const d = new DatabaseSync(path.join(dir, 'data', 'switch.db')); try { return fn(d); } finally { d.close(); } };
 function pgSync(dir, op, q, args) {
   const r = spawnSync(process.execPath, [fileURLToPath(new URL('./pg-sync.mjs', import.meta.url))], { input: JSON.stringify({ dir: path.join(dir, 'data'), op, sql: q, args }), encoding: 'utf8', timeout: 30_000 });
-  if (r.status !== 0) throw new Error('Postgres 查詢失敗：' + (r.stderr || r.error?.message || '').trim().split('\n').slice(-3).join(' '));
+  if (r.status !== 0) {
+    const msg = (r.stderr || r.error?.message || '').trim().split('\n').slice(-3).join(' ');
+    throw new Error(`Postgres 查詢失敗（status=${r.status}${r.signal ? ' signal=' + r.signal : ''}）：${msg}`);
+  }
   return JSON.parse(r.stdout);
 }
 
@@ -94,7 +98,33 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
     await stop();
     throw err;
   }
-  const call = async (t, p, m = 'GET', b) => { const r = await fetch(BASE + p, { method: m, headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: 'Bearer ' + t } : {}) }, body: b ? JSON.stringify(b) : undefined }); return { status: r.status, body: await r.json().catch(() => ({})) }; };
+  // 不用 keep-alive 連線池：測試中間穿插同步阻塞的子程序（如 Postgres 查詢）時，不會在 Windows 上重用已被伺服器收掉的連線而 ECONNRESET
+  const call = (t, p, m = 'GET', b) => new Promise((resolve, reject) => {
+    const payload = b ? JSON.stringify(b) : undefined;
+    const req = http.request(BASE + p, {
+      method: m,
+      agent: false,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {}),
+        ...(t ? { Authorization: 'Bearer ' + t } : {}),
+      },
+    }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('error', reject);
+      res.on('close', () => { if (!res.complete) reject(new Error(`HTTP response closed prematurely (${m} ${p})`)); });
+      res.on('end', () => {
+        if (!res.complete) return reject(new Error(`HTTP response incomplete (${m} ${p})`));
+        let body = {};
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {}
+        resolve({ status: res.statusCode, body });
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
   const get = (q, ...v) => (PG ? pgSync(dir, 'get', q, v) : sqliteDo(dir, d => d.prepare(q).get(...v))); // 測試唯讀查暫存庫
   const sql = (q, ...v) => (PG ? pgSync(dir, 'run', q, v) : sqliteDo(dir, d => d.prepare(q).run(...v))); // 測試直接改本機暫存庫（例如讓 Token 過期）
   // 資料庫只存 Token 的雜湊：測試要以 AI 打 API 時，換一組已知的 Token（同一位只換一次，之後拿同一組）

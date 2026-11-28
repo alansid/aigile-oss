@@ -111,6 +111,15 @@ try {
     await ui.login(human.token, '/');
     const waitFor = (selector) =>
       until(() => ui.js('!!document.querySelector(' + JSON.stringify(selector) + ')'), 15000, selector);
+    // 換寬度重進首頁時等新頁取代舊頁且 #app 顯示出來（#app 還在 hidden 時 .hub-v2 寬度是 0，容器查詢會算成預設 3 欄）
+    const openHome = async (label) => {
+      await ui.goto('/', label);
+      await until(
+        () => ui.js("document.querySelector('#boot')?.hidden === true && document.querySelector('#app')?.hidden === false && !!document.querySelector('.project-entry')"),
+        15000,
+        label
+      );
+    };
     const take = async (name, width) => {
       if (!process.env.AIGILE_SCREENSHOTS) return;
       const result = await ui.cdp('Page.captureScreenshot', { format: 'png' });
@@ -121,8 +130,7 @@ try {
     };
     for (const width of [1920, 1280, 375]) {
       await ui.cdp('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-      await ui.cdp('Page.navigate', { url: kit.BASE + '/' });
-      await waitFor('.project-entry');
+      await openHome('首頁 ' + width + 'px');
       if (await ui.js('!!document.querySelector(".ob-toggle[aria-expanded=true]")')) {
         await ui.js('document.querySelector(".ob-toggle").click()');
         await waitFor('.ob.collapsed');
@@ -204,8 +212,7 @@ try {
       assert.equal(await ui.js('document.querySelectorAll(".overview-chart>div").length'), 7);
       await take('overview', width);
       await ui.js('localStorage.setItem("aigile-lang","en")');
-      await ui.cdp('Page.navigate', { url: kit.BASE + '/' });
-      await waitFor('.project-entry');
+      await openHome('英文首頁 ' + width + 'px');
       await take('en-home', width);
       await ui.js('document.querySelector(".project-entry").click()');
       for (const [page, marker] of [['team', '.project-team [data-tm-id]'], ['overview', '.overview-chart']]) {
