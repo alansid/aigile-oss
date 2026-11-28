@@ -36,8 +36,8 @@ try {
     {...sample,id:'draft',name:'Code',action:'develop',completion:'manual'},
     {...sample,id:'submit',name:'Commit',approval:{...step.approval,required:true,eligibleIds:[owner.participant.participantId]},action:'commit',completion:'shaReported',dependsOn:['draft']},
     {...sample,dependsOn:['submit']},
-    {...sample,id:'accept',name:'UX check',action:'ux',completion:'acceptancePassed',dependsOn:['submit']},
-    {...sample,id:'int',name:'Integration tests',action:'integrate',completion:'testsPassed',dependsOn:['new-check','accept']}
+    {...sample,id:'int',name:'Integration tests',action:'integrate',completion:'testsPassed',dependsOn:['new-check','accept']},
+    {...sample,id:'accept',name:'UX check',action:'ux',completion:'acceptancePassed',dependsOn:['submit']}
   ]}]})).status,200);
   const agent = await kit.call(owner.token,'/api/my-ais','POST',{name:'WorkflowQA',projects:[pj],roleKey:'QA',role:'QA',duties:'d',style:'s',autonomy:'a',mustConfirm:'m',handoff:'h'});
   const aid=agent.body.participantId;
@@ -67,6 +67,8 @@ try {
   };
   assert.equal(await js("document.querySelectorAll('.wf-choice input[type=radio]').length"),2);
   assert.equal(await js("document.querySelectorAll('.parallel [data-step-id]').length"),2);
+  assert.equal(await js("document.querySelectorAll('[data-flow-template]').length"),4);
+  assert.deepEqual(await js("[...document.querySelectorAll('[data-step-id]')].map(b=>Number(b.textContent.split(' · ')[0]))"),[1,2,3,4,5]);
   await js("document.querySelector('[data-step-id=submit]').click();true");
   await js("const count=document.querySelector('aside input[type=number]'); count.value=3;count.dispatchEvent(new Event('input'));document.querySelector('.wf-count').scrollIntoView({block:'center'});true");
   assert.equal(await js("!!document.querySelector('.wf-count.warn')"),true);
@@ -107,5 +109,18 @@ try {
   await until(()=>js("document.querySelector('.workflow-form').dataset.readonly === 'false'"));
   await js("document.querySelector('[data-step-id=new-check]').click();document.querySelector('.wf-remove').click();document.querySelector('[data-step-id=submit]').click();true");
   assert.equal(await js("const required=document.querySelector('aside input[role=switch]'); required.checked && required.disabled"),true);
+  await js("document.querySelector('.wf-template-picker').open=true;document.querySelector('.wf-template-picker').scrollIntoView({block:'start'});true");
+  await snapshot('templates');
+  for (const [template,count] of [['platform',8],['simple',5],['strict',9],['blank',0]]) {
+    await js(`document.querySelector('[data-flow-template="${template}"]').click();true`);
+    assert.equal(await js("document.querySelectorAll('[data-step-id]').length"),count);
+  }
+  assert.equal(await js("document.querySelectorAll('.workflow-layout nav [data-navigate]').length"),5,'選範本只新增草稿流程');
+  await js("document.querySelector('.workflow-form button.primary').click();true");
+  const saveOutcome=await until(()=>js("!document.querySelector('.workflow-form') ? 'saved' : document.querySelector('.workflow-form [role=alert]').textContent"));
+  assert.equal(saveOutcome,'saved');
+  const persisted=await get();
+  assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,8,5,9,0]);
+  assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,26);
   console.log('Project workflow revision, access, validation, routing and responsive editor passed');
 } finally { await kit.stop(); }

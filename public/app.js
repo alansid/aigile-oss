@@ -10517,7 +10517,51 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     }
     const options = dict => Object.fromEntries(Object.entries(dict).map(([k,v])=>[k,optionName(k,v)]));
     const list = (obj,key) => [...new Set(obj[key].split(',').map(x=>x.trim()).filter(Boolean))];
+    const releaseRole = people.some(p => p.roleKey === 'REL') || project.roles?.some(role => role.key === 'REL')
+      ? 'REL' : 'SRE';
+    const templateSteps = {
+      develop: { action: 'develop', role: 'PG', completion: 'manual', deps: [] },
+      commit: { action: 'commit', role: 'PG', completion: 'shaReported', deps: ['develop'] },
+      review: { action: 'review', role: 'PG', completion: 'reviewPassed', deps: ['commit'] },
+      ux: { action: 'ux', role: 'UX', completion: 'acceptancePassed', deps: ['commit'], skipWhen: 'noUiChanges' },
+      qa: { action: 'custom', role: 'QA', completion: 'testsPassed', deps: ['review', 'ux'], name: 'QA' },
+      integrate: { action: 'integrate', role: releaseRole, completion: 'testsPassed', deps: ['review', 'ux', 'qa'] },
+      pushMain: { action: 'pushMain', role: releaseRole, completion: 'shaReported', deps: ['integrate'], approval: true },
+      deploy: { action: 'deploy', role: releaseRole, completion: 'releaseVerified', deps: ['pushMain', 'review'], approval: true },
+      close: { action: 'close', role: 'PO', completion: 'manual', deps: ['deploy'] },
+    };
+    const templates = [
+      { id: 'platform', name: L('平台現在的流程','Current platform flow'), steps: ['develop','commit','review','ux','integrate','pushMain','deploy','close'] },
+      { id: 'simple', name: L('精簡版','Streamlined'), steps: ['develop','commit','review','deploy','close'] },
+      { id: 'strict', name: L('嚴格版','Strict'), steps: ['develop','commit','review','ux','qa','integrate','pushMain','deploy','close'], extraApprovals: ['qa','commit'] },
+      { id: 'blank', name: L('從空白開始','Start from scratch'), steps: [] },
+    ];
+    const templateApproval = (template, key) => !!(templateSteps[key].approval || template.extraApprovals?.includes(key));
+    const templateStepName = (template, key) => template.id === 'simple' && key === 'deploy'
+      ? L('上線','Release') : templateSteps[key].name || optionName(key, actions[key]);
     let selectedFlow, selectedStep;
+    function addTemplate(template) {
+      const ids = new Map(template.steps.map(key => [key, newId()]));
+      const steps = template.steps.map(key => {
+        const step = templateSteps[key];
+        const prerequisites = key === 'deploy' && ids.has('pushMain') ? ['pushMain']
+          : key === 'integrate' && ids.has('qa') ? ['qa'] : step.deps;
+        return {
+          id: ids.get(key), name: templateStepName(template, key), action: step.action,
+          assignee: { kind: 'role', id: step.role }, completion: step.completion,
+          skipWhen: step.skipWhen || 'never', dependsOn: prerequisites.filter(dep => ids.has(dep)).map(dep => ids.get(dep)),
+          approval: { required: templateApproval(template, key), count: 1, allowAuthor: false, eligibleIds: [] },
+        };
+      });
+      selectedFlow = newId();
+      selectedStep = null;
+      draft.mode = 'configured';
+      draft.flows.push({
+        id: selectedFlow, name: steps.length ? template.name : L('新流程','New flow'), cardTypes: [],
+        isDefault: !draft.flows.some(flow => flow.isDefault && !flow.emergency), emergency: false, steps,
+      });
+      draw();
+    }
     function draw() {
       body.replaceChildren();
       const form=node(body,'fieldset'); form.className='stack workflow-form'; form.dataset.readonly=String(!editable());
@@ -10533,6 +10577,28 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         node(choice,'b',title);node(choice,'small',description);
       }
       node(form,'p',L('流程沒寫到的情況：在群組請專案負責人確認。','When the flow does not cover a situation, ask the project lead in the group.'));
+      if (editable()) {
+        const picker=node(form,'details');
+        picker.className='ui-fold wf-template-picker';
+        picker.open=!draft.flows.length;
+        node(picker,'summary',L('先選範本，再自己改','Choose a template, then customize it'));
+        const grid=node(picker,'div'); grid.className='wf-templates';
+        for (const template of templates) {
+          const card=node(grid,'section');
+          node(card,'b',template.name);
+          const approvals=template.steps.filter(key => templateApproval(template,key)).length;
+          node(card,'small',template.steps.length
+            ? template.steps.length+L('步',' steps')+' · '+approvals+L('處要人同意',' require approval')
+            : L('自己一步一步加','Add steps yourself'));
+          if (template.steps.length) {
+            const preview=node(card,'p'); preview.className='wf-template-steps';
+            for (const key of template.steps) node(preview,'span',templateStepName(template,key));
+          }
+          const use=button(card,L('用這個','Use this template'),()=>addTemplate(template));
+          use.dataset.flowTemplate=template.id;
+          use.setAttribute('aria-label',L('用這個','Use this template')+' · '+template.name);
+        }
+      }
       const repos=new Map(draft.repositories.map(r=>[r.url,r]));
       for (const row of project.repositories || []) if (!repos.has(row.url)) repos.set(row.url,{url:row.url,canPushBranch:false,diffSource:'none',allowContent:false,visibility:'local'});
       draft.repositories=[...repos.values()].filter(r=>(project.repositories || []).some(x=>x.url===r.url));
@@ -10579,11 +10645,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
             for(const p of peers){seen.add(p.id);parents.set(p.id,row);}
           }
         }
+        const displayNumber = new Map([...parents.keys()].map((id,index) => [id,index+1]));
         for (const [i,step] of flow.steps.entries()) {
           const approvalLocked=step.action==='commit' && !flow.steps.some(s=>s.action==='review');
           if (approvalLocked) step.approval.required=true;
           const batch=['integrate','pushMain','migrate','deploy'].includes(step.action);
-          const pick=button(parents.get(step.id),(i+1)+' · '+step.name,()=>{selectedStep=step.id;draw();});
+          const pick=button(parents.get(step.id),displayNumber.get(step.id)+' · '+step.name,()=>{selectedStep=step.id;draw();});
           pick.dataset.navigate='true'; pick.setAttribute('aria-current',String(selectedStep===step.id));
           node(pick,'small',(batch?L('專案批次','Project batch'):L('每張卡','Per card'))+' · '+optionName(step.completion,completion[step.completion]));
           if(step.dependsOn.length) node(pick,'small',L('前置：','Requires ')+step.dependsOn.map(id=>flow.steps.find(s=>s.id===id)?.name).join(L('、',', ')));
@@ -10596,7 +10663,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
             node(tags,'span','🙋 '+L('要人同意','Approval')+' · '+(approvers.join(L('、',', '))||L('專案成員','Project members'))+' · '+step.approval.count+L(' 位',' required'));
           }
           if (selectedStep!==step.id || !editable()) continue;
-          const box=node(side,'fieldset'); node(box,'legend',(i+1)+' · '+step.name);
+          const box=node(side,'fieldset'); node(box,'legend',displayNumber.get(step.id)+' · '+step.name);
           field(box,L('步驟名稱','Step name'),step,'name');
           field(box,L('動作','Action'),step,'action',options(actions));
           field(box,L('完成條件','Completion'),step,'completion',options(completion));

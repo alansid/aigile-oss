@@ -88,6 +88,15 @@ window.AIGILE_EN = {
       "異動紀錄": "change log"
   },
   dict: {
+    "先選範本，再自己改": "Choose a template, then customize it",
+    "平台現在的流程": "Current platform flow",
+    "精簡版": "Streamlined",
+    "嚴格版": "Strict",
+    "從空白開始": "Start from scratch",
+    "自己一步一步加": "Add steps yourself",
+    "用這個": "Use this template",
+    "步": " steps",
+    "處要人同意": " require approval",
     "流程": "Flow",
     "開發": "Code",
     "提交": "Commit",
