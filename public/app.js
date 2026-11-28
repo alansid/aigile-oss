@@ -4508,8 +4508,13 @@
     drawAiNow(); // 卡片到了，「在做」才準
     await loadSuggestions();
   }
+  // 建議清單有讀取序號：增量同步和整包讀取都會讀，晚發的先回來時，早發的回來就不寫
+  let suggGen = 0;
+  const suggRequest = () => ({ gen: ++suggGen, p: api('/api/suggestions?state=pending') });
   async function loadSuggestions() {
-    work.sugg = (await api('/api/suggestions?state=pending')).items;
+    const r = suggRequest(), d = await r.p;
+    if (r.gen !== suggGen) return;
+    work.sugg = d.items;
     updateTodoBadge();
   }
   // 增量同步：只讀上次之後有變動的卡片
@@ -4520,9 +4525,11 @@
   async function syncCards() {
     if (!work.loaded) return;
     work.lastSync = Date.now();
-    const [d, sg] = await Promise.all([cardsChangedSince(work.since || ''), api('/api/suggestions?state=pending')]);
-    const suggChanged = JSON.stringify(sg.items.map(x => x.suggestionId)) !== JSON.stringify((work.sugg || []).map(x => x.suggestionId));
-    work.sugg = sg.items;
+    const sr = suggRequest();
+    const [d, sg] = await Promise.all([cardsChangedSince(work.since || ''), sr.p]);
+    const suggNow = sr.gen === suggGen; // 之後又讀過建議清單，這次的比較舊就不寫
+    const suggChanged = suggNow && JSON.stringify(sg.items.map(x => x.suggestionId)) !== JSON.stringify((work.sugg || []).map(x => x.suggestionId));
+    if (suggNow) work.sugg = sg.items;
     updateTodoBadge();
     if (!d.items.length && !suggChanged) return;
     const archMoved = d.items.some(c => c.status === '已封存' || work.cards.get(c.cardId)?.status === '已封存');
@@ -13291,15 +13298,16 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   function skillList(fresh = false) {
     if (skillsLoading && !fresh) return skillsLoading;
     const gen = ++skillsGen;
-    const p = api('/api/skills').then(d => ({ ...d, current: () => gen === skillsGen }));
+    const current = () => gen === skillsGen;
+    const p = api('/api/skills').then(d => ({ d, current }), err => ({ err, current })); // 失敗也保留序號，舊的失敗不清掉新的清單
     skillsLoading = p;
-    p.catch(() => {}).finally(() => { if (skillsLoading === p) skillsLoading = null; });
+    p.finally(() => { if (skillsLoading === p) skillsLoading = null; });
     return p;
   }
   async function loadAdminTodo() {
     if (!isAdmin()) return;
-    const [sk, iv] = await Promise.all([skillList().catch(() => null), api('/api/invites').catch(() => null)]);
-    if (sk?.current()) perm.admSkills = sk.items.filter(x => x.canReview);
+    const [sk, iv] = await Promise.all([skillList(), api('/api/invites').catch(() => null)]);
+    if (sk.d && sk.current()) perm.admSkills = sk.d.items.filter(x => x.canReview);
     if (iv) perm.invites = iv.items;
     admBadge();
     if (state.page === 'perm' && perm.tab === 'admin') drawPerm();
@@ -13950,8 +13958,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   async function loadJoins(fresh = false) {
     const reviews = loadMyReviews(); // 請你審查：跟申請、技能一起抓，不多等一輪
     if (!joinReviewer()) { work.joins = []; await reviews; return; }
-    const [j, k] = await Promise.all([api('/api/join-requests').catch(() => null), skillList(fresh).catch(() => null), reviews]); // 申請、技能一起到，畫面不會先少一件
-    work.joins = j?.items || []; if (!k || k.current()) work.skillRev = (k?.items || []).filter(x => x.canReview);
+    const [j, k] = await Promise.all([api('/api/join-requests').catch(() => null), skillList(fresh), reviews]); // 申請、技能一起到，畫面不會先少一件
+    work.joins = j?.items || []; if (k.current()) work.skillRev = (k.d?.items || []).filter(x => x.canReview);
   }
   // PLAT-381：「要你處理」裡直接拒絕加入申請、看技能、核准技能
   document.addEventListener('click', async e => {

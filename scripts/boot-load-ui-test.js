@@ -18,6 +18,10 @@ try {
   const aiTok = kit.aiToken(ai.participantId);
   const K = (await call(aiTok, '/api/cards', 'POST', { requestId: 'k', project: PJ, title: '標題版本一', ownerId: ai.participantId, status: '進行中' })).body;
   assert.ok(K.cardId, '建卡：' + JSON.stringify(K));
+  // 一般成員上傳兩個含腳本的技能，等管理員（劉昱志）核准
+  const chen = (await call(null, '/api/join', 'POST', { name: '陳大文', role: 'PG' })).body;
+  assert.equal((await call(liu.token, `/api/participants/${chen.participant.participantId}/projects`, 'PUT', { projects: [PJ] })).status, 200);
+  for (const n of ['deploy-check', 'lint-check']) assert.equal((await call(chen.token, `/api/projects/${encodeURIComponent(PJ)}/skills`, 'POST', { files: [{ path: 'SKILL.md', text: `---\nname: ${n}\ndescription: 檢查\n---\n照著做\n` }, { path: 'scripts/run.sh', text: 'echo hi\n' }] })).body.status, 'pending', n + ' 等核准');
   const retitle = async title => { const c = (await call(aiTok, `/api/cards/${K.cardId}`)).body; assert.equal((await call(aiTok, `/api/cards/${K.cardId}`, 'PATCH', { title, version: c.version })).status, 200); };
 
   const { js, login } = await kit.browser();
@@ -85,12 +89,12 @@ try {
       const p = of.call(this, u, o), h = window.__holds.find(x => !x.used && x.re.test(String(u)));
       if (!h) return p;
       h.used = true;
-      return new Promise(res => { h.release = () => res(p); });
+      return new Promise((res, rej) => { h.release = () => (h.fail ? rej(new TypeError('Failed to fetch')) : res(p)); }); // fail：晚到時當成連線失敗
     };
     window.__now = Date.now.bind(Date); window.__shift = 0;
     return true;
   })()`);
-  const hold = re => js(`window.__holds.push({ re: ${re} }) - 1`);
+  const hold = (re, fail = false) => js(`window.__holds.push({ re: ${re}, fail: ${fail} }) - 1`);
   const held = i => until(() => js(`window.__holds[${i}].used`), 15000, '先發的讀取已送出');
   const release = async i => { await js(`window.__holds[${i}].release(); true`); await new Promise(r => setTimeout(r, 800)); };
   const poll = ms => js(`window.__shift += ${ms}; Date.now = () => window.__now() + window.__shift; document.dispatchEvent(new Event('visibilitychange')); true`); // 讓輪詢以為過了一段時間：重讀團隊狀態、增量同步卡片
@@ -118,6 +122,28 @@ try {
   await until(() => boardHas('標題版本三'), 15000, '新的同步把標題改成版本三');
   await release(hc);
   assert.ok(await boardHas('標題版本三') && !(await boardHas('標題版本二')), '舊的同步晚到，看板不回到版本二');
+
+  // 建議清單：舊的（還沒有「建議二號」）晚到，不能把新的蓋掉
+  const hg = await hold('/\\/api\\/suggestions\\?/');
+  await poll(100_000); await held(hg);
+  assert.ok((await call(aiTok, '/api/suggestions', 'POST', { requestId: 'sg2', kind: 'create', project: PJ, title: '建議二號', ownerId: liu.participant.participantId, why: '測試用' })).status < 300);
+  await poll(100_000);
+  await until(() => boardHas('建議二號'), 15000, '新的同步顯示建議二號');
+  await release(hg);
+  assert.ok(await boardHas('建議二號'), '舊的建議清單晚到，看板上的新建議不被蓋掉');
+
+  // 技能清單：舊的請求晚到又失敗，不能清掉核准後重讀的新清單
+  await js(`history.pushState(null, '', '/p/' + encodeURIComponent(${JSON.stringify(PJ)}) + '/inbox'); dispatchEvent(new PopStateEvent('popstate')); true`);
+  const skRows = () => js(`document.querySelectorAll('#page-work [data-skrev-row]').length`);
+  await until(async () => (await skRows()) === 2, 15000, '要你處理列出兩個待核准技能');
+  const hs = await hold('/\\/api\\/skills$/', true);
+  await poll(400_000); await held(hs); // 收件匣定時重讀 → 加入申請與技能清單（先發、之後會失敗）
+  await js(`document.querySelector('#page-work [data-lead-skok]').click(); true`);
+  await until(() => js(`!!document.querySelector('.confirm-root [data-ok]')`), 10000, '核准確認視窗');
+  await js(`document.querySelector('.confirm-root [data-ok]').click(); true`);
+  await until(async () => (await skRows()) === 1, 15000, '核准後重讀，剩一個待核准');
+  await release(hs);
+  assert.equal(await skRows(), 1, '舊的技能請求晚到又失敗，不清掉新的清單');
 
   console.log('boot-load-ui-test：通過', JSON.stringify({ boot: boot.length, scans: r.scans, nested: r2.scans }));
 } finally {
