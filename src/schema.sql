@@ -722,6 +722,7 @@ CREATE TABLE IF NOT EXISTS card_steps (
   card_seq INTEGER NOT NULL,
   flow_id TEXT NOT NULL,
   step_id TEXT NOT NULL,
+  name TEXT,
   status TEXT NOT NULL,
   revision INTEGER NOT NULL,
   reason TEXT,

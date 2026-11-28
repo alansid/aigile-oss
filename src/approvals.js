@@ -109,13 +109,15 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     if (!flow) return { flowId: null, note: '這張卡沒套流程，照 AI 自己判斷' };
     const people = await peopleMap(ctx);
     const [marks, recs, review] = await Promise.all([
-      db.all('SELECT step_id, status, revision, reason, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', c.seq, flow.id),
+      db.all('SELECT step_id, name, status, revision, reason, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', c.seq, flow.id),
       db.all('SELECT a.message_id, a.action, a.repo, a.target, a.participant_id FROM approvals a JOIN card_msgs cm ON cm.message_id = a.message_id WHERE cm.card_seq = ?', c.seq),
       reviewOf(c, ctx).catch(() => null),
     ]);
     const mark = new Map(marks.map(m => [m.step_id, m]));
     const auto = s => (s.completion === 'reviewPassed' && review?.state === 'passed') || (s.completion === 'acceptancePassed' && !!c.verified_at);
-    const who = a => a.kind === 'person' ? nameOf(people, a.id) : { role: a.id };
+    // 負責人顯示名字：指定角色就列專案裡擔任這個角色的成員（找不到人才只給角色）
+    const roleNames = id => [...people.values()].filter(p => p.status === 'active' && projectsOf(p).includes(c.project) && !roIn(p, c.project) && [p.role_key, p.role].includes(id)).map(p => p.name);
+    const who = a => a.kind === 'person' ? nameOf(people, a.id) : { role: a.id, names: roleNames(a.id) };
     const steps = flow.steps.map(s => {
       const m = mark.get(s.id);
       const status = m ? m.status : auto(s) ? 'done' : 'pending';
@@ -130,7 +132,10 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
         needsApproval: !!rule.need, ...(approval ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}) };
     });
     for (const s of steps) if (next.some(n => n.stepId === s.stepId)) s.status = 'ready';
-    return { flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next };
+    // 改流程拿掉的步驟：先前已完成／跳過的紀錄照樣列出，標 removed，不讓「已跳過」整格消失
+    const live = new Set(flow.steps.map(s => s.id));
+    const removed = marks.filter(m => !live.has(m.step_id)).map(m => ({ stepId: m.step_id, name: m.name || m.step_id, status: m.status, revision: m.revision, at: m.at, by: nameOf(people, m.by_id), ...(m.reason ? { reason: m.reason } : {}), removed: true }));
+    return { flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next, ...(removed.length ? { removed } : {}) };
   }
 
   // 標記步驟完成或跳過：卡片負責人、該步負責的人或專案負責人。審查／驗收的完成由平台算；設了「沒改畫面／資料庫就跳過」的可以寫原因跳過
@@ -158,8 +163,8 @@ export function registerApprovals({ db, route, peopleMap, projectsOf, roIn, repo
     const gate = now.next.find(n => n.stepId === step.id)?.approval;
     if (body.status === 'done' && gate && !gate.done) throw new ApiError(409, 'APPROVAL_REQUIRED', `這一步要 ${gate.need} 位同意，目前 ${gate.have} 位${gate.missing.length ? '，還差 ' + gate.missing.map(p => p.name).join('、') : ''}`);
     const at = nowIso();
-    await db.run('INSERT INTO card_steps (card_seq, flow_id, step_id, status, revision, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET status = excluded.status, revision = excluded.revision, reason = excluded.reason, by_id = excluded.by_id, at = excluded.at',
-      c.seq, flow.id, step.id, body.status, definition.revision, reason || null, me.id, at);
+    await db.run('INSERT INTO card_steps (card_seq, flow_id, step_id, name, status, revision, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET name = excluded.name, status = excluded.status, revision = excluded.revision, reason = excluded.reason, by_id = excluded.by_id, at = excluded.at',
+      c.seq, flow.id, step.id, step.name, body.status, definition.revision, reason || null, me.id, at);
     await db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, at, me.id, 'API', `流程「${step.name}」${body.status === 'done' ? '完成' : '跳過：' + reason}（v${definition.revision}）`);
     return cardWorkflow(c, ctx);
   });

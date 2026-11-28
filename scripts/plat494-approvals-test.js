@@ -143,13 +143,15 @@ try {
     await until(() => js(`!!document.querySelector('[data-approvals]')`), 15000, '同意進度');
     assert.match(await js(`[...document.querySelectorAll('[data-approvals]')].map(x => x.innerText).join('|')`), /push Demo bbbbbbb：已同意 2／2 ✓/);
     await until(() => js(`[...document.querySelectorAll('button')].some(b => b.innerText.includes('同意部署 Demo ccccccc'))`), 15000, '同意按鈕帶庫名');
+    await js(`[...document.querySelectorAll('button')].find(b => b.innerText.includes('同意部署 Demo ccccccc')).click(); true`);
+    await until(() => js(`[...document.querySelectorAll('[data-approvals]')].some(x => x.innerText.includes('部署 Demo ccccccc：已同意 1／1'))`), 15000, '按同意後不用重新整理就看到已同意 1／1');
     await login(owner.token, '/p/main/work');
     await until(() => js(`!!document.querySelector('[data-card="${cid}"]')`), 15000, '工作頁卡片');
     await js(`document.querySelector('[data-card="${cid}"]').click(); true`);
     await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, '流程進度條');
     const bar = await js("document.querySelector('#card-drawer [data-flow]').innerText");
     assert.match(bar, /交付 v2/);
-    assert.match(bar, /下一步：審查/);
+    assert.match(bar, /現在：審查（設計）/, '負責角色換成擔任的人');
     assert.equal(await js("document.querySelectorAll('#card-drawer .flow-step.done').length"), 2);
     assert.equal(await js("document.querySelectorAll('#card-drawer .flow-step.skipped').length"), 1);
     // 英文介面：同意進度、按鈕、進度條都有英文；步驟名稱、人名照原文
@@ -164,7 +166,7 @@ try {
     await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, 'Workflow bar');
     const barEn = await js("document.querySelector('#card-drawer [data-flow]').innerText");
     assert.match(barEn, /Workflow 交付 v2/);
-    assert.match(barEn, /Next: 審查/);
+    assert.match(barEn, /Now: 審查（設計）/);
     await js("localStorage.removeItem('aigile-lang'); true");
   }
   void ask4;
@@ -175,9 +177,16 @@ try {
   gate = await mark(other.token, 'ux', 'skipped', '沒改畫面');
   assert.deepEqual([gate.status, gate.body.error?.code], [403, 'READ_ONLY'], JSON.stringify(gate.body));
   assert.equal((await kit.call(owner.token, '/api/members/matrix', 'PUT', { changes: [{ id: otherId, readOnlyIn: [] }] })).status, 200);
+  // 改流程拿掉 UX 驗收：先前「已跳過」的紀錄照樣列在 removed，不會整格不見
+  const cur3 = (await kit.call(owner.token, wf)).body;
+  const dropUx = list => list.filter(s => s.id !== 'ux').map(s => s.id === 'push' ? { ...s, dependsOn: ['check'] } : s);
+  assert.equal((await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: cur3.revision, flows: cur3.flows.map(f => ({ ...f, steps: dropUx(f.steps) })), repositories: [] })).status, 200);
+  w = await flowOf();
+  assert.ok(!w.steps.some(s => s.stepId === 'ux'));
+  assert.deepEqual(w.removed.map(s => [s.stepId, s.name, s.status, s.reason]), [['ux', 'UX 驗收', 'skipped', '沒改畫面']]);
   // 5. 沒套到流程的卡
   const note = (await kit.call(ai.token, '/api/cards', 'POST', { project: pj, title: '決策卡', type: '決策', question: 'q', options: ['a', 'b'], requestId: 'c494b' })).body;
-  const other2 = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 2, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: false, emergency: false, steps }], repositories: [] });
+  const other2 = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: cur3.revision + 1, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: false, emergency: false, steps: dropUx(steps) }], repositories: [] });
   assert.equal(other2.status, 200, JSON.stringify(other2.body));
   assert.match((await kit.call(ai.token, '/api/cards/' + note.cardId)).body.workflow.note, /沒套流程/);
   console.log('plat494-approvals-test：全部通過');

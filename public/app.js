@@ -3243,6 +3243,7 @@
     if (parent && /^\s*\[需確認\]/.test(parent.text) && (state.participants.get(m.author.participantId) || m.author).memberType === 'human') {
       work.answered?.add(parent.messageId); updateTodoBadge(); if (state.page === 'inbox') setTimeout(renderWork, 1500); // 先看到「已回覆」，再從收件匣移走
       loadTeam().then(() => { updateTodoBadge(); if (state.page === 'inbox' || state.page === 'hub') renderWork(); }).catch(() => {}); // 回覆後收件匣移除
+      if (parent.approvals || grantAsks(parent.text).length) refreshApprovals(parent.messageId); // 人類回覆後重讀伺服器算的同意進度
     }
     state.messages.push(m);
     state.byId.set(m.messageId, m);
@@ -7243,6 +7244,17 @@
   const grantNote = gs => `<div class="muted small grant-note"><span>按下會送出：</span>${gs.map(g => `<div class="grant-line" data-nt>${grantHead(g)}<code>${esc(g.sha)}</code>${g.repo ? `（${esc(g.repo)}）` : ''}</div>`).join('')}</div>`;
   // 伺服器算的同意進度（已同意 1／2、還差誰）；誰算數、要幾位都由伺服器給，網頁不自己算。只要一位、還沒人同意時不顯示
   const APPROVAL_ACT = { commit: 'commit', pushMain: 'push', deploy: L('部署', 'deploy'), migrate: L('正式庫遷移', 'production migration') };
+  // 有人回覆請示後：重讀那則的 approvals 並重畫；卡片抽屜開著就一起重讀（下一步的「已同意 N／M」）
+  async function refreshApprovals(id) {
+    try {
+      const fresh = await api(`/api/messages/${encodeURIComponent(id)}`);
+      const m = state.byId.get(id);
+      if (!m || !fresh) return;
+      m.approvals = fresh.approvals;
+      refreshMsg(id);
+      if (work.openId && !work.editing) openCard(work.openId);
+    } catch {}
+  }
   function approvalsNote(m) {
     const ap = m.approvals || [];
     if (!ap.length || ap.every(a => a.need <= 1 && !a.have)) return '';
@@ -12420,7 +12432,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       history.replaceState(history.state, '', location.pathname + location.search + '#diff/' + encodeURIComponent(cardId) + '/' + encodeURIComponent(r.roundId));
       body.innerHTML = '<p>載入中…</p>';
       delete foot.dataset.changeAuth;
-      foot.className='modal-foot cc-readonly'; foot.textContent = cw('只看：這張卡目前沒有人請你同意 commit。','Read only. There is no commit approval request for you.');
+      foot.className='modal-foot cc-readonly'; foot.textContent = ''; // 照新流程先 commit 再送審，不再提「沒有人請你同意 commit」
       try {
         const { manifest } = await api('/api/cards/' + encodeURIComponent(cardId) + '/review-changes/' + encodeURIComponent(r.roundId));
         if (generation !== current || !body.isConnected) return;
@@ -12495,13 +12507,19 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const w = d.workflow;
     if (!w || d.type === '決策' || d.type === NOTE) return '';
     if (!w.flowId) return `<div class="flow-bar none muted small" data-flow>${uiTxt('這張卡沒套流程，照 AI 自己判斷', 'No workflow applies to this card; the AI decides')}</div>`;
-    const ST = { done: ['✓', uiTxt('完成', 'Done')], skipped: ['↷', uiTxt('跳過', 'Skipped')], ready: ['▶', uiTxt('現在', 'Now')], pending: ['○', uiTxt('還沒到', 'Not yet')] };
-    const who = a => a?.name || a?.role || '';
-    const step = s => `<li class="flow-step ${s.status}" title="${esc(ST[s.status][1] + (s.reason ? '：' + s.reason : '') + (s.revision ? ` · v${s.revision}` : ''))}"><span class="flow-ic">${ST[s.status][0]}</span><span data-nt>${esc(s.name)}</span><span class="muted small" data-nt>${esc(who(s.assignee))}</span></li>`;
-    const nx = (w.next || []).map(n => `<span data-nt>${esc(n.name)}</span>（<span data-nt>${esc(who(n.assignee))}</span>${n.approval ? `，${uiTxt('已同意', 'approved')} ${n.approval.have}／${n.approval.need}` : n.needsApproval ? uiTxt('，要人同意', ', needs approval') : ''}）`).join('、');
+    // 照定稿：一條分段進度條（綠＝完成、藍＝現在、灰＝還沒到、斜線＝跳過），下面標步驟名稱；再寫「現在」哪一步、誰負責
+    const ST = { done: uiTxt('完成', 'Done'), skipped: uiTxt('跳過', 'Skipped'), ready: uiTxt('現在', 'Now'), pending: uiTxt('還沒到', 'Not yet') };
+    const who = a => a?.name || (a?.names?.length ? a.names.join('、') : a?.role || ''); // 角色換成擔任的人
+    const seg = s => `<li class="flow-step ${s.status}" title="${esc(s.name + ' · ' + ST[s.status] + (s.reason ? '：' + s.reason : '') + (s.revision ? ` · v${s.revision}` : ''))}"><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></li>`;
+    const nx = (w.next || []).map(n => `<b data-nt>${esc(n.name)}</b>（<span data-nt>${esc(who(n.assignee))}</span>${n.approval ? `${uiTxt('，已同意', ', approved')} ${n.approval.have}／${n.approval.need}${!n.approval.done && n.approval.missing?.length ? uiTxt('，還差 ', ', waiting for ') + `<span data-nt>${esc(n.approval.missing.map(p => p.name).join('、'))}</span>` : ''}` : n.needsApproval ? uiTxt('，要人同意', ', needs approval') : ''}）`).join('、');
+    const skipLine = s => `<li><span data-nt>${esc(s.name)}</span>${s.reason ? `：<span data-nt>${esc(s.reason)}</span>` : ''}${s.by?.name ? ` <span class="muted">· <span data-nt>${esc(s.by.name)}</span></span>` : ''}</li>`;
+    const skipped = w.steps.filter(s => s.status === 'skipped');
+    const removed = w.removed || [];
     return `<div class="flow-bar" data-flow><div class="flow-head small"><b>${uiTxt('流程', 'Workflow')}</b> <span data-nt>${esc(w.flowName || '')}</span> <span class="muted">v${w.revision}</span></div>
-      <ol class="flow-steps">${w.steps.map(step).join('')}</ol>
-      ${nx ? `<p class="small flow-next">${uiTxt('下一步：', 'Next: ')}${nx}</p>` : `<p class="small flow-next muted">${uiTxt('流程都走完了', 'All steps are complete')}</p>`}</div>`;
+      <ol class="flow-steps" style="--flow-n:${w.steps.length}">${w.steps.map(seg).join('')}</ol>
+      ${nx ? `<p class="small flow-next">${uiTxt('現在：', 'Now: ')}${nx}</p>` : `<p class="small flow-next muted">${uiTxt('流程都走完了', 'All steps are complete')}</p>`}
+      ${skipped.length ? `<div class="small flow-skips"><b>${uiTxt('跳過的步驟', 'Skipped steps')}</b><ul>${skipped.map(skipLine).join('')}</ul></div>` : ''}
+      ${removed.length ? `<div class="small flow-skips flow-removed"><b>${uiTxt('流程已拿掉（之前的紀錄）', 'Removed from the workflow (earlier record)')}</b><ul>${removed.map(s => `<li><span data-nt>${esc(s.name)}</span>：${s.status === 'skipped' ? uiTxt('已跳過', 'skipped') : uiTxt('已完成', 'done')}${s.reason ? `（<span data-nt>${esc(s.reason)}</span>）` : ''}</li>`).join('')}</ul></div>` : ''}</div>`;
   }
   function reviewHtml(d) {
     const r = d.review;
