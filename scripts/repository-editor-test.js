@@ -101,7 +101,10 @@ try {
   assert.equal(await js("document.querySelector('.repo-row input[name=name]').value"), 'Frontend');
   assert.ok(await js("!!document.querySelector('.repo-row [data-primary]:checked')"));
   await js("const inp=document.querySelector('.repo-row input[name=readKey]');inp.value='ghp_fakeSavedKey495';inp.dispatchEvent(new Event('input',{bubbles:true}));true");
+  // 專案清單晚一點回來（CI 的 macOS 常這樣）：存完要等專案資料更新才關視窗，馬上重開才看得到剛存的讀取金鑰
+  await js("(() => { const of = window.fetch; window.__slowProjects = 0; window.fetch = (u, o) => { if (!String(u).includes('/api/projects') || (o && o.method && o.method !== 'GET')) return of(u, o); window.__slowProjects++; return new Promise(r => setTimeout(r, 800)).then(() => of(u, o)).finally(() => { window.__slowProjects--; }); }; return true; })()"); // __slowProjects：還在等的專案清單請求數
   await click('button[form="repo-form"][type="submit"]');
+  await until(() => js("!document.querySelector('#modal-root .modal')"), 10000, 'saved and closed'); // 存完、專案資料更新後才關，關了再重開
   await until(async () => {
     const repo = (await kit.call(user.token, '/api/projects')).body.items.find(p => p.id === project)?.repositories;
     return repo?.length === 1 && repo[0].hasReadKey === true;
@@ -109,6 +112,19 @@ try {
   await click('.ph-gear[data-pset="' + project + '"]');
   await click('[data-pset-act="repo"]');
   await until(() => js("!!document.querySelector('.repo-row [data-clear-key]') && document.querySelector('.repo-row .repo-keyclear > span')?.textContent.trim() === 'Set'"), 8000, 'saved read key status');
+  await click('.modal [data-close]');
+  // 存檔還在等專案清單時按取消、再開一次：舊的存檔回來只關自己那個視窗，不關新開的
+  await click('.ph-gear[data-pset="' + project + '"]');
+  await click('[data-pset-act="repo"]');
+  await until(() => js("!!document.querySelector('#modal-root #repo-form')"), 8000, 'repo editor open');
+  await click('button[form="repo-form"][type="submit"]');
+  await until(() => js('window.__slowProjects > 0'), 8000, 'save waiting for the project list');
+  await click('.modal [data-close]');
+  await click('.ph-gear[data-pset="' + project + '"]');
+  await click('[data-pset-act="repo"]');
+  await until(() => js("!!document.querySelector('#modal-root #repo-form')"), 8000, 'reopened repo editor');
+  await until(() => js('window.__slowProjects === 0'), 8000, 'earlier save finished');
+  assert.ok(await js("!!document.querySelector('#modal-root #repo-form')"), 'the earlier save did not close the reopened editor');
   await click('.modal [data-close]');
   const single = (await kit.call(user.token, '/api/projects', 'POST', { name: 'Docs' })).body.id;
   const docsUrl = 'https://github.com/example/docs';

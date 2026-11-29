@@ -9171,6 +9171,7 @@
     dialog.innerHTML = `<form><div class="ma-launch-body"><h2>在電腦上跑 · ${esc(ai.name)}</h2>
       <label>哪台電腦<select data-ui-sel name="device">${computers.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(platformName(c.platform))} · ${c.online ? '在線' : '離線'}</option>`).join('')}<option value="">＋ 新電腦…</option></select><small data-offline hidden>那台電腦沒開，或啟動器沒在跑。打開電腦後，在任一已登記資料夾執行 npx aigile-cli 就會連回來。</small></label>
       <label data-existing>哪個資料夾<select data-ui-sel name="folder"></select><small data-folder-path></small><small data-folder-warning hidden></small></label>
+      <div data-add hidden><p>在所選電腦上，於要登記為 AI 工作資料夾的目錄開啟終端機，執行這一行。完成後重新開啟此視窗。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
       <div data-pair><p>在這隻 AI 的工作資料夾開啟終端機，執行這一行。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div>
         <label for="ma-pair-code">輸入終端機的 8 碼確認碼</label>
         <div class="ma-launch-line"><input id="ma-pair-code" name="pairCode" maxlength="8" autocomplete="off"><button class="btn" type="button" data-preview>確認是你的電腦</button></div>
@@ -9180,9 +9181,12 @@
     document.body.append(dialog);
     const form = dialog.querySelector('form'), { device, folder, tool, pairCode } = form.elements;
     const submit = form.querySelector('[type=submit]'), error = form.querySelector('[role=alert]');
-    const command = 'npx aigile-cli@1.1.0 ' + location.origin;
-    form.querySelector('code').textContent = command;
-    form.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(command).catch(e => { error.textContent = e.message; });
+    const cli = 'npx aigile-cli@1.2.0';
+    for (const [selector, command] of [['[data-pair]', cli + ' ' + location.origin], ['[data-add]', cli + ' add ' + location.origin]]) {
+      const section = form.querySelector(selector);
+      section.querySelector('code').textContent = command;
+      section.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(command).catch(e => { error.textContent = e.message; });
+    }
     let previewCode = '';
     if (binding?.launcherId) device.value = binding.launcherId;
     tool.value = [binding?.tool, ai.tool, maTool(ai)].find(key => tools.some(([value]) => value === key)) || '';
@@ -9208,7 +9212,8 @@
       submit.disabled = c ? !c.online || !folder.value : !previewCode;
       form.querySelector('[data-offline]').hidden = !c || c.online;
       form.querySelector('[data-token-note]').hidden = !!c;
-      error.textContent = c && c.online && !folder.value ? '請在工作資料夾執行 npx aigile-cli add。' : '';
+      form.querySelector('[data-add]').hidden = !c?.online;
+      error.textContent = '';
     }
     function showFolder() {
       const opt = folder.selectedOptions[0];
@@ -10971,8 +10976,9 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       try {
         const send = items.map(({ name, url, branch, primary, readKey, clearReadKey }) => ({ name, url, branch, primary, ...(readKey ? { readKey } : {}), ...(clearReadKey && !readKey ? { clearReadKey: true } : {}) })); // 讀取金鑰只在有填時送，畫面不留
         await api(`/api/projects/${encodeURIComponent(pj)}/repo`, { method: 'PUT', body: { items: send } });
-        closeModal();
+        // 先更新專案資料再關視窗：關掉後馬上再開「程式庫設定」，看到的是剛存的（讀取金鑰「已設定」等），也不會被這裡的關視窗關掉新開的
         await loadProjectList().catch(() => {});
+        if (body.isConnected) closeModal(); // 等的期間按了取消又開別的視窗：只關自己這個，不關新開的
         drawPerm();
         toast('已儲存程式庫設定');
         const ais = [...state.participants.values()].filter(x => x.memberType === 'ai' && !x.deleted && (x.projects || []).includes(pj));

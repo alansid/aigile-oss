@@ -250,7 +250,10 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   // 保險：最多 10 分鐘還是整張重讀一次。原本每 30 秒整張讀，一天 4,775 次、13 萬列
   const PEOPLE_CHECK_MS = Number(config.peopleCheckMs) || 30_000, PEOPLE_MAX_MS = 10 * 60_000; // 測試可調短
   let peopleCache = { at: 0, map: null }, peopleDirty = false;
-  const invalidatePeople = () => { peopleCache = { at: 0, map: null }; teamCache = { at: 0, data: null }; peopleDirty = true; };
+  // peopleGen：成員快取清掉幾次。讀成員表或算團隊狀態要一段時間，期間有寫入清了快取，
+  // 讀到的可能是寫入前的資料：照樣回給這個請求，但不存回快取（不然舊資料會在快取裡留到下次清除，團隊狀態最多 3 分鐘）
+  let peopleGen = 0;
+  const invalidatePeople = () => { peopleGen++; peopleCache = { at: 0, map: null }; teamCache = { at: 0, data: null }; peopleDirty = true; };
   const invalidateTeam = () => { teamCache = { at: 0, data: null }; }; // 卡片變動只影響團隊狀態，不用讓每份程式重讀成員表
   const peopleVer = async () => (await db.get("SELECT value FROM app_settings WHERE key = 'people_ver'").catch(() => null))?.value || '';
   async function bumpPeopleVer() { peopleDirty = false; await db.run("INSERT INTO app_settings (key, value) VALUES ('people_ver', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", String(Date.now()) + Math.random().toString(36).slice(2, 6)).catch(() => {}); }
@@ -260,21 +263,26 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     for (const p of rows) { const c = m.get(p.id); if (c) Object.assign(p, { cloud_conn: true, cloud_kind: c.kind || '', cloud_url: c.url || '' }); }
   };
   const loadPeople = async ctx => {
-    const now = Date.now();
+    const now = Date.now(), gen = peopleGen, before = peopleCache;
     const [ver, rows] = await Promise.all([peopleVer(), db.all('SELECT * FROM participants ORDER BY rowid')]);
     await markCloud(rows); // 雲端 AI // 依加入順序（SQLite 不寫也是這個順序；Postgres 改過的列會跑到後面，要寫明）
-    peopleCache = { at: now, loadedAt: now, seenAt: now, ver, map: new Map(rows.map(p => [p.id, p])) };
-    ctx.people = peopleCache.map;
+    const map = new Map(rows.map(p => [p.id, p]));
+    if (gen === peopleGen && peopleCache === before) peopleCache = { at: now, loadedAt: now, seenAt: now, ver, map };
+    ctx.people = map;
+    ctx.peopleGen = gen;
     ctx.peopleFresh = true;
   };
-  async function refreshPresence() { // 只讀上次之後有活動的人（idx_participants_seen）
-    const since = peopleCache.seenAt - 5_000, now = Date.now();
-    for (const r of await db.all('SELECT id, last_seen_at, standby_at, wake_day, wake_count, wake_at FROM participants WHERE last_seen_at > ?', since)) {
-      const p = peopleCache.map.get(r.id);
+  async function refreshPresence(cache, gen) { // 只讀上次之後有活動的人（idx_participants_seen）
+    const since = cache.seenAt - 5_000, now = Date.now();
+    const rows = await db.all('SELECT id, last_seen_at, standby_at, wake_day, wake_count, wake_at FROM participants WHERE last_seen_at > ?', since);
+    if (peopleCache !== cache || peopleGen !== gen || !cache.map) return false; // 查的期間快取被清掉：不寫，交給呼叫端整張重讀
+    for (const r of rows) {
+      const p = cache.map.get(r.id);
       if (p) { p.last_seen_at = Math.max(p.last_seen_at || 0, r.last_seen_at || 0); p.standby_at = Math.max(p.standby_at || 0, r.standby_at || 0); }
       if (p && (r.wake_at || 0) >= (p.wake_at || 0)) Object.assign(p, { wake_day: r.wake_day, wake_count: r.wake_count, wake_at: r.wake_at }); // 別份程式記的叫醒次數
     }
-    peopleCache.seenAt = now;
+    cache.seenAt = now;
+    return true;
   }
   // needIds：這次要查的成員。Cloudflare 同時跑好幾份程式，各有自己的快取；
   // 別份剛新增的成員，這份的快取裡還沒有 → 缺人就重抓一次（每個請求最多一次）
@@ -283,9 +291,11 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
       const now = Date.now();
       if (!peopleCache.map || now - peopleCache.loadedAt > PEOPLE_MAX_MS) await loadPeople(ctx);
       else if (now - peopleCache.at > PEOPLE_CHECK_MS) {
-        if ((await peopleVer()) !== peopleCache.ver) await loadPeople(ctx);
-        else { peopleCache.at = now; await refreshPresence(); ctx.people = peopleCache.map; }
-      } else ctx.people = peopleCache.map;
+        const cache = peopleCache, gen = peopleGen; // 跨 await 都用同一份快取與版本號
+        cache.at = now;
+        if ((await peopleVer()) !== cache.ver || !await refreshPresence(cache, gen)) await loadPeople(ctx);
+        else { ctx.people = cache.map; ctx.peopleGen = gen; }
+      } else { ctx.people = peopleCache.map; ctx.peopleGen = peopleGen; }
     }
     if (needIds && !ctx.peopleFresh) {
       for (const id of needIds) if (id && !ctx.people.has(id)) { await loadPeople(ctx); break; }
@@ -3901,6 +3911,7 @@ ${ending}`;
   async function teamStatus(ctx) {
     // 回傳 { data, priv }，呼叫端用這份；不要事後再讀全域 teamCache（期間可能被寫入請求清掉）
     if (teamCache.data && Date.now() - teamCache.at < TEAM_CACHE_MS) return { data: teamCache.data, priv: teamCache.priv, cached: true };
+    const before = teamCache;
     // 互不相關的查詢同時送（每次查詢都可能要跨洲來回）
     const [people, recent, cardWork, pending, aiRows] = await Promise.all([
       peopleMap(ctx), recentMessages(), loadProjects().then(() => teamCards(db, pubNo)),
@@ -3992,7 +4003,8 @@ ${ending}`;
     const data = { now: iso(now), staleMinutes: STALE_MS / 60_000, unansweredMinutes: UNANSWERED_MS / 60_000, tokenWarnHours: TOKEN_WARN_MS / 3600_000, members, unanswered, decisions };
     // 只屬部分專案的人看團隊狀態時，目前工作／張數／待處理則數要依他的專案重算，原始資料留在這裡（不回傳）
     const priv = { cards: cardWork.open, stateMsgs, pendRows };
-    teamCache = { at: Date.now(), data, priv };
+    // 算的期間快取被清過（有寫入），或這個請求拿的成員資料比最近一次清除舊：這份只回給這次，不存
+    if (teamCache === before && ctx.people && ctx.peopleGen === peopleGen) teamCache = { at: Date.now(), data, priv };
     return { data, priv };
   }
 

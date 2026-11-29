@@ -2915,7 +2915,7 @@ window.AIGILE_EN = {
     "啟動": "Start",
     "同意並啟動": "Approve and start",
     "電腦離線，請在那台電腦啟動 Aigile。": "This computer is offline. Start Aigile on it.",
-    "請在工作資料夾執行 npx aigile-cli add。": "Run npx aigile-cli add in the working folder.",
+    "在所選電腦上，於要登記為 AI 工作資料夾的目錄開啟終端機，執行這一行。完成後重新開啟此視窗。": "On the selected computer, open a terminal in the folder you want the AI to work in and run this command. Then reopen this dialog.",
     "手動接入": "Manual setup",
     "已在執行": "Running",
     "正在啟動": "Starting",

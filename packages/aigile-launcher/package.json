@@ -13,8 +13,8 @@
     "runtime"
   ],
   "bin": {
-    "aigile-launcher": "./bin/aigile-launcher.mjs",
-    "aigile-cli": "./bin/aigile-launcher.mjs"
+    "aigile-launcher": "bin/aigile-launcher.mjs",
+    "aigile-cli": "bin/aigile-launcher.mjs"
   },
   "scripts": {
     "prepack": "node scripts/pack-runtime.mjs"

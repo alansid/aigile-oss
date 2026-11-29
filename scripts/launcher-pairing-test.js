@@ -36,6 +36,9 @@ try {
   const selector = '[data-act="local-launch"][data-id="'+first.participantId+'"]';
   await clickWhenReady(selector, 'launcher row');
   await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
+  const cliVersion = JSON.parse(fs.readFileSync(path.resolve(process.env.LAUNCHER_CLI_DIR || 'packages/aigile-launcher', 'package.json'), 'utf8')).version;
+  const cli = 'npx aigile-cli@' + cliVersion;
+  assert.equal(await js('document.querySelector("[data-pair] code").textContent'), cli + ' ' + kit.BASE);
   const screenshot = async name => {
     if (!process.env.LAUNCHER_SHOTS) return;
     fs.mkdirSync(process.env.LAUNCHER_SHOTS,{recursive:true});
@@ -258,5 +261,16 @@ try {
   assert.ok(await js('document.querySelector(".ma-unregister [type=submit]").disabled'));
   await js('document.querySelector("[name=manuallyClosed]").click(); document.querySelector(".ma-unregister form").requestSubmit()');
   await until(async()=>!(await snapshot()).folders.includes(moved));
+  await login(owner.token, '/my-ai');
+  await until(()=>js('!!document.querySelector('+JSON.stringify(secondSelector)+')'));
+  await js('document.querySelector('+JSON.stringify(secondSelector)+').click()');
+  await until(()=>js('!!document.querySelector(".ma-launch-dialog[open] [data-add]:not([hidden])")'),15000,'online device without folders');
+  await js('Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async value => { window.copiedCommand = value; } } }); document.querySelector("[data-add] [data-copy]").click()');
+  const addCommand = await js('window.copiedCommand');
+  assert.equal(addCommand, cli + ' add ' + kit.BASE);
+  assert.equal(await js('document.querySelector("[data-add] code").textContent'), addCommand);
+  const freshFolder = fs.realpathSync(fs.mkdtempSync(path.join(localRoot, 'new-work-')));
+  await promisify(execFile)(process.execPath,[path.join(pkg,'bin/aigile-launcher.mjs'),...addCommand.split(' ').slice(2)],{cwd:freshFolder,env});
+  assert.ok((await snapshot()).folders.includes(freshFolder));
   console.log('Launcher browser pairing, shared folder, unbind and responsive layout passed');
 } finally { await kit.stop(); }
