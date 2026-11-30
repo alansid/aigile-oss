@@ -40,8 +40,8 @@ try {
           const note=document.querySelector('#note-text');note.value='Meeting screenshot and agenda attached.';note.dispatchEvent(new Event('input',{bubbles:true}));
           note.dispatchEvent(new DragEvent('drop',{bubbles:true,cancelable:true,dataTransfer:data}));return true;
         })()`);
-        await until(()=>js("!!document.querySelector('.dcompose [data-att-declare]')"),5000,'declare');
-        await js("document.querySelector('.dcompose [data-att-declare]').click(); true");
+        await until(()=>js("document.querySelectorAll('.dcompose .att-grid .up-cell').length===2"),5000,'attachments');
+        assert.equal(await js("!!document.querySelector('.dcompose [data-att-declare], .dcompose .declare-box')"),false,'不用勾聲明');
         await saveShot(language+'-1280-'+(type==='工作'?'work':'note')+'-compose');
         await js("document.querySelector('.dcompose [data-act=\"add-note\"]').click(); true");
       }
@@ -56,6 +56,8 @@ try {
       }
       await js("document.querySelector('[data-card-image]').click(); true");
       await until(()=>js("document.querySelector('.card-file-large')?.naturalWidth > 0"),5000,'lightbox');
+      assert.ok(await js("!!document.querySelector('#modal-root .btn.small[data-download]')"));
+      assert.ok(await js("!!document.querySelector('#modal-root .btn.danger-outline[data-remove]')"));
     }
   }
   console.log('card-attachments-ui-test: passed');

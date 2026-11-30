@@ -32,9 +32,9 @@ try {
   assert.equal((await up(boss.token, '第二專案規格.txt', '第二專案')).status, 201);
   assert.equal((await up(boss.token, '公告.txt', 'all')).status, 201);
   assert.equal((await up(bob.token, '第二專案自己的.txt', '第二專案')).status, 201);
-  // 被拒的上傳（沒聲明）：沒有檔案、沒有專案
-  assert.equal((await call(bob.token, '/api/files?name=x.txt&project=第二專案', 'POST', null, 'x')).status, 400);
-  assert.equal((await call(chen.token, '/api/files?name=y.txt&project=預設專案', 'POST', null, 'y')).status, 400);
+  // 被拒的上傳（空檔）：沒有檔案、沒有專案
+  assert.equal((await call(bob.token, '/api/files?name=x.txt&project=第二專案', 'POST', null, '')).status, 400);
+  assert.equal((await call(chen.token, '/api/files?name=y.txt&project=預設專案', 'POST', null, '')).status, 400);
 
   // 管理員：全站
   const a = await audit(boss.token);

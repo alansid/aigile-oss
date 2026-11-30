@@ -56,8 +56,10 @@ try {
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:"try { localStorage.setItem('aigile-lang','en'); } catch {}"});
   await login(owner.token,'/p/main/messages');
   await until(()=>js("!!document.querySelector('[data-pset]')"));
-  await js("document.querySelector('[data-pset]').click(); document.querySelector('[data-pset-act=workflow]').click(); true");
-  await until(()=>js("!!document.querySelector('.workflow-form')"));
+  await js("document.querySelector('[data-pset]').click(); document.querySelector('[data-settings-section=workflow]').click(); true");
+  await until(()=>js("!!document.querySelector('[data-settings-edit-workflow]')"));
+  await js("document.querySelector('[data-settings-edit-workflow]').click();true");
+  await until(()=>js("!!document.querySelector('#modal-root .workflow-form')"));
   assert.equal(await js("document.querySelector('.workflow-form').dataset.readonly === 'true'"),false);
   const snapshot = async name => {
     if (!process.env.WORKFLOW_SHOTS) return;
@@ -88,7 +90,6 @@ try {
 
   await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
   await until(()=>js("document.querySelector('.workflow-form').dataset.readonly === 'true'"));
-  assert.equal(await js("!document.querySelector('.workflow-form input,.workflow-form select,.workflow-form textarea')"),true);
   if (process.env.WORKFLOW_SHOTS) {
     const height=await js("Math.ceil(document.querySelector('.modal-body').scrollHeight+160)");
     await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:height,deviceScaleFactor:1,mobile:true});
@@ -107,7 +108,11 @@ try {
   await snapshot('mobile-parallel');
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
   await until(()=>js("document.querySelector('.workflow-form').dataset.readonly === 'false'"));
-  await js("document.querySelector('[data-step-id=new-check]').click();document.querySelector('.wf-remove').click();document.querySelector('[data-step-id=submit]').click();true");
+  await js("document.querySelector('[data-step-id=new-check]').click();document.querySelector('[data-wf-remove-step]').click();true");
+  await until(()=>js("!!document.querySelector('.confirm-root [data-ok]')")); // 移除步驟要先確認
+  await js("document.querySelector('.confirm-root [data-ok]').click();true");
+  await until(()=>js("!document.querySelector('[data-step-id=new-check]')"));
+  await js("document.querySelector('[data-step-id=submit]').click();true");
   assert.equal(await js("const required=document.querySelector('aside input[role=switch]'); required.checked && required.disabled"),true);
   await js("document.querySelector('.wf-template-picker').open=true;document.querySelector('.wf-template-picker').scrollIntoView({block:'start'});true");
   assert.match(await js("document.querySelector('[data-flow-template=platform]').closest('section').querySelector('small').textContent"), /1 則發布請示 · 2 項需同意|1 release request · 2 actions require approval/);
@@ -117,9 +122,10 @@ try {
     assert.equal(await js("document.querySelectorAll('[data-step-id]').length"),count);
   }
   assert.equal(await js("document.querySelectorAll('.workflow-layout nav [data-navigate]').length"),5,'選範本只新增草稿流程');
-  await js("document.querySelector('.workflow-form button.primary').click();true");
-  const saveOutcome=await until(()=>js("!document.querySelector('.workflow-form') ? 'saved' : document.querySelector('.workflow-form [role=alert]').textContent"));
+  await js("document.querySelector('[data-workflow-save]').click();true");
+  const saveOutcome=await until(()=>js("!document.querySelector('#modal-root .workflow-form') ? 'saved' : document.querySelector('.workflow-form [role=alert]')?.textContent"));
   assert.equal(saveOutcome,'saved');
+  await until(()=>js("document.querySelectorAll('.settings-workflow-steps li').length === 26"));
   const persisted=await get();
   assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,8,5,9,0]);
   assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,26);

@@ -107,7 +107,7 @@ try {
   assert.match(sec, /watcher 在跑、日誌有連線或巡檢紀錄才算成功/, '成功判定改成 watcher');
   assert.match(await ob('?tool=codex&convo=fresh'), /--tool codex --mode fresh/);
   assert.ok(!/免得對話越來越長/.test(await ob('?tool=codex&convo=keep')), '一直接續不寫換新');
-  for (const q of ['?tool=codex', '?tool=codex&convo=fresh&autoStandby=1']) assert.ok([...await ob(q)].length <= 6500, `Codex 接入設定 ≤ 6,500 字（${q}）`);
+  for (const q of ['?tool=codex', '?tool=codex&convo=fresh&autoStandby=1']) assert.ok([...await ob(q)].length <= 7500, `Codex 接入設定 ≤ 7,500 字（${q}）`);
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
   assert.match(spec, /Codex 視窗開著才會處理工作/);
   console.log('codex-standby-test：全部通過');

@@ -73,18 +73,17 @@ try {
     await login(wang.token, '/');
     await until(() => js("!!document.querySelector('.topbar .av-btn')"), 10000, L + '登入');
     let av = '';
-    await until(async () => { await avClose(); av = await avItems(); return av.includes('lead-projects='); }, 10000, L + '頭像選單等 leader 資料載入'); // 全套時偶爾在資料到之前就打開選單
-    assert.match(av, /lead-projects=📁專案管理你負責的 2 個專案/, L + 'leader 有專案管理：' + av);
-    assert.ok(!av.includes('admin=') && !av.includes('pm-projects='), L + 'leader 沒有管理員設定：' + av);
-    assert.ok(av.indexOf('lead-projects=') < av.indexOf('perm='), L + '專案管理在成員管理上面');
-    await shot(`PLAT-381-1-${tag}-leader-頭像選單`);
-    // ---------- C leader 的專案管理頁 ----------
-    await click('#av-menu [data-av="lead-projects"]');
-    await until(() => js("location.pathname === '/projects' && !!document.querySelector('.pm-ptable')"), 8000, L + '專案管理頁');
-    assert.match(await txt(w < 900 ? '.work-title' : '.topbar'), w < 900 ? /📁 專案管理 你是 leader 的專案 · 新增、永久刪除專案請找管理員 劉昱志/ : /專案管理.*你是 leader 的專案 · 新增、永久刪除專案請找管理員 劉昱志/, L + '標題與副標');
-    assert.deepEqual(await J("[...document.querySelectorAll('.pm-prow .c-pname b')].map(b => b.textContent)"), ['預設專案', '測試專案'], L + '只列自己當 leader 的專案');
-    assert.equal(await js("!!document.querySelector('[data-pm-newproj], .adm-nav')"), false, L + '沒有新增專案、沒有管理員設定左欄');
-    if (w >= 900) assert.match(await js("document.querySelector('#topbar-title')?.textContent || ''"), /專案管理/, L + '頂欄頁名');
+    await until(async () => { await avClose(); av = await avItems(); return av.includes('admin='); }, 10000, L + '頭像選單等 leader 資料載入'); // 全套時偶爾在資料到之前就打開選單
+    assert.match(av, /admin=⚙️管理員設定/, L + 'leader 共用管理員設定入口');
+    assert.doesNotMatch(av, /(?:admin-projects|lead-projects|perm)=/);
+    await click('#av-menu [data-av="admin"]');
+    const directory = w < 900 ? '.adm-list' : '#admin-directory';
+    await until(() => js(`!!document.querySelector('${directory} [data-adm="projects"]')`), 8000, L + 'leader 目錄');
+    await click(`${directory} [data-adm="projects"]`);
+    await until(() => js("location.pathname === '/admin/projects' && !!document.querySelector('.pm-ptable')"), 8000, L + '專案管理頁');
+    assert.match(await txt('.adm-section-head'), /專案清單.*只顯示你負責的專案/s, L + '標題與副標');
+// C. leader 的專案管理頁（/projects）：只列自己當 leader 的專案，沒有新增；⋯ 有改名、程式庫、成員、封存，永久刪除灰掉
+    assert.equal(await js("!!document.querySelector('[data-pm-newproj], .adm-nav [data-adm=accounts]')"), false, L + '沒有管理員專屬功能');
     await click('[data-pm-more="預設專案"]');
     await until(() => js("!!document.querySelector('.pm-more-menu')"), 5000, L + '⋯ 選單');
     const mi = await J("[...document.querySelectorAll('.pm-more-menu [role=menuitem]')].map(b => b.innerText.replace(/\\s+/g, ' ').trim())");
@@ -99,9 +98,9 @@ try {
     await login(wang.token, '/p/main/messages');
     await until(() => js("!!document.querySelector('[data-pset=\"預設專案\"]')"), 10000, L + '專案 ⚙');
     await js("(() => { const b = document.querySelector('[data-pset=\"預設專案\"]'); b.scrollIntoView(); b.click(); return true; })()");
-    await until(() => js("!document.querySelector('#pset-menu')?.hidden"), 5000, L + '⚙ 選單');
-    const ps = await J("[...document.querySelectorAll('#pset-menu [data-pset-act]')].map(b => b.dataset.psetAct + '=' + b.innerText.replace(/\\s+/g, ' ').trim())");
-    assert.deepEqual(ps.map(x => x.split('=')[0]), ['workflow', 'rename', 'repo', 'memberRoles', 'members', 'kbai', 'review', 'templates', 'models'], L + 'leader 的 ⚙（沒有封存）：' + ps.join(' / '));
+    await until(() => js("!!document.querySelector('.project-settings')"), 5000, L + '⚙ 選單');
+    const ps = await J("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection + '=' + b.innerText.replace(/\\s+/g, ' ').trim())");
+    assert.deepEqual(ps.map(x => x.split('=')[0]), ['basics', 'repositories', 'membership', 'roles', 'workflow', 'review', 'templates', 'models', 'knowledge'], L + 'leader 的 ⚙（沒有封存）：' + ps.join(' / '));
     await shot(`PLAT-381-3-${tag}-leader-專案齒輪`);
     await js("document.body.click(); true");
     // ---------- E leader 的要你處理 ----------
@@ -122,15 +121,15 @@ try {
     await login(liu.token, '/');
     await until(() => js("!!document.querySelector('.topbar .av-btn')"), 10000, L + '管理員登入');
     const lav = await avItems();
-    assert.match(lav, /pm-projects=📁專案管理新增、改名、封存/, L + '管理員照舊有專案管理捷徑：' + lav);
-    assert.ok(!lav.includes('lead-projects='), L + '管理員不用 leader 版');
+    assert.match(lav, /admin=⚙️管理員設定/, L + '管理員有設定入口');
+    assert.doesNotMatch(lav, /(?:admin-projects|pm-projects|lead-projects|perm)=/);
     await shot(`PLAT-381-5-${tag}-管理員-頭像選單`);
     await avClose();
     await login(liu.token, '/p/main/messages');
     await until(() => js("!!document.querySelector('[data-pset=\"預設專案\"]')"), 10000, L + '管理員的專案 ⚙');
     await js("(() => { const b = document.querySelector('[data-pset=\"預設專案\"]'); b.scrollIntoView(); b.click(); return true; })()");
-    await until(() => js("!document.querySelector('#pset-menu')?.hidden"), 5000, L + '管理員 ⚙ 選單');
-    assert.equal(await js("[...document.querySelectorAll('#pset-menu [data-pset-act]')].map(b => b.dataset.psetAct).join(',')"), 'workflow,rename,repo,memberRoles,members,kbai,review,templates,models', L + '管理員的 ⚙ 跟 leader 一樣、沒有封存');
+    await until(() => js("!!document.querySelector('.project-settings')"), 5000, L + '管理員 ⚙ 選單');
+    assert.equal(await js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection).join(',')"), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', L + '管理員的 ⚙ 跟 leader 一樣、沒有封存');
     await shot(`PLAT-381-5b-${tag}-管理員-專案齒輪`);
     await js("document.body.click(); true");
     await login(liu.token, '/p/main/inbox');
@@ -155,8 +154,8 @@ try {
     // 一般成員也有專案 ⚙，選單有「成員與角色」及唯讀的「模型設定」
     await until(() => js("!!document.querySelector('[data-pset]')"), 10000, L + '一般成員的專案 ⚙');
     await click('[data-pset]');
-    await until(() => js("!!document.querySelector('#pset-menu:not([hidden]) [data-pset-act]')"), 5000, L + '⚙ 選單');
-    assert.deepEqual(await js("[...document.querySelectorAll('#pset-menu [data-pset-act]')].map(b => b.dataset.psetAct)"), ['workflow', 'memberRoles', 'models'], L + '一般成員可檢視流程與模型設定');
+    await until(() => js("!!document.querySelector('.settings-nav [data-settings-section]')"), 5000, L + '⚙ 選單');
+    assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection)"), ['basics', 'repositories', 'membership', 'roles', 'workflow', 'review', 'templates', 'models', 'knowledge'], L + '一般成員可檢視流程與模型設定');
     await js("document.body.click(); true");
     await shot(`PLAT-381-7-${tag}-一般成員-頭像選單`);
     await avClose();
@@ -170,8 +169,8 @@ try {
   const zhLeft = t => (t.replace(/預設專案|第二專案|測試專案|劉昱志|王小明|陳大文|李小華|想幫忙測試搜尋功能/g, '').match(/[一-鿿]+/g) || []);
   await login(wang.token, '/projects');
   await until(() => js("document.documentElement.lang === 'en' && !!document.querySelector('.pm-ptable')"), 10000, '英文專案管理頁');
-  const enTitle = await txt('#topbar-title'), enSub = await txt('#tb-page'), enP = await txt('#page-work');
-  assert.match(enSub, /Projects you lead · ask the admin 劉昱志 to add or permanently delete projects/, '英文副標：' + enSub.slice(0, 200));
+  const enTitle = await txt('#topbar-title'), enSub = await txt('.adm-desc'), enP = await txt('#page-work');
+  assert.match(enSub, /Shows the projects you lead/, '英文副標：' + enSub.slice(0, 200));
   assert.match(enP, /Projects you lead · 2/, '英文卡片標題（跟要你處理同一個說法，UX #6595）');
   await click('[data-pm-more="預設專案"]');
   await until(() => js("!!document.querySelector('.pm-more-menu')"), 5000, '英文 ⋯ 選單');

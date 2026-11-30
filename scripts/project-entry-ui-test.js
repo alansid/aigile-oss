@@ -22,11 +22,11 @@ try {
   const click = sel => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
   const text = sel => js(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
   const crumbs = () => text('#topbar-title');
-  const menuItems = () => js("[...document.querySelectorAll('#pset-menu [data-pset-act]')].map(b => b.dataset.psetAct).join(',')");
+  const menuItems = () => js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection).join(',')");
   const openGear = async () => {
     await until(() => js("!!document.querySelector('.proj-switch [data-pset]')"), 10000, '專案卡齒輪');
     await click('.proj-switch [data-pset]');
-    await until(() => js("!document.getElementById('pset-menu')?.hidden"), 5000, '專案設定選單');
+    await until(() => js("!!document.querySelector('.project-settings')"), 5000, '專案設定選單');
   };
   const avItems = async () => {
     await click('.topbar .av-btn');
@@ -37,17 +37,16 @@ try {
   // 1. 管理員：專案卡 ⚙ 四項
   await login(liu.token, '/p/main/messages');
   await openGear();
-  assert.equal(await menuItems(), 'workflow,rename,repo,memberRoles,members,kbai,review,templates,models', '管理員九項（封存只在專案管理頁；知識庫整理 AI、審查、卡片範本、模型設定）');
-  assert.match(await text('#pset-menu .pset-head'), /預設專案 · 專案設定/);
+  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', '管理員九項（封存只在專案管理頁；知識庫整理 AI、審查、卡片範本、模型設定）');
+  assert.match(await text('.project-settings-header h1'), /專案設定/);
   // 成員與本專案角色 → 成員管理、選好預設專案
-  await click('#pset-menu [data-pset-act="members"]');
-  await until(() => js("!!document.querySelector('.pm-tabs')"), 8000, '成員管理頁');
-  assert.match(await crumbs(), /成員管理/, '麵包屑寫成員管理：' + await crumbs());
-  assert.equal(await js("[...document.querySelectorAll('.pm-tabs [data-pm-tab]')].map(b => b.dataset.pmTab).join(',')"), 'members,roles,skills', '成員管理只留成員、角色、技能');
-  assert.equal(await js("document.querySelector('[data-pm-proj][aria-current=\"true\"], .pm-plist [data-pm-proj].sel, [data-pm-proj].on')?.dataset.pmProj || document.querySelector('.pm-detail h3, .pm-dhead b')?.textContent || ''").then(v => /預設專案/.test(v)), true, '選好預設專案');
+  await click('.settings-nav [data-settings-section="membership"]');
+  await until(() => js("!!document.querySelector('.settings-members')"), 8000, '專案成員名單');
+  assert.match(await crumbs(), /專案設定/);
   // 頂端連到管理員設定：沒有分頁、有左側目錄
-  await click('.topbar [data-adm=""]');
-  await until(() => js("!!document.querySelector('.adm-split .adm-nav')"), 8000, '管理員設定頁');
+  await click('.topbar .av-btn');
+  await click('#av-menu [data-av="admin"]');
+  await until(() => js("!!document.querySelector('#admin-directory .adm-nav')"), 8000, '管理員設定頁');
   assert.match(await crumbs(), /管理員設定/, '麵包屑寫管理員設定');
   assert.ok(!(await js("!!document.querySelector('.pm-tabs')")), '管理員設定沒有分頁');
   await click('.adm-nav [data-adm="projects"]');
@@ -55,13 +54,9 @@ try {
   // 程式庫與分支 → 程式庫視窗
   await login(liu.token, '/p/main/messages');
   await openGear();
-  await click('#pset-menu [data-pset-act="repo"]');
-  await until(() => js("/程式庫/.test(document.querySelector('#modal-root')?.textContent || '')"), 8000, '程式庫視窗');
-  await js("document.querySelector('#modal-root [data-close]')?.click(); true"); await sleep(200);
-  // Esc 關選單
-  await openGear();
-  await js("document.querySelector('#pset-menu button').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");
-  assert.ok(await js("document.getElementById('pset-menu').hidden"), 'Esc 關掉選單');
+  await click('.settings-nav [data-settings-section="repositories"]');
+  await until(() => js("!!document.querySelector('.settings-panel #repo-form')"), 8000, '程式庫區');
+  assert.equal(await js("!!document.querySelector('#pset-menu')"), false);
 
   // 2. ⇅ 清單最下面
   await click('.proj-switch .ps-btn');
@@ -76,23 +71,19 @@ try {
   await until(() => js("!!document.querySelector('#np-form')"), 5000, '新增專案視窗');
   await js("document.querySelector('#modal-root [data-close]')?.click(); true"); await sleep(200);
 
-  // 3. 頭像選單：管理員設定、專案管理、成員管理
+  // 3. 頭像選單集中到管理員設定，成員從目錄進入
   let av = await avItems();
-  assert.match(av, /admin=⚙️管理員設定專案、邀請、帳號/, '管理員設定：' + av);
-  assert.match(av, /pm-projects=📁專案管理新增、改名、封存/, '專案管理：' + av);
-  assert.match(av, /perm=👥成員管理成員、角色、技能/, '成員管理：' + av);
-  assert.ok(!av.includes('成員與權限'), '沒有「成員與權限」');
-  await click('#av-menu [data-av="pm-projects"]');
-  await until(() => js("!!document.querySelector('.adm-main .pm-ptable') && location.pathname === '/admin/projects'"), 8000, '頭像 › 專案管理＝管理員設定 › 專案');
-  await click('.topbar .av-btn'); await sleep(150);
-  await click('#av-menu [data-av="perm"]');
-  await until(() => js("!!document.querySelector('.pm-tabs')"), 8000, '頭像 › 成員管理');
-  assert.match(await crumbs(), /成員管理/);
+  assert.match(av, /admin=⚙️管理員設定/, '管理員設定：' + av);
+  assert.doesNotMatch(av, /(?:admin-projects|pm-projects|lead-projects|perm)=/);
+  await click('#av-menu [data-av="admin"]');
+  await until(() => js("!!document.querySelector('#admin-directory .adm-nav')"), 8000, '頭像 › 管理員設定');
+  await click('.adm-nav [data-adm="members"]');
+  await until(() => js("location.pathname === '/admin/members' && !!document.querySelector('.adm-sec-members')"), 8000, '設定 › 成員');
 
   // 5. 封存不在齒輪選單；只在管理員設定 › 專案的「⋯」
   await login(liu.token, '/p/' + (arc.slug || arc.id) + '/messages');
   await openGear();
-  assert.ok(!(await menuItems()).includes('archive'), '齒輪選單沒有封存');
+  assert.ok(await js("!!document.querySelector('[data-settings-archive]')"), '管理員可在專案設定封存');
   await js("document.body.click(); true");
   await login(liu.token, '/members?tab=projects'); // 舊網址自動轉到管理員設定 › 專案
   await until(() => js(`!!document.querySelector('[data-pm-more="${arc.id}"]')`), 8000, '專案管理的 ⋯');
@@ -113,17 +104,17 @@ try {
   // 7. leader：預設專案有 ⚙（只有成員與本專案角色）、第二專案沒有；清單沒有新增；頭像只有成員管理；管理頁沒有切換鈕
   await login(wang.token, '/p/main/messages');
   await openGear();
-  assert.equal(await menuItems(), 'workflow,rename,repo,memberRoles,members,kbai,review,templates,models', 'leader 跟管理員一樣：改名、程式庫、成員與本專案角色');
-  await click('#pset-menu [data-pset-act="members"]');
-  await until(() => js("!!document.querySelector('.pm-tabs')"), 8000, 'leader 成員管理');
+  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', 'leader 跟管理員一樣：改名、程式庫、成員與本專案角色');
+  await click('.settings-nav [data-settings-section="membership"]');
+  await until(() => js("!!document.querySelector('.settings-members')"), 8000, 'leader 成員名單');
   assert.ok(!(await js("!!document.querySelector('.work-title [data-adm]')")), 'leader 沒有管理員設定連結');
-  assert.match(await text('.work-title'), /成員管理/);
+  assert.match(await text('.settings-content h2'), /成員名單/);
   av = await avItems();
-  assert.ok(!av.includes('pm-projects') && !av.includes('admin=') && /perm=👥成員管理/.test(av), 'leader 頭像選單只有成員管理：' + av);
+  assert.match(av, /admin=⚙️管理員設定/);
   await login(wang.token, '/p/second/messages');
   await until(() => js("!!document.querySelector('.proj-switch .ph-card')"), 8000, '第二專案');
   await openGear(); // 不是 leader 的專案也有齒輪，只有唯讀的模型設定
-  assert.equal(await menuItems(), 'workflow,memberRoles,models', '不是 leader 的專案：齒輪可檢視流程與模型設定');
+  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', '不是 leader 的專案：齒輪可檢視流程與模型設定');
   await js("document.body.click(); true");
   await click('.proj-switch .ps-btn'); await sleep(100);
   assert.ok(!(await js("!!document.querySelector('.proj-switch [data-ps-act]')")), 'leader 的清單沒有新增專案');
@@ -131,7 +122,7 @@ try {
   await login(chen.token, '/p/main/messages');
   await until(() => js("!!document.querySelector('.proj-switch .ph-card')"), 8000, '一般成員');
   await openGear();
-  assert.equal(await menuItems(), 'workflow,memberRoles,models', '一般成員：齒輪可檢視流程與模型設定');
+  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', '一般成員：齒輪可檢視流程與模型設定');
   await js("document.body.click(); true");
   assert.ok(await js("document.getElementById('m-newproj').hidden"), '一般成員手機選單沒有新增專案');
   // 8. 英文介面：齒輪選單、頭像選單、管理頁切換鈕
@@ -140,14 +131,14 @@ try {
   await until(() => js('!window.__staleReload'), 20000, '重新整理後換成新頁面');
   await until(() => js("document.documentElement.lang === 'en' && !!document.querySelector('.proj-switch [data-pset]')"), 15000, '英文介面');
   await openGear();
-  const enMenu = await text('#pset-menu');
-  assert.match(enMenu, /Project settings[\s\S]*Rename[\s\S]*Repository and branch[\s\S]*Members & roles[\s\S]*Manage membership/, '英文齒輪選單：' + enMenu);
+  const enMenu = await text('.project-settings');
+  assert.match(enMenu, /Project settings[\s\S]*Basics[\s\S]*Repositories & branches[\s\S]*Membership[\s\S]*Members & roles/, '英文齒輪選單：' + enMenu);
   await js("document.body.click(); true");
   av = await avItems();
-  assert.match(av, /admin=⚙️Admin settingsprojects, invites, accounts/, '英文頭像選單：' + av);
-  assert.match(av, /pm-projects=📁Project managementadd, rename, archive/, '英文頭像選單：' + av);
-  assert.match(av, /perm=👥Member managementmembers, roles, skills/, '英文頭像選單：' + av);
-  await click('#av-menu [data-av="pm-projects"]');
+  assert.match(av, /admin=⚙️Admin settings/, '英文頭像選單：' + av);
+  await click('#av-menu [data-av="admin"]');
+  await until(() => js("!!document.querySelector('.adm-nav [data-adm=projects]')"), 8000, 'English admin directory');
+  await click('.adm-nav [data-adm=projects]');
   await until(() => js("!!document.querySelector('.adm-main .pm-ptable')"), 8000, '英文管理員設定 › 專案');
   assert.match(await text('.adm-nav'), /To do[\s\S]*Group settings[\s\S]*Accounts & recovery[\s\S]*Audit & storage[\s\S]*System & backup/, '英文左側目錄：' + await text('.adm-nav'));
   assert.match(await crumbs(), /Admin settings/, '英文麵包屑：' + await crumbs());

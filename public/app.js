@@ -1,5 +1,10 @@
 // Aigile-Switch 網頁端
 (() => {
+  // 開頁計時：從 app.js 開始執行算起，記開頁每一步；F12 主控台輸入 aigileTiming() 看計時表（localStorage aigile-timing=1 開完頁自動印）
+  // 同時記成具名的 performance.mark（aigile:app-js、aigile:start…），F12 的 Performance 面板時間軸上看得到
+  const BOOT = { appJs: performance.now(), marks: {} };
+  try { performance.mark('aigile:app-js'); } catch {}
+  const bootMark = name => { if (name in BOOT.marks) return; BOOT.marks[name] = performance.now(); try { performance.mark('aigile:' + name); } catch {} };
   const $ = sel => document.querySelector(sel);
   const APP_VERSION = '1.0.9'; // 要跟 package.json 一樣（version-test 會檢查）
   const TOKEN_KEY = 'aigile-switch-token';
@@ -24,7 +29,7 @@
     olderCursor: null,
     replyTo: null,
     onlyMine: store.get(FILTER_KEY) === '1',
-    filter: { scope: store.get(FILTER_KEY) === '1' ? 'related' : 'all', member: '', tag: '', time: '', dateFrom: '', dateTo: '' },
+    filter: { scope: store.get(FILTER_KEY) === '1' ? 'related' : 'all', member: '', tag: '', time: '', dateFrom: '', dateTo: '', q: '' },
     expanded: new Set(),  // 已展開全文的長訊息
     collapsed: new Set(), // 已收合回覆的訊息
     open: new Set(),      // 從一行／精簡點開的訊息
@@ -45,14 +50,23 @@
     if (x.auto === true && typeof x.text === 'string') x.text = window.aigileI18n.autoMsg(x.text);
     for (const k in x) if (x[k] && typeof x[k] === 'object') autoEn(x[k], depth + 1);
   }
+  // 開頁時 early.js 先發出去的請求：同一個登入、還沒開完頁才接手用，每個只用一次（之後照常重發）
+  const takeEarly = path => {
+    const e = window.__aigileEarly;
+    if (!e || BOOT.marks.shown || e.token !== state.token || !e.reqs[path]) return null;
+    const p = e.reqs[path];
+    delete e.reqs[path];
+    return p;
+  };
   async function api(path, { method = 'GET', body, timeoutMs = 0 } = {}) {
     // 輪詢要設逾時，否則網路卡住時 fetch 可能永遠不回來，整個輪詢跟著停
     const ctl = timeoutMs ? new AbortController() : null;
     const timer = ctl && setTimeout(() => ctl.abort(), timeoutMs);
     const multipart = body instanceof FormData;
+    const early = method === 'GET' && !body && !timeoutMs ? takeEarly(path) : null;
     let r;
     try {
-      r = await fetch(path, {
+      r = await early || await fetch(path, {
         method, signal: ctl?.signal,
         headers: { ...(!multipart && { 'Content-Type': 'application/json' }), ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}), ...(document.hidden ? { 'X-Aigile-Bg': '1' } : {}) }, // 背景分頁，伺服器少寫在線時間
         body: multipart ? body : body ? JSON.stringify(body) : undefined,
@@ -643,7 +657,7 @@
     $('#av-menu').innerHTML = `<button type="button" role="menuitem" class="av-head" data-av="profile" title="個人資料（更換頭像）">${avatar(state.me)}<span class="av-head-txt"><b>${esc(state.me.name)}</b><span class="muted small">${esc([roleIn(state.me, projectView()) || '未設定角色', isAdmin() ? '管理員' : '', '本人'].filter(Boolean).join(' · '))}</span></span><span class="av-head-go" aria-hidden="true">›</span></button>
       <button type="button" role="menuitem" data-av="settings"><span class="av-ico" aria-hidden="true">⚙️</span>個人設定<span class="muted small">裝置、登入碼</span></button>
       <button type="button" role="menuitem" data-av="myai"><span class="av-ico" aria-hidden="true">🤖</span>我的 AI${state.myAiCount != null ? `<span class="av-n">${state.myAiCount}</span>` : ''}</button>
-      ${isAdmin() || myLeadProjects().length ? `<div class="av-sep" role="separator"></div><div class="av-group" aria-hidden="true">管理</div>${isAdmin() ? `<button type="button" role="menuitem" data-av="admin"><span class="av-ico" aria-hidden="true">⚙️</span>管理員設定${admTodoN() ? `<span class="av-n av-n-warn" aria-label="${admTodoN()} 件待處理">${admTodoN()}</span>` : '<span class="muted small">專案、邀請、帳號</span>'}</button><button type="button" role="menuitem" data-av="pm-projects"><span class="av-ico" aria-hidden="true">📁</span>專案管理<span class="muted small">新增、改名、封存</span></button>` : myLeadRows().length ? `<button type="button" role="menuitem" data-av="lead-projects"><span class="av-ico" aria-hidden="true">📁</span>專案管理<span class="muted small">你負責的 ${myLeadRows().length} 個專案</span></button>` : ''}<button type="button" role="menuitem" data-av="perm"><span class="av-ico" aria-hidden="true">👥</span>成員管理<span class="muted small">成員、角色、技能</span></button>` : ''}
+      ${isAdmin() || myLeadProjects().length ? `<div class="av-sep" role="separator"></div><div class="av-group" aria-hidden="true">管理</div><button type="button" role="menuitem" data-av="admin"><span class="av-ico" aria-hidden="true">⚙️</span>管理員設定${admTodoN() ? `<span class="av-n av-n-warn" aria-label="${admTodoN()} 件待處理">${admTodoN()}</span>` : ''}</button>` : ''}
       <div class="av-sep" role="separator"></div><div class="av-group" aria-hidden="true">平台</div>
       <button type="button" role="menuitem" data-av="releases"><span class="av-ico" aria-hidden="true">📜</span>版本紀錄<span class="muted small">v${APP_VERSION}</span></button>
       ${(l => `<button type="button" role="menuitem" data-lang="${l === 'en' ? 'zh' : 'en'}" lang="${l === 'en' ? 'zh-Hant' : 'en'}" data-nt><span class="av-ico" aria-hidden="true">🌐</span>${l === 'en' ? '中文' : 'English'}</button>`)(window.aigileI18n?.lang)}
@@ -675,10 +689,7 @@
     avOpen(false);
     const k = it.dataset.av;
     if (k === 'myai') goTop(k);
-    else if (k === 'perm') openPermTab('members'); // 成員管理
     else if (k === 'admin') openAdmin(); // 管理員設定
-    else if (k === 'pm-projects') openAdmin('projects'); // 專案管理＝管理員設定 › 專案
-    else if (k === 'lead-projects') openLeadProjects(); // PLAT-381：leader 的專案管理
     else if (k === 'settings') openSettings();
     else if (k === 'profile') openSettings({ tab: 'me' }); // 更換頭像只在個人設定 › 個人資料
     else if (k === 'releases') openReleases();
@@ -698,9 +709,18 @@
 
   // ---------- 啟動 ----------
   async function start() {
+    bootMark('start');
     await Promise.race([window.aigileI18n?.ready, new Promise(r => setTimeout(r, 3000))]); // 英文字典（最多等 3 秒）
+    bootMark('i18n');
     const initialDiff = /^#diff\/([A-Z]+-\d+)\/(msg_[\w-]+)$/.exec(location.hash);
-    state.me = await api('/api/me');
+    const initialCard = /^#card\/([\w%-]+)$/.exec(location.hash); // 網址帶卡號：重新整理還在
+    // 不先等 /api/me：開頁要的請求同時發（early.js 已先發的直接接手）。卡片第一頁先照上限 200 抓，看板上限比較小時，回來的 counts.boardLimit 會再切掉多的
+    // Token 是 AI 的或失效時，這些請求白發一次、錯誤不處理（還沒有 state.me，不會觸發登出）
+    const meP = api('/api/me'), winP = api(windowUrl()), teamPre = teamRequest(), projP = api('/api/projects'), partP = api('/api/participants');
+    const cardsPre = { gen: ++cardsGen, first: api(firstCardsUrl()) }; // 團隊狀態、卡片第一頁不用等訊息；拿到後的處理照舊在訊息畫好之後
+    for (const x of [winP, teamPre.p, projP, partP, cardsPre.first]) x.catch(() => {});
+    state.me = await meP;
+    bootMark('me');
     if (state.me.memberType !== 'human') {
       store.del(TOKEN_KEY);
       state.token = null;
@@ -721,28 +741,35 @@
     rememberStyle(state.me.prefs?.style || 'a'); // 帳號上的風格
     $('#join').hidden = true; // 主畫面等資料載完才顯示（先留在「載入中」）
     drawMe(); applyFileTtl();
-    // 專案、成員、訊息同時抓（原本一支等一支，每支都要等資料庫）
-    const winP = api(windowUrl());
-    winP.catch(() => {});
-    // 團隊狀態、卡片第一頁不用等訊息，先一起發出去；拿到後的處理照舊在訊息畫好之後
-    const teamPre = teamRequest(), cardsPre = { gen: ++cardsGen, first: api(firstCardsUrl()) };
-    teamPre.p.catch(() => {}); cardsPre.first.catch(() => {});
-    await Promise.all([loadProjectList().catch(() => {}), loadParticipants()]);
+    await Promise.all([loadProjectList(projP).catch(() => {}), loadParticipants(partP)]);
+    bootMark('projects');
     const route = parseRoute();
     state.view = route.view || 'hub';
+    projectSettings.section = route.section || '';
     if (route.view && myProjects().includes(route.view)) recordProjectVisit(route.view);
     drawProjSwitch();
     drawAvatarMenu(); refreshMyAiCount(); loadAdminTodo(); // 管理員設定的待處理數
-    await loadWindow(winP);
+    // 外框先出：只等 me、專案、成員就顯示；訊息區放灰色佔位，訊息到了再補。卡片、團隊不用等訊息
+    const winLoad = state.winReady = (async () => { await loadWindow(winP); bootMark('messages'); })();
+    winLoad.catch(() => {});
+    state.msgLoading = true;
+    drawMsgSkeleton();
+    $('#page-work').innerHTML = SKELETON;
     refreshInboxCount();
     loadTeam(teamPre);
     loadCards(cardsPre).then(() => { renderMessages(false); if (state.page === 'work' || state.page === 'hub') renderWork(); }).catch(() => {});
-    connectEvents();
     // 網址帶專案與頁面；多專案成員打開 / 先到第一層「我的專案」，只屬一個專案的人直接進自己的專案
     const savedPage = store.get(PAGE_KEY);
-    await showPage(route.page || (projectView() === 'hub' ? 'hub' : ['work', 'inbox', 'team', 'files','overview'].includes(savedPage) ? savedPage : 'messages'), { replace: true });
+    const pageP = showPage(route.page || (projectView() === 'hub' ? 'hub' : ['work', 'inbox', 'team', 'files','overview'].includes(savedPage) ? savedPage : 'messages'), { replace: true });
     $('#boot').hidden = true;
     $('#app').hidden = false;
+    bootMark('shell');
+    try { await winLoad; } catch (err) { if (!state.me) throw err; return msgLoadFailed(err); } // Token 失效時 api() 已登出；其他錯誤留在原畫面可以重試
+    connectEvents();
+    await pageP;
+    bootMark('shown');
+    if (store.get('aigile-timing') === '1') setTimeout(() => window.aigileTiming(), 3000); // 等背景請求（卡片、團隊）也回來
+    if (initialCard) { let id = initialCard[1]; try { id = decodeURIComponent(id); } catch {} openCard(id); }
     if (initialDiff) openReviewChanges(initialDiff[1], '', initialDiff[2]).catch(err => toast(err.message));
     if (state.page === 'messages') scrollBottom();
     if (state.me.setupWizard) openSetupWizard(); // 預設管理員改完帳密後的第一次設定引導
@@ -976,8 +1003,37 @@
     });
   }
 
-  async function loadParticipants() {
-    const d = await api('/api/participants');
+  // 開頁計時表：時間都從「開始載入網頁」算（毫秒）。靜態檔備註「快取」＝沒重新下載；API 備註是伺服器的 Server-Timing（proj 載專案、auth 驗身分、route 這支 API、json 組回應）
+  function bootTiming() {
+    const nav = performance.getEntriesByType('navigation')[0] || {};
+    const res = performance.getEntriesByType('resource');
+    const path = e => { try { const u = new URL(e.name); return u.pathname + (u.search ? '?…' : ''); } catch { return ''; } }; // 不列查詢參數
+    const ms = v => (v == null || Number.isNaN(v) ? '' : Math.round(v));
+    const rows = [];
+    const row = (step, from, to, note = '') => rows.push({ 步驟: step, 開始: ms(from), 結束: ms(to), 花費: from == null || to == null ? '' : ms(to - from), 備註: note });
+    row('HTML', nav.requestStart, nav.responseEnd, nav.responseStart ? `等第一個位元組 ${ms(nav.responseStart - nav.requestStart)}` : '');
+    for (const f of ['/early.js', '/style.css', '/i18n/i18n.js', '/i18n/en.js', '/tour.js', '/app.js']) {
+      const e = res.find(x => path(x).replace('?…', '') === f);
+      if (e) row(f.slice(1), e.startTime, e.responseEnd, e.transferSize === 0 && e.decodedBodySize ? '快取' : `下載 ${Math.round((e.encodedBodySize || 0) / 1024)} KB`);
+    }
+    const m = BOOT.marks;
+    row('HTML → app.js 開始執行', nav.responseEnd, BOOT.appJs);
+    row('app.js 執行到開頁程式', BOOT.appJs, m.start);
+    row('等英文字典', m.start, m.i18n);
+    row('等 /api/me', m.i18n, m.me);
+    row('專案與成員', m.me, m.projects);
+    row('外框出現', m.projects, m.shell);
+    row('訊息', m.projects, m.messages);
+    row('畫第一頁', m.messages, m.shown);
+    for (const e of res.filter(x => path(x).startsWith('/api/') && x.startTime < (m.shown ?? Infinity) + 3000)) // 開完頁 3 秒內發出的（含背景的卡片、團隊）
+      row(path(e), e.startTime, e.responseEnd, (e.serverTiming || []).map(s => `${s.name} ${ms(s.duration)}`).join(' · '));
+    row('畫面出現（全部）', 0, m.shown);
+    return rows;
+  }
+  window.aigileTiming = () => { const rows = bootTiming(); console.table(rows); return rows; };
+
+  async function loadParticipants(pre) { // pre：開頁時已發出去的請求
+    const d = await (pre || api('/api/participants'));
     state.participants = new Map(d.items.map(p => [p.participantId, p]));
     const online = d.items.filter(p => p.isOnline).length;
     document.querySelectorAll('.presence-text').forEach(el => { el.textContent = `${d.items.length} 人在群 · 近期活躍 ${online}`; el.dataset.short = `${online} 人在線`; });
@@ -1379,7 +1435,7 @@
   }
   // 需確認：選項（選項：、問題N：與 A.～F. 那幾行）只出現在按鈕區，內文不重複
   function stripOptions(t) {
-    const lines = String(t).split('\n'), out = [];
+    const lines = normalizeOptions(t).split('\n'), out = [];
     let cue = false;
     for (const l of lines) {
       if (OPT_HEAD.test(l) || Q_HEAD.test(l)) { cue = true; continue; }
@@ -1507,12 +1563,12 @@
         ${statusTags(m, toMe, replyMe)}
         ${cardRefHtml(m, prevCard)}
         ${kid ? kidSr(m) : m.replyToMessageId ? `<button class="quote" type="button" data-jump="${esc(m.replyToMessageId)}">回覆 ${parent ? `<b>${nameCodeHtml(state.participants.get(parent.author.participantId) || parent.author, dups)}</b>：${esc(parent.text.slice(0, 80))}` : `較早的訊息（${esc(shortId(m.replyToMessageId))}）`}</button>` : ''}
-        ${m.file ? fileNoteHtml(m.text) + filesHtml(m) : ai ? aiTextHtml(m, ai) : textHtml(m)}${docsHtml(m)}
+        ${m.file ? fileNoteHtml(m) + filesHtml(m) : ai ? aiTextHtml(m, ai) : textHtml(m)}${docsHtml(m)}
         ${reviewLink}
         ${authHtml(m)}
         <div class="msg-foot${linkedCapsules(m) || state.open.has(m.messageId) || (!m.file && !ai && isLong(m.text)) || repliesOf(m.messageId).length ? '' : ' acts-only'}">
-          <button class="reply-btn" type="button" data-reply="${esc(m.messageId)}">回覆</button>
-          ${m.file ? '' : `<button class="reply-btn newcard" type="button" data-newcard="${esc(m.messageId)}">＋建卡</button>`}
+          <button class="btn small reply-btn" type="button" data-reply="${esc(m.messageId)}">回覆</button>
+          ${m.file ? '' : `<button class="btn small reply-btn newcard" type="button" data-newcard="${esc(m.messageId)}">＋建卡</button>`}
           ${linkedCapsules(m)}
           ${state.open.has(m.messageId) ? `<button type="button" class="link more" data-fold="${esc(m.messageId)}">收合 ▴</button>` : !m.file && !ai && isLong(m.text) ? `<button type="button" class="link more" data-more="${esc(m.messageId)}">${state.expanded.has(m.messageId) ? '收合' : '展開全文'}</button>` : ''}
           ${threadToggle(m)}
@@ -1566,7 +1622,7 @@
       <button type="button" class="cg-head" data-cap="${cid}"><span class="cg-dot ${c ? ST_DOT[c.status] || 'todo' : 'todo'}" aria-hidden="true"></span><b>${esc(ckey(cid))}</b><span class="cg-title">${esc(title)}</span>${c ? `<span class="cg-st">${esc(shownName(c.status))}</span>` : ''}<span class="cg-meta">${msgs.length} 則 · ${tOnly(last.createdAt)} ›</span></button>
       ${many ? `<button type="button" class="cg-more" data-grp-open="${esc(key)}" aria-expanded="false">▸ 前面 ${n} 則：<span class="cg-who" data-nt>${esc(earlier)}</span></button>` : slimMode() && n > 0 ? `<button type="button" class="cg-more" data-grp-close="${esc(key)}" aria-expanded="true">▾ 收起前面 ${n} 則</button>` : ''}
       ${shown.map(m => groupMsgHtml(m, ids, cid)).join('')}
-      <button type="button" class="cg-reply" data-grp-reply="${esc(msgs[msgs.length - 1].messageId)}">回覆這張卡…</button>
+      <button type="button" class="btn small cg-reply" data-grp-reply="${esc(msgs[msgs.length - 1].messageId)}">回覆這張卡…</button>
     </section>`;
   }
   // 組內每則精簡：小頭像、名字、標籤、時間、要你回覆；AI 結論＋細節照原樣；不顯示角色行、卡片列、底部卡號
@@ -1581,7 +1637,7 @@
       : `<button class="quote" type="button" data-jump="${esc(m.replyToMessageId)}">回覆 ${parent ? `<b>${esc(parent.author.name)}</b>：${esc(parent.text.slice(0, 80))}` : `較早的訊息（${esc(shortId(m.replyToMessageId))}）`}</button>`;
     const cls = ['msg', 'gmsg', isMine(m) ? 'mine' : '', needReply(m) ? 'need-me' : '', isKid(m) ? 'kid' : ''].join(' ');
     const ask = m.replyFrom ? myAskPill(m) : isToMe(m) && m.audience !== 'all' && !isMine(m) ? '<span class="tag me">指定給我</span>' : '';
-    const body = (m.file ? fileNoteHtml(m.text) + filesHtml(m) : ai ? aiTextHtml(m, { ...ai, tag: '' }) : textHtml(m, !!tag)) + docsHtml(m); // 名字旁已有標籤
+    const body = (m.file ? fileNoteHtml(m) + filesHtml(m) : ai ? aiTextHtml(m, { ...ai, tag: '' }) : textHtml(m, !!tag)) + docsHtml(m); // 名字旁已有標籤
     return `<article class="${cls}" id="msg-${esc(m.messageId)}">
       <div class="gm-head">${avatar(state.participants.get(a.participantId) || a)}<b class="msg-author nm-cut" title="${esc(a.name)}">${esc(a.name)}</b>${tag ? leadPill(tag) : ''}${timeHtml(m)}${ask}${resolvedPill(m)}${unansweredTag(m)}</div>
       ${re}
@@ -1589,7 +1645,7 @@
       ${/請你審查|審查：通過/.test(m0.text) ? reviewChangesLink(rvKeyOf(m0),'',/請你審查/.test(m0.text)?m0.messageId:'') : ''}
       ${authHtml(m0)}
       <div class="msg-foot">
-        ${needReply(m) ? `<button class="reply-btn" type="button" data-reply="${esc(m.messageId)}">回覆這則</button>` : ''}
+        ${needReply(m) ? `<button class="btn small reply-btn" type="button" data-reply="${esc(m.messageId)}">回覆這則</button>` : ''}
         ${state.open.has(m.messageId) ? `<button type="button" class="link more" data-fold="${esc(m.messageId)}">收合 ▴</button>` : !m.file && !ai && isLong(m.text) ? `<button type="button" class="link more" data-more="${esc(m.messageId)}">${state.expanded.has(m.messageId) ? '收合' : '展開全文'}</button>` : ''}
         ${threadToggle(m)}
       </div>
@@ -1717,7 +1773,7 @@
       </div>
       <span class="fb-cnt" aria-live="polite">${shown === total ? `${total} ${unit}` : `顯示 ${shown}／${total}`}</span>${shown === total ? '' : `<button type="button" class="link small fb-clear" data-fb-clear="${place}">清除篩選</button>`}</div>`;
   }
-  const findEmptyHtml = (place, none) => `<div class="fb-empty">${none ? '沒有符合的。' : ''}找不到？試試代號（AB12）或角色（測試、QA）<button type="button" class="link" data-fb-clear="${place}">清除篩選</button></div>`;
+  const findEmptyHtml = (place, none) => `<div class="fb-empty">${none ? '沒有符合的。' : ''}找不到？試試代號（AB12）或角色（測試、QA）<button type="button" class="btn small" data-fb-clear="${place}">清除篩選</button></div>`;
   const findRedraw = (place, typing) => {
     const st = finders[place];
     st.redraw();
@@ -1809,8 +1865,8 @@
     if (v === null) { sel.value = cur || ''; return null; }
     return v;
   }
-  async function loadProjectList() {
-    const d = await api('/api/projects');
+  async function loadProjectList(pre) { // pre：開頁時已發出去的請求
+    const d = await (pre || api('/api/projects'));
     state.projectList = d.items;
     state.projMeta = { adminId: d.adminId, adminName: d.adminName || '', crossRoleIds: d.crossRoleIds || [], leaders: d.leaders || {}, archivedLeaders: d.archivedLeaders || {}, readOnly: d.readOnly || {}, join: d.join || {}}; // join // 、
     document.querySelectorAll('[data-admin-only]').forEach(b => { b.hidden = !d.adminId || d.adminId !== state.me?.participantId; });
@@ -1882,10 +1938,10 @@
     for (const p of myProjects()) n[p] = items.filter(x => x.p === p).length;
     return n;
   }
-  const PAGE_NAME = { overview: '概觀', messages: '訊息', inbox: '要你處理', work: '看板', team: '團隊', files: '文件', myai: '我的 AI', perm: '成員管理', dm: '私訊', releases: '版本紀錄', help: L('說明', 'Help') }; // 私訊整頁；「說明」在字典是交接的「Notes」，說明頁自己給英文
-  const pageNameOf = p => (p === 'perm' ? (state.permTab === 'admin' ? '管理員設定' : state.permTab === 'leadproj' ? '專案管理' : '成員管理') : PAGE_NAME[p]); // 成員管理、管理員設定兩頁
+  const PAGE_NAME = { 'project-settings': '專案設定', overview: '概觀', messages: '訊息', inbox: '要你處理', work: '看板', team: '團隊', files: '文件', myai: '我的 AI', perm: '成員管理', dm: '私訊', releases: '版本紀錄', help: L('說明', 'Help') }; // 私訊整頁；「說明」在字典是交接的「Notes」，說明頁自己給英文
+  const pageNameOf = p => (p === 'project-settings' ? pageText('專案設定', 'Project settings') : p === 'perm' ? pageText('管理員設定', 'Admin settings') : PAGE_NAME[p]);
   const canSetProj = pj => PROJECTS.includes(pj) && (isAdmin() || leadersOf(pj).includes(meId()) || myProjects().includes(pj)); // 專案卡 ⚙；一般成員也有（只有唯讀的模型設定）
-  const TOP_PAGES = { myai: '/my-ai', perm: '/members', releases: '/releases', help: '/help' }; // 第一層頁面（不分專案）：版本紀錄、說明等
+  const TOP_PAGES = { myai: '/my-ai', perm: '/admin', releases: '/releases', help: '/help' }; // 第一層頁面（不分專案）：版本紀錄、說明等
   const isTop = p => p === 'myai' || p === 'releases' || p === 'help' || (p === 'perm' && (isAdmin() || myLeadProjects().length > 0));
   const PROJ_COLORS = ['#0b6e8a', '#92400e', '#6d28d9', '#047857', '#be185d', '#1d4ed8'];
   const projColor = p => (p === 'cross' ? '#4b5563' : PROJ_COLORS[Math.max(0, state.projectList.findIndex(x => x.id === p)) % PROJ_COLORS.length]);
@@ -1921,7 +1977,7 @@
       const sub = v === 'cross' ? '所有專案都看得到' : `成員 ${projMembers(v)}`;
       el.innerHTML = `
         <div class="ph-card">${projIcon(v)}<span class="ph-name">${hasHub() ? '<button type="button" class="ph-back in-card" data-proj="hub">‹ 總覽</button>' : ''}<b>${esc(viewLabel(v))}</b>${hasHub() ? '' : `<span class="small">${esc(sub)}</span>`}</span>
-          ${canSetProj(v) ? `<button type="button" class="ph-gear" data-pset="${esc(v)}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(viewLabel(v))} 專案設定" title="專案設定">⚙</button>` : ''}
+          ${canSetProj(v) ? `<button type="button" class="ph-gear" data-pset="${esc(v)}" aria-label="${esc(viewLabel(v))} · ${pageText('專案設定','Project settings')}" title="${pageText('專案設定','Project settings')}">⚙</button>` : ''}
           ${hasHub() ? `<button type="button" class="ps-btn ph-swap" aria-haspopup="listbox" aria-expanded="false" aria-controls="ps-list-${i}" aria-label="切換專案" title="切換專案"><span class="swap-arrow">⇅</span>${projIcon(v, 32)}</button>
           <ul class="ps-list" id="ps-list-${i}" role="listbox" aria-label="切換專案" hidden>${opts.map(k => `<li role="option" tabindex="-1" data-proj="${esc(k)}" aria-selected="${k === v}"><span>${esc(viewLabel(k))}</span>${k === 'hub' ? '' : badge(k)}</li>`).join('')}${isAdmin() ? '<li class="ps-sep" role="separator"></li><li role="option" tabindex="-1" class="ps-act" data-ps-act="newproj">＋ 新增專案</li><li role="option" tabindex="-1" class="ps-act" data-ps-act="manage">管理專案…</li>' : ''}</ul>` : ''}</div>`;
     });
@@ -1934,7 +1990,7 @@
     const pj = projectView(), me = state.me;
     const show = !!me && me.memberType === 'human' && !isAdmin() && myProjects().includes(pj) && !!me.projectRoles && !(me.projectRoles[pj]) && !store.get(`aigile-role-hint:${me.participantId}:${pj}`);
     b.hidden = !show;
-    b.innerHTML = show ? `<span>你在 <b>${esc(projName(pj))}</b> 還沒設角色</span><button type="button" class="link" data-role-set>設定</button><button type="button" class="icon-btn" data-role-dismiss="${esc(pj)}" aria-label="不再提醒">×</button>` : '';
+    b.innerHTML = show ? `<span>你在 <b>${esc(projName(pj))}</b> 還沒設角色</span><button type="button" class="btn small" data-role-set>設定</button><button type="button" class="icon-btn" data-role-dismiss="${esc(pj)}" aria-label="不再提醒">×</button>` : '';
   }
   document.getElementById('role-banner')?.addEventListener('click', e => {
     if (e.target.closest('[data-role-set]')) return openSettings({ focusRoles: true });
@@ -1946,12 +2002,25 @@
   const topbarDesktopMq = matchMedia('(min-width: 900px)');
   const FLT_ICO = '<svg class="flt-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h12L9.5 8.5V13l-3-1.5V8.5L2 3z"/></svg>';
   let filterRowOpen = false;
-  let teamSearchQ = '';
+  let teamSearchQ = '', teamRankQ = '';
+  // 團隊頁搜尋框在頁首（電腦在上方列、手機在頁面標題下），沒有「篩選」開關；狀態小標籤＝快速篩選，點了只看該狀態，再點取消
+  // 訊息頁搜尋框：只搜這個專案已載入的訊息，跟篩選一起作用；要找更早或卡片、成員走「改搜全站」
+  const msgQHtml = cls => `<input class="flt-q msg-q ${cls}${state.filter.q.trim() ? ' on' : ''}" type="search" data-flt-msg-q maxlength="50" enterkeyhint="search" autocomplete="off" placeholder="搜尋這個專案的訊息" aria-label="搜尋這個專案的訊息" value="${esc(state.filter.q)}">`;
+  const msgQHit = (m, q) => { const k = q.trim().toLowerCase(); return [m.text, m.author?.name, m.author?.shortCode].some(v => String(v || '').toLowerCase().includes(k)); };
+  function syncMsgQ() {
+    const q = state.filter.q;
+    document.querySelectorAll('[data-flt-msg-q]').forEach(i => { if (document.activeElement !== i && i.value !== q) i.value = q; i.classList.toggle('on', !!q.trim()); });
+  }
+  const teamQHtml = cls => `<input class="flt-q team-q ${cls}${teamSearchQ.trim() ? ' on' : ''}" type="search" data-flt-team-q placeholder="搜尋名字、角色或代號" aria-label="搜尋成員" value="${esc(teamSearchQ)}">`;
   function applyTeamSearch(box = $('#page-work')) {
     const q = teamSearchQ.trim().toLowerCase();
     box?.querySelectorAll('[data-person-search]').forEach(row => {
-      row.hidden = !!q && !row.dataset.personSearch.includes(q);
+      row.hidden = (!!q && !row.dataset.personSearch.includes(q)) || (!!teamRankQ && row.dataset.tmRank !== teamRankQ);
     });
+    box?.querySelectorAll('[data-team-rank]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.teamRank === teamRankQ)));
+    const inact = box?.querySelector('details.inactive-members');
+    if (inact) inact.hidden = !!teamRankQ;
+    document.querySelectorAll('[data-flt-team-q]').forEach(i => { if (document.activeElement !== i && i.value !== teamSearchQ) i.value = teamSearchQ; i.classList.toggle('on', !!teamSearchQ.trim()); });
   }
   const EN_MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -2076,7 +2145,7 @@
     }
     return out;
   }
-  const hasFilterRow = (page = state.page) => ['messages', 'work', 'team'].includes(page) || (page === 'releases' && rel.tab === 'list');
+  const hasFilterRow = (page = state.page) => ['messages', 'work'].includes(page) || (page === 'releases' && rel.tab === 'list');
   const fltBtnLabel = (n, open) => trUi(n ? `篩選 · ${n} ${open ? '▴' : '▾'}` : `篩選 ${open ? '▴' : '▾'}`);
   function fltTimeState(page = state.page) {
     return page === 'work'
@@ -2234,7 +2303,7 @@
   function uiSelEntries(sel) {
     const out = [];
     let firstReset = true;
-    const addOpt = (o, grpLabel = '') => {
+    const addOpt = (o, grpLabel = '', grpTone = '') => {
       if (o.hidden) return;
       const reset = firstReset && o.value === '';
       firstReset = false;
@@ -2246,13 +2315,15 @@
         selected: !!o.selected,
         disabled: !!o.disabled,
         grpLabel,
+        grpTone,
+        desc: o.dataset?.uiDesc || '',
         reset,
       });
     };
     for (const ch of sel.children) {
       if (ch.tagName === 'OPTGROUP') {
         if (ch.hidden) continue;
-        for (const o of ch.children) if (o.tagName === 'OPTION') addOpt(o, ch.label || '');
+        for (const o of ch.children) if (o.tagName === 'OPTION') addOpt(o, ch.label || '', ch.dataset.uiTone || '');
       } else if (ch.tagName === 'OPTION') {
         addOpt(ch, '');
       }
@@ -2296,7 +2367,6 @@
       menu.className = 'ui-sel-menu';
       menu.setAttribute('role', 'dialog');
       menu.hidden = true;
-      document.body.appendChild(menu);
       menu.addEventListener('click', e => {
         const b = e.target.closest('.ui-sel-opt');
         if (!b || b.disabled || !uiSelCtx) return;
@@ -2311,6 +2381,9 @@
         if (b && uiSelCtx) uiSelCtx.syncHi?.(b);
       });
     }
+    // 原生彈窗（showModal）開著時，彈窗外面的東西點不到也拿不到焦點：選單要放在同一個彈窗裡
+    const host = trigger.closest('dialog[open]') || document.body;
+    if (menu.parentElement !== host) host.appendChild(menu);
     const all = uiSelEntries(sel);
     const nonEmptyCount = all.filter(o => o.value !== '').length;
     const showSearch = nonEmptyCount > 8;
@@ -2336,13 +2409,13 @@
       const hasMoreAfterReset = matched.some(o => !o.reset);
       for (const o of matched) {
         if (o.grpLabel && o.grpLabel !== lastGrp) {
-          html += `<div class="ui-sel-grp" data-nt>${esc(o.grpLabel)}</div>`;
+          html += `<div class="ui-sel-grp${o.grpTone ? ' tone-' + esc(o.grpTone) : ''}" data-nt>${esc(o.grpLabel)}</div>`;
           lastGrp = o.grpLabel;
         } else if (!o.grpLabel) {
           lastGrp = '';
         }
         const optTxt = isMember && o.value ? o.text : trUi(o.text);
-        html += `<button type="button" class="ui-sel-opt" role="option" data-ui-idx="${o.index}" aria-selected="${o.selected ? 'true' : 'false'}"${o.disabled ? ' disabled' : ''}><span class="ui-sel-chk" aria-hidden="true">${o.selected ? '✓' : ''}</span><span class="ui-sel-opt-t"${isMember && o.value ? ' data-nt' : ''}>${esc(optTxt)}</span></button>`;
+        html += `<button type="button" class="ui-sel-opt" role="option" data-ui-idx="${o.index}" aria-selected="${o.selected ? 'true' : 'false'}"${o.disabled ? ' disabled' : ''}><span class="ui-sel-chk" aria-hidden="true">${o.selected ? '✓' : ''}</span><span class="ui-sel-opt-t"${isMember && o.value ? ' data-nt' : ''}>${esc(optTxt)}${o.desc ? `<small class="ui-sel-desc" data-nt>${esc(o.desc)}</small>` : ''}</span></button>`;
         if (o.reset && hasMoreAfterReset) html += '<hr class="ui-sel-hr">';
       }
       if (!matched.length) {
@@ -2500,6 +2573,15 @@
       if (s?.tagName === 'SELECT' && s.classList.contains('ui-sel-native')) syncUiSelect(s);
     });
     window.addEventListener('resize', () => closeUiSelMenu(false));
+    // 彈窗：選單開著時 Esc 只收選單；彈窗關掉時選單一起收、放回 body（不然會跟著彈窗被刪掉）
+    document.addEventListener('cancel', e => {
+      const menu = document.getElementById('ui-sel-menu');
+      if (e.target.tagName === 'DIALOG' && menu && !menu.hidden && e.target.contains(menu)) { e.preventDefault(); closeUiSelMenu(true); }
+    }, true);
+    document.addEventListener('close', e => {
+      const menu = document.getElementById('ui-sel-menu');
+      if (e.target.tagName === 'DIALOG' && menu && e.target.contains(menu)) { closeUiSelMenu(false); document.body.appendChild(menu); }
+    }, true);
     document.addEventListener('scroll', e => {
       const menu = document.getElementById('ui-sel-menu');
       if (!menu || menu.hidden || !uiSelCtx) return;
@@ -2586,7 +2668,7 @@
           const tags = ['需確認', '決策紀錄', '接單', '進度', '完成', '受阻', '交接', '回覆'];
           drawer.innerHTML = `
             ${selPillHtml(L('成員', 'Member'), 'data-flt-member', '成員', L('所有成員', 'All members'))}
-            ${selPillHtml('類型', 'data-flt-tag', '訊息類型', '所有類型', tags.map(t => `<option>${t}</option>`).join(''))}
+            ${selPillHtml('類型', 'data-flt-tag', '訊息類型', '所有類型', tags.map(t => `<option value="${t}">${t}</option>`).join(''))}
             ${timeCtrlHtml(ts)}
             <span class="flt-div" aria-hidden="true"></span>
             <div class="flt-row-opts">
@@ -2663,7 +2745,7 @@
         applied.hidden = false;
         applied.innerHTML = `<span class="flt-app-lbl">已套用</span>`
           + list.map(x => `<span class="flt-chip"><span class="flt-chip-k">${esc(L(`${x.k}：`, `${trUi(x.k)}: `))}</span><span data-nt>${esc(x.v)}</span><button type="button" class="flt-chip-x" data-flt-rm="${esc(x.key)}" aria-label="${esc(L(`移除 ${x.k} 篩選`, `Remove ${trUi(x.k)} filter`))}">×</button></span>`).join('')
-          + `<button type="button" class="link small" data-flt-clear>${esc(L('清除', 'Clear'))}</button>`;
+          + `<button type="button" class="btn small" data-flt-clear>${esc(L('全部清除', 'Clear all'))}</button>`;
       }
     }
   }
@@ -2793,10 +2875,14 @@
   document.addEventListener('click', e => {
     const mv = e.target.closest('#msg-flt-drawer [data-msg-view]');
     if (mv) setView(mv.dataset.msgView);
+    if (e.target.closest('[data-msg-q-all]')) return runSearch(state.filter.q.trim());
+    const st = e.target.closest('.project-team [data-team-rank]');
+    if (st) { teamRankQ = teamRankQ === st.dataset.teamRank ? '' : st.dataset.teamRank; applyTeamSearch(); }
   });
   document.addEventListener('input', e => {
     const t = e.target;
-    if (t.matches('[data-flt-team-q]')) { teamSearchQ = t.value; applyTeamSearch(); syncFilterUi('team'); }
+    if (t.matches('[data-flt-team-q]')) { teamSearchQ = t.value; applyTeamSearch(); }
+    else if (t.matches('[data-flt-msg-q]')) { state.filter.q = t.value; syncMsgQ(); renderMessages(true); }
     else if (t.matches('[data-flt-rel-q]')) { rel.q = t.value; rel.hit = ''; drawReleases(); }
   });
   window.addEventListener('resize', () => { tbHint.hidden = true; closeFilterPopups(); syncFilterUi(); });
@@ -2817,6 +2903,7 @@
             <button type="button" data-scope="mine" aria-pressed="false">給我的</button>
             <button type="button" data-scope="related" aria-pressed="false">與我相關</button>
           </div>
+          ${msgQHtml('tb-msg-q')}
           ${filterBtn()}`;
       } else if (p === 'work') {
         host.innerHTML = `
@@ -2830,7 +2917,7 @@
       } else if (p === 'inbox') {
         host.innerHTML = '<span class="tb-sub" data-tb-inbox-count></span>';
       } else if (p === 'team') {
-        host.innerHTML = filterBtn();
+        host.innerHTML = teamQHtml('tb-team-q');
       } else if (p === 'files') {
         const hasDocs = PROJECTS.includes(pj), tab = hasDocs ? filesUi.tab : 'att';
         const tabs = hasDocs ? `<div class="seg-scope" role="tablist" aria-label="文件分頁">${[['kb', '📚 知識庫'], ['docs', '專案文件'], ['att', '訊息附件']].map(([k, t]) => `<button type="button" role="tab" data-tb-files-tab="${k}" aria-selected="${tab === k}" aria-pressed="${tab === k}">${t}</button>`).join('')}</div>` : '';
@@ -2839,18 +2926,6 @@
         host.innerHTML = `<span class="tb-sub">v${esc(APP_VERSION)}</span>
           <div class="seg-scope" role="tablist" aria-label="分頁"><button type="button" role="tab" data-rel-tab="list" aria-selected="${rel.tab === 'list'}" aria-pressed="${rel.tab === 'list'}">版本紀錄</button><button type="button" role="tab" data-rel-tab="flows" aria-selected="${rel.tab === 'flows'}" aria-pressed="${rel.tab === 'flows'}">流程圖</button></div>
           ${rel.tab === 'list' ? filterBtn() : ''}`;
-      } else if (p === 'perm') {
-        const admin = isAdmin(), onAdm = perm.tab === 'admin', onLead = perm.tab === 'leadproj', admName = state.projMeta?.adminName || '';
-        if (onLead) {
-          const subTxt = `你是 leader 的專案 · 新增、永久刪除專案請找管理員 ${admName}`;
-          host.innerHTML = `<span class="tb-sub" title="${esc(subTxt)}">${esc(subTxt)}</span>`;
-        } else if (onAdm) {
-          const subTxt = '只有管理員看得到 · 成員、角色、技能在';
-          host.innerHTML = `<span class="tb-sub" title="${esc(subTxt + ' 👥 成員管理 ›')}">${subTxt} </span><button type="button" class="link small" data-pm-page="members">👥 成員管理 ›</button>`;
-        } else {
-          const subTxt = `群組管理員：${admName}${admin ? '' : ' · 你是 leader'}`;
-          host.innerHTML = `<div class="seg-scope tb-pm-tabs" role="tablist" aria-label="分頁">${[['members', '成員'], ['roles', '角色'], ['skills', '技能']].map(([k, t]) => `<button type="button" role="tab" data-pm-tab="${k}" aria-selected="${perm.tab === k}" aria-pressed="${perm.tab === k}">${t}</button>`).join('')}</div><span class="tb-sub" title="${esc(subTxt)}">${esc(subTxt)}</span>${admin ? '<button type="button" class="link small" data-adm="">⚙️ 管理員設定 ›</button>' : ''}`;
-        }
       } else {
         host.innerHTML = '';
       }
@@ -2890,8 +2965,6 @@
     if (e.target.closest('[data-tb-card-new]')) return openNewCard();
     const ft = e.target.closest('[data-tb-files-tab]'); if (ft) { filesUi.tab = ft.dataset.tbFilesTab; return openFiles(); }
     if (e.target.closest('[data-tb-files-up]')) return $('#file-input')?.click();
-    const pmPg = e.target.closest('[data-pm-page]'); if (pmPg) return openPermTab(pmPg.dataset.pmPage);
-    const pmTab = e.target.closest('[data-pm-tab]'); if (pmTab) { perm.tab = pmTab.dataset.pmTab; if (perm.tab === 'skills') skv.data = null; if (state.page === 'perm') loadInvites(); Object.assign(perm, { picker: false, addOpen: false, mobileDetail: false, moreOpen: null }); return drawPerm(); }
   });
   topbarDesktopMq.addEventListener?.('change', () => { closeFilterPopups(); syncFilterUi(); });
 
@@ -2903,6 +2976,7 @@
     document.querySelectorAll('.hub-side [data-proj="hub"]').forEach(b => { const on = state.page === 'hub'; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     document.querySelectorAll('[data-help-open]').forEach(b => { if (state.page === 'help') b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     document.body.dataset.page = state.page || 'messages';
+    drawAdminSidebar();
     const tbTitle = $('#topbar-title');
     if (tbTitle) {
       tbTitle.textContent = state.page === 'help' ? (help.ch ? `${L('說明', 'Help')} · ${L(`第 ${help.ch} 章`, `Chapter ${help.ch}`)}` : L('說明', 'Help'))
@@ -2950,28 +3024,34 @@
   const PAGE_SLUG = { overview: 'overview', messages: 'messages', inbox: 'inbox', work: 'work', team: 'team', files: 'files' };
   function parseRoute() {
     const seg = location.pathname.split('/').filter(Boolean).map(x => { try { return decodeURIComponent(x); } catch { return x; } });
+    if (seg[0] === 'p' && seg[2] === 'settings') {
+      const project = state.projectList.find(p => p.slug === seg[1] || p.id === seg[1]);
+      if (project && canOpenProjectSettings(project.id)) return {
+        view: project.id, page: 'project-settings',
+        section: projectSettingsSections.some(([id]) => id === seg[3]) ? seg[3] : '',
+      };
+    }
     const page = x => (PAGE_SLUG[x] || x === 'dm' ? x : x === 'my-ai' ? 'myai' : PAGE_BY_NAME[x] || null); // /p/<專案>/my-ai
     if (seg[0] === 'p' && seg[1]) { const p = state.projectList.find(x => x.slug === seg[1]) || state.projectList.find(x => x.id === seg[1]) || state.projectList.find(x => x.name === seg[1]); if (p && page(seg[2]) === 'dm') { state.dmAi = seg[3] || null; state.dmOpenOnBoot = true; } return { view: p ? p.id : null, page: p ? page(seg[2]) : null }; }
     if (seg[0] === 'cross') return { view: 'cross', page: page(seg[1]) };
     if (seg[0] === 'my-ai') return { view: null, page: 'myai' };
-    if (seg[0] === 'members') { // 舊的 /members?tab=projects、invites、group、system 轉到管理員設定
-      const t = new URLSearchParams(location.search).get('tab');
-      if (ADM_OLD_TABS.includes(t)) Object.assign(perm, { tab: 'admin', adm: t });
-      else if (perm.tab === 'admin') perm.tab = perm.lastMemTab || 'members';
+    if (['members', 'projects', 'admin'].includes(seg[0])) {
+      const legacy = new URLSearchParams(location.search).get('tab');
+      const sec = seg[0] === 'members' ? (ADM_OLD_TABS.includes(legacy) ? legacy : 'members')
+        : seg[0] === 'projects' ? 'projects' : seg[1] || null;
+      setAdminSection(sec);
       return { view: null, page: 'perm' };
     }
-    if (seg[0] === 'projects') { perm.tab = 'leadproj'; return { view: null, page: 'perm' }; } // PLAT-381：leader 的專案管理
-    if (seg[0] === 'admin') { Object.assign(perm, { tab: 'admin', adm: ADM_SECS.some(x => x[0] === seg[1]) ? seg[1] : null }); return { view: null, page: 'perm' }; }
     if (seg[0] === 'releases') return { view: null, page: 'releases' };
     if (seg[0] === 'help') { help.ch = helpChOf(seg[1]); return { view: null, page: 'help' }; } // 說明：/help 目錄、/help/1～5 各章
     return { view: null, page: null };
   }
   function routePath() {
     const v = projectView();
+    if (state.page === 'project-settings') return projectSettingsPath(v, projectSettings.section);
     if (state.page === 'myai' && PROJECTS.includes(v)) return `/p/${encodeURIComponent(state.projectList.find(p => p.id === v)?.slug || v)}/my-ai`;
     if (state.page === 'help') return help.ch ? `/help/${help.ch}` : '/help';
-    if (state.page === 'perm' && perm.tab === 'admin') return perm.adm ? `/admin/${perm.adm}` : '/admin';
-    if (state.page === 'perm' && perm.tab === 'leadproj') return '/projects'; // PLAT-381
+    if (state.page === 'perm') return perm.section ? `/admin/${perm.section}` : '/admin';
     if (TOP_PAGES[state.page]) return TOP_PAGES[state.page];
     if (v === 'hub') return '/';
     return `${v === 'cross' ? '/cross' : '/p/' + encodeURIComponent(state.projectList.find(p => p.id === v)?.slug || v)}/${PAGE_SLUG[state.page] || 'messages'}`; // 網址英文名
@@ -2980,35 +3060,42 @@
     const u = routePath();
     let cur = location.pathname;
     try { cur = decodeURIComponent(cur); } catch {}
-    if (cur === decodeURIComponent(u)) return;
+    if (cur === decodeURIComponent(u) && !(state.page === 'perm' && location.search)) return;
     history[replace ? 'replaceState' : 'pushState'](null, '', u);
   }
   // 切換所在：k＝hub／專案 id／cross；切專案時留在同一頁（工作頁在跨專案頻道沒有，改到訊息）
   function setProjectView(k, page) {
+    if (projectSettingsDirty()) return leaveProjectSettings(() => setProjectView(k, page));
     if (state.page === 'perm' && page !== 'perm' && permDirty()) return permLeave(() => { perm.draft.clear(); setProjectView(k, page); });
     if (state.page !== 'perm') closeFilterPopups();
     if (k !== state.view && myProjects().includes(k)) recordProjectVisit(k);
     state.view = k;
-    teamSearchQ = '';
+    teamSearchQ = ''; teamRankQ = ''; state.filter.q = '';
     if (state.replyTo) setReply(null);
     drawProjSwitch();
     syncFilterBar();
     renderMessages(true);
     const v = projectView();
-    return showPage(page || (v === 'hub' ? 'hub' : state.page === 'hub' ? projectLastPage(v) || 'messages' : state.page));
+    return showPage(page || (state.page === 'project-settings' && v !== 'hub' ? 'messages' : v === 'hub' ? 'hub' : state.page === 'hub' ? projectLastPage(v) || 'messages' : state.page));
   }
-  window.addEventListener('popstate', () => {
+  window.addEventListener('popstate', async () => {
     if (!state.me) return;
+    if (projectSettingsDirty()) {
+      const current = projectSettings.path;
+      const proceed = await leaveProjectSettings(() => true);
+      if (!proceed) { history.pushState(null, '', current); return; }
+    }
     closeFilterPopups();
     const r = parseRoute();
     if (r.view && state.view !== r.view && myProjects().includes(r.view)) recordProjectVisit(r.view);
     state.view = r.view || 'hub';
-    teamSearchQ = '';
+    projectSettings.section = r.section || '';
+    teamSearchQ = ''; teamRankQ = ''; state.filter.q = '';
     if (state.replyTo) setReply(null);
     drawProjSwitch(); syncFilterBar(); renderMessages(true);
     showPage(r.page || (projectView() === 'hub' ? 'hub' : 'messages'), { noHistory: true });
   });
-  window.addEventListener('beforeunload', e => { if (state.page === 'perm' && permDirty()) { e.preventDefault(); e.returnValue = ''; } });
+  window.addEventListener('beforeunload', e => { if (projectSettingsDirty() || (state.page === 'perm' && permDirty())) { e.preventDefault(); e.returnValue = ''; } });
   function psOpen(btn, open) {
     const list = btn.parentElement.querySelector('.ps-list');
     btn.setAttribute('aria-expanded', String(open));
@@ -3044,10 +3131,11 @@
     if (f.scope === 'related' && !related(m)) return false;
     if (f.member && m.author.participantId !== f.member) return false;
     if (f.tag && !tagOf(m.text).includes(f.tag)) return false;
+    if (f.q.trim() && !msgQHit(m, f.q)) return false;
     if (!matchTimeAt(m.createdAt, f.time, f.dateFrom, f.dateTo)) return false;
     return !hiddenByThread(m);
   }
-  const filtering = () => state.filter.scope !== 'all' || !!activeFilters('messages').length;
+  const filtering = () => state.filter.scope !== 'all' || !!state.filter.q.trim() || !!activeFilters('messages').length;
   function syncFilterBar() {
     const f = state.filter;
     document.querySelectorAll('[data-scope]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.scope === f.scope)));
@@ -3062,6 +3150,7 @@
     syncUiSelect(sel);
     syncUiSelect($('#f-tag'));
     $('#f-clear').hidden = !filtering();
+    syncMsgQ();
     const an = $('#f-ainow'); if (an) an.checked = aiNowOn();
     syncTbValues();
     drawAiNow();
@@ -3126,7 +3215,25 @@
     markSeen(Math.max(0, ...d.items.map(x => x.sequence || 0)));
     state.nextCursor = state.nextCursor && !state.ctx ? state.nextCursor : d.nextCursor;
     Object.assign(state, { hasOlder: d.hasMore, winFrom: d.from, winExpanded: false, winTruncated: d.hasMore && d.items.length >= WIN_MAX, ctx: null, newCount: 0, newMention: 0, firstNewId: null });
+    state.msgLoading = false;
     renderMessages(true); drawNewPill();
+    if (state.page === 'hub' && work.loaded) renderWork(); // 總覽的「最後動態」看訊息
+  }
+  const SKELETON = `<div class="skel" aria-hidden="true">${'<div class="skel-card"><i></i><i></i><i></i></div>'.repeat(4)}</div>`;
+  function drawMsgSkeleton() {
+    const box = $('#messages');
+    box.setAttribute('aria-busy', 'true');
+    box.innerHTML = SKELETON + `<span class="sr-only" role="status">${esc(uiTxt('載入訊息中…', 'Loading messages…'))}</span>`;
+  }
+  // 訊息沒載到：外框留著，說明原因、可以重試（不登出）
+  function msgLoadFailed(err) {
+    const offline = err.code === 'NETWORK' || !navigator.onLine;
+    const why = offline ? uiTxt('網路斷了，連上後按重新載入', "You're offline. Reconnect, then reload.") : uiTxt('訊息沒載到：', "Couldn't load messages: ") + err.message;
+    $('#messages').removeAttribute('aria-busy');
+    for (const box of state.page === 'inbox' ? [$('#messages'), $('#page-work')] : [$('#messages')]) { // 「要你處理」也要等訊息
+      box.innerHTML = `<div class="empty"><p role="alert">${esc(why)}</p><button type="button" class="btn" data-msg-reload>${esc(uiTxt('重新載入', 'Reload'))}</button></div>`;
+      box.querySelector('[data-msg-reload]').onclick = () => location.reload();
+    }
   }
   function headHtml(list) {
     if (state.ctx) {
@@ -3155,11 +3262,15 @@
     return top + (state.messages.length ? `<div class="win-divider"><span><span>${esc(since)}</span><span> · ${list.length} 則</span></span></div>` : '');
   }
   function renderMessages(toBottom) {
+    if (state.msgLoading) return; // 還在等第一批訊息：留著灰色佔位，不畫「還沒有訊息」
+    $('#messages').removeAttribute('aria-busy');
     state.mineIds = state.filter.scope === 'mine' ? mineAskIds() : null; // 「給我的」一次算好
     const list = state.messages.filter(visible), fs = state.filter, tBounds = timeBounds(fs.time, fs.dateFrom, fs.dateTo);
     const timeOn = !!(fs.time && (fs.time !== 'custom' || parseYmd(fs.dateFrom) || parseYmd(fs.dateTo)));
     const first = state.messages[0], canLoadRange = !timeOn || (state.hasOlder && (!first || !Number.isFinite(tBounds?.from) || Date.parse(first.createdAt) > tBounds.from));
     $('#f-count').textContent = filtering() ? `符合 ${list.length} 則` : '';
+    const qRes = $('#msg-q-res'), qOn = !!fs.q.trim();
+    if (qRes) { qRes.hidden = !qOn; qRes.innerHTML = qOn ? `<span>找到 ${list.length} 則</span><button type="button" class="link small" data-msg-q-all>改搜全站（卡片、成員）›</button>` : ''; }
     const empty = filtering()
       ? `${state.ctx ? '這段沒有符合篩選條件的訊息。' : timeOn ? esc(L(`${timeSummaryLabel(fs.time, fs.dateFrom, fs.dateTo)} 沒有符合的訊息`, `No messages match (${timeSummaryLabel(fs.time, fs.dateFrom, fs.dateTo)})`)) : `最近 ${WIN_H} 小時沒有符合的訊息`}${!state.ctx && state.hasOlder && canLoadRange ? ' · <button type="button" class="link" id="load-older-empty">載入更早</button>' : ''}`
       : !state.ctx && state.hasOlder ? '最近沒有訊息 · <button type="button" class="link" id="load-older-empty">載入更早</button>' : '還沒有訊息。打個招呼，或到「我的 AI」新增助手。';
@@ -3577,8 +3688,16 @@
     b.classList.toggle('on', !!cur);
     b.setAttribute('aria-label', `訊息類型：${cur || '一般'}`);
   }
+  // 群組附件格跟文字一起送；只有附件也能送
+  const COMPOSER_ATT = 'composer';
+  const canSend = () => !sending && (!!input.value.trim() || (attHas(COMPOSER_ATT) && attOk(attOf(COMPOSER_ATT)).length > 0));
+  function composerAttChanged(key) {
+    if (key !== COMPOSER_ATT) return;
+    sendBtn.disabled = !canSend();
+    if (!sending) $('#composer-error').hidden = true;
+  }
   function onInput() {
-    sendBtn.disabled = !input.value.trim();
+    sendBtn.disabled = !canSend();
     drawTagChip();
     autoGrow();
     drawMentionWarn();
@@ -3667,7 +3786,6 @@
   });
 
   // 沒動過專案選單：回覆時不帶（繼承），否則帶目前檢視的專案；動過就照選的
-  const sendProject = () => ({ project: sendTarget() });
   // 收件匣、卡片抽屜的行內回覆也明確帶專案（兩邊成員沒帶會被伺服器擋下）：卡片的專案＞被回覆訊息的專案＞所在專案
   async function msgProject(body) {
     if (body.project) return body.project;
@@ -3686,11 +3804,16 @@
     return r;
   };
   let sending = false;
-  let pendingRequestId = null; // 失敗重送時沿用同一個 requestId，避免重複發文
+  let pendingRequestId = null, pendingSig = ''; // 失敗重送時沿用同一個 requestId，避免重複發文；內容或附件變了就換
   async function send() {
-    const text = input.value.trim();
-    if (!text || sending) return;
-    if (text.length > 2000) return toast(`訊息上限 2000 字（目前 ${text.length} 字）`);
+    if (state.msgLoading) return toast(uiTxt('訊息還在載入，載好再送', 'Still loading messages. Send once they appear'));
+    const text = input.value.trim(), files = attHas(COMPOSER_ATT);
+    if ((!text && !files) || sending) return;
+    const max = files ? 1500 : 2000; // 有附件時伺服器還會加上檔案清單，留位置給它
+    if (text.length > max) return toast(files ? `有附件時訊息上限 1500 字（目前 ${text.length} 字）` : `訊息上限 2000 字（目前 ${text.length} 字）`);
+    const errBox = $('#composer-error'), showErr = t => { errBox.textContent = t; errBox.hidden = false; };
+    const bad = attProblem(COMPOSER_ATT);
+    if (bad) return showErr(bad);
     if (!text.includes('@' + ALL.name)) {
       const scope = sendTarget(), list = scope === 'all' ? activePeopleList() : scopePeopleOf(scope);
       const pm = parseTextMentions(text, list, meId());
@@ -3698,26 +3821,45 @@
     }
     drawAmbig(null);
     sending = true; sendBtn.disabled = true;
-    pendingRequestId = pendingRequestId || newRequestId();
+    const st = files ? attOf(COMPOSER_ATT) : null, project = sendTarget();
+    let posting = !files;
     try {
+      let fileIds = null;
+      if (files) {
+        errBox.hidden = true;
+        input.readOnly = true; attSetBusy(COMPOSER_ATT, true); // 上傳中不能改，免得送出後把新打的字清掉
+        if (st.project !== project) for (const x of st.items) x.fileId = null; // 換了專案：重傳到新的專案
+        st.project = project;
+        fileIds = await attUpload(COMPOSER_ATT, project, (k, n) => { sendBtn.textContent = `上傳中 ${k} / ${n}…`; });
+        sendBtn.textContent = '送出中…';
+        posting = true;
+      }
+      const sig = JSON.stringify([text, fileIds, project, state.replyTo?.messageId]);
+      if (sig !== pendingSig) pendingRequestId = null;
+      pendingSig = sig;
+      pendingRequestId = pendingRequestId || newRequestId();
       const m = await api('/api/messages', {
         method: 'POST',
-        body: { text, requestId: pendingRequestId, replyToMessageId: state.replyTo?.messageId, ...resolveRecipients(text), ...sendProject() },
+        body: { ...(text ? { text } : {}), ...(fileIds ? { fileIds } : {}), requestId: pendingRequestId, replyToMessageId: state.replyTo?.messageId, ...resolveRecipients(text), project },
       });
       pendingRequestId = null;
       onNewMessage(m);
       askPick.clear();
       input.value = '';
+      if (files) { attClear(COMPOSER_ATT); attRefresh(COMPOSER_ATT); }
       setReply(null);
-      onInput();
     } catch (err) {
       if (err.code === 'IDEMPOTENCY_CONFLICT' || err.code === 'INVALID_REQUEST' || err.code === 'INVALID_ENCODING') pendingRequestId = null;
-      // 亂碼被擋時草稿留在輸入框，原因直接寫在框下（UX）
-      if (err.code === 'INVALID_ENCODING') { const e = $('#composer-error'); e.textContent = '訊息含亂碼字元（�），請確認編碼或刪掉那個字元後再送。'; e.hidden = false; }
+      // 亂碼被擋時草稿留在輸入框，原因直接寫在框下
+      if (err.code === 'INVALID_ENCODING') showErr('訊息含亂碼字元（�），請確認編碼或刪掉那個字元後再送。');
+      else if (files) showErr(posting ? `送出失敗：${err.message}（文字和附件都還在，可以再按一次送出）` : `上傳失敗：${err.message}（文字和附件都還在，可以再按一次送出）`);
       else toast('送出失敗：' + err.message);
     } finally {
+      const failed = $('#composer-error').hidden ? '' : $('#composer-error').textContent;
       sending = false;
-      sendBtn.disabled = !input.value.trim();
+      if (files) { input.readOnly = false; sendBtn.textContent = '送出'; attSetBusy(COMPOSER_ATT, false); }
+      onInput();
+      if (failed) showErr(failed); // 解除忙碌會重畫附件格，錯誤訊息留著
     }
   }
   input.addEventListener('input', () => { pendingRequestId = null; $('#composer-error').hidden = true; drawAmbig(null); });
@@ -3741,7 +3883,7 @@
           <div class="modal-head">
             <div class="modal-titles"><h2 id="modal-title">${esc(title)}</h2>${sub ? `<p class="modal-sub">${sub}</p>` : ''}</div>
             ${actions ? `<div class="modal-actions">${actions}</div>` : ''}
-            <button class="icon-btn modal-x" type="button" data-close aria-label="關閉">×</button>
+            <button class="btn icon modal-x" type="button" data-close aria-label="關閉" title="關閉">×</button>
           </div>
           <div class="modal-body">${body}</div>
           ${foot ? `<div class="modal-foot">${foot}</div>` : ''}
@@ -3795,7 +3937,7 @@
       host.className = 'confirm-root';
       host.innerHTML = modalFrame({
         title, size: 'narrow',
-        body: `<div class="confirm-msg${danger ? ' danger' : ''}">${message}</div>${expectText ? `<label class="field">請輸入「${esc(expectText)}」確認<input type="text" data-expect autocomplete="off"></label>` : ''}`,
+        body: `${message ? `<div class="confirm-msg${danger ? ' danger' : ''}">${message}</div>` : ''}${expectText ? `<label class="field">請輸入「${esc(expectText)}」確認<input type="text" data-expect autocomplete="off"></label>` : ''}`,
         foot: `<button class="btn${cancelPrimary ? ' primary' : ''}" type="button" data-close>${esc(cancelText)}</button>
                <button class="btn${danger ? ' danger' : cancelPrimary ? '' : ' primary'}" type="button" data-ok ${expectText ? 'disabled' : ''}>${esc(confirmText)}</button>`,
       });
@@ -3880,7 +4022,7 @@
             <div class="av-small"><span class="av-prev s32 ${shape}"></span><span class="muted small">訊息</span></div>
             <div class="av-small"><span class="av-prev s24 ${shape}"></span><span class="muted small">清單</span></div>
           </div>
-          ${aiRow ? `<div class="av-ai-row">${aiRow.askLabel ? `<button type="button" class="btn small" data-av-ask>🖼 ${esc(aiRow.askLabel)}</button>` : ''}<button type="button" class="link small" data-av-revert hidden>換回上一張</button></div>` : ''}
+          ${aiRow ? `<div class="av-ai-row">${aiRow.askLabel ? `<button type="button" class="btn small" data-av-ask>🖼 ${esc(aiRow.askLabel)}</button>` : ''}<button type="button" class="btn small" data-av-revert hidden>換回上一張</button></div>` : ''}
           <div class="seg-scope full" role="group" aria-label="頭像類型">
             <button type="button" data-mode="img">上傳圖片</button>
             <button type="button" data-mode="text">文字／表情符號</button>
@@ -3898,7 +4040,7 @@
               <button type="button" class="btn small" id="av-repick">重新選擇</button>
             </div>
             <div class="warn-box red" id="av-err" role="alert" hidden></div>
-            <button type="button" class="link danger-text" id="av-remove" hidden>移除圖片，改回文字頭像</button>
+            <button type="button" class="btn small danger-outline" id="av-remove" hidden>移除圖片，改回文字頭像</button>
           </div>
           <label id="av-text-pane" hidden>頭像文字
             <input id="av-text" maxlength="16" placeholder="留白＝${esc(fallback)}" value="${esc(cur.text || '')}">
@@ -4115,7 +4257,7 @@
     hits = hits.filter(h => !hits.some(o => o.t !== h.t && o.t.includes(h.t))); // 「上線」被「先不上線」包住：算後者
     return hits.length === 1 ? hits[0].i : -1;
   }
-  const REC_TAG = '<span class="rec-tag">建議</span>';
+  const REC_TAG = `<span class="rec-tag">${L('建議', 'Recommended')}</span>`;
   // 這張決策卡現在是在等「我」做決定
   const decidingMe = c => c.type === '決策' && c.status === '待確認' && !c.decision?.result && c.decision?.decider?.participantId === meId() && (!c.waitFor || isMeRef(c.waitFor));
   // 「待確認」分兩種——決策卡＝等決定（黃）；AI 交給人類的卡＝等驗收（綠）
@@ -4165,7 +4307,7 @@
     toast(r.notifyError ? L('卡片已退回，但未能發送回覆：', 'Card returned, but the reply could not be sent: ') + r.notifyError
       : L('已退回給 ' + owner, 'Sent back to ' + owner));
   }
-  // 附件格＋原因＋聲明在同一框，底列 📎「Enter 換行 · 可直接貼上截圖」；附件照訊息附件保存時間自動刪除
+  // 附件格＋原因在同一框，底列 📎「Enter 換行 · 可直接貼上截圖」；附件照訊息附件保存時間自動刪除
   function promptReason(id, submit, project = 'all') {
     return new Promise(resolve => {
       const key = 'rj:' + id;
@@ -4175,7 +4317,7 @@
       host.innerHTML = modalFrame({ title: L('退回 ' + id + '？', 'Send ' + id + ' back?'), size: 'form', body: `
         <div class="field"><label class="field-label" for="rj-input">${L('退回原因（必填，會回覆到交接訊息，交過來的 AI 會收到）', 'Reason (required; sent as a reply to the AI’s handover message)')}</label>
           <div class="att-box">${attGridHtml(key)}<textarea autocomplete="off" autocorrect="on" id="rj-input" class="inl-text" rows="3" maxlength="500" data-att-key="${esc(key)}" placeholder="${esc(L('哪裡不對、要怎麼改；可以直接貼上截圖', 'What is wrong and how to fix it; you can paste screenshots'))}"></textarea>
-          ${attDeclHtml(key)}<div class="att-bar">${attPickBtn(key)}${attHint('Enter 換行 · 可直接貼上截圖')}</div></div></div>
+          <div class="att-bar">${attPickBtn(key)}${attHint('Enter 換行 · 可直接貼上截圖')}</div></div></div>
         <p class="error" id="rj-err" role="alert"></p>`,
         foot: `<button class="btn" type="button" data-rj="0">${L('取消', 'Cancel')}</button><button class="btn primary" type="button" data-rj="1">${L('退回', 'Send back')}</button>` });
       document.body.appendChild(host);
@@ -4183,17 +4325,14 @@
       const error = host.querySelector('#rj-err');
       input.focus();
       let busy = false;
-      // 有附件還沒勾聲明 →「退回」停用（跟群組上傳一樣）
       const goBtn = host.querySelector('[data-rj="1"]');
       const goLabel = () => L('退回', 'Send back');
-      const syncGo = k => { if (k !== key || busy) return; const st = attMap.get(key); goBtn.disabled = !!st?.items.length && !st.declared; goBtn.title = goBtn.disabled ? L('先勾選上面的聲明', 'Check the declaration above first') : ''; if (!goBtn.disabled && error.dataset.decl) { error.textContent = ''; delete error.dataset.decl; } };
-      attListeners.add(syncGo);
-      const close = result => { attListeners.delete(syncGo); host.remove(); attClear(key); resolve(result); };
+      const close = result => { host.remove(); attClear(key); resolve(result); };
       const send = async () => {
         const reason = input.value.trim(), hasFiles = attHas(key);
         if (!reason) { error.textContent = L('請寫退回原因', 'Please enter a reason'); return input.focus(); }
         const bad = attProblem(key);
-        if (bad) { error.textContent = bad; error.dataset.decl = '1'; return host.querySelector('[data-att-declare]')?.focus(); }
+        if (bad) { error.textContent = bad; return input.focus(); }
         busy = true;
         error.textContent = '';
         const controls = host.querySelectorAll('button, textarea');
@@ -4239,8 +4378,8 @@
   const inlBtn = (key, act, label, { cls = '', need = 0, primary = false, result = '' } = {}) =>
     `<button type="button" class="btn small ${cls}" data-inl-act="${act}" data-inl="${esc(key)}" ${result ? `data-result="${esc(result)}"` : ''} data-need="${+need}" ${primary ? 'data-primary="1"' : ''} ${need && !inlFilled(key, +need) ? 'disabled' : ''}>${label}</button>`;
   const userText = (tpl, ...vals) => { const I = window.aigileI18n, t = (I?.lang === 'en' && I.tr(tpl)) || tpl; return `<span data-nt>${esc(t).replace(/\{(\d+)\}/g, (m, i) => esc(vals[i] ?? ''))}</span>`; }; // 固定的字照字典翻一次、使用者寫的照原文；整段不再給字典翻
-  const decOptBtns = (key, c) => { const ri = recommendedIndex(c.decision?.recommendation, optionsOf(c)); return optionsOf(c).map((o, i) => inlBtn(key, 'decide', `${userText('決定「{0}」', o)}${i === ri ? REC_TAG : ''}`, { cls: i === ri ? 'ok rec' : '', result: o })).join(''); };
-  function inlineHtml(key, kind, c) {
+  const decOptBtns = (key, c) => { const ri = recommendedIndex(c.decision?.recommendation, optionsOf(c)); return optionsOf(c).map((o, i) => inlBtn(key, 'decide', `${userText('決定「{0}」', o)}${i === ri ? REC_TAG : ''}`, { cls: i === ri ? 'primary rec' : '', result: o })).join(''); };
+  function inlineHtml(key, kind, c, emphasizeSend = true) {
     if (narrowInl() && work.openInl !== key) {
       if (kind !== 'decision') return `<button type="button" class="btn small inl-open" data-inl-open="${esc(key)}">決定或回覆…</button>`;
       // 手機的決策卡：選項按鈕直接看得到，留言、不同意、要求補充、先擱著收在「其他回覆…」
@@ -4253,10 +4392,10 @@
       <div class="inl-actions">${btns}</div>
       <p class="error small" data-inl-err="${esc(key)}" role="alert"></p></div>`;
     }
-    // 附件格在上、文字框、聲明、底列 📎（＠）提示（送出）；電腦 Enter 送出、Shift+Enter 換行（決策只換行）
+    // 附件格在上、文字框、底列 📎（＠）提示（送出）；電腦 Enter 送出、Shift+Enter 換行（決策只換行）
     let bar = '', btns = '', placeholder = '想說什麼都可以寫在這裡', hint = attHint('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖');
     if (kind === 'confirm') bar = inlBtn(key, 'send', '送出', { cls: 'primary', need: 1, primary: true });
-    else if (kind === 'card') { const n = cardRecipients(key, c).length; placeholder = '想說什麼都可以寫在這裡，打 @ 可以指定人'; bar = inlBtn(key, 'send', cardSendLabel(n), { cls: n ? 'primary' : 'quiet', need: 1, primary: true }); }
+    else if (kind === 'card') { const n = cardRecipients(key, c).length; placeholder = '想說什麼都可以寫在這裡，打 @ 可以指定人'; bar = inlBtn(key, 'send', cardSendLabel(n), { cls: emphasizeSend ? 'primary' : '', need: 1, primary: true }); }
     else if (kind === 'decision') {
       placeholder = '說明可選填；不同意或要求補充一定要寫；先擱著可寫原因';
       hint = attHint('Enter 換行 · Ctrl+Enter 只留言 · 可直接貼上截圖');
@@ -4270,8 +4409,8 @@
       <div class="att-box">${attGridHtml(key)}
       <div class="inl-field"><textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-inl-text="${esc(key)}" data-att-key="${esc(key)}" data-enter="${kind === 'decision' ? 'newline' : 'send'}" placeholder="${placeholder}" aria-label="輸入想法">${esc(work.drafts[key] || '')}</textarea>
         ${kind === 'card' ? '<ul class="mention-list" role="listbox" aria-label="選擇成員" hidden></ul>' : ''}</div>
-      ${attDeclHtml(key)}
-      <div class="att-bar">${attPickBtn(key)}${kind === 'card' ? `<button type="button" class="att-pick att-at" data-inl-at="${esc(key)}" aria-label="＠ 加人" title="＠ 加人">@</button>` : ''}${hint}${bar}</div></div>
+
+      <div class="att-bar">${attPickBtn(key)}${kind === 'card' ? `<button type="button" class="btn att-pick att-at" data-inl-at="${esc(key)}" aria-label="＠ 加人" title="＠ 加人">@</button>` : ''}${hint}${bar}</div></div>
       ${kind === 'card' ? cardToHtml(key, c) : ''}
       ${btns ? `<div class="inl-actions">${btns}</div>` : ''}
       ${kind === 'decision' ? '<p class="muted small inl-note">留言會通知提案人；先擱著會移出「要你處理」，之後可在工作頁恢復。</p>' : ''}
@@ -4306,7 +4445,7 @@
     if (!c || !root) return;
     root.querySelector('[data-inl-to]').outerHTML = cardToHtml(key, c);
     const b = root.querySelector('[data-inl-act="send"]'), n = cardRecipients(key, c).length;
-    if (b && !b.textContent.includes('送出中')) { b.textContent = cardSendLabel(n); b.classList.toggle('primary', !!n); b.classList.toggle('quiet', !n); }
+    if (b && !b.textContent.includes('送出中')) b.textContent = cardSendLabel(n);
   }
 
   function inlineInput(e) {
@@ -4561,7 +4700,7 @@
         <div class="sugg-actions">
           ${g.expired ? '' : `<button type="button" class="btn small primary" data-sugg-apply="${esc(g.suggestionId)}">採用</button>`}
           ${g.kind === 'create' ? `<button type="button" class="btn small" data-sugg-edit="${esc(g.suggestionId)}">編輯後採用</button>` : ''}
-          <button type="button" class="link small" data-sugg-skip="${esc(g.suggestionId)}">略過</button></div>
+          <button type="button" class="btn small" data-sugg-skip="${esc(g.suggestionId)}">略過</button></div>
         ${inlineHtml('s:' + g.suggestionId, 'sugg', g)}
       </div>`).join('')}</section>`;
   }
@@ -4609,7 +4748,7 @@
     const totals = [2, 0, 1, 3]
       .map((i) => {
         const count = active.filter((m) => teamRank(m) === i).length;
-        return count ? `<span class="project-chip rank-${i}">${count} ${labels[i]}</span>` : '';
+        return count ? `<button type="button" class="project-chip rank-${i} team-st" data-team-rank="${i}" aria-pressed="false" title="${pageText('只看這個狀態，再按一次取消', 'Show only this status; click again to clear')}">${count} ${labels[i]}</button>` : '';
       })
       .join('');
     const mention = (name, label) => `<button class="link" data-team-mention="${esc(name)}">${label}</button>`;
@@ -4688,7 +4827,7 @@
       : m.disabled
         ? pageText('已停用', 'Disabled')
         : pageText('超過 14 天沒出現', 'Not seen for 14 days');
-    return `<details class="project-member" data-tm-id="${esc(m.participantId)}" data-person-search="${esc([m.name, role, m.shortCode].join(' ').toLowerCase())}">
+    return `<details class="project-member" data-tm-id="${esc(m.participantId)}" data-tm-rank="${inactive ? '' : rank}" data-person-search="${esc([m.name, role, m.shortCode].join(' ').toLowerCase())}">
       <summary>${avatar(m, project === 'cross' ? null : project)} <b><span class="tm-name" title="${esc(m.name)}" data-nt>${nameCodeHtml(m, dups)}</span><small>${esc([ai ? 'AI' : pageText('人', 'Human'), role, m.shortCode].filter(Boolean).join(' · '))}</small></b>
       <span class="project-chip rank-${inactive ? 'idle' : rank}">${inactive ? reason : !ai && rank === 4 ? pageText('在線', 'Online') : teamLabels()[rank]}</span>
       <span>${inactive ? '' : esc((m.status?.cardId ? m.status.cardId + ' ' : '') + (m.status?.title || (ai ? pageText('沒有在做的卡', 'No active card') : '—')))}</span>
@@ -4737,16 +4876,16 @@
         box.innerHTML = projectOverview(project, t);
         return;
       }
+      // 在用、沒在用兩區用同一列欄名
+      const teamCols = `<div class="team-columns"><b>${pageText('成員', 'Member')}</b><b>${pageText('狀態', 'Status')}</b><b>${pageText('在做什麼', 'Working on')}</b><b>${pageText('最後出現', 'Last seen')}</b></div>`;
       box.innerHTML = `<div class="project-page project-team"><header class="work-title"><h2>${pageText('團隊', 'Team')}</h2><span>${esc(projName(project))} · ${pageText('只列這個專案的人', 'Only people in this project')}</span>
-        <button type="button" class="btn m-flt-btn" data-flt-toggle aria-expanded="false" aria-controls="work-flt-drawer">${FLT_ICO}<span>篩選 ▾</span></button></header>
-        <div id="work-flt-drawer" class="flt-drawer" aria-label="篩選條件" hidden></div>
-        <div id="work-flt-applied" class="flt-applied" aria-label="已套用篩選" hidden></div>
+        ${teamQHtml('m-team-q')}</header>
         <div class="project-summary">${t.totals}${todoByView()[project] ? `<button class="link" data-nav="inbox">${pageText('要你處理', 'Needs you')} ${todoByView()[project]} ›</button>` : `<small>${pageText('沒有要你處理的事', 'Nothing needs you')}</small>`}</div>
         <h3>${pageText('需要注意', 'Needs attention')} <small>${pageText('最近 7 天、這個專案', 'Last 7 days, this project')}</small></h3>
         <div class="project-alerts">${t.alerts.slice(0, 3).join('') || pageText('目前沒有人卡住。', 'Nobody is stuck right now.')}${t.alerts.length > 3 ? `<div class="project-alerts-rest" hidden>${t.alerts.slice(3).join('')}</div><button type="button" class="ui-fold-btn" data-alerts-more="${t.alerts.length - 3}" aria-expanded="false">${FOLD_ICO}<span>${pageText('再看', 'Show more')} ${t.alerts.length - 3}</span></button>` : ''}</div>
         <h3>${pageText('在用的成員', 'Active members')} (${t.active.length})</h3>
-        <div class="team-columns"><b>${pageText('成員', 'Member')}</b><b>${pageText('狀態', 'Status')}</b><b>${pageText('在做什麼', 'Working on')}</b><b>${pageText('最後出現', 'Last seen')}</b></div>${t.active.map((m) => teamRow(m, project, false, tdups)).join('')}
-        <details class="ui-fold inactive-members"><summary>${pageText('沒在用的成員', 'Inactive members')} (${t.inactive.length})</summary>${t.inactive.map((m) => teamRow(m, project, true, tdups)).join('')}</details>
+        ${teamCols}${t.active.map((m) => teamRow(m, project, false, tdups)).join('')}
+        <details class="ui-fold inactive-members"><summary><h3>${pageText('沒在用的成員', 'Inactive members')} (${t.inactive.length})</h3></summary>${t.inactive.length ? teamCols : ''}${t.inactive.map((m) => teamRow(m, project, true, tdups)).join('')}</details>
         <details class="ui-fold"><summary>${pageText('狀態怎麼判斷？', 'How is status decided?')}</summary>${pageText('優先看負責的卡，再看最新訊息。AI 超過 20 分鐘沒出現算可能斷線，開著等待腳本放寬到 60 分鐘。', 'Cards take priority over tagged messages. An AI may be offline after 20 minutes, or 60 minutes with a watcher.')}</details></div>`;
       box.addEventListener('toggle', showTeamIntro, true);
       enhanceUi(box);
@@ -4820,16 +4959,17 @@
   function openTodoPage() { closeSheet(false); showPage('inbox'); }
   document.addEventListener('click', e => { if (e.target.closest('[data-todo]')) openTodoPage(); });
   function showPage(page, { replace = false, noHistory = false } = {}) {
+    if (page !== 'project-settings' && projectSettingsDirty()) return leaveProjectSettings(() => showPage(page, { replace, noHistory }));
     if (state.page === 'perm' && page !== 'perm' && permDirty()) return permLeave(() => { perm.draft.clear(); showPage(page, { replace, noHistory }); }); // 有未儲存的變更先提醒
     if (work.openId) closeCard();
     filterRowOpen = false;
     closeFilterPopups();
     const v = projectView();
     if (page === 'dm') { page = 'messages'; setTimeout(() => dmPanel(true), 0); } // 私訊改面板，舊網址照樣打開
-    state.page = isTop(page) ? page : v === 'hub' ? 'hub' : ['work', 'inbox', 'team', 'files', 'overview'].includes(page) && !(v === 'cross' && ['work','overview'].includes(page)) ? page : 'messages';
+    state.page = page === 'project-settings' && canOpenProjectSettings(v) ? page : isTop(page) ? page : v === 'hub' ? 'hub' : ['work', 'inbox', 'team', 'files', 'overview'].includes(page) && !(v === 'cross' && ['work','overview'].includes(page)) ? page : 'messages';
     if (myProjects().includes(v) && ['overview','messages','work','inbox','team','files'].includes(state.page)) store.set('aigile-project-page:'+meId()+':'+v,state.page);
     if (state.page !== 'inbox') work.acceptOnly = false;
-    if (state.page !== 'hub' && !TOP_PAGES[state.page]) store.set(PAGE_KEY, state.page);
+    if (state.page !== 'hub' && state.page !== 'project-settings' && !TOP_PAGES[state.page]) store.set(PAGE_KEY, state.page);
     if (!noHistory) syncUrl(replace);
     drawChrome();
     document.body.classList.toggle('at-hub', state.page === 'hub');
@@ -4839,6 +4979,7 @@
     document.querySelectorAll('[data-nav]').forEach(b => {
       if (b.dataset.nav === state.page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
     });
+    if (state.page === 'project-settings') return renderProjectSettings();
     if (state.page === 'work') {
       return ensureCards().then(renderWork).catch(err => toast(err.message));
     } else if (state.page === 'team' || state.page === 'overview') {
@@ -4858,7 +4999,7 @@
     } else if (state.page === 'perm') {
       return renderPermPage();
     } else if (state.page === 'inbox') {
-      return Promise.all([ensureCards(), loadNotes(), ensureTeam()]).then(loadConfirmMsgs).then(() => { updateTodoBadge(); renderWork(); }).catch(err => toast(err.message));
+      return Promise.all([ensureCards(), loadNotes(), ensureTeam(), state.winReady]).then(loadConfirmMsgs).then(() => { updateTodoBadge(); renderWork(); }).catch(err => toast(err.message));
     } else scrollBottom();
     return Promise.resolve();
   }
@@ -4925,6 +5066,8 @@
     const box = $('#page-work');
     if (state.page === 'perm') return drawPerm();
     if (!['work', 'inbox', 'hub'].includes(state.page) || !work.loaded) return;
+    // 看板重畫時，左右與每一欄的捲動位置留著（欄內自己捲）；要在拿掉 is-board 之前量，拿掉後就歸零了
+    const boardLeft = box.querySelector('.board')?.scrollLeft, colTop = new Map([...box.querySelectorAll('.bcol')].map(x => [x.dataset.col, x.scrollTop]));
     box.classList.remove('is-board');
     // 收件匣、總覽重畫時留在原本的捲動位置
     const keepTop = html => { const top = box.scrollTop; box.innerHTML = html; if (box.scrollTop !== top) box.scrollTop = top; };
@@ -4970,9 +5113,15 @@
       const cntEl = box.querySelector('[data-work-open-cnt]'); if (cntEl) cntEl.textContent = openTitle;
       box.querySelectorAll('.work-head [data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === work.view)));
     }
+    const samePv = wb.dataset.pv === String(pv); wb.dataset.pv = String(pv); // 換專案就從頭
     wb.innerHTML = bodyHtml;
     box.classList.toggle('is-board', work.view === 'B'); // 看板：高度＝頁面剩餘高度，欄內各自捲動
-    if (work.view === 'B') boardMore();
+    if (work.view === 'B') {
+      const board = wb.querySelector('.board');
+      if (samePv && board && boardLeft) board.scrollLeft = boardLeft;
+      if (samePv) wb.querySelectorAll('.bcol').forEach(x => { const t = colTop.get(x.dataset.col); if (t) x.scrollTop = t; });
+      boardMore();
+    }
     drawTopbarPage();
   }
 
@@ -5266,7 +5415,7 @@
         .map((m) => avatar(m))
         .join(
           ''
-        )}${people.length > 3 ? '+' + (people.length - 3) : ''}</span><small>${pageText('最後動態', 'Last activity')} ${activity ? agoText(activity.createdAt) : '—'}</small>
+        )}${people.length > 3 ? '+' + (people.length - 3) : ''}</span><small>${pageText('最後動態', 'Last activity')} ${activity ? agoText(activity.createdAt) : state.msgLoading ? '<i class="skel-line" aria-hidden="true"></i>' : '—'}</small>
       ${counts[p.id] ? `<span class="hub-pill">${pageText('要你處理', 'Needs you')} ${counts[p.id]}</span>` : ''}</span></button></article>`;
     };
     const joinTile = `<div class="join-tile">${isAdmin() ? `<button class="link" data-hub-newproj>＋ ${pageText('新增專案','New project')}</button> · ` : '＋ '}<button class="link" data-join-open>${pageText('申請加入專案','Request to join a project')}</button></div>`;
@@ -5552,7 +5701,7 @@
           <label class="sugg-check"><input type="checkbox" id="askchk-${esc(n.notificationId)}" data-ask-check="${esc(n.notificationId)}" ${work.askSel.has(n.notificationId) ? 'checked' : ''} aria-label="${esc(L(`勾選 ${n.sender.name} 這則`, `Select the one from ${n.sender.name}`))}"></label>
           <div class="sugg-main"><label class="ask-head" for="askchk-${esc(n.notificationId)}"><b><span class="apill ask me">要你回覆</span> ${esc(n.sender.name)} <span class="muted small ask-when">· ${agoText(n.createdAt)}</span></b></label>${askPvHtml(n)}</div>
           <div class="sugg-actions">${cloudLimitActs(n) || `<button type="button" class="btn small primary" data-note-goto="${esc(n.messageId)}" data-n="${esc(n.notificationId)}">到訊息回覆</button>
-            <button type="button" class="link small" data-note-ack="${esc(n.notificationId)}">不用回</button>`}</div>
+            <button type="button" class="btn small" data-note-ack="${esc(n.notificationId)}">不用回</button>`}</div>
         </div>`).join('')}</section>` : '';
     for (const id of [...work.verSel]) if (!verifyMe.some(c => c.cardId === id)) work.verSel.delete(id); // 清單變了就丟掉不在的勾選
     const verN = work.verSel.size, verAll = verifyMe.length > 0 && verN === verifyMe.length;
@@ -5574,7 +5723,7 @@
           <label class="sugg-check"><input type="checkbox" data-conf-check="${esc(d.messageId)}" ${work.confSel.has(d.messageId) ? 'checked' : ''} aria-label="${esc(L(`勾選「${d.title || '（無標題）'}」`, `Select "${d.title || '(untitled)'}"`))}"></label>
           <div class="sugg-main"><b>${esc(d.title || '（無標題）')}</b><span class="muted small">${esc(d.author?.name || '')} · ${agoText(d.createdAt)}${d.replyCount ? ` · 後續回覆 ${d.replyCount} 則` : ''}</span></div>
           <div class="sugg-actions"><button type="button" class="btn small primary" data-todo-jump="${esc(d.messageId)}">到訊息處理</button>
-            <button type="button" class="link small" data-todo-resolve="${esc(d.messageId)}" title="已經決定了，從這裡移出">已處理</button></div>
+            <button type="button" class="btn small" data-todo-resolve="${esc(d.messageId)}" title="已經決定了，從這裡移出">已處理</button></div>
           ${cm ? `<div class="conf-text">${esc(cm.text.replace(/^\s*\[需確認\]\s*/, ''))}</div>` : ''}
           ${quick || inlineHtml('m:' + d.messageId, 'confirm', d)}
         </div>`; }).join('')}</section>` : '';
@@ -5583,7 +5732,7 @@
       <section class="wsugg"><div class="wsugg-head"><span class="wdot"></span><h3>🔒 私訊</h3><span class="wcount ora">${dmg.length}</span><span class="muted small">只有你看得到</span></div>
         ${dmg.map(({ list, last: n }) => { const k = list.length, ids = esc(list.map(x => x.notificationId).join(' '));
           return `<div class="sugg-row dm-note" id="fyi-${esc(n.notificationId)}" data-fyi="${ids}"><div class="sugg-main"><b>${n.sender.system ? '平台通知' : `${esc(n.sender.name)} 回你了`}${k > 1 ? ` <span class="pill-tag">${k} 則</span>` : ''}</b><span class="muted small">${esc(oneLine(n.sender.system ? dmGist(n.preview, true) : String(n.preview).replace(/^\[頭像提案 [^\]]+\]\s*/, '🖼 頭像提案：'), 80))} · ${k > 1 ? '最後一則 ' : ''}${agoText(n.createdAt)}</span></div>
-          <div class="sugg-actions"><button type="button" class="btn small primary" data-dm-open="${esc(n.sender.participantId)}" data-dm-pj="${esc(n.project || '')}">打開私訊</button><button type="button" class="link small" data-dm-read="${ids}" title="不打開對話，直接從這裡清掉">${k > 1 ? `全部已讀（${k}）` : '已讀'}</button></div></div>`; }).join('')}</section>` : '';
+          <div class="sugg-actions"><button type="button" class="btn small primary" data-dm-open="${esc(n.sender.participantId)}" data-dm-pj="${esc(n.project || '')}">打開私訊</button><button type="button" class="btn small" data-dm-read="${ids}" title="不打開對話，直接從這裡清掉">${k > 1 ? `全部已讀（${k}）` : '已讀'}</button></div></div>`; }).join('')}</section>` : '';
     // PLAT-381「👑 你負責的專案」：自己專案的加入申請、技能核准；管理員看到的是沒有 leader 或 leader 超過 1 天沒處理的
     const leadPjs = [...new Set([...joins.map(j => j.project), ...skRev.map(k => k.project)])].filter(pj => leadersOf(pj).includes(meId()));
     const late = pj => !leadersOf(pj).includes(meId()) && otherLeads(pj).length ? `<span class="pill-tag yellow">leader ${esc(leadNames(pj))} 還沒處理</span> ` : ''; // 管理員看到的（已超過 1 天）
@@ -5875,8 +6024,9 @@
       const r = board.getBoundingClientRect(), edge = 80;
       if (e.clientX < r.left + edge) board.scrollLeft -= 24;
       else if (e.clientX > r.right - edge) board.scrollLeft += 24;
-      if (e.clientY < r.top + 50) board.scrollTop -= 16;
-      else if (e.clientY > r.bottom - 50) board.scrollTop += 16;
+      const col = e.target.closest?.('.bcol'); // 欄內自己捲：捲滑鼠所在的那一欄
+      if (col && e.clientY < r.top + 50) col.scrollTop -= 16;
+      else if (col && e.clientY > r.bottom - 50) col.scrollTop += 16;
     }
     const w = workBox.getBoundingClientRect();
     if (e.clientY < w.top + 40) workBox.scrollTop -= 16;
@@ -5987,6 +6137,7 @@
     const reopen = work.openId === id && $('#card-drawer');
     work.openId = id; work.detail = d;
     if (!reopen) work.editing = false;
+    setCardHash(id);
     renderDrawer(!reopen, { bg });
   }
   const canHandover = d => d.type !== '決策' && !closedSt(d.status) && d.owner && (state.me.memberType === 'human' || d.owner.participantId === meId());
@@ -6003,7 +6154,7 @@
   const prevHandName = d => { for (const l of d.log || []) { const m = /^交接 (.+?) → (.+?)：/.exec(l.text); if (m) return m[1]; } return ''; };
   // 短名：名字很長的 AI 用代號（AB12），其他照原名
   const shortOf = name => name; // 一律顯示名字、不顯示代碼；太長的由 CSS 截斷加…，滑過看全名
-  const actBtn = (act, label, desc, pri = false) => `<button type="button" class="act-btn${pri ? ' pri' : ''}" data-act="${act}"><b>${label}</b><span>${esc(desc)}</span></button>`;
+  const actBtn = (act, label, desc, pri = false) => `<button type="button" class="btn act-btn${pri ? ' primary' : ''}" data-act="${act}"><b>${label}</b><span>${esc(desc)}</span></button>`;
   // 「現在要你處理」：依情況只露 1～2 顆大按鈕；不是你的卡不顯示
   function nowActsHtml(d) {
     const prev = prevHandName(d);
@@ -6018,8 +6169,8 @@
   function moreActsHtml(d) {
     const items = [actBtn('copy-id', '複製卡號', '貼到訊息裡')];
     if (state.page === 'messages') items.push(actBtn('open-work', '在工作頁開啟', '在看板上看這張卡'));
-    if (d.status !== '已封存' && !meRO(d.project) && d.type !== NOTE) items.push(`<button type="button" class="act-btn" data-act="set-st" data-st="已封存"><b>封存</b><span>收起來，不在看板與 AI 預設查詢裡</span></button>`);
-    return `<details class="more-acts"><summary aria-label="其他動作">⋯</summary><div class="more-list">${items.join('')}</div></details>`;
+    if (d.status !== '已封存' && !meRO(d.project) && d.type !== NOTE) items.push(`<button type="button" class="btn act-btn danger-outline" data-act="set-st" data-st="已封存"><b>封存</b><span>收起來，不在看板與 AI 預設查詢裡</span></button>`);
+    return `<details class="more-acts"><summary class="btn icon" aria-label="其他動作" title="其他動作">⋯</summary><div class="more-list">${items.join('')}</div></details>`;
   }
   function stMenuHtml(d, mine) {
     if (meRO(d.project) || work.editing) return '';
@@ -6032,7 +6183,7 @@
       if (d.status === '已完成') items.push(it('reopen', '重新打開'));
       for (const s of CARD_ST) if (s !== d.status && s !== '已封存') items.push(it('set-st', s, s));
     }
-    return items.length ? `<details class="st-menu"><summary>改狀態 ▾</summary><div class="st-list" role="menu">${items.join('')}</div></details>` : '';
+    return items.length ? `<details class="st-menu"><summary class="btn small">改狀態 ▾</summary><div class="st-list" role="menu">${items.join('')}</div></details>` : '';
   }
   // 「今天 14:46」「昨天 09:10」「10/16 14:46」
   function dayTime(iso) {
@@ -6097,7 +6248,7 @@
   function linksHtml(d) {
     if (d.type === NOTE || !d.links) return '';
     const L = d.links, ro = meRO(d.project), n = L.blockedBy.length + L.blocks.length + L.related.length;
-    const add = ro ? '' : '<button type="button" class="link small" data-act="link-add">＋ 加關聯</button>';
+    const add = ro ? '' : '<button type="button" class="btn small" data-act="link-add">＋ 加關聯</button>';
     if (!n) return `<section class="clinks clinks-none" aria-label="關聯"><div class="clinks-head"><b>關聯</b>${add}</div></section>`;
     const row = x => `<li class="clink"><button type="button" class="link clink-id" data-link-card="${esc(x.cardId)}">${esc(x.cardId)}</button><span class="clink-t" title="${esc(x.title)}">${esc(x.title)}</span><span class="lk-st" data-st="${esc(x.status)}">${esc(x.status)}</span>${ro ? '' : `<button type="button" class="icon-btn clink-x" data-link-del="${esc(x.cardId)}" aria-label="${esc(`移除 ${x.cardId}`)}" title="移除">✕</button>`}</li>`;
     return `<section class="clinks" aria-label="關聯"><div class="clinks-head"><b>關聯</b>${add}</div>
@@ -6261,7 +6412,7 @@
         <label>交給誰<select name="toId" required data-ui-sel data-ui-search="member">${peopleGroupOpts(d.project, '', null, people)}</select></label>
         <div class="field"><label for="ho-note">交接說明（必填）</label>
           <div class="att-box">${attGridHtml(hoKey)}<div class="inl-field"><textarea autocomplete="off" autocorrect="on" id="ho-note" class="inl-text" name="note" rows="3" required maxlength="300" data-att-key="${esc(hoKey)}" placeholder="我做完了什麼、希望對方接著做什麼"></textarea><ul class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div>
-          ${attDeclHtml(hoKey)}<div class="att-bar">${attPickBtn(hoKey)}${attHint('Enter 換行 · 可直接貼上截圖')}</div></div></div>
+          <div class="att-bar">${attPickBtn(hoKey)}${attHint('Enter 換行 · 可直接貼上截圖')}</div></div></div>
         <p class="muted small">${d.type === '人類紀錄' ? '說明會公開在群組，請勿填入內部路徑、程式碼或客戶個資。' : '說明和截圖會公開在群組，請勿填入內部路徑、程式碼或客戶個資。'}</p>
         <p class="error" id="handover-error" role="alert"></p>
       </form>`, { size: 'form', foot: '<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="submit" form="handover-form">確認交接</button>' });
@@ -6302,6 +6453,7 @@
     $('#card-drawer')?.remove();
     document.body.classList.remove('drawer-docked');
     work.openId = null; work.detail = null; work.editing = false;
+    setCardHash('');
     const back = work.returnFocus; work.returnFocus = null;
     if (back?.isConnected) back.focus(); // 回到原本點的膠囊
   }
@@ -6334,18 +6486,57 @@
       syncUiSelect(s);
     }
   });
-  // 在訊息頁的桌面版，抽屜與訊息並排（不遮住訊息）；手機與工作頁維持原本的遮罩／底部面板
-  const dockedMode = () => state.page === 'messages' && matchMedia('(min-width: 900px)').matches;
+  // 卡片詳情一律是置中大彈窗（跟看程式差異同一種）；原本訊息頁桌面版的靠右並排先關掉，要恢復把 DOCK_ON_MESSAGES 改回 true
+  const DOCK_ON_MESSAGES = false;
+  const dockedMode = () => DOCK_ON_MESSAGES && state.page === 'messages' && matchMedia('(min-width: 900px)').matches;
+  // 長 SHA：只顯示前 7 碼＋「複製」，滑過看全長（40 碼 git SHA、64 碼 diff 指紋）
+  const SHA_RE = /\b[0-9a-f]{40}(?:[0-9a-f]{24})?\b/g;
+  const shaHtml = (v, copy = true) => `<span class="sha"><code class="sha-short" title="${esc(v)}">${esc(v.slice(0, 7))}</code>${copy ? `<button type="button" class="btn small sha-copy" data-copy-sha="${esc(v)}" aria-label="${esc(uiTxt('複製 SHA 全文 ', 'Copy full SHA ') + v)}">${uiTxt('複製', 'Copy')}</button>` : ''}</span>`;
+  const verHtml = v => (/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(v || '') ? shaHtml(v) : `<code data-nt>${esc(v || '')}</code>`);
+  // 卡片內容裡的長 SHA（交接、說明、紀錄…）畫好後再換成短的；按鈕、連結裡面不能再放按鈕，只縮短不給複製；輸入區、程式碼區塊不動
+  function shortenShas(root) {
+    if (!root) return;
+    const nodes = [], tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (tw.nextNode()) { const n = tw.currentNode; SHA_RE.lastIndex = 0; if (SHA_RE.test(n.data) && !n.parentElement?.closest('pre, textarea, script, style, .sha, .dcompose')) nodes.push(n); }
+    for (const n of nodes) {
+      const s = n.data, copy = !n.parentElement.closest('button, a, summary, label'), frag = document.createDocumentFragment();
+      let last = 0;
+      s.replace(SHA_RE, (m, i) => { frag.append(s.slice(last, i)); const t = document.createElement('template'); t.innerHTML = shaHtml(m, copy); frag.append(t.content); last = i + m.length; return m; });
+      frag.append(s.slice(last));
+      n.replaceWith(frag);
+    }
+  }
+  // 網址帶卡號（#card/MAIN-12）：重新整理、貼連結都會打開同一張卡；程式差異（#diff/…）、說明頁的段落錨點不蓋掉
+  function setCardHash(id) {
+    const h = location.hash, want = id ? '#card/' + encodeURIComponent(id) : '';
+    if (h && !h.startsWith('#card/')) return;
+    if (h !== want) history.replaceState(history.state, '', location.pathname + location.search + want);
+  }
+  // 右欄卡片資訊：狀態、負責、專案、流程、版本、標籤（手機收成標題下一列小標籤＋「詳細資訊」）
+  const cardVer = d => d.review?.version || d.review?.passed?.version || '';
+  function cardSideHtml(d) {
+    const w = d.workflow, ver = cardVer(d), st = d.type === NOTE ? noteStText(d) : verifyingMe(d) ? '等你驗收' : d.status;
+    const tags = [typeTag(d), d.type === NOTE ? '<span class="ctype note-tag">🔒 人類紀錄</span>' : ''].filter(Boolean).join(' ');
+    const rows = [[uiTxt('狀態', 'Status'), `<span>${esc(st)}</span>`], [uiTxt('負責', 'Owner'), `<span data-nt>${esc(d.owner?.name || uiTxt('未指派', 'Unassigned'))}</span>`],
+      [uiTxt('專案', 'Project'), `<span data-nt>${esc(projName(d.project) || '')}</span>`],
+      ...(w?.flowId && w.steps?.length ? [[uiTxt('流程', 'Workflow'), `<span data-nt>${esc(w.steps.map(s => s.name).join(' → '))}</span>`]] : []),
+      ...(ver ? [[uiTxt('版本', 'Version'), verHtml(ver)]] : []), ...(tags ? [[uiTxt('標籤', 'Tags'), tags]] : [])];
+    return `<dl class="dside">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
+  }
+  const cardChipsHtml = d => {
+    const ver = cardVer(d), st = d.type === NOTE ? noteStText(d) : verifyingMe(d) ? '等你驗收' : d.status;
+    return `<div class="drawer-chips"><span class="dchip">${esc(st)}</span><span class="dchip" data-nt>${esc(d.owner?.name || uiTxt('未指派', 'Unassigned'))}</span>${ver ? `<span class="dchip"><code title="${esc(ver)}">${esc(/^[0-9a-f]{40}/.test(ver) ? ver.slice(0, 7) : ver)}</code></span>` : ''}<button type="button" class="link small dchip-more" data-side-toggle aria-expanded="${!!work.sideOpen}">${uiTxt('詳細資訊', 'Details')} ${work.sideOpen ? '▴' : '▾'}</button></div>`;
+  };
   // 卡片欄位：專案、負責、阻塞收成一列；有填的欄位小標題在上、內容在下；空的收成一行「還沒填：…　＋ 補上」
   function cardFieldsHtml(d) {
     const note = d.type === NOTE, wait = waitText(d);
-    const meta = [['專案', esc(projName(d.project) || '')], // 一般卡的負責人已經在狀態那行
+    const meta = [ // 專案、負責人在右欄（手機在「詳細資訊」）
       ...(d.claim ? [['正在做', `${esc(d.claim.by?.name || '')} · ${esc(shortTime(d.claim.at))} 起`]] : []), ['阻塞', esc(wait || '沒有')]];
     const fields = [[note ? '內容' : '背景／緣由', d.reason], [L('下一步', 'Next step'), d.next], ['完成條件', d.criteria]];
     const filled = fields.filter(([, v]) => v), blank = fields.filter(([, v]) => !v).map(([k]) => k);
     return `<div class="dmeta">${meta.map(([k, v]) => `<span class="dmeta-i"><span class="muted">${k}</span> <span>${v}</span></span>`).join('')}</div>
           ${filled.length ? `<dl class="dstack">${filled.map(([k, v]) => `<dt>${k}</dt><dd data-nt>${esc(v)}</dd>`).join('')}</dl>` : ''}
-          ${blank.length ? `<div class="dblank"><span><span class="dblank-l">還沒填：</span>${blank.map(k => `<span class="dblank-k">${k}</span>`).join('')}</span>${meRO(d.project) ? '' : '<button type="button" class="link small" data-act="edit">＋ 補上</button>'}</div>` : ''}`;
+          ${blank.length ? `<div class="dblank"><span><span class="dblank-l">還沒填：</span>${blank.map(k => `<span class="dblank-k">${k}</span>`).join('')}</span>${meRO(d.project) ? '' : '<button type="button" class="btn small" data-act="edit">＋ 補上</button>'}</div>` : ''}`;
   }
   function cardFilesHtml(d) {
     const files = d.attachments || [];
@@ -6375,7 +6566,12 @@
     }
     const show = i => {
       const f = images[i];
-      const body = openModal(f.name, '<img class="card-file-large" alt=""><div class="row"><button data-back>‹</button><button data-next>›</button><button data-download>下載</button></div>');
+      const body = openModal(f.name, `<img class="card-file-large" alt="">
+        <div class="row card-file-controls">
+          <button type="button" class="btn small" data-back aria-label="上一張" title="上一張">‹</button>
+          <button type="button" class="btn small" data-next aria-label="下一張" title="下一張">›</button>
+          <button type="button" class="btn small" data-download>下載</button>
+        </div>`);
       const meta = document.createElement('small');
       meta.textContent = [f.uploader?.name, shortTime(f.createdAt)].filter(Boolean).join(' · ');
       body.prepend(meta);
@@ -6387,7 +6583,8 @@
     };
     function addActions(body, f) {
       const row = document.createElement('div');
-      row.innerHTML = '<button data-rename>改名</button> <button data-remove>移除</button>';
+      row.className = 'row card-file-controls';
+      row.innerHTML = '<button type="button" class="btn small" data-rename>改名</button><button type="button" class="btn small danger-outline" data-remove>移除</button>';
       body.append(row);
       row.onclick = async e => {
         try {
@@ -6452,29 +6649,31 @@
     const modes = cmodesOf(d);
     if (!modes.length) return '';
     const mode = cmodeOf(d, modes), id = d.cardId;
+    const emphasizeSend = d.type === NOTE || (!verifyingMe(d) && !ownsOpen(d));
+    const submitClass = 'btn small' + (emphasizeSend ? ' primary' : '');
+    const rkey = Object.keys(work.cretry || {}).find(k => k.endsWith(':' + id)) || '', rt = work.cretry?.[rkey]; // 不管現在在哪個分頁（交接、退回後分頁可能不見）
+    if (rt && !attHas(rkey)) delete work.cretry[rkey]; // 附件都拿掉了就不用重試
+    const retryingNote = rkey.startsWith('n:') && Boolean(work.cretry?.[rkey]);
     const seg = modes.length > 1 ? `<div class="seg-scope cmode" role="tablist" aria-label="要做什麼">${modes.map(m => `<button type="button" role="tab" data-cmode="${m}" aria-selected="${m === mode}">${CMODE[m]}</button>`).join('')}</div>` : '';
-    const box = (key, ta, bar) => `<div class="att-box" data-cdrop="${esc(key)}">${attGridHtml(key)}${ta}${attDeclHtml(key)}<div class="att-bar">${attPickBtn(key)}${bar}</div></div>`;
+    const box = (key, ta, bar) => `<div class="att-box" data-cdrop="${esc(key)}">${attGridHtml(key)}${ta}<div class="att-bar">${attPickBtn(key)}${bar}</div></div>`;
     let body;
-    if (mode === 'reply') { work.openInl = 'k:' + id; body = inlineHtml('k:' + id, 'card', d); }
+    if (mode === 'reply') { work.openInl = 'k:' + id; body = inlineHtml('k:' + id, 'card', d, emphasizeSend); }
     else if (mode === 'note') {
       const key = 'n:' + id;
       body = box(key, `<div class="inl-field"><textarea id="note-text" class="inl-text" rows="2" maxlength="1000" data-cdraft="${esc(key)}" data-att-key="${esc(key)}" placeholder="寫一筆紀錄（只存卡上，不通知）" aria-label="寫一筆紀錄">${cdraft(key)}</textarea><ul class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div>`,
-        `${attHint('可直接貼上或拖進截圖')}<button type="button" class="btn small primary" data-act="add-note">記下（不通知）</button>`);
+        `${attHint('可直接貼上或拖進截圖')}${retryingNote ? '' : `<button type="button" class="${submitClass}" data-act="add-note">記下（不通知）</button>`}`);
     } else if (mode === 'handover') {
       const key = 'h:' + id, list = hoPeople(d), to = hoTarget(d), dups = dupNameSet(list);
       body = `<label class="cfield">給 <select data-ho-to data-ui-sel data-ui-search="member" aria-label="交給誰">${peopleGroupOpts(d.project, to?.participantId || '', null, list)}</select></label>`
         + box(key, `<div class="inl-field"><textarea class="inl-text" rows="2" maxlength="200" data-cdraft="${esc(key)}" data-att-key="${esc(key)}" placeholder="做到哪：我做完了什麼（必填）" aria-label="做到哪">${cdraft(key)}</textarea><ul class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div>`
           + `<div class="inl-field"><textarea class="inl-text ho-next" rows="1" maxlength="90" data-cdraft="hn:${esc(id)}" placeholder="下一步：希望對方接著做什麼（選填）" aria-label="下一步">${cdraft('hn:' + id)}</textarea><ul class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div>`,
-          `<span class="muted small ho-hint">${esc(hoHint(to))}</span><button type="button" class="btn small primary" data-act="ho-go" ${to ? '' : 'disabled'}>交接給 ${esc(to?.name || '…')}</button>`);
+          `<span class="muted small ho-hint">${esc(hoHint(to))}</span><button type="button" class="${submitClass}" data-act="ho-go" ${to ? '' : 'disabled'}>交接給 ${esc(to?.name || '…')}</button>`);
     } else {
       const key = 'r:' + id, prev = prevHandName(d) || d.owner?.name;
       body = box(key, `<div class="inl-field"><textarea class="inl-text" rows="2" maxlength="300" data-cdraft="${esc(key)}" data-att-key="${esc(key)}" placeholder="原因：哪裡有問題、要怎麼改（必填）" aria-label="退回原因">${cdraft(key)}</textarea><ul class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div>`,
-        `${attHint('可直接貼上或拖進截圖')}<button type="button" class="btn small primary" data-act="back-go">退回給 ${esc(prev ? shortOf(prev) : '上一棒')}</button>`);
+        `${attHint('可直接貼上或拖進截圖')}<button type="button" class="${submitClass}" data-act="back-go">退回給 ${esc(prev ? shortOf(prev) : '上一棒')}</button>`);
     }
-    const rkey = Object.keys(work.cretry || {}).find(k => k.endsWith(':' + id)) || '', rt = work.cretry?.[rkey]; // 不管現在在哪個分頁（交接、退回後分頁可能不見）
-    if (rt && !attHas(rkey)) delete work.cretry[rkey]; // 附件都拿掉了就不用重試
-    const retry = work.cretry?.[rkey] ? `<div class="cretry" role="status"><span class="small">${esc(rt.msg)}</span><button type="button" class="btn small primary" data-act="att-retry">重試上傳附件</button></div>` : '';
-    if (retry && mode === 'note' && rkey.startsWith('n:')) body = body.replace(/<button type="button" class="btn small primary" data-act="add-note">[^<]*<\/button>/, '');
+    const retry = work.cretry?.[rkey] ? `<div class="cretry" role="status"><span class="small">${esc(rt.msg)}</span><button type="button" class="btn small" data-act="att-retry">重試上傳附件</button></div>` : '';
     return `<div class="dcompose" aria-label="輸入區">${seg}${retry}${body}<p class="error small" id="cmp-err" role="alert"></p></div>`;
   }
   // 輸入區的附件一律存成卡片附件（永久，跟附件區同一套）；紀錄帶 noteId，跟著那筆紀錄顯示
@@ -6485,11 +6684,11 @@
     for (const [k, x] of list.entries()) {
       if (x.docId) continue;
       onStep(k + 1, list.length);
-      const q = new URLSearchParams({ name: x.file.name, cardId: d.cardId, declared: 'true' });
+      const q = new URLSearchParams({ name: x.file.name, cardId: d.cardId });
       if (noteId) q.set('noteId', noteId);
       const r = await fetch(`/api/projects/${encodeURIComponent(d.project)}/docs?${q}`, { method: 'POST', headers: { Authorization: `Bearer ${state.token}` }, body: x.file });
       const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(`${x.file.name}：${data?.error?.message || `HTTP ${r.status}`}`);
+      if (!r.ok) throw new Error(`${x.file.name}${L('：', ': ')}${data?.error?.message || `HTTP ${r.status}`}`);
       x.docId = data?.doc?.docId || true;
     }
     return list.length;
@@ -6498,7 +6697,7 @@
   function attFailed(key, noteId, msg) {
     work.cretry ||= {};
     work.cretry[key] = { noteId, msg };
-    const st = attMap.get(key); if (st) { st.busy = false; st.declared = true; }
+    const st = attMap.get(key); if (st) st.busy = false;
     toast(msg);
   }
   async function retryAtt(btn) {
@@ -6598,7 +6797,7 @@
       if (html) dc.outerHTML = html;
       else dc.remove();
     } else if (html) {
-      host.querySelector('.drawer')?.insertAdjacentHTML('beforeend', html);
+      (host.querySelector('.drawer-main') || host.querySelector('.drawer'))?.insertAdjacentHTML('beforeend', html);
     }
     bindDrawerCompose(host, d);
     return true;
@@ -6634,13 +6833,14 @@
     const headInner = () => `
           <div class="drawer-titles">${cidHtml(d)}${typeTag(d)}${confirmPill(d)}${d.type === NOTE ? '<span class="ctype note-tag">🔒 人類紀錄</span>' : ''}${cardPTag(d)}<h2 id="drawer-title">${esc(cardTitle(d))}</h2>
             <span class="muted small">建立 ${shortTime(d.createdAt)} · ${esc(d.createdBy?.name || '')}</span>
+            ${cardChipsHtml(d)}
             ${d.type === NOTE ? `<details class="ui-fold lock-line"><summary>🔒 AI 看不到這張卡，除非你給它卡號。<span class="lock-more" data-nt>${L('說明', 'More')}</span></summary><p>AI 不會主動看到這張卡。下面的紀錄只存在卡片上，<b>不會發到群組</b>；你給 AI 卡號，它才讀得到卡片和紀錄。</p></details>` : ''}</div>
-          <div class="drawer-acts">${work.editing || meRO(d.project) ? '' : '<button class="icon-btn drawer-edit" type="button" data-act="edit" title="編輯" aria-label="編輯">✎</button>'}<button class="icon-btn modal-x" type="button" data-close-drawer aria-label="關閉">×</button></div>`;
+          <div class="drawer-acts">${work.editing || meRO(d.project) ? '' : '<button class="btn small drawer-edit" type="button" data-act="edit" title="編輯">編輯</button>'}<button class="btn icon modal-x" type="button" data-close-drawer aria-label="關閉" title="關閉">×</button></div>`;
     const bodyInner = () => `
           ${d.type === NOTE ? `${d.mergedInto ? `<div class="merged-line">${mergedHtml(d)}</div>` : ''}` : ''}
           ${d.mergedFrom?.length ? `<div class="merged-line">整理自 ${d.mergedFrom.map(x => `<button type="button" class="merged-into" data-card="${esc(x)}">🔒${esc(x)}</button>`).join('、')}</div>` : ''}
           <div class="drawer-status">
-            <span class="cst-pill" data-st="${esc(d.status)}">${esc(d.type === NOTE ? noteStText(d) : verifyingMe(d) ? '等你驗收' : d.status)}</span><span class="muted small">負責：${esc(d.owner?.name || '未指派')}${d.type !== NOTE && prevHandName(d) ? ` · ${esc(shortOf(prevHandName(d)))} 交來` : ''}</span>${stMenuHtml(d, mine)}${moreActsHtml(d)}
+            <!-- 狀態、負責在右欄（手機在標題下小標籤），這列只留改狀態與「⋯」 -->${stMenuHtml(d, mine)}${moreActsHtml(d)}
           </div>
           ${d.type === NOTE ? '' : waitNoteHtml(d)}
           ${d.type === NOTE ? '' : `<div class="rel-line" data-rel-card="${esc(d.cardId)}"></div>`}
@@ -6689,10 +6889,12 @@
           ${timelineHtml(d)}`;
     let host = $('#card-drawer');
     if (bg && !focus && !work.editing && host && drawerBusy(host)) {
-      const head = host.querySelector('.drawer-head'), body = host.querySelector('.drawer-body');
+      const head = host.querySelector('.drawer-head'), body = host.querySelector('.drawer-body'), side = host.querySelector('.drawer-side');
       if (head && body) {
         head.innerHTML = headInner();
         body.innerHTML = bodyInner();
+        if (side) side.innerHTML = cardSideHtml(d);
+        shortenShas(head); shortenShas(body); shortenShas(side);
         bindCardFiles(host, d);
         work.drawerPending = true;
         return;
@@ -6757,12 +6959,18 @@
     document.body.classList.toggle('drawer-docked', docked);
     host.innerHTML = `
       ${docked ? '' : '<div class="drawer-overlay"></div>'}<!-- 點灰底不關，用 × 或 Esc 關 -->
-      <aside class="drawer" role="dialog" aria-modal="${docked ? 'false' : 'true'}" aria-labelledby="drawer-title">
+      <aside class="drawer${work.sideOpen ? ' side-open' : ''}" role="dialog" aria-modal="${docked ? 'false' : 'true'}" aria-labelledby="drawer-title">
         <div class="drawer-head">${headInner()}</div>
-        <div class="drawer-body">${bodyInner()}</div>
-        ${state.page === 'messages' && d.type === NOTE ? `<div class="drawer-foot"><button class="btn primary" type="button" data-act="open-work">在工作頁開啟</button><button class="btn" type="button" data-act="copy-id">複製卡號</button></div>` : ''}
-        ${composerHtml(d)}
+        <div class="drawer-cols">
+          <section class="drawer-side" aria-label="${uiTxt('卡片資訊', 'Card details')}">${cardSideHtml(d)}</section>
+          <div class="drawer-main">
+            <div class="drawer-body">${bodyInner()}</div>
+            ${state.page === 'messages' && d.type === NOTE ? `<div class="drawer-foot"><button class="btn primary" type="button" data-act="open-work">在工作頁開啟</button><button class="btn" type="button" data-act="copy-id">複製卡號</button></div>` : ''}
+            ${composerHtml(d)}
+          </div>
+        </div>
       </aside>`;
+    shortenShas(host.querySelector('.drawer-head')); shortenShas(host.querySelector('.drawer-body')); shortenShas(host.querySelector('.drawer-side'));
     const humanOnlySel = isNote => host.querySelectorAll('#card-edit select[name="ownerId"], #card-edit select[name="waitForId"]').forEach(sel => { for (const o of sel.options) { const ai = state.participants.get(o.value)?.memberType === 'ai'; o.hidden = isNote && ai && !o.selected; } });
     humanOnlySel(d.type === NOTE);
     host.onpaste = null;
@@ -6807,6 +7015,10 @@
   }
   async function drawerClick(e) {
     if (e.target.closest('[data-close-drawer]')) return closeCard();
+    const cs = e.target.closest('[data-copy-sha]');
+    if (cs) return copyText(cs.dataset.copySha).then(ok => toast(ok ? uiTxt('已複製 SHA 全文', 'Copied the full SHA') : uiTxt('複製失敗', 'Copy failed')));
+    const sv = e.target.closest('[data-side-toggle]');
+    if (sv) { work.sideOpen = !work.sideOpen; const dr = sv.closest('.drawer'); dr?.classList.toggle('side-open', work.sideOpen); sv.setAttribute('aria-expanded', String(work.sideOpen)); sv.textContent = `${uiTxt('詳細資訊', 'Details')} ${work.sideOpen ? '▴' : '▾'}`; return; }
     const mg = e.target.closest('.merged-into[data-card]'); // 已整理到／整理自 的卡號
     if (mg) return openCard(mg.dataset.card);
     const tg = e.target.closest('[data-dmsg-toggle]');
@@ -6944,12 +7156,22 @@
     pos += (lines[idx] || '').length;
     el.setSelectionRange(pos, pos);
   }
-  async function openCardTemplates(pj) {
+  async function openCardTemplates(pj, settingsHost = null) {
     let data;
     try { data = await api(`/api/projects/${encodeURIComponent(pj)}/card-templates`); } catch (err) { return toast(err.message); }
+    if (settingsHost && !settingsHost.isConnected) return;
     let list = data.templates || [];
+    if (settingsHost && (!data.canEdit || !canEditProjectSettings(pj))) {
+      settingsHost.innerHTML = list.map(t => settingRow(t.name, [
+        t.enabled === false ? settingsText('已停用','Disabled') : '', t.titlePrefix, t.reason, t.criteria,
+      ].filter(Boolean).join(' · '))).join('') || '<p class="muted">' + settingsText('尚無範本','No templates yet') + '</p>';
+      return;
+    }
+    const pending = new Map();
+    const enabled = t => pending.get(t.id) ?? t.enabled !== false;
+    const reopen = () => settingsHost ? reloadProjectSettings(settingsHost) : openCardTemplates(pj);
     ctplCounts[pj] = list.filter(x => x.enabled !== false).length;
-    const body = openModal(`${projName(pj)} · 卡片範本`, '<div id="ctpl-mgr" class="stack"></div>', {
+    const body = projectSettingsFrame(settingsHost, `${projName(pj)} · 卡片範本`, '<div id="ctpl-mgr" class="stack"></div>', {
       size: 'form',
       foot: '<button class="btn" type="button" data-close>關閉</button>',
     });
@@ -6974,17 +7196,28 @@
               <span class="muted small">${meta}</span>
               <button type="button" class="btn small" data-ctpl-edit="${esc(t.id)}">編輯</button>
               <button type="button" class="btn small" data-ctpl-toggle="${esc(t.id)}">${off ? '啟用' : '停用'}</button>
-              ${!t.builtin && off ? `<button type="button" class="btn small danger-outline" data-ctpl-del="${esc(t.id)}">✕ 刪除</button>` : ''}
+              ${!t.builtin && t.enabled === false && off ? `<button type="button" class="btn small danger-outline" data-ctpl-del="${esc(t.id)}">✕ 刪除</button>` : ''}
             </div>
           </div>`;
         }).join('')}</div>`;
-      host.querySelector('#ctpl-add').onclick = () => openCardTemplateEditor(pj, null, list, updated => { list = updated; openCardTemplates(pj); });
+      const openEditor = tpl => {
+        const go = () => openCardTemplateEditor(pj, tpl, list, updated => { list = updated; reopen(); }, settingsHost);
+        return settingsHost ? leaveProjectSettings(go) : go();
+      };
+      host.querySelector('#ctpl-add').onclick = () => openEditor(null);
       host.querySelectorAll('[data-ctpl-edit]').forEach(b => b.addEventListener('click', () => {
         const t = list.find(x => x.id === b.dataset.ctplEdit);
-        if (t) openCardTemplateEditor(pj, t, list, updated => { list = updated; openCardTemplates(pj); });
+        if (t) openEditor(t);
       }));
       host.querySelectorAll('[data-ctpl-toggle]').forEach(b => b.addEventListener('click', async () => {
         const t = list.find(x => x.id === b.dataset.ctplToggle); if (!t) return;
+        if (settingsHost) {
+          const next = !enabled(t);
+          if (next === (t.enabled !== false)) pending.delete(t.id); else pending.set(t.id, next);
+          draw();
+          refreshProjectDraft();
+          return;
+        }
         try {
           const r = await api(`/api/projects/${encodeURIComponent(pj)}/card-templates/${encodeURIComponent(t.id)}`, { method: 'PATCH', body: { enabled: t.enabled === false } });
           list = r.templates; draw();
@@ -6993,20 +7226,32 @@
       host.querySelectorAll('[data-ctpl-del]').forEach(b => b.addEventListener('click', async () => {
         const t = list.find(x => x.id === b.dataset.ctplDel); if (!t) return;
         const ok = await confirmDialog({ title: '刪除卡片範本', confirmText: '刪除', danger: true, message: `確定要刪除「${esc(t.name)}」？已建立的卡片不受影響。` });
-        if (!ok) return openCardTemplates(pj);
+        if (!ok) return reopen();
         try {
           await api(`/api/projects/${encodeURIComponent(pj)}/card-templates/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
           toast(`已刪除範本「${t.name}」`);
-          openCardTemplates(pj);
+          reopen();
         } catch (err) { toast(err.message); }
       }));
     };
     draw();
+    if (settingsHost) watchProjectDraft(settingsHost, () => Object.fromEntries(pending), async () => {
+      try {
+        for (const [id, enable] of pending) {
+          const r = await api(`/api/projects/${encodeURIComponent(pj)}/card-templates/${encodeURIComponent(id)}`,
+            { method: 'PATCH', body: { enabled: enable } });
+          list = r.templates;
+          pending.delete(id);
+        }
+      } finally { if (host.isConnected) draw(); }
+      toast(settingsText('已儲存','Saved'));
+      await reloadProjectSettings(settingsHost);
+    });
   }
-  function openCardTemplateEditor(pj, tpl, allList, onDone) {
+  function openCardTemplateEditor(pj, tpl, allList, onDone, settingsHost = null) {
     const isNew = !tpl;
     const init = tpl ? JSON.parse(JSON.stringify(tpl)) : { name: '', type: '工作', titlePrefix: '', reason: '', criteria: '' };
-    const body = openModal(isNew ? '新增範本' : `編輯範本：${ctplLocalized(tpl).name}`, `
+    const body = projectSettingsFrame(settingsHost, isNew ? '新增範本' : `編輯範本：${ctplLocalized(tpl).name}`, `
       <form id="ctpl-ed-form" class="stack">
         <label>名稱<input name="name" required maxlength="40" value="${esc(init.name)}" placeholder="例如：客戶需求"></label>
         <div class="field"><span class="field-label" id="ctpl-t-lbl">預設類型</span>
@@ -7033,7 +7278,7 @@
       form.type.value = b.dataset.ctplType;
       form.querySelectorAll('[data-ctpl-type]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
     }));
-    body.modal.querySelector('#ctpl-ed-cancel').onclick = () => openCardTemplates(pj);
+    body.modal.querySelector('#ctpl-ed-cancel').onclick = () => settingsHost ? leaveProjectSettings(() => reloadProjectSettings(settingsHost)) : openCardTemplates(pj);
     body.modal.querySelector('#ctpl-restore')?.addEventListener('click', async () => {
       try {
         const r = await api(`/api/projects/${encodeURIComponent(pj)}/card-templates/${encodeURIComponent(tpl.id)}/restore`, { method: 'POST' });
@@ -7041,8 +7286,8 @@
         onDone(r.templates);
       } catch (err) { body.querySelector('#ctpl-ed-err').textContent = err.message; }
     });
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
+    async function save() {
+      if (!form.reportValidity()) return;
       const payload = {
         name: form.name.value.trim(),
         type: form.type.value,
@@ -7057,7 +7302,16 @@
         toast(isNew ? `已新增範本「${payload.name}」` : `已儲存範本「${payload.name}」`);
         onDone(r.templates);
       } catch (err) { body.querySelector('#ctpl-ed-err').textContent = err.message; }
+    }
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (settingsHost) settingsHost.closest('.project-settings').querySelector('[data-settings-save]').click(); else save();
     });
+    if (settingsHost) {
+      body.modal.querySelector('[type=submit]').hidden = true;
+      body.modal.querySelector('#ctpl-ed-cancel').textContent = settingsText('返回範本','Back to templates');
+      watchProjectDraft(settingsHost, () => Object.fromEntries(new FormData(form)), save);
+    }
   }
 
   // 新增卡片
@@ -7252,10 +7506,11 @@
   const SHA40 = /\b[0-9a-f]{40}\b/g;
   const authPending = new Map(); // messageId → { text, requestId, busy, error }
   const poRole = r => ((state.participants.get(r.author.participantId) || r.author).roleKey) === 'PO';
-  const myAiMsg = m => state.me?.memberType === 'human' && !m.file && (() => {
+  const ownAi = m => state.me?.memberType === 'human' && (() => {
     const a = state.participants.get(m.author.participantId);
     return !!a && a.memberType === 'ai' && a.ownerParticipantId === meId();
   })();
+  const myAiMsg = m => !m.file && ownAi(m);
   function authText(m, kind, sha) {
     if (kind === 'push') return `[回覆] 同意 push：${sha}`;
     if (kind === 'commit') return `[回覆] 同意 commit（針對第 ${m.sequence} 則），請附完整 40 碼 SHA`;
@@ -7309,8 +7564,17 @@
   const typedIgnoredIds = m => new Set((m.approvals || []).filter(a => !a.done).flatMap(a => (a.typedOkIgnored || []).map(x => x.replyId)));
   // 提示只放一處：按鈕下面，標出是哪則回覆（data-typed-ok＝回覆的 messageId）
   const typedHint = m => { const ids = [...typedIgnoredIds(m)]; return ids.length ? `<div class="approval-warn" role="alert" data-typed-ok="${esc(ids.join(' '))}">${uiTxt('打字的同意照辦不算上線同意，請按上面的按鈕。', 'A typed reply does not count as release approval. Use the button above.')}</div>` : ''; };
+  const voidedBatch = m => m.approvals?.find(a => a.batch?.valid === false)?.batch;
   function approvalsNote(m) {
     const ap = m.approvals || [];
+    const stale = voidedBatch(m);
+    if (stale) {
+      const changed = stale.currentVersion && stale.currentVersion !== stale.version;
+      const label = changed ? uiTxt('批次改到','Batch changed to') + ' v' + esc(stale.currentVersion) +
+          uiTxt('，要等 REL 重新請示','. Wait for REL to request approval again.')
+        : uiTxt('請示與批次不符，要等 REL 重新請示','This request does not match the batch. Wait for REL to request approval again.');
+      return '<div class="muted small batch-void-note" role="status" data-batch-void>' + label + '</div>';
+    }
     const typed = ap.some(a => a.typedOkIgnored?.length); // 打字「同意照辦」沒算：照樣列出「已同意 0／1，還差誰」
     if (!ap.length || (!typed && ap.every(a => a.need <= 1 && !a.have))) return '';
     return `<div class="muted small approvals-note" data-approvals>${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
@@ -7345,8 +7609,60 @@
   // 看過「選項：」或「問題N：」之後，緊接 2～6 行 A.～F.／①～⑥ 就是選項；回傳 [{ no, title, opts: [{ key, label }], named }]
   const OPT_HEAD = /^\s*選項\s*[:：]\s*$/;
   const Q_HEAD = /^\s*問題\s*(\d+)\s*[:：]\s*(.*)$/;
+  // AI 常把選項加項目符號、粗體、「A（建議）：」，或整排寫在同一行。先整理成「選項：」＋一行一個 A.，再照原規則解析
+  // 只整理「選項：」後面緊接的那一組（中間只能隔空行或「問題N：」），內文其他列點不動；本來就認得的寫法原樣保留
+  const OPT_CUE = /^\s*(?:(?:[-*•・]|#{1,6})\s+)?(?:\*\*)?選項(?:\*\*)?\s*[:：](?:\*\*)?\s*(.*)$/;
+  const OPT_CUE_MID = /^(.*[。；;，,！!？?、）)\]】\s])選項\s*[:：]\s*(.*)$/; // 寫在句子後面：「要上線嗎？選項：A. 上 B. 不上」
+  const strictOpt = l => OPT_LETTER.test(l) || OPT_CIRCLE.test(l);
+  const plainOpt = l => l.replace(/\*\*/g, '').replace(/^\s*[-*•・]\s*/, '').trim();
+  function looseOpt(line) { // 認得就回標準寫法，不認得回 null
+    const s = plainOpt(line), a = /^(?:[（(]([A-F])[）)]|([A-F])(?:\s*[（(]([^（）()\n]{1,12})[）)])?\s*[.、:：）)])\s*(\S.*)$/.exec(s);
+    if (a) return `${a[1] || a[2]}. ${a[4].trim()}${a[3] ? `（${a[3].trim()}）` : ''}`;
+    return OPT_CIRCLE.test(s) ? s : null;
+  }
+  const anyOpt = l => strictOpt(l) || looseOpt(l) !== null;
+  function inlineOpts(line) { // 「A. 通過 B. 退回」：要從 A 開始照順序、至少兩個
+    const s = plainOpt(line), re = /(^|[\s／/；;，,、。|｜])(?:[（(]([A-F])[）)]|([A-F])(?:\s*[（(]([^（）()\n]{1,12})[）)])?\s*[.、:：）)])\s*/g, at = [];
+    for (let m; (m = re.exec(s));) {
+      if ((m[2] || m[3]) !== 'ABCDEF'[at.length] || (!at.length && m.index)) continue;
+      at.push({ key: m[2] || m[3], note: m[4], from: m.index, to: re.lastIndex });
+    }
+    if (at.length < 2) return null;
+    const out = at.map((x, k) => ({ ...x, label: s.slice(x.to, at[k + 1]?.from).replace(/[\s／/；;，,、|｜]+$/, '').replace(/\s+或$/, '') }));
+    return out.every(x => x.label) ? out.map(x => `${x.key}. ${x.label}${x.note ? `（${x.note.trim()}）` : ''}`) : null;
+  }
+  function cueAt(lines, i) { // 這行是「選項：」：回 { pre, rest }（前面的句子、同一行的選項），不是回 null
+    const l = lines[i], c = OPT_CUE.exec(l);
+    if (c) { const rest = c[1].replace(/\*\*$/, '').trim(); return !rest ? {} : anyOpt(rest) ? { rest } : null; }
+    const m = strictOpt(l) ? null : OPT_CUE_MID.exec(l);
+    if (!m) return null;
+    const pre = m[1].replace(/[\s，,；;、]+$/, ''), rest = m[2].trim();
+    if (rest) return anyOpt(rest) ? { pre, rest } : null;
+    const next = lines.slice(i + 1).find(x => x.trim());
+    return next && anyOpt(next) ? { pre } : null;
+  }
+  function normalizeOptions(text) {
+    const lines = String(text).split('\n');
+    let adj = false; // 剛看過「選項：」，還沒遇到別的內容
+    for (let i = 0; i < lines.length; i++) {
+      const cue = cueAt(lines, i);
+      if (cue) {
+        if (!OPT_HEAD.test(lines[i])) lines.splice(i, 1, ...(cue.pre ? [cue.pre] : []), '選項：', ...(cue.rest ? [cue.rest] : []));
+        if (cue.pre) i++;
+        adj = true; continue;
+      }
+      if (!adj || !lines[i].trim() || Q_HEAD.test(lines[i])) continue;
+      adj = false;
+      const run = [];
+      while (i + run.length < lines.length && anyOpt(lines[i + run.length])) run.push(lines[i + run.length]);
+      const fixed = run.length === 1 ? inlineOpts(run[0]) || run : run.length <= 6 ? run.map(l => strictOpt(l) ? l : looseOpt(l)) : run;
+      lines.splice(i, run.length, ...fixed);
+      i += Math.max(fixed.length, 1) - 1;
+    }
+    return lines.join('\n');
+  }
   function parseQuestions(text) {
-    const lines = String(text).split('\n'), out = [];
+    const lines = normalizeOptions(text).split('\n'), out = [];
     let lastQ = null, lastEnd = -1, cue = null; // cue：上一組選項之後看過的提示（'opt'＝選項：、'q'＝問題N：）
     for (let i = 0; i < lines.length; i++) {
       const qh = Q_HEAD.exec(lines[i]);
@@ -7411,7 +7727,7 @@
       return `<div class="auth-row quick" data-q-root="${id}"><p class="small muted">這是決策卡 ${esc(ckeyOf(dcard))} 的說明；要決定請到<button type="button" class="link small" data-card="${esc(dcard.cardId)}">決策卡</button>。</p>
       <div class="att-box">${attGridHtml('q:' + m.messageId)}
       <textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-q-text="${id}" data-att-key="q:${id}" data-enter="newline" placeholder="想說什麼都可以寫在這裡" aria-label="輸入想法">${esc(q.text)}</textarea>
-      ${attDeclHtml('q:' + m.messageId)}<div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 換行 · Ctrl+Enter 只留言 · 可直接貼上截圖')}</div></div>
+      <div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 換行 · Ctrl+Enter 只留言 · 可直接貼上截圖')}</div></div>
       <div class="inl-actions"><button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || !quickFilled(m.messageId) ? 'disabled' : ''}>${q.busy ? '送出中…' : '只留言，不決定'}</button>
         <button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''}>先擱著（暫緩）</button></div>
       <p class="muted small inl-note">留言會通知提案人；先擱著會移出「要你處理」，之後可在工作頁恢復。</p>
@@ -7434,9 +7750,9 @@
       ${qs.map(qBlock).join('')}
       <div class="att-box">${attGridHtml('q:' + m.messageId)}
       <textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-q-text="${id}" data-att-key="q:${id}" data-enter="send" placeholder="想說什麼都可以寫在這裡" aria-label="輸入想法">${esc(q.text)}</textarea>
-      ${attDeclHtml('q:' + m.messageId)}<div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖')}</div></div>
+      <div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖')}</div></div>
       <div class="inl-actions">
-        <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || q.proxyAsk || (missing && !textOnly) ? 'disabled' : ''}>${q.busy ? '送出中…' : sendLabel}</button>
+        <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || q.proxyAsk || (missing && !textOnly) || voidedBatch(m) ? 'disabled' : ''}>${q.busy ? '送出中…' : sendLabel}</button>
         <button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''}>暫緩處理</button>
       </div>
       ${grants.length ? grantNote(grants) : ''}${approvalsNote(m)}${typedHint(m)}
@@ -7459,7 +7775,7 @@
       if (qs.length === 1 && !q.sels[0]) { sb.disabled = !quickFilled(id); sb.textContent = quickFilled(id) ? '送出想法' : '先選一個選項'; }
     });
   }
-  async function quickFiles(id) { // 有附件：檢查聲明、先上傳，回傳 fileIds
+  async function quickFiles(id) { // 有附件：檢查檔案、先上傳，回傳 fileIds
     const key = 'q:' + id;
     if (!attHas(key)) return null;
     const bad = attProblem(key);
@@ -7488,7 +7804,7 @@
     }
     const qs = parseQuestions(m.text);
     const textOnly = kind === 'send' && qs.length === 1 && !q.sels[0] && quickFilled(id);
-    if (kind === 'send' && !textOnly && qs.some((_, i) => !q.sels[i])) return;
+    if (kind === 'send' && ((!textOnly && qs.some((_, i) => !q.sels[i])) || voidedBatch(m))) return;
     const picks = qs.length === 1 && !qs[0].named ? `選 ${q.sels[0]}` : qs.map((qq, i) => `問題${qq.no} 選 ${q.sels[i]}`).join('；');
     const grants = kind === 'hold' || qs.length ? [] : grantAsks(m.text); // 一個動作一行完整句子，想法另起一行
     const head = kind === 'hold' ? '暫緩處理' : qs.length ? picks : grants.length ? grants.map(grantLine).join('\n') : '同意照辦';
@@ -7557,9 +7873,11 @@
   }
   function authHtml(m, { inbox = false } = {}) {
     if (m.resolution && !inbox && !ansOpen.has(m.messageId) && /^\s*\[需確認\]/.test(m.text)) return `<button type="button" class="link small ans-reopen" data-ans-reopen="${esc(m.messageId)}">還是要回答</button>`;
-    const owner = myAiMsg(m);
+    // 附檔的 [需確認] 跟沒附檔一樣出按鈕；判斷只看作者寫的字，伺服器附上的檔名不算。其他附檔訊息照舊不出
+    if (m.file) { if (!/^\s*\[需確認\]/.test(m.text)) return ''; m = { ...m, text: fileNote(m.text) }; }
+    const owner = ownAi(m);
     const fromOther = m.author.participantId !== state.me?.participantId; // AI 或其他同仁發的都給選項按鈕，自己發的不用
-    if (!owner && !(state.me?.memberType === 'human' && !m.file && fromOther && (inbox || isToMe(m)) && /^\s*\[需確認\]/.test(m.text))) return '';
+    if (!owner && !(state.me?.memberType === 'human' && fromOther && (inbox || isToMe(m)) && /^\s*\[需確認\]/.test(m.text))) return '';
     const text = m.text, mineR = repliesOf(m.messageId).filter(isMine);
     const pend = authPending.get(m.messageId);
     const rows = [];
@@ -7612,8 +7930,12 @@
     const body = r.text.replace(/^\s*\[回覆\]\s*/, '');
     const qs = parseQuestions(m.text), picks = answerPicks(qs, body.replace(PROXY_RE, '')); // 代答的選項照樣標出
     const chosen = qs.map((qq, i) => { const o = picks[i] && qq.opts.find(x => x.key === picks[i]); return o ? `<span class="ans-pick">${qs.length > 1 ? `問題${qq.no} ` : ''}<b>${esc(o.key)}</b> ${esc(o.label)}<span class="ans-tag">已選</span></span>` : ''; }).join('');
-    const notYet = typedIgnoredIds(m).has(r.messageId); // 打字同意照辦沒算進上線同意 → 黃框、標題寫還沒算
-    return `<div class="auth-row sent answered${notYet ? ' not-counted' : ''}" data-answer-of="${esc(r.messageId)}"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>${notYet ? uiTxt('已回覆（還沒算同意）：', 'Replied (not counted yet): ') : '已回覆：'}</b><span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span><span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${approvalsNote(m)}</div>`;
+    const stale = voidedBatch(m);
+    const notYet = !stale && typedIgnoredIds(m).has(r.messageId); // 打字同意照辦沒算進上線同意 → 黃框、標題寫還沒算
+    const label = stale ? uiTxt('已回覆（已作廢）','Replied (voided)') :
+      notYet ? uiTxt('已回覆（還沒算同意）：', 'Replied (not counted yet): ') : '已回覆：';
+    const answer = stale ? '' : `<span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span>`;
+    return `<div class="auth-row sent answered${stale ? ' batch-void' : notYet ? ' not-counted' : ''}" data-answer-of="${esc(r.messageId)}"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>${label}</b>${answer}<span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${approvalsNote(m)}</div>`;
   }
   // 收件匣要顯示 [需確認] 的完整題目與選項，原文不在目前載入範圍的先抓回來（只放進 byId，不插進訊息串）
   async function loadConfirmMsgs() {
@@ -8628,7 +8950,7 @@
   const HELP_MODE_KEY = 'aigile-help-mode';
   const SKILL_INTRO_KEY = 'aigile-skill-intro-dismissed';
   const skillIntroHtml = () => (store.get(SKILL_INTRO_KEY) === '1' ? ''
-    : '<div class="sk-intro" role="note"><span class="sk-intro-ic" aria-hidden="true">🧩</span><span class="sk-intro-tx"><b>技能是給 AI 的做事說明書。</b>掛在角色上，那個角色的 AI 按「同步」後就會照著做。含腳本的要管理員核准、AI 主人允許。<a href="/help/7" class="sk-intro-link">看說明 ›</a></span><button type="button" class="sk-intro-x" data-sk-intro-x aria-label="關閉說明">✕</button></div>');
+    : '<div class="sk-intro" role="note"><span class="sk-intro-ic" aria-hidden="true">🧩</span><span class="sk-intro-tx"><b>技能是給 AI 的做事說明書。</b>掛在角色上，那個角色的 AI 按「同步」後就會照著做。含腳本的要管理員核准、AI 主人允許。<a href="/help/7" class="sk-intro-link">看說明 ›</a></span><button type="button" class="btn icon sk-intro-x" data-sk-intro-x aria-label="關閉說明" title="關閉說明">✕</button></div>');
   const HELP_WALK_CH = 2; // 「跟著走一遍」在第幾章
   const help = { data: null, ch: 0, back: null, jump: '', walkSent: false, obs: null };
   const helpLang = () => (window.aigileI18n?.lang === 'en' ? 'en' : 'zh');
@@ -8854,7 +9176,7 @@
     if (go === 'myai') return goTop('myai');
     if (go === 'settings') return openSettings();
     if (go === 'kb') { const p = proj && PROJECTS.includes(proj) ? proj : myProjects().find(x => PROJECTS.includes(x)); if (!p) return; filesUi.tab = 'kb'; return setProjectView(p, 'files'); } // 第 6 章試試看
-    if (go === 'skills') { const p = proj && PROJECTS.includes(proj) ? proj : (myProjects().find(x => PROJECTS.includes(x)) || PROJECTS[0]); if (!p) return; return (isAdmin() || myLeadProjects().includes(p)) ? openPermTab('members', { tab: 'skills', memView: 'byProject', selProj: p, mobileDetail: true, pq: '' }) : openSkillsView(p); } // 第 7 章試試看
+    if (go === 'skills') { const p = proj && PROJECTS.includes(proj) ? proj : (myProjects().find(x => PROJECTS.includes(x)) || PROJECTS[0]); if (!p) return; skv.filter = p; return (isAdmin() || myLeadProjects().includes(p)) ? openPermTab('members', { tab: 'skills', memView: 'byProject', selProj: p, mobileDetail: true, pq: '' }) : openSkillsView(p); } // 第 7 章試試看
   }
   // ---------- 聚光燈導覽：說明頁章首「▶ 帶我在畫面上走一次」、新手上路「帶我走」 ----------
   // 框架在 /tour.js（自寫、沒有外部套件；說明文字由它照介面語言翻）；這裡只寫每條路線框哪裡、說什麼。只框、只說明，不替使用者按、不送出、不動資料。
@@ -8979,42 +9301,38 @@
   // 路線 C：第 6 章「知識庫」5 步。只讀設定、技能清單來決定說法；選單、技能抽屜跟使用者自己點開一樣，不送出、不動資料
   function kbTourSteps(proj) {
     const enc = encodeURIComponent(proj);
-    let set = null, skill; // 整理 AI 設定（第 2 步讀）、這個專案的「知識庫整理」技能（第 3 步讀；undefined＝還沒讀）
+    let set, skill; // 整理 AI 設定（第 2 步讀）、這個專案的「知識庫整理」技能（第 3 步讀；undefined＝還沒讀）
     const drawer = () => document.querySelector('.sk-drawer-wrap');
     const closeDrawer = () => drawer()?.click(); // 點抽屜外的灰底＝抽屜自己的關閉（連 Esc 監聽一起拿掉）
     const skillsOpen = () => !!$('#modal-root .sk-view');
     const atKb = () => state.page === 'files' && projectView() === proj && filesUi.tab === 'kb' && !$('#modal-root').firstElementChild && !drawer();
     const goKb = () => {
-      closeDrawer(); psetOpen(null, false);
+      closeDrawer();
       if ($('#modal-root').firstElementChild) closeModal();
       filesUi.tab = 'kb';
       return state.page === 'files' && projectView() === proj ? openFiles() : setProjectView(proj, 'files');
     };
     const gear = () => [...document.querySelectorAll(`.ph-gear[data-pset="${CSS.escape(proj)}"]`)].find(b => shownEl(b));
     const aiName = () => set?.candidates?.find(c => c.participantId === set.aiId)?.name || '';
-    const menuItem = () => { const m = $('#pset-menu'); return m && !m.hidden && m.dataset.pj === proj ? m.querySelector('[data-pset-act="kbai"]') : null; };
     const notSynced = () => !!skill?.install && skill.install.installed < skill.install.target;
     const filesTabEl = k => (shownEl(`[data-tb-files-tab="${k}"]`) ? $(`[data-tb-files-tab="${k}"]`) : $(`[data-files-tab="${k}"]`));
     return [
-      { at: atKb, go: goKb, prep: () => psetOpen(null, false), find: () => filesTabEl('kb'),
+      { at: atKb, go: goKb, find: () => filesTabEl('kb'),
         title: '知識庫在「文件」的第一個分頁', text: '只有放進這裡的文件會被 AI 整理、被搜尋，回答會附出處。一般專案文件只存檔。' },
       { at: atKb, go: goKb,
         prep: async () => {
           try { set = await api(`/api/projects/${enc}/kb/settings`); } catch { set = null; }
-          if (set?.aiId) return psetOpen(null, false);
-          const g = gear();
-          if (g && !menuItem()) psetOpen(g, true); // 還沒指定：打開 ⚙ 選單＝跟使用者自己點開一樣
         },
-        find: menuItem, ready: () => !!set?.aiId, // 已指定就不等選單，直接框 ⚙
-        pause: () => !!document.querySelector('.confirm-root'), pauseTip: '設定視窗關掉後就能繼續。', // 使用者自己點開了設定視窗
-        title: '先指定整理 AI', text: '按 ⚙，選「📚 知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。',
-        alt: { find: gear,
-          get title() { return set?.aiId ? `整理 AI：${aiName()}` : '先指定整理 AI'; },
-          get text() { return set?.aiId ? '這個專案已經指定好了。要換人，再從 ⚙ ›「📚 知識庫整理 AI」改。' : '按 ⚙，選「📚 知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。'; } } },
+        find: () => set !== undefined ? gear() : null,
+        pause: () => state.page === 'project-settings', pauseTip: '回到知識庫後就能繼續。',
+        get title() { return set?.aiId ? '整理 AI：' + aiName() : '先指定整理 AI'; },
+        get text() {
+          return set?.aiId ? '這個專案已經指定好了。要換人，再從 ⚙ ›「知識庫整理 AI」改。'
+            : '按 ⚙，選「知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。';
+        } },
       { at: () => skillsOpen() && (!skill || !!drawer()),
-        go: () => { psetOpen(null, false); skill = undefined; openSkillsView(proj); },
+        go: () => { skill = undefined; openSkillsView(proj); },
         prep: async () => {
-          psetOpen(null, false);
           for (let k = 0; k < 30 && !skv.data; k++) await new Promise(r => setTimeout(r, 100));
           skill = skv.data?.items.find(s => s.project === proj && s.template?.name === 'kb-curation' && s.status === 'published') || null;
           if (skill && !drawer()) skOpenDrawer(skill.skillId); // 打開技能抽屜＝跟使用者自己點那張卡一樣
@@ -9060,7 +9378,6 @@
     T.start({ label: `第 ${n} 章　${HELP_TOURS[n]}`, steps, onEnd: why => {
       if (why === 'restart') return;
       if (!$('#av-menu').hidden) avOpen(false);
-      psetOpen(null, false); // 第 6 章第 2 步打開的 ⚙ 選單
       if (why === 'done' || why === 'close') { // 按完成、×、Esc：回到原頁、焦點回入口；自己點到別頁、視窗縮窄：留在那頁
         if (n === 6) { document.querySelector('.sk-drawer-wrap')?.click(); if ($('#modal-root .sk-view')) closeModal(); } // 第 3 步打開的技能彈窗與抽屜
         if (back.page === 'help') openHelp(n);
@@ -9134,7 +9451,7 @@
     if (!p?.cloud || !txt.trimStart().startsWith('[受阻] 這輪用到上限')) return '';
     return `<button type="button" class="btn small primary" data-cloud-rerun="${esc(p.participantId)}" data-n="${esc(n.notificationId)}">再跑一輪</button>
       <button type="button" class="btn small" data-cloud-limit="${esc(p.participantId)}">改每輪上限</button>
-      <button type="button" class="link small" data-note-ack="${esc(n.notificationId)}">先不用</button>`;
+      <button type="button" class="btn small" data-note-ack="${esc(n.notificationId)}">先不用</button>`;
   }
   function cloudLimitDialog(ai) {
     return new Promise(resolve => {
@@ -9169,32 +9486,90 @@
     let computers = data.launchers;
     const tools = maToolsOn().filter(([v]) => ['claude','codex','antigravity'].includes(v));
     dialog.innerHTML = `<form><div class="ma-launch-body"><h2>在電腦上跑 · ${esc(ai.name)}</h2>
-      <label>哪台電腦<select data-ui-sel name="device">${computers.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(platformName(c.platform))} · ${c.online ? '在線' : '離線'}</option>`).join('')}<option value="">＋ 新電腦…</option></select><small data-offline hidden>那台電腦沒開，或啟動器沒在跑。打開電腦後，在任一已登記資料夾執行 npx aigile-cli 就會連回來。</small></label>
+      <label>哪台電腦<select data-ui-sel name="device">${computers.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(platformName(c.platform))} · ${c.online ? '在線' : '離線'}</option>`).join('')}<option value="">＋ 新電腦…</option></select></label>
+      <div data-offline hidden><p>那台電腦沒開，或啟動器沒在跑。打開那台電腦，開終端機執行這一行；這裡變「在線」後按啟動。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
       <label data-existing>哪個資料夾<select data-ui-sel name="folder"></select><small data-folder-path></small><small data-folder-warning hidden></small></label>
       <div data-add hidden><p>在所選電腦上，於要登記為 AI 工作資料夾的目錄開啟終端機，執行這一行。完成後重新開啟此視窗。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
-      <div data-pair><p>在這隻 AI 的工作資料夾開啟終端機，執行這一行。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div>
-        <label for="ma-pair-code">輸入終端機的 8 碼確認碼</label>
-        <div class="ma-launch-line"><input id="ma-pair-code" name="pairCode" maxlength="8" autocomplete="off"><button class="btn" type="button" data-preview>確認是你的電腦</button></div>
-        <p data-code-error aria-live="polite"></p><section data-detail hidden></section></div>
+      <div data-pair><p>在新電腦上，到這隻 AI 的工作資料夾開終端機，執行這一行。跑完就配好，不用再回來輸入。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div>
+        <p class="muted small" data-otp-note aria-live="polite"></p></div>
+      <p data-paired role="status" hidden></p>
       <label>用什麼工具<select data-ui-sel name="tool"><option value="">請選擇工具</option>${tools.map(([key,label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join('')}</select></label>
       <p role="alert"></p></div><footer><small data-token-note>在新資料夾設定會發新 Token，用舊 Token 的連線會停止。</small><div><button class="btn" type="button" data-cancel>取消</button><button class="btn primary" type="submit" disabled>啟動</button></div></footer></form>`;
     document.body.append(dialog);
-    const form = dialog.querySelector('form'), { device, folder, tool, pairCode } = form.elements;
+    const form = dialog.querySelector('form'), { device, folder, tool } = form.elements;
     const submit = form.querySelector('[type=submit]'), error = form.querySelector('[role=alert]');
-    const cli = 'npx aigile-cli@1.2.0';
-    for (const [selector, command] of [['[data-pair]', cli + ' ' + location.origin], ['[data-add]', cli + ' add ' + location.origin]]) {
+    const cli = 'npx aigile-cli@1.3.0';
+    const setLine = (selector, command) => {
       const section = form.querySelector(selector);
       section.querySelector('code').textContent = command;
       section.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(command).catch(e => { error.textContent = e.message; });
+      section.querySelector('.ma-launch-line').hidden = !command;
+    };
+    setLine('[data-add]', cli + ' add ' + location.origin);
+    setLine('[data-offline]', cli + ' start ' + location.origin);
+    setLine('[data-pair]', '');
+    // 新電腦：網頁發一次性碼放進指令（綁目前登入的人、10 分鐘、用一次），電腦跑完網頁自己跳出配上哪台
+    let otp = null, otpLoading = false, otpTimer = 0, offlineTimer = 0, justPaired = '';
+    const otpNote = form.querySelector('[data-otp-note]'), pairedNote = form.querySelector('[data-paired]');
+    async function newOtp() {
+      clearTimeout(otpTimer);
+      otp = null; otpLoading = true;
+      setLine('[data-pair]', '');
+      otpNote.textContent = '產生一次性碼中…';
+      try { otp = await api('/api/launcher/otp', { method: 'POST' }); }
+      catch (e) { otpNote.textContent = e.message; return; }
+      finally { otpLoading = false; }
+      setLine('[data-pair]', cli + ' ' + location.origin + ' --otp ' + otp.otp);
+      otpNote.textContent = '這組碼 10 分鐘內有效、只能用一次，只給你自己的電腦用。';
+      otpTimer = setTimeout(checkOtp, 2000);
     }
-    let previewCode = '';
+    async function checkOtp() {
+      if (!dialog.isConnected || !otp || device.value) return;
+      const current = otp;
+      let st;
+      try { st = await api('/api/launcher/otp/status', { method: 'POST', body: { otp: current.otp } }); }
+      catch { otpTimer = setTimeout(checkOtp, 4000); return; }
+      if (otp !== current) return;
+      if (st.expired) {
+        otpNote.innerHTML = '這組碼已過期。<button class="link small" type="button" data-new-otp>重新產生</button>';
+        setLine('[data-pair]', '');
+        return;
+      }
+      if (!st.used) { otpTimer = setTimeout(checkOtp, 2000); return; }
+      otp = null;
+      try { computers = (await api('/api/launcher')).launchers; } catch (e) { error.textContent = e.message; return; }
+      if (!computers.some(c => c.id === st.launcherId)) return;
+      device.replaceChildren(...computers.map(c => new Option(`${c.name} · ${platformName(c.platform)} · ${c.online ? '在線' : '離線'}`, c.id)), new Option('＋ 新電腦…', ''));
+      device.value = st.launcherId;
+      justPaired = st.folder;
+      pairedNote.textContent = `已配上：${st.name} · ${platformName(st.platform)}，資料夾 ${st.folder}。確認是你的電腦後按「啟動」。`;
+      update();
+    }
+    form.querySelector('[data-pair]').addEventListener('click', e => { if (e.target.closest('[data-new-otp]')) newOtp(); });
+    // 電腦離線時每 3 秒重看一次，啟動器連回來就能直接按啟動
+    async function watchOffline() {
+      clearTimeout(offlineTimer);
+      const c = computers.find(x => x.id === device.value);
+      if (!dialog.isConnected || !c || c.online) return;
+      offlineTimer = setTimeout(async () => {
+        try {
+          const latest = (await api('/api/launcher')).launchers;
+          const now = latest.find(x => x.id === device.value);
+          if (now?.online) { computers = latest; [...device.options].find(o => o.value === now.id).text = `${now.name} · ${platformName(now.platform)} · ${now.online ? '在線' : '離線'}`; update(); return; }
+        } catch {}
+        watchOffline();
+      }, 3000);
+    }
     if (binding?.launcherId) device.value = binding.launcherId;
     tool.value = [binding?.tool, ai.tool, maTool(ai)].find(key => tools.some(([value]) => value === key)) || '';
     function update() {
       const c = computers.find(x => x.id === device.value);
       form.querySelector('[data-existing]').hidden = !c;
       form.querySelector('[data-pair]').hidden = !!c;
-      form.querySelector('[data-detail]').hidden = !previewCode;
+      pairedNote.hidden = !c || !justPaired;
+      clearTimeout(otpTimer);
+      if (!c && otp) otpTimer = setTimeout(checkOtp, 500);
+      else if (!c && !otpLoading) newOtp();
       folder.replaceChildren(...(c?.folders || []).map(f => {
         const shared = c.ais.filter(a => a.folder === f && a.aiId !== ai.participantId).map(a => a.name);
         const parts = f.split(/[\\/]/).filter(Boolean);
@@ -9204,16 +9579,17 @@
         opt.dataset.shared = shared.join('、');
         return opt;
       }));
-      if (c && binding?.launcherId === c.id && c.folders.includes(binding.folder)) folder.value = binding.folder;
+      if (c && justPaired && c.folders.includes(justPaired)) folder.value = justPaired;
+      else if (c && binding?.launcherId === c.id && c.folders.includes(binding.folder)) folder.value = binding.folder;
       syncUiSelect(folder);
       syncUiSelect(device);
       showFolder();
-      submit.textContent = c ? '啟動' : '同意並啟動';
-      submit.disabled = c ? !c.online || !folder.value : !previewCode;
+      submit.disabled = !c || !c.online || !folder.value;
       form.querySelector('[data-offline]').hidden = !c || c.online;
-      form.querySelector('[data-token-note]').hidden = !!c;
-      form.querySelector('[data-add]').hidden = !c?.online;
+      form.querySelector('[data-token-note]').hidden = !!c && !justPaired;
+      form.querySelector('[data-add]').hidden = !c?.online || !!justPaired;
       error.textContent = '';
+      watchOffline();
     }
     function showFolder() {
       const opt = folder.selectedOptions[0];
@@ -9227,42 +9603,16 @@
       }
     }
     const warning = form.querySelector('[data-folder-warning]');
-    const codeError = form.querySelector('[data-code-error]');
     folder.onchange = () => { warning.hidden = true; folder.removeAttribute('aria-invalid'); showFolder(); submit.disabled = !folder.value || !computers.find(c=>c.id === device.value)?.online; };
-    device.onchange = () => { warning.hidden = true; folder.removeAttribute('aria-invalid'); update(); };
-    pairCode.oninput = () => { codeError.textContent = ''; pairCode.removeAttribute('aria-invalid'); previewCode = ''; form.querySelector('[data-detail]').textContent = ''; update(); };
-    form.querySelector('[data-preview]').onclick = async () => {
-      const code = pairCode.value.trim().toUpperCase();
-      try {
-        const row = await api('/api/launcher/browser-preview', { method:'POST', body:{ confirmationCode:code } });
-        if (code !== pairCode.value.trim().toUpperCase()) return;
-        previewCode = code;
-        const system = platformName(row.platform);
-        const time = new Intl.DateTimeFormat(document.documentElement.lang || 'zh-TW', {dateStyle:'medium', timeStyle:'short'}).format(new Date(row.createdAt));
-        const fields = [['電腦',row.name],['系統',system],['資料夾',row.folder],['IP',row.ip.replace(/^::ffff:/i,'')],['時間',time]];
-        form.querySelector('[data-detail]').innerHTML = '<strong>確認是你的電腦</strong><dl>' + fields.map(([label,value]) =>
-          '<dt>' + esc(label) + '</dt><dd data-nt title="' + esc(value) + '">' + esc(value) + '</dd>').join('') + '</dl>' +
-          (row.returning ? '<p>這台電腦之前配對過，會沿用原本的紀錄，不會多一台。</p>' : '');
-        update();
-      } catch (e) {
-        if (code !== pairCode.value.trim().toUpperCase()) return;
-        previewCode = '';
-        update();
-        if (e.code === 'INVALID_PAIR_CODE') {
-          codeError.textContent = '這組碼不存在、已用過或已過期。請在終端機重新執行指令。';
-          pairCode.setAttribute('aria-invalid','true');
-        } else error.textContent = e.message;
-      }
-    };
+    device.onchange = () => { warning.hidden = true; folder.removeAttribute('aria-invalid'); justPaired = ''; update(); };
     form.onsubmit = async event => {
       event.preventDefault();
       if (!tool.value) { error.textContent = '請選擇工具'; return; }
       submit.disabled = true;
       try {
-        if (device.value) await api('/api/my-ais/' + encodeURIComponent(ai.participantId) + '/launch', {method:'POST',body:{launcherId:device.value,folder:folder.value,tool:tool.value}});
-        else if (previewCode && previewCode === pairCode.value.trim().toUpperCase()) await api('/api/launcher/pair-code',{method:'POST',body:{aiId:ai.participantId,tool:tool.value,confirmationCode:previewCode}});
-        else return;
-        dialog.close(); await finish(!device.value);
+        if (!device.value) return;
+        await api('/api/my-ais/' + encodeURIComponent(ai.participantId) + '/launch', {method:'POST',body:{launcherId:device.value,folder:folder.value,tool:tool.value}});
+        dialog.close(); await finish();
       } catch (e) {
         if (e.code !== 'WORKSPACE_CHANGED') { submit.disabled = false; error.textContent = e.message; return; }
         try { computers = (await api('/api/launcher')).launchers; }
@@ -9279,7 +9629,7 @@
         folder.focus();
       }
     };
-    dialog.onclose = () => dialog.remove();
+    dialog.onclose = () => { clearTimeout(otpTimer); clearTimeout(offlineTimer); dialog.remove(); };
     form.querySelector('[data-cancel]').onclick = () => dialog.close();
     update(); dialog.showModal();
   }
@@ -9289,14 +9639,14 @@
     const pjTags = pjs === null ? '<span class="ptag ptag-all">跨專案角色</span>' : pjs.slice(0, 2).map(projTag).join('') + (pjs.length > 2 ? `<span class="ptag">+${pjs.length - 2}</span>` : '');
     const tokTxt = ai.cloud || !active || level === 'expired' ? '' // 過期：狀態那裡已寫「Token 已過期」，旁邊是重發 Token
       : maWarn(ai) ? `<span class="pill-tag yellow">Token ${esc(maWhen(ai.expiresAt))} 到期</span>` : `<span class="muted small ma-tok">Token 到 ${esc(mmdd(ai.expiresAt))}</span>`;
-    const main = !active ? `<button class="btn" type="button" data-act="enable" data-id="${id}">重新啟用</button>`
-      : ai.cloud ? `<button class="btn ma-copy" type="button" data-act="tab" data-tab="cloud" data-id="${id}">用量</button>` // 雲端 AI 不用接入
-      : maWarn(ai) ? `<button class="btn warn" type="button" data-act="reissue" data-id="${id}">重發<span class="ma-long"> Token</span></button>`
-      : maTool(ai) === 'copilot' ? `<button class="btn ma-copy" type="button" data-act="tab" data-tab="conn" data-id="${id}">Copilot 用手動接入</button>`
-      : maTool(ai) === 'other' ? `<button class="btn" data-act="short" data-id="${id}">手動接入</button>`
-      : `<button class="btn primary" data-act="local-launch" data-id="${id}"${ai.isOnline || ai.launcher?.pendingJob ? ' disabled' : ''}>${ai.isOnline ? '已在執行' : ai.launcher?.pendingJob ? '正在啟動' : ai.launchError ? '重試' : ai.launcher?.registered ? '啟動' : '在電腦上跑…'}</button>`;
+    const main = !active ? `<button class="btn small" type="button" data-act="enable" data-id="${id}">重新啟用</button>`
+      : ai.cloud ? `<button class="btn small ma-copy" type="button" data-act="tab" data-tab="cloud" data-id="${id}">用量</button>` // 雲端 AI 不用接入
+      : maWarn(ai) ? `<button class="btn small danger-outline" type="button" data-act="reissue" data-id="${id}">重發<span class="ma-long"> Token</span></button>`
+      : maTool(ai) === 'copilot' ? `<button class="btn small ma-copy" type="button" data-act="tab" data-tab="conn" data-id="${id}">Copilot 用手動接入</button>`
+      : maTool(ai) === 'other' ? `<button class="btn small" data-act="short" data-id="${id}">手動接入</button>`
+      : `<button class="btn small" data-act="local-launch" data-id="${id}"${ai.launcher?.running || ai.launcher?.pendingJob ? ' disabled' : ''}>${ai.launcher?.running ? '已在執行' : ai.launcher?.pendingJob ? '正在啟動' : ai.launcher?.registered && !ai.launcher.launcherOnline ? '電腦離線…' : ai.launchError ? '重試' : ai.launcher?.registered ? '啟動' : '在電腦上跑…'}</button>`;
     // 「⋯」選單分三組（常用／進階／停用與刪除），每項單色線條圖示、左緣對齊；項目與出現條件照舊
-    const mi = (act, ico, label, extra = '') => `<button type="button" role="menuitem"${act === 'delete' ? ' class="danger-text"' : ''} data-act="${act}" data-id="${id}"${extra}>${MA_ICO[ico]}<span class="ma-mi-l">${label}</span></button>`;
+    const mi = (act, ico, label, extra = '') => `<button type="button" role="menuitem"${act === 'delete' ? ' class="btn danger-outline"' : ''} data-act="${act}" data-id="${id}"${extra}>${MA_ICO[ico]}<span class="ma-mi-l">${label}</span></button>`;
     const localTool = active && !ai.cloud && !['copilot','other'].includes(maTool(ai));
     const grpMain = [mi('edit', 'edit', '編輯名稱、角色、專案'),
       active && ai.cloud ? mi('cloud-limit', 'gauge', '每輪上限') : '',
@@ -9315,7 +9665,7 @@
           <div class="ma-meta">${[markQ(ai.role || '', q), ai.cloud ? cloudModelLine(ai.cloud) : ''].filter(Boolean).join(' · ')}${pjTags ? `<span class="ma-pjs">${pjTags}</span>` : ''}${maWarn(ai) && level !== 'expired' ? `<span class="ma-mtok warn-text">${esc(maWhen(ai.expiresAt))} 到期</span>` : active && level !== 'expired' ? `<span class="ma-mtok">Token 到 ${esc(mmdd(ai.expiresAt))}</span>` : ''}${active && maToolClosed(ai) ? `<span class="ma-mtok warn-text">${esc(toolName(maToolClosed(ai)))} 已被管理員關閉</span>` : ''}</div></div>
         ${!ai.cloud && ai.launcher?.registered ? `<small class="ma-row-location">${esc([ai.launcher.launcherName,ai.launcher.folder,ai.launcher.tool].join(' · '))}</small>` : ''}
         ${ai.launchError ? `<small class="error" role="status">${esc(ai.launchError)}</small>` : ''}
-        <div class="ma-right"><span class="ma-tokw">${tokTxt}</span>${main}<button type="button" class="ma-more" data-act="menu" data-id="${id}" aria-label="更多動作" aria-haspopup="menu" aria-expanded="${!!menu}">⋯</button>${menuHtml}</div>
+        <div class="ma-right"><span class="ma-tokw">${tokTxt}</span>${main}<button type="button" class="btn icon ma-more" data-act="menu" data-id="${id}" aria-label="更多動作" title="更多動作" aria-haspopup="menu" aria-expanded="${!!menu}">⋯</button>${menuHtml}</div>
       </div>
       ${tab ? myAiPanelHtml(ai, tab) : ''}
     </div>`;
@@ -9358,7 +9708,7 @@
         ${grantsBlock(ai, active)}
         <div class="row"><button class="btn small" type="button" data-act="edit" data-id="${id}">編輯</button><span class="muted small">#${esc(ai.shortCode || '')} · 版本 v${ai.version} · 更新 ${esc(fmtTime(ai.updatedAt))}</span></div>`;
     return `<div class="ma-panel">
-      <div class="ma-ptop"><b class="ma-ptitle">${esc(ai.name)}</b><button type="button" class="modal-x" data-act="row" data-id="${id}" aria-label="收合">×</button></div>
+      <div class="ma-ptop"><b class="ma-ptitle">${esc(ai.name)}</b><button type="button" class="btn icon modal-x" data-act="row" data-id="${id}" aria-label="收合" title="收合">×</button></div>
       <div class="ma-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-act="tab" data-tab="${k}" data-id="${id}" aria-selected="${k === t}">${esc(l)}</button>`).join('')}</div>
       ${body}
     </div>`;
@@ -9388,8 +9738,8 @@
   async function openMyAi(waitFor = null) {
     const body = openModal('我的 AI', `
       <div class="ma-head"><span class="ma-sum" id="ma-sum">載入中…</span><span class="grow"></span>
-        ${inProjectView() ? '<button type="button" class="btn ghost" id="ma-all">看全部 AI</button>' : ''}
-        <button type="button" class="btn ghost" id="ma-skills">技能庫 ›</button>
+        ${inProjectView() ? '<button type="button" class="link" id="ma-all">看全部 AI</button>' : ''}
+        <button type="button" class="link" id="ma-skills">技能庫 ›</button>
         <button class="btn primary" type="button" id="ai-new">＋ 新增 AI</button></div>
       <div id="ma-sync"></div>
       <div id="ma-find"></div>
@@ -9417,7 +9767,7 @@
         ${usage?.removalId ? '<strong>正在取消登記，等候視窗關閉</strong>' : ''}
         <small>上次使用 <time>${last ? esc(folderTime(last)) : '—'}</time></small></div>
         <details><summary aria-label="資料夾選單">⋯</summary><button class="btn small" data-copy-path data-folder="${esc(folder)}">複製路徑</button>
-        <button class="btn small danger-text" data-device="${esc(device.id)}" data-folder="${esc(folder)}" ${usage?.removalId ? 'data-withdraw="'+esc(usage.removalId)+'"' : ''}>${usage?.removalId ? '撤回取消登記' : '取消登記…'}</button></details></div>`;
+        <button class="btn small danger-outline" data-device="${esc(device.id)}" data-folder="${esc(folder)}" ${usage?.removalId ? 'data-withdraw="'+esc(usage.removalId)+'"' : ''}>${usage?.removalId ? '撤回取消登記' : '取消登記…'}</button></details></div>`;
     }
     function unregisterDialog(device, folder) {
       const generation = device.folderUsage.find(row=>row.folder===folder)?.generation;
@@ -9531,7 +9881,7 @@
           if (!name || name.trim() === device.name) return;
           await api(route,{method:'PATCH',body:{name}});
         } else {
-          if (!await confirmDialog({title:'移除這台電腦？',text:device.name,confirmText:'移除'})) return;
+          if (!await confirmDialog({title:'移除這台電腦？',message:`「${esc(device.name)}」`,confirmText:'移除'})) return;
           await api(route + '/disable',{method:'POST'});
         }
         await draw();
@@ -9594,7 +9944,7 @@
       if (!el) return;
       try {
         const shown = new Set(items.map(a => a.participantId));
-        const all = (await api('/api/skill-sync')).items.filter(a => a.needs && shown.has(a.aiId));
+        const all = (await api('/api/skill-sync')).items.filter(a => shown.has(a.aiId)).map(a => (scope ? syIn(a, scope) : a)).filter(a => a.needs);
         syncIds = all.filter(syNeeds).map(a => a.aiId); // 已通知（離線等上線）、Token 過期的不算「要同步」
         syExpired = all.filter(a => a.tokenExpired).length;
         syWait = all.filter(a => !a.tokenExpired && SY_PENDING.includes(a.sync.state));
@@ -9603,13 +9953,13 @@
       // 都通知過：不直接消失（主人會以為裝好了），灰色寫「N 隻已通知，等上線」，全部裝好才消失；Token 過期的要動手，留「看清單」
       const waitTxt = syWait.length ? `${syWait.length} 隻已通知，${syWait.some(a => a.sync.state === 'offline') ? '等上線' : '同步中'}` : '';
       const expTxt = syExpired ? `${syExpired} 隻 AI 的 Token 已過期，重發後才會同步技能` : '';
-      el.innerHTML = syncIds.length ? `<div class="sy-banner" role="status">🧩 <b>${syncIds.length} 隻 AI 有技能要同步</b><span class="grow"></span><button type="button" class="btn small primary" data-sy-banner>全部同步</button></div>`
+      el.innerHTML = syncIds.length ? `<div class="sy-banner" role="status">🧩 <b>${syncIds.length} 隻 AI 有技能要同步</b><span class="grow"></span><button type="button" class="btn small primary" data-sy-banner>${scope ? '同步這個專案' : '全部同步'}</button></div>`
         : waitTxt || expTxt ? `<div class="sy-banner${expTxt ? '' : ' wait'}" role="status">🧩 <span>${[waitTxt && `<span class="sy-wait-txt">${waitTxt}</span>`, expTxt && `<b>${expTxt}</b>`].filter(Boolean).join(' · ')}</span>${expTxt ? '<span class="grow"></span><button type="button" class="btn small" data-sy-banner>看清單</button>' : ''}</div>` : '';
     }
-    body.querySelector('#ma-sync').addEventListener('click', e => { if (e.target.closest('[data-sy-banner]')) openSkillSync({ run: syncIds.length ? syncIds : null, onDone: drawSync }); });
+    body.querySelector('#ma-sync').addEventListener('click', e => { if (e.target.closest('[data-sy-banner]')) openSkillSync({ run: syncIds.length ? syncIds : null, onDone: drawSync, project: scope }); });
     if (new URLSearchParams(location.search).get('sync') === '1') {
       history.replaceState(history.state, '', location.pathname);
-      openSkillSync({ onDone: drawSync });
+      openSkillSync({ onDone: drawSync, project: scope });
     }
     // 技能分頁：展開才讀（不加清單的讀取）
     async function loadSkills(ai) {
@@ -9619,7 +9969,11 @@
     body.querySelector('#ai-new').onclick = () => openAiForm(null);
     body.querySelector('#ma-all')?.addEventListener('click', () => setProjectView('hub', 'myai'));
     body.querySelector('#ma-skills').onclick = () => {
-      if (isAdmin() || myLeadProjects().length) { perm.tab = 'skills'; skv.data = null; goTop('perm'); } else openSkillsView('');
+      const pj = inProjectView() ? projectView() : null;
+      if (isAdmin() || myLeadProjects().length) {
+        skv.filter = pj;
+        openAdmin('skills');
+      } else openSkillsView(pj);
     };
     const closeMenu = e => { if (menuFor && !e.target.closest('.ma-menu,[data-act="menu"]')) { const id = menuFor; menuFor = null; row(id); } };
     document.addEventListener('click', closeMenu, true);
@@ -9651,22 +10005,11 @@
         }
         if (b.dataset.act === 'cloud-limit') { const c = await cloudLimitDialog(ai); if (c) { ai.cloud = c; toast('已儲存每輪上限'); row(id); } return; }
         if (b.dataset.act === 'local-remove') {
-          if (!await confirmDialog({title:'從這台電腦移除？',confirmText:'移除'})) return;
+          if (!await confirmDialog({title:'從這台電腦移除？',message:`「${esc(ai?.name || '')}」`,confirmText:'移除'})) return;
           await api('/api/my-ais/' + encodeURIComponent(id) + '/launcher',{method:'DELETE'}); return draw();
         }
         if (b.dataset.act === 'local-change' || b.dataset.act === 'local-launch') {
-          if (b.dataset.act === 'local-change' || !ai.launcher?.registered) return launchDialog(ai,launcher,async paired => {
-            await draw();
-            if (paired && !items.find(item => item.participantId === id)?.launcher?.registered) {
-              const deadline = Date.now() + 30000;
-              async function checkPair() {
-                if (!body.isConnected) return;
-                try { await draw(); } catch (error) { toast(error.message); return; }
-                if (!items.find(item => item.participantId === id)?.launcher?.registered && Date.now() < deadline) setTimeout(checkPair,1500);
-              }
-              setTimeout(checkPair,1500);
-            }
-          });
+          if (b.dataset.act === 'local-change' || !ai.launcher?.registered || !ai.launcher.launcherOnline) return launchDialog(ai,launcher,draw);
           try { await api('/api/my-ais/' + encodeURIComponent(id) + '/launch',{method:'POST',body:{}}); return draw(); }
           catch (e) { ai.launchError = e.message; return row(id); }
         }
@@ -9923,7 +10266,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const skBody = text => (text || '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
 
   // 技能分頁的狀態（成員與權限 › 技能，或我的 AI 頁打開的同一個畫面）
-  const skv = { data: null, loading: false, filter: '', q: '', redraw: null, modal: false };
+  const skv = { data: null, loading: false, filter: null, q: '', redraw: null, modal: false }; // filter null＝還沒選，照目前所在的專案；'' 是自己選了「全部」
+  // 預設篩到目前所在的專案；在第一層（總覽）時用最近去過的專案，都沒有就第一個
+  const skDefaultPj = pjs => {
+    const v = projectView();
+    if (pjs.some(p => p.id === v)) return v;
+    const seen = (state.projectList || []).filter(p => p.visitedAt && pjs.some(x => x.id === p.id)).sort((a, b) => Date.parse(b.visitedAt) - Date.parse(a.visitedAt));
+    return seen[0]?.id || pjs[0]?.id || '';
+  };
   async function skLoad() {
     if (skv.loading) return;
     skv.loading = true;
@@ -9938,12 +10288,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const d = skv.data;
     if (!d) { if (!skv.loading) setTimeout(skLoad); return '<p class="muted small sk-pad">載入中…</p>'; }
     const pjs = d.projects, live = s => s.status !== 'removed';
+    if (skv.filter === null || (skv.filter && !pjs.some(p => p.id === skv.filter))) skv.filter = skDefaultPj(pjs);
     const q = skv.q.trim().toLowerCase();
     const shown = d.items.filter(s => live(s) && (!skv.filter || s.project === skv.filter) && (!q || (s.name + ' ' + s.description).toLowerCase().includes(q)));
     const chip = (v, label, n) => `<button type="button" class="sk-chip" data-skf="${esc(v)}" aria-pressed="${skv.filter === v}">${esc(label)} <span class="sk-n">${n}</span></button>`;
     const MAX_CHIPS = 4, first = pjs.slice(0, MAX_CHIPS), more = pjs.slice(MAX_CHIPS);
     const upPj = (skv.filter && pjs.find(p => p.id === skv.filter && p.canUpload)) || pjs.find(p => p.canUpload);
     const review = d.items.filter(s => s.canReview && (!skv.filter || s.project === skv.filter));
+    const multi = [...new Map(pjs.filter(p => !skv.filter || p.id === skv.filter).flatMap(p => p.ais || []).filter(a => a.projectCount > 1).map(a => [a.participantId, a])).values()];
     const emptyPjs = pjs.filter(p => (!skv.filter || p.id === skv.filter) && !q && !d.items.some(s => s.project === p.id && live(s)) && p.canUpload);
     const card = s => {
       const ins = s.install, t = ins?.target || 0;
@@ -9969,6 +10321,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         <input type="search" class="sk-q" placeholder="找技能名稱或說明" aria-label="找技能" value="${esc(skv.q)}">
         ${upPj ? `<button type="button" class="btn primary" data-sknew="${esc(upPj.id)}">＋ 新增技能</button>` : ''}
       </div>
+      ${multi.length ? `<div class="sk-multi" role="note">${multi.slice(0, 3).map(a => `<p class="small warn-text">⚠ <b>${esc(a.name)}</b> 在 ${a.projectCount} 個專案，會拿到每個專案的技能</p>`).join('')}${multi.length > 3 ? `<p class="small muted">還有 ${multi.length - 3} 隻 AI 也在多個專案</p>` : ''}</div>` : ''}
       ${review.length ? `<div class="sk-alert" role="status">⏳ <b>${review.length} 個技能等你核准上架</b>：${review.slice(0, 2).map(s => `${esc(s.uploadedBy.name)} 上傳的 ${esc(s.name)} v${s.version}（含腳本 ${s.scripts} 個）`).join('、')}${review.length > 2 ? '…' : ''}<span class="grow"></span><button type="button" class="btn small" data-skc="${esc(review[0].skillId)}">看腳本並核准</button></div>` : ''}
       <div class="sk-grid">
         ${shown.map(card).join('')}
@@ -10002,7 +10355,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <span class="small">或 <button type="button" class="link small" data-skup="${esc(p.id)}">上傳自己的 SKILL.md ›</button></span>${rest}</div>`;
   }
   // 我的 AI 頁的入口（一般成員進不了成員與權限）：同一個畫面放在彈窗
-  function openSkillsView(pj = '') {
+  function openSkillsView(pj = null) {
     skv.filter = pj; skv.data = null; skv.modal = true;
     const body = openModal('技能', '', { size: 'wide', sub: '所有成員都看得到自己專案的技能；AI 的主人在「我的 AI › 技能」同步後才會裝到 AI 的電腦。' });
     skv.redraw = () => { if (body.isConnected) body.innerHTML = skillsViewHtml(); };
@@ -10023,14 +10376,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const s = await api(`/api/skills/${encodeURIComponent(id)}`);
       const pj = skv.data?.projects.find(p => p.id === s.project);
       const dot = { installed: ['ok', '已裝'], waiting: ['wait', '等主人允許'], not_synced: ['', '還沒同步'] };
-      box.innerHTML = `<div class="sk-dh">${skIcon(s)}<span class="sk-tt"><b class="sk-nm">${esc(s.name)}</b><span class="muted small"><span>${esc(pj?.name || projName(s.project))}</span> · <span>${esc(skToText(s))}</span> · v${s.version}</span></span><span class="pill-tag ${SK_ST[s.status]?.[1] || 'grey'}">${SK_ST[s.status]?.[0] || ''}</span><button type="button" class="modal-x" data-skx aria-label="關閉">×</button></div>
+      box.innerHTML = `<div class="sk-dh">${skIcon(s)}<span class="sk-tt"><b class="sk-nm">${esc(s.name)}</b><span class="muted small"><span>${esc(pj?.name || projName(s.project))}</span> · <span>${esc(skToText(s))}</span> · v${s.version}</span></span><span class="pill-tag ${SK_ST[s.status]?.[1] || 'grey'}">${SK_ST[s.status]?.[0] || ''}</span><button type="button" class="btn icon modal-x" data-skx aria-label="關閉" title="關閉">×</button></div>
         <div class="sk-sec"><b class="sk-h">${s.kind === 'pack' ? '說明（plugin.json）' : '說明（SKILL.md）'}</b>${esc(s.description)}${skBody(s.files.find(f => f.path === 'SKILL.md')?.text) ? `<div class="sk-skill">${esc(skBody(s.files.find(f => f.path === 'SKILL.md').text)).slice(0, 1200)}</div>` : ''}</div>
         ${s.kind === 'pack' ? skPackFilesHtml(s) : `<div class="sk-sec"><b class="sk-h">檔案${s.previous ? `<span>（跟 v${s.previous.version} 比較）</span>` : ''}</b>${s.files.map(f => skFileHtml(f, s.previous)).join('')}
           ${s.previous ? s.previous.files.filter(o => !s.files.some(f => f.path === o.path)).map(o => `<p class="small"><code>${esc(o.path)}</code> <span class="pill-tag red">刪除</span></p>`).join('') : ''}</div>`}
-        ${['published', 'pending'].includes(s.status) ? `<div class="sk-sec" id="sk-to-sec"><b class="sk-h">發給誰</b><div class="sk-to-sum"><span>${esc(skToText(s))}</span>${s.ais?.length ? `：${s.ais.map(a => esc(a.name) + (a.gone ? '（已不在專案，不會再發）' : '')).join('、')}` : ''}${s.canManage && skv.data?.projects.some(p => p.id === s.project) ? ' <button type="button" class="link small" data-skto>改</button>' : ''}</div></div>` : ''}
+        ${['published', 'pending'].includes(s.status) ? `<div class="sk-sec" id="sk-to-sec"><b class="sk-h">發給誰</b><div class="sk-to-sum"><span>${esc(skToText(s))}</span>${s.ais?.length ? `：${s.ais.map(a => esc(a.name) + (a.gone ? '（已不在專案，不會再發）' : '')).join('、')}` : ''}${s.canManage && skv.data?.projects.some(p => p.id === s.project) ? ' <button type="button" class="btn small" data-skto>改</button>' : ''}</div></div>` : ''}
         ${s.status === 'published' ? `<div class="sk-sec" data-sk-installs><b class="sk-h">裝到哪些 AI</b>${s.installs.length ? s.installs.map(a => `<div class="sk-ai"><span class="sk-dot ${dot[a.state][0]}" aria-hidden="true"></span>${esc(a.name)}（${esc(a.owner)}）· <span class="sk-ai-st">${a.state === 'waiting' && a.mine ? '等你允許' : dot[a.state][1]}</span>${a.state === 'installed' ? ` v${s.version}` : ''}${a.state === 'waiting' && a.mine ? `<button type="button" class="link small sk-push" data-skallow="${esc(a.aiId)}">允許並同步</button>` : ''}</div>`).join('') : '<p class="muted small">這個專案沒有符合發給誰的 AI。</p>'}</div>` : ''}
         <div class="sk-sec"><b class="sk-h">版本</b>v${s.version} · ${esc(fmtTime(s.uploadedAt))} ${esc(s.uploadedBy.name)}上傳${s.reviewedBy ? `，${esc(s.reviewedBy.name)}核准` : s.status === 'published' ? '（直接上架）' : ''}${s.reviewNote ? ` · 審核：${esc(s.reviewNote)}` : ''}${s.template ? `<br><span class="muted small"><span>${s.template.outdated ? `來自範本第 ${s.template.version} 版，範本已經有第 ${s.template.latest} 版` : `來自範本第 ${s.template.version} 版`}</span>：<code>${esc(s.template.name)}</code></span>` : ''}</div>
-        ${s.canReview ? `<div class="sk-sec"><label class="field">審核說明（退回必填）<input id="sk-note" maxlength="300"></label><div class="row"><button type="button" class="btn danger" data-skno>退回（寫原因）</button><button type="button" class="btn primary" data-skok>看過全文與差異，核准上架</button></div></div>` : ''}
+        ${s.canReview ? `<div class="sk-sec"><label class="field">審核說明（退回必填）<input id="sk-note" maxlength="300"></label><div class="row"><button type="button" class="btn" data-skno>退回（寫原因）</button><button type="button" class="btn primary" data-skok>看過全文與差異，核准上架</button></div></div>` : ''}
         <div class="sk-actions">${s.template?.outdated && s.canManage && ['published', 'pending'].includes(s.status) && (skv.tpls || []).some(t => t.name === s.template.name) ? '<button type="button" class="btn primary" data-sktplup>看範本新版</button>' : ''}${pj?.canUpload ? `<button type="button" class="btn" data-skup="${esc(s.project)}">上傳新版本</button>` : ''}${s.canManage && ['published', 'pending'].includes(s.status) ? `<button type="button" class="btn danger-outline" data-skrm>下架</button>` : ''}</div>`;
       // 技能包的其他檔（說明、測試資料）打開才畫，幾百個檔不一次塞進畫面
       box.querySelector('[data-sk-lazy]')?.addEventListener('toggle', e => { const d = e.currentTarget, el = d.querySelector('.sk-lazy'); if (d.open && !el.childElementCount) el.innerHTML = s.files.filter(f => !skRuns(f.path)).map(f => skFileHtml(f, s.previous)).join(''); });
@@ -10154,7 +10507,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ...(v.files.length > 100 ? [tag(false, '超過 100 個檔')] : []),
         v.scripts.length ? `<span class="sk-up-tag warn" title="${esc(v.scripts.map(f => f.path).join('、'))}">含腳本 ${v.scripts.length} 個：${esc(v.scripts.map(f => f.path).join('、'))}</span>` : tag(true, '純文字，沒有腳本'),
         v.keys.length ? tag(false, `${v.keys.join('、')} 裡有像金鑰的內容，請拿掉`) : tag(true, '沒看到 Token／金鑰')];
-      el.innerHTML = `<div class="sk-up-card"><div class="sk-up-head"><b class="sk-up-name">${esc(v.name || '（SKILL.md 沒寫 name）')}</b><button type="button" class="link" data-skrepick>重新選</button></div>
+      el.innerHTML = `<div class="sk-up-card"><div class="sk-up-head"><b class="sk-up-name">${esc(v.name || '（SKILL.md 沒寫 name）')}</b><button type="button" class="btn small" data-skrepick>重新選</button></div>
         <div class="sk-up-meta">讀自 SKILL.md · ${v.files.length} 個檔 · ${Math.max(1, Math.round(v.size / 1024))} KB</div><div class="sk-up-tags">${tags.join('')}</div></div>`;
     };
     // 技能包卡片：技能與 agent 數、腳本分「會執行的」（列檔名＋一行用途）與「測試資料」、略過的非文字檔
@@ -10170,7 +10523,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ...(v.testData ? [`<span class="sk-up-tag">測試資料 ${v.testData} 個（不會執行）</span>`] : []),
         ...(v.skipped.length ? [`<span class="sk-up-tag" title="${esc(v.skipped.join('、'))}">略過非文字檔 ${v.skipped.length} 個</span>`] : []),
         v.keys.length ? tag(false, `${v.keys.join('、')} 裡有像金鑰的內容，請拿掉`) : tag(true, '沒看到 Token／金鑰')];
-      el.innerHTML = `<div class="sk-up-card"><div class="sk-up-head"><b class="sk-up-name">${esc(v.name || '（plugin.json 沒寫 name）')}</b> <span class="pill-tag blue">技能包</span><button type="button" class="link" data-skrepick>重新選</button></div>
+      el.innerHTML = `<div class="sk-up-card"><div class="sk-up-head"><b class="sk-up-name">${esc(v.name || '（plugin.json 沒寫 name）')}</b> <span class="pill-tag blue">技能包</span><button type="button" class="btn small" data-skrepick>重新選</button></div>
         <div class="sk-up-meta">讀自 .claude-plugin/plugin.json · 文字 ${v.files.length} 個檔 · ${mb} MB</div><div class="sk-up-tags">${tags.join('')}</div>
         ${v.runs.length ? `<details class="ui-fold sk-runs" open><summary>會執行的腳本 ${v.runs.length} 個（檔名＋一行用途）</summary><ul>${v.runs.map(x => `<li><code>${esc(x.path)}</code><span class="muted">${esc(x.purpose || '（檔案開頭沒有說明）')}</span></li>`).join('')}</ul></details>` : ''}
         ${v.skipped.length ? `<p class="muted small sk-skip">略過（不是文字檔，不會上傳）：${esc(v.skipped.join('、'))}</p>` : ''}</div>`;
@@ -10389,14 +10742,22 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const body = openModal(`技能 · ${ai.name}`, '<p class="muted small">載入中…</p>', { sub: '只有你按「同步」或 AI 重跑接入檢查時才會下載安裝；AI 不會自己去查、不會自己更新。', size: 'narrow' });
     await drawAiSkills(body, ai);
   }
+  // 我的 AI › 技能按專案分組（專案順序照側欄；同一專案內照名稱），回 [[專案, 技能...]]
+  const skByProject = items => {
+    const order = pj => { const i = PROJECTS.indexOf(pj); return i < 0 ? PROJECTS.length : i; };
+    const groups = new Map();
+    for (const s of items) { if (!groups.has(s.project)) groups.set(s.project, []); groups.get(s.project).push(s); }
+    return [...groups].sort((a, b) => order(a[0]) - order(b[0])).map(([pj, list]) => [pj, list.sort((x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0))]);
+  };
   async function drawAiSkills(body, ai, onCount = null) {
     const draw = async () => {
-      const { items, removed = [] } = await api(`/api/my-ais/${encodeURIComponent(ai.participantId)}/skills`);
+      const { items, removed = [], sync = null } = await api(`/api/my-ais/${encodeURIComponent(ai.participantId)}/skills`);
       if (!body.isConnected) return;
-      body.innerHTML = `${skillIntroHtml()}${items.length ? items.map(s => `
+      const pjs = (ai.projects || []).filter(p => PROJECTS.includes(p));
+      body.innerHTML = `${skillIntroHtml()}${pjs.length > 1 ? `<p class="small warn-text sk-multi-ai" role="note">⚠ 這隻 AI 在 ${pjs.length} 個專案（${pjs.map(p => esc(projName(p))).join('、')}），會拿到每個專案的技能</p>` : ''}${sync?.warn ? `<p class="small warn-text" data-sk-warn role="note">⚠ ${esc(sync.warn)}</p>` : ''}${items.length ? skByProject(items).map(([pj, list], _, groups) => (groups.length > 1 ? `<h4 class="sk-ai-pj" data-sk-aipj="${esc(pj)}">${esc(projName(pj))} <span class="muted small">${list.length} 個技能</span></h4>` : '') + list.map(s => `
         <div class="sk-row"><div class="sk-main"><b>${esc(s.name)}</b>${s.kind === 'pack' ? ' <span class="pill-tag blue">技能包</span>' : ''} <span class="muted small">${esc(projName(s.project))} · 第 ${s.version} 版 · ${s.to === 'ais' ? '指定給這隻' : s.to === 'roles' ? '發給 ' + esc(s.roles.map(k => skRoleLabel(s.project, k)).join('、')) : '所有 AI'}</span>${s.hasScripts ? ` <span class="pill-tag purple">含腳本 ${s.scripts}</span>` : ''}
           <div class="muted small">${esc(s.description)} · SHA-256 ${esc(s.sha256.slice(0, 4))}…${esc(s.sha256.slice(-3))}</div>${s.state ? `<div class="small">${skMarkHtml(s)}${s.why ? ` <span class="muted">${esc(s.why)}</span>` : ''}</div>` : ''}</div>
-          ${s.hasScripts ? `<div class="row"><button type="button" class="btn small" data-sk-look="${esc(s.skillId)}">看腳本</button>${s.allowed ? `<button type="button" class="btn small" data-sk-revoke="${esc(s.skillId)}">收回允許</button>` : `<button type="button" class="btn small primary" data-sk-allow="${esc(s.skillId)}">允許並同步到這台</button>`}</div>` : '<span class="muted small">純文字，會安裝</span>'}</div>`).join('')
+          ${s.hasScripts ? `<div class="row"><button type="button" class="btn small" data-sk-look="${esc(s.skillId)}">看腳本</button>${s.allowed ? `<button type="button" class="btn small" data-sk-revoke="${esc(s.skillId)}">收回允許</button>` : `<button type="button" class="btn small primary" data-sk-allow="${esc(s.skillId)}">允許並同步到這台</button>`}</div>` : '<span class="muted small">純文字，會安裝</span>'}</div>`).join('')).join('')
         : '<p class="muted">這隻 AI 所屬的專案還沒有發給它的技能。</p>'}
         ${removed.length ? `<p class="small">● 已下架、同步後會移除：${esc(removed.join('、'))}</p>` : ''}
         ${items.some(s => s.kind === 'pack') ? `<p class="small sk-pack-note">🧩 技能包要帶參數啟動 Claude Code 才會載入：<code>claude --plugin-dir "&lt;AI 的工作資料夾&gt;\\.aigile\\${esc((ai.roleKey && ai.roleKey !== 'custom' ? ai.roleKey : 'AI') + '_' + (ai.shortCode || ''))}\\plugins"</code>。同步完 AI 會印出完整路徑；新裝或更新後要重開對話。Codex 先不支援。</p>` : ''}
@@ -10430,27 +10791,44 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const skMarkHtml = s => `<span class="sk-mk ${SK_MARK[s.state]?.[2] || ''}">${SK_MARK[s.state]?.[0] || ''} ${SK_MARK[s.state]?.[1] || ''}</span>`;
   // 叫醒過、還在等的（離線的上線後自動補）不再算「要同步」；Token 過期的叫不醒，另外列
   const SY_PENDING = ['waiting', 'running', 'offline'];
-  const syNeeds = a => a.needs && !a.tokenExpired && ![...SY_PENDING, 'noreply'].includes(a.sync.state); // 沒回應的在該列「再叫一次」
+  const syNeeds = a => a.needs && !a.tokenExpired && !a.sync.busyIn && ![...SY_PENDING, 'noreply'].includes(a.sync.state); // 沒回應的在該列「再叫一次」；busyIn＝正在同步別的專案（等叫醒／同步中），等它結束
   const SY_SUM = [['done', '已裝好'], ['running', '同步中'], ['waiting', '叫醒中'], ['offline', '離線（上線後自動補）'], ['noreply', '沒回應'], ['failed', '失敗']];
   const SY_END = ['done', 'failed', 'idle']; // 離線、10 分鐘沒回應的繼續看（上線後會自動補），清單最多看 15 分鐘
+  // 一隻 AI 在某個專案的那一段——只留這個專案的技能和要移除的，要不要同步照這一段算
+  // 上次叫醒只同步了別的專案（sync.scope，伺服器記的，重開清單也在）：這一段不顯示那次的進度，改寫「正在同步『那個專案』」；重試沿用原範圍
+  const syIn = (a, pj) => {
+    const skills = a.skills.filter(s => s.project === pj), removed = (a.removedItems || []).filter(r => r.project === pj).map(r => r.name);
+    const other = !!a.sync.scope && a.sync.scope !== pj;
+    const sync = other ? { ...a.sync, state: 'idle', busyIn: ['waiting', 'running'].includes(a.sync.state) ? a.sync.scope : null } : a.sync;
+    return { ...a, skills, removed, sync, needs: skills.some(s => s.state !== 'latest') || removed.length > 0 };
+  };
+  const syInPj = (a, pj) => (a.projects || []).includes(pj) || a.skills.some(s => s.project === pj) || (a.removedItems || []).some(r => r.project === pj);
   // opts.run：要馬上同步的 AI（含腳本的先列出一次允許）；opts.skillId：只列用到這個技能的 AI；opts.onDone：清單關掉或跑完後通知
-  async function openSkillSync({ run = null, skillId = null, onDone = null } = {}) {
-    const body = openModal('技能同步', '<p class="muted small">載入中…</p>', { size: 'narrow', sub: '每隻 AI 一列。按「全部同步」會私訊叫醒每隻 AI，結果自動顯示在這裡；只有失敗才另外私訊你。' });
-    let items = [], step = 'list', pairs = [], runIds = [], timer = 0, until = 0;
+  // opts.project：從某個專案進來時只列那個專案，可以再按「看全部專案」
+  async function openSkillSync({ run = null, skillId = null, onDone = null, project = null } = {}) {
+    const body = openModal('技能同步', '<p class="muted small">載入中…</p>', { size: 'narrow', sub: '依專案分段，每隻 AI 一列。按同步會私訊叫醒 AI，結果自動顯示在這裡；只有失敗才另外私訊你。' });
+    let items = [], step = 'list', pairs = [], runIds = [], timer = 0, until = 0, scope = PROJECTS.includes(project) ? project : null;
     const load = async () => {
-      items = (await api('/api/skill-sync')).items.filter(a => (skillId ? a.skills.some(s => s.skillId === skillId) : a.skills.length || a.removed.length));
+      items = (await api('/api/skill-sync')).items;
     };
+    // 每個專案一段：這個專案的 AI，只看這個專案的技能；沒有要裝、要移除的不列
+    const rowsOf = pj => items.filter(a => syInPj(a, pj)).map(a => syIn(a, pj)).filter(v => (skillId ? v.skills.some(s => s.skillId === skillId) : v.skills.length || v.removed.length));
+    const sections = () => PROJECTS.filter(pj => !scope || pj === scope).map(pj => ({ pj, rows: rowsOf(pj) })).filter(x => x.rows.length);
+    const others = () => !!scope && PROJECTS.some(pj => pj !== scope && rowsOf(pj).length);
+    const uniq = list => [...new Map(list.map(a => [a.aiId, a])).values()];
+    const shown = () => uniq(sections().flatMap(x => x.rows));
     let sending = false;
-    const needs = () => items.filter(syNeeds);
+    const needs = () => uniq(sections().flatMap(x => x.rows.filter(syNeeds)));
     // 已通知：叫醒過還在等的，加上這次叫過、已有結果的；Token 過期的不算
-    const notified = () => items.filter(a => !a.tokenExpired && (SY_PENDING.includes(a.sync.state) || a.sync.state === 'noreply' || (runIds.includes(a.aiId) && ['done', 'failed'].includes(a.sync.state))));
+    const notified = () => shown().filter(a => !a.tokenExpired && (SY_PENDING.includes(a.sync.state) || a.sync.state === 'noreply' || (runIds.includes(a.aiId) && ['done', 'failed'].includes(a.sync.state))));
     const stText = a => {
       const st = a.sync.state;
-      if (a.tokenExpired && a.needs) return `<span class="sy-st bad">Token 已過期，重發後才會同步 <button type="button" class="link small" data-sy-reissue="${esc(a.aiId)}">重發 Token</button></span>`;
-      if (SY_ST[st] && (st !== 'done' || runIds.includes(a.aiId) || a.needs)) {
+      if (a.tokenExpired && a.needs) return `<span class="sy-st bad">Token 已過期，重發後才會同步 <button type="button" class="btn small danger-outline" data-sy-reissue="${esc(a.aiId)}">重發 Token</button></span>`;
+      // 已裝好：只在這次有同步、而且這一段的技能都是最新時才寫（段落右邊寫已裝好、技能卻是有新版會矛盾）
+      if (SY_ST[st] && (st !== 'done' || (runIds.includes(a.aiId) && !a.needs))) {
         const v = skillId && st === 'done' ? a.skills.find(s => s.skillId === skillId) : null;
         const label = st === 'offline' && a.sync.requestedAt ? `離線 · 已通知 ${maWhen(a.sync.requestedAt).replace(/^今天 /, '')}，上線後自動裝` : SY_ST[st][0]; // 看得出是剛通知還是很久以前
-        return `<span class="sy-st ${SY_ST[st][1]}">${label}${v ? ` v${v.version}` : ''}${st === 'noreply' || st === 'failed' ? ` <button type="button" class="link small" data-sy-again="${esc(a.aiId)}">再叫一次</button>` : ''}</span>`;
+        return `<span class="sy-st ${SY_ST[st][1]}">${label}${v ? ` v${v.version}` : ''}${st === 'noreply' || st === 'failed' ? ` <button type="button" class="btn small" data-sy-again="${esc(a.aiId)}">再叫一次</button>` : ''}</span>`;
       }
       const fix = a.skills.some(s => s.state === 'fix');
       return `<span class="sy-st ${a.needs ? (fix ? 'fix' : 'new') : 'ok'}">${a.needs ? (fix ? '⚠ 要處理' : '● 有新版') : '✓ 最新'}</span>`;
@@ -10460,7 +10838,13 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <span class="sy-sk">${a.skills.map(s => `<span title="${esc(s.why)}">${esc(s.name)} v${s.version} ${skMarkHtml(s)}</span>`).join('')}${a.removed.length ? `<span>要移除：${esc(a.removed.join('、'))}</span>` : ''}</span>
           ${a.sync.state === 'failed' && a.sync.lastLine ? `<span class="sy-why error">${esc(a.sync.lastLine)}</span>` : ''}
           ${a.skills.filter(s => s.state === 'fix').slice(0, 1).map(s => `<span class="sy-why warn-text">⚠ ${esc(s.why)}</span>`).join('')}
+          ${a.sync.warn ? `<span class="sy-why warn-text" data-sy-warn>⚠ ${esc(a.sync.warn)}</span>` : ''}
+          ${a.sync.busyIn ? `<span class="sy-why muted" data-sy-busy>正在同步「${esc(projName(a.sync.busyIn))}」的技能，好了再同步這一段</span>` : ''}
         </div>${stText(a)}</div>`;
+    const pjBtn = (pj, rows) => { const k = rows.filter(syNeeds).length; return k && !sending ? `<button type="button" class="btn small" data-sy-pjgo="${esc(pj)}">同步這個專案（${k} 隻）</button>` : ''; };
+    const sectionHtml = ({ pj, rows }, many) => `<section class="sy-pj" data-sy-pj="${esc(pj)}">
+        <div class="sy-pj-h"><b>${esc(projName(pj))}</b><span class="muted small">${rows.length} 隻 AI</span><span class="grow"></span>${many ? pjBtn(pj, rows) : ''}</div>
+        <div class="sy-list">${rows.map(rowHtml).join('')}</div></section>`;
     const draw = () => {
       if (!body.isConnected) return;
       if (step === 'allow') {
@@ -10471,14 +10855,18 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         return;
       }
       // 頂部寫結果（已通知幾隻、各在哪一步）；按鈕：叫醒中… → 全部同步（N 隻）／已通知 N 隻（等上線）
-      const n = needs().length, nf = notified(), wait = nf.filter(a => SY_PENDING.includes(a.sync.state)), exp = items.filter(a => a.tokenExpired && a.needs).length;
+      const secs = sections(), all = shown();
+      const n = needs().length, nf = notified(), wait = nf.filter(a => SY_PENDING.includes(a.sync.state)), exp = uniq(secs.flatMap(x => x.rows.filter(a => a.tokenExpired && a.needs))).length;
+      const pn = secs.filter(x => x.rows.some(syNeeds)).length;
       const sum = SY_SUM.map(([k, t]) => [nf.filter(a => a.sync.state === k).length, t]).filter(([c]) => c).map(([c, t]) => `${c} 隻${t}`).join('、');
       const parts = [n ? `<b>${n} 隻要同步</b>` : '', nf.length ? `<span data-sy-sum>已通知 ${nf.length} 隻：${sum}</span>` : '', exp ? `<span class="error">${exp} 隻 Token 已過期</span>` : ''].filter(Boolean);
       const btn = sending ? '<button type="button" class="btn primary" data-sy-all disabled>叫醒中…</button>'
-        : n ? `<button type="button" class="btn primary" data-sy-all>全部同步（${n} 隻）</button>`
+        : n ? `<button type="button" class="btn primary" data-sy-all>${scope ? `同步這個專案（${n} 隻）` : `全部同步（${pn} 個專案、${n} 隻 AI）`}</button>`
         : wait.length ? `<button type="button" class="btn" data-sy-wait disabled>已通知 ${wait.length} 隻（${wait.some(a => a.sync.state === 'offline') ? '等上線' : '同步中'}）</button>` : '';
-      body.innerHTML = `${items.length ? `<div class="sy-top"><span class="muted small sy-sum" role="status">${items.length} 隻 AI · ${parts.length ? parts.join(' · ') : '都是最新'}</span><span class="grow"></span>${btn}</div>
-        <div class="sy-list">${items.map(rowHtml).join('')}</div>` : '<p class="muted">你的 AI 目前沒有要裝的技能。</p>'}`;
+      const more = others() ? `<p class="small sy-more"><button type="button" class="link" data-sy-unscope>看全部專案 ›</button></p>` : '';
+      body.innerHTML = all.length ? `<div class="sy-top"><span class="muted small sy-sum" role="status">${scope ? `<b>${esc(projName(scope))}</b> · ` : ''}${all.length} 隻 AI · ${parts.length ? parts.join(' · ') : '都是最新'}</span><span class="grow"></span>${btn}</div>
+        ${secs.map(x => sectionHtml(x, !scope && secs.length > 1)).join('')}${more}`
+        : `<p class="muted">${scope ? `你在「${esc(projName(scope))}」的 AI 目前沒有要裝的技能。` : '你的 AI 目前沒有要裝的技能。'}</p>${more}`;
     };
     const poll = () => {
       clearTimeout(timer);
@@ -10490,23 +10878,27 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         poll();
       }, 4000);
     };
-    const send = async (ids, allow = []) => {
+    // pj：只同步這個專案的技能（AI 跑同步工具時帶 --project），別的專案的不動
+    let runScope = null;
+    const send = async (ids, allow = [], pj = null) => {
       sending = true; if (step === 'list') draw(); // 按下去立刻看得到
       let r;
-      try { r = await api('/api/skill-sync', { method: 'POST', body: { aiIds: ids, allow } }); } finally { sending = false; }
+      try { r = await api('/api/skill-sync', { method: 'POST', body: { aiIds: ids, allow, ...(pj ? { project: pj } : {}) } }); } finally { sending = false; }
       runIds = [...new Set([...runIds, ...ids])];
       for (const x of r.items) { const i = items.findIndex(a => a.aiId === x.aiId); if (i >= 0) items[i] = x; else items.push(x); }
       step = 'list'; until = Date.now() + 15 * 60_000; draw(); poll();
     };
     // 開始同步：含腳本還沒允許的先列出來一次允許
-    const start = async ids => {
-      const ais = items.filter(a => ids.includes(a.aiId));
+    // pj：只同步某個專案時，只列那個專案含腳本的技能
+    const start = async (ids, pj = scope) => {
+      const ais = items.filter(a => ids.includes(a.aiId)).map(a => (pj ? syIn(a, pj) : a));
       pairs = ais.flatMap(ai => ai.skills.filter(s => s.hasScripts && !s.allowed).map(skill => ({ ai, skill })));
+      runScope = pj;
       if (pairs.length) { runIds = ids; step = 'allow'; return draw(); }
-      await send(ids);
+      await send(ids, [], pj);
     };
     body.addEventListener('click', async e => {
-      const t = e.target.closest('[data-sy-all],[data-sy-again],[data-sy-go],[data-sy-cancel],[data-sk-look],[data-sy-reissue]');
+      const t = e.target.closest('[data-sy-all],[data-sy-again],[data-sy-go],[data-sy-cancel],[data-sk-look],[data-sy-reissue],[data-sy-pjgo],[data-sy-unscope]');
       if (!t) return;
       try {
         if (t.dataset.skLook) { e.preventDefault(); return skOpenDrawer(t.dataset.skLook); }
@@ -10518,12 +10910,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           return openTokenOnly(r);
         }
         if (t.hasAttribute('data-sy-all')) return sending ? undefined : await start(needs().map(a => a.aiId));
-        if (t.dataset.syAgain) return await send([t.dataset.syAgain]);
+        if (t.dataset.syPjgo) return sending ? undefined : await start(rowsOf(t.dataset.syPjgo).filter(syNeeds).map(a => a.aiId), t.dataset.syPjgo);
+        if (t.hasAttribute('data-sy-unscope')) { scope = null; return draw(); }
+        if (t.dataset.syAgain) return await send([t.dataset.syAgain], [], items.find(a => a.aiId === t.dataset.syAgain)?.sync.scope || null); // 重試沿用原範圍
         if (t.hasAttribute('data-sy-cancel')) { step = 'list'; runIds = []; return draw(); }
         if (t.hasAttribute('data-sy-go')) {
           t.disabled = true;
           const allow = [...body.querySelectorAll('[data-sy-pair]')].filter(c => c.checked).map(c => ({ aiId: pairs[+c.dataset.syPair].ai.aiId, skillId: pairs[+c.dataset.syPair].skill.skillId }));
-          return await send(runIds, allow);
+          return await send(runIds, allow, runScope);
         }
       } catch (err) { toast(err.message); t.disabled = false; draw(); }
     });
@@ -10603,19 +10997,36 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const r = p.repo;
     return `<div class="pm-repo small">${code ? `<span>API 代號：<b>${esc(p.id)}</b></span>` : ''}<span class="pm-repo-url">${p.repositories?.length > 1 ? repoLinks(p) : r ? `程式庫：<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>${r.branch ? `（分支 ${esc(r.branch)}）` : ''}` : '<span class="muted">還沒有程式庫連結</span>'}</span>${canEdit ? `<button type="button" class="link small" data-pm-repo="${esc(p.id)}">程式庫設定</button>` : ''}</div>`;
   }
-  async function openWorkflowEditor(pj) {
+  const workflowTemplates = L => [
+    { id: 'platform', name: L('平台現在的流程','Current platform flow'), steps: ['develop','commit','review','ux','integrate','pushMain','deploy','close'] },
+    { id: 'simple', name: L('精簡版','Streamlined'), steps: ['develop','commit','review','deploy','close'] },
+    { id: 'strict', name: L('嚴格版','Strict'), steps: ['develop','commit','review','ux','qa','integrate','pushMain','deploy','close'], extraApprovals: ['qa','commit'] },
+    { id: 'blank', name: L('從空白開始','Start from scratch'), steps: [] },
+  ];
+
+  async function openWorkflowEditor(pj, settingsHost = null) {
     const L = (zh,en) => window.aigileI18n?.lang === 'en' ? en : zh;
     const project = state.projectList.find(p => p.id === pj);
     const endpoint = '/api/projects/' + encodeURIComponent(pj) + '/workflow';
     const draft = await api(endpoint);
-    const editable = () => (isAdmin() || leadersOf(pj).includes(meId())) && !matchMedia('(max-width: 767px)').matches;
-    const body = openModal(L('流程','Flow') + ' · ' + project.name, '');
+    if (settingsHost && !settingsHost.isConnected) return;
+    const media = matchMedia('(max-width: 767px)');
+    const editable = () => canEditProjectSettings(pj) && !media.matches;
+    if (!editable()) return;
+    const body = openModal(L('流程','Flow') + ' · ' + project.name, '', {
+      foot: `<button class="btn" type="button" data-close>${L('取消','Cancel')}</button><button class="btn primary" type="button" data-workflow-save>${L('儲存','Save')}</button>`,
+    });
+    const footer = body.modal.querySelector('.modal-foot');
+    const save = footer.querySelector('[data-workflow-save]');
+    const snapshot = () => JSON.stringify(draft);
+    let savedSnapshot;
+    const workflowDraft = { body, dirty: () => snapshot() !== savedSnapshot, saving: false };
     const people = [...state.participants.values()].filter(p => p.projects?.includes(pj) && p.status !== 'disabled');
     const newId = () => crypto.randomUUID();
     const actions = {develop:'開發',commit:'提交',pushBranch:'推工作分支',review:'程式審查',ux:'UX 驗收',integrate:'整合測試',pushMain:'推主分支',migrate:'遷移',deploy:'部署',close:'結案',custom:'自訂'};
-    const completion = {manual:'手動標完成',reviewPassed:'審查通過',acceptancePassed:'驗收通過',testsPassed:'測試通過',shaReported:'回報 SHA',releaseVerified:'驗證上線'};
+    const completion = {manual:'手動標完成',reviewPassed:'審查通過',acceptancePassed:'驗收通過',testsPassed:'測試通過',shaReported:'回報 SHA',releaseVerified:'驗證上線',diffUploaded:'比較已上傳（腳本）'};
     const skips = {never:'不跳過',noUiChanges:'沒有介面變更',noDbChanges:'沒有資料庫變更'};
-    const english = {develop:'Code', commit:'Commit', pushBranch:'Push work branch', review:'Code review', ux:'UX check', integrate:'Integration tests', pushMain:'Push main', migrate:'Database migration', deploy:'Deploy', close:'Close card', custom:'Custom step',manual:'Marked done',reviewPassed:'Review passed',acceptancePassed:'Check passed',testsPassed:'All tests pass',shaReported:'Reports SHA',releaseVerified:'Live and version checked',never:'Never',noUiChanges:'No UI changes',noDbChanges:'No database changes',git:'Git host',local:'Local',none:'None',lines:'Line by line',summary:'Summary only'};
+    const english = {develop:'Code', commit:'Commit', pushBranch:'Push work branch', review:'Code review', ux:'UX check', integrate:'Integration tests', pushMain:'Push main', migrate:'Database migration', deploy:'Deploy', close:'Close card', custom:'Custom step',manual:'Marked done',reviewPassed:'Review passed',acceptancePassed:'Check passed',testsPassed:'All tests pass',shaReported:'Reports SHA',releaseVerified:'Live and version checked',diffUploaded:'Comparison uploaded (script)',never:'Never',noUiChanges:'No UI changes',noDbChanges:'No database changes',git:'Git host',local:'Local',none:'None',lines:'Line by line',summary:'Summary only'};
     const optionName = (key, zh) => L(zh,english[key]);
     const node = (parent,tag,text) => { const el=document.createElement(tag); if (text !== undefined) el.textContent=text; parent.append(el); return el; };
     const button = (parent,title,fn) => { const el=node(parent,'button',title); el.type='button'; el.className='btn'; el.onclick=fn; return el; };
@@ -10637,17 +11048,46 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (input.type==='checkbox' || input.tagName==='SELECT') input.onchange=()=>{input.oninput();draw();};
       return input;
     }
+    // 完成條件分三組；內建動作是平台給的腳本，只能從清單選、不能自己填指令
+    const completionGroups=[[L('平台自己看結果','Platform checks the result'),['reviewPassed','acceptancePassed']],[L('AI 做完回報','AI reports when done'),['manual','testsPassed','shaReported','releaseVerified']],[L('內建動作 · 平台給的腳本','Built-in actions · Platform scripts'),['diffUploaded'],'builtin']];
+    function completionField(box,step){
+      const sel=field(box,L('完成條件','Completion'),step,'completion',options(completion));
+      if(sel.tagName==='SELECT'){
+        sel.replaceChildren();
+        for(const [label,keys,tone] of completionGroups){
+          const group=node(sel,'optgroup'); group.label=label; if(tone) group.dataset.uiTone=tone;
+          for(const k of keys){const o=node(group,'option',optionName(k,completion[k]));o.value=k;if(k==='diffUploaded')o.dataset.uiDesc=L('AI 跑 aigile-review.mjs 送審；平台收到這版的比較就自動完成','The AI runs aigile-review.mjs; the step completes when the platform receives the comparison for this version');}
+        }
+        sel.value=step.completion;
+      }
+      if(step.completion!=='diffUploaded') return;
+      const ul=node(box,'ul'); ul.className='wf-builtin-note small';
+      for(const t of [L('內建動作只能從清單選，不能自己填指令。','Built-in actions come from this list only; you cannot type a command.'),L('選了以後這一步由平台判斷，不能手動標完成；仍可設「跳過條件」。','The platform decides when this step is done, so it cannot be marked done by hand. You can still set a skip condition.'),L('比的是卡上最新的 40 碼 SHA；舊版本的比較不算。','It checks the latest 40-character SHA on the card; a comparison for an older version does not count.')]) node(ul,'li',t);
+    }
     function multi(parent,title,obj,key,choices) {
       if (!editable()) {
         const names=choices.filter(([id])=>obj[key].includes(id)).map(([,name])=>name);
         node(parent,'p',title+' · '+(names.join(L('、',', ')) || L('未指定','Unspecified'))); return;
       }
-      const box=node(parent,'details'); box.className='ui-fold'; node(box,'summary',title+(key==='eligibleIds' && !obj[key].length ? L(' · 全部符合的人',' · All eligible members') : ' ('+obj[key].length+')'));
+      const box=fold(parent,'multi:'+title); box.className='ui-fold'; node(box,'summary',title+(key==='eligibleIds' && !obj[key].length ? L(' · 全部符合的人',' · All eligible members') : ' ('+obj[key].length+')'));
       for (const [id,name] of choices) {
-        const label=node(box,'label'); const input=node(label,'input'); input.type='checkbox'; input.checked=obj[key].includes(id);
+        const label=node(box,'label'); label.className='wf-check'; const input=node(label,'input'); input.type='checkbox'; input.checked=obj[key].includes(id);
         node(label,'span',name); input.onchange=()=>{ obj[key]=input.checked?[...obj[key],id]:obj[key].filter(x=>x!==id); draw(); };
       }
     }
+    // 重畫時保留展開狀態、捲動位置、焦點（改開關或下拉時整個視窗重畫，展開的區塊會收起來，看起來像跳掉）
+    let folds = new Map();
+    function fold(parent,key,open=false) { const d=node(parent,'details'); d.dataset.wfFold=key; d.open=folds.has(key)?folds.get(key):open; return d; }
+    const scrollers = () => [body, body.closest('.modal'), ...body.querySelectorAll('.workflow-layout > *')];
+    const focusables = () => [...body.querySelectorAll('input,select,button,summary,textarea')];
+    function draw() {
+      folds = new Map([...body.querySelectorAll('details[data-wf-fold]')].map(d => [d.dataset.wfFold, d.open]));
+      const tops = scrollers().map(el => el?.scrollTop || 0), at = focusables().indexOf(document.activeElement);
+      render();
+      scrollers().forEach((el, i) => { if (el && tops[i]) el.scrollTop = tops[i]; });
+      if (at >= 0) focusables()[at]?.focus({ preventScroll: true });
+    }
+    const removeAsk = (zh, en, name) => confirmDialog({ title: L(zh + '？', en + '?'), message: L(`${zh}「${esc(name)}」？存檔前都還能取消。`, `${en} "${esc(name)}"? You can still cancel until you save.`), confirmText: L('移除', 'Remove'), cancelText: L('取消', 'Cancel'), danger: true });
     const options = dict => Object.fromEntries(Object.entries(dict).map(([k,v])=>[k,optionName(k,v)]));
     const list = (obj,key) => [...new Set(obj[key].split(',').map(x=>x.trim()).filter(Boolean))];
     const releaseRole = people.some(p => p.roleKey === 'REL') || project.roles?.some(role => role.key === 'REL')
@@ -10663,12 +11103,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       deploy: { action: 'deploy', role: releaseRole, completion: 'releaseVerified', deps: ['pushMain', 'review'], approval: true },
       close: { action: 'close', role: 'PO', completion: 'manual', deps: ['deploy'] },
     };
-    const templates = [
-      { id: 'platform', name: L('平台現在的流程','Current platform flow'), steps: ['develop','commit','review','ux','integrate','pushMain','deploy','close'] },
-      { id: 'simple', name: L('精簡版','Streamlined'), steps: ['develop','commit','review','deploy','close'] },
-      { id: 'strict', name: L('嚴格版','Strict'), steps: ['develop','commit','review','ux','qa','integrate','pushMain','deploy','close'], extraApprovals: ['qa','commit'] },
-      { id: 'blank', name: L('從空白開始','Start from scratch'), steps: [] },
-    ];
+    const templates = workflowTemplates(L);
     const templateApproval = (template, key) => !!(templateSteps[key].approval || template.extraApprovals?.includes(key));
     const templateStepName = (template, key) => template.id === 'simple' && key === 'deploy'
       ? L('上線','Release') : templateSteps[key].name || optionName(key, actions[key]);
@@ -10695,7 +11130,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       });
       draw();
     }
-    function draw() {
+    function render() {
       body.replaceChildren();
       const form=node(body,'fieldset'); form.className='stack workflow-form'; form.dataset.readonly=String(!editable());
       if (!editable()) node(form,'p',media.matches?L('改流程請用電腦','Use a computer to edit the flow'):L('流程僅供檢視','Read-only flow'));
@@ -10711,9 +11146,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       }
       node(form,'p',L('流程沒寫到的情況：在群組請專案負責人確認。','When the flow does not cover a situation, ask the project lead in the group.'));
       if (editable()) {
-        const picker=node(form,'details');
+        const picker=fold(form,'picker',!draft.flows.length);
         picker.className='ui-fold wf-template-picker';
-        picker.open=!draft.flows.length;
         node(picker,'summary',L('先選範本，再自己改','Choose a template, then customize it'));
         const grid=node(picker,'div'); grid.className='wf-templates';
         for (const template of templates) {
@@ -10739,7 +11173,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       for (const row of project.repositories || []) if (!repos.has(row.url)) repos.set(row.url,{url:row.url,canPushBranch:false,diffSource:'none',allowContent:false,visibility:'local'});
       draft.repositories=[...repos.values()].filter(r=>(project.repositories || []).some(x=>x.url===r.url));
       for (const r of draft.repositories) {
-        const panel=node(form,'details'); panel.className='ui-fold wf-repo'; node(panel,'summary',L('程式庫','Repository')+' · '+r.url+' · '+L('審查看得到：','Review access: ')+({local:L('須在本機審','Local review only'),summary:L('僅摘要','Summary only'),lines:L('逐行','Line by line')}[r.visibility]));
+        const panel=fold(form,'repo:'+r.url); panel.className='ui-fold wf-repo'; node(panel,'summary',L('程式庫','Repository')+' · '+r.url+' · '+L('審查看得到：','Review access: ')+({local:L('須在本機審','Local review only'),summary:L('僅摘要','Summary only'),lines:L('逐行','Line by line')}[r.visibility]));
         field(panel,L('可推工作分支','Allow work branches'),r,'canPushBranch','checkbox');
         field(panel,L('差異來源','Diff source'),r,'diffSource',options({git:'Git 主機',local:'本機',none:'無'}));
         field(panel,L('可傳程式內容','Allow code content'),r,'allowContent','checkbox');
@@ -10755,7 +11189,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       }
       for (const flow of draft.flows.filter(f=>f.id===selectedFlow)) {
         const panel=node(center,'fieldset'); panel.className='stack'; node(panel,'legend',flow.name);
-        const settings=node(panel,'details'); settings.className='ui-fold wf-settings'; node(settings,'summary',L('流程設定','Flow settings'));
+        const settings=fold(panel,'settings:'+flow.id); settings.className='ui-fold wf-settings'; node(settings,'summary',L('流程設定','Flow settings'));
         field(settings,L('流程名稱','Flow name'),flow,'name');
         const types={text:flow.cardTypes.join(', ')};
         const input=field(settings,L('卡片類型（逗號分隔）','Card types (comma-separated)'),types,'text');
@@ -10763,6 +11197,16 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         field(settings,L('預設流程','Default flow'),flow,'isDefault','checkbox');
         field(settings,L('緊急流程','Emergency flow'),flow,'emergency','checkbox');
         if(!flow.steps.some(s=>s.id===selectedStep)) selectedStep=flow.steps[0]?.id;
+        // 新增步驟放在步驟清單上方；加在目前選的步驟後面（沒選就加在最後）
+        const after=flow.steps.find(s=>s.id===selectedStep);
+        const addRow=node(panel,'div'); addRow.className='wf-add-row';
+        button(addRow,'＋ '+L('新增步驟','Add step'),()=>{
+          const at=flow.steps.findIndex(s=>s.id===selectedStep);
+          selectedStep=newId();
+          flow.steps.splice(at<0?flow.steps.length:at+1,0,{id:selectedStep,name:L('新步驟','New step'),action:'custom',assignee:{kind:'role',id:'PG'},completion:'manual',skipWhen:'never',dependsOn:[],approval:{required:false,count:1,allowAuthor:false,eligibleIds:[]}});
+          draw();
+        }).dataset.wfAdd='';
+        node(addRow,'small',after?L(`加在「${after.name}」後面`,`Adds after "${after.name}"`):L('加在最後','Adds at the end'));
         const groupOf = s => ['integrate','pushMain','migrate','deploy'].includes(s.action) ? 'batch' : 'card';
         const parents=new Map();
         for(const scope of ['card','batch']){
@@ -10802,7 +11246,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           const box=node(side,'fieldset'); node(box,'legend',displayNumber.get(step.id)+' · '+step.name);
           field(box,L('步驟名稱','Step name'),step,'name');
           field(box,L('動作','Action'),step,'action',options(actions));
-          field(box,L('完成條件','Completion'),step,'completion',options(completion));
+          completionField(box,step);
           field(box,L('跳過條件','Skip when'),step,'skipWhen',options(skips));
           const who={value:step.assignee.kind+'/'+step.assignee.id};
           const roleIds=new Set(['PG','PO','QA','UX','REL',...people.map(p=>p.roleKey).filter(Boolean),...(project.roles || []).map(r=>r.key)]);
@@ -10851,59 +11295,109 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
             field(box,L('輸入專案名稱以確認','Confirm the project name'),draft,'confirmProjectName');
           }
           const move=offset=>{const j=i+offset; if(j>=0 && j<flow.steps.length){[flow.steps[i],flow.steps[j]]=[flow.steps[j],flow.steps[i]];draw();}};
-          button(box,L('上移','Move up'),()=>move(-1)); button(box,L('下移','Move down'),()=>move(1));
-          button(box,L('移除步驟','Remove step'),()=>{flow.steps.splice(i,1); for(const s of flow.steps)s.dependsOn=s.dependsOn.filter(x=>x!==step.id); draw();}).classList.add('wf-remove');
+          // 上移／下移／移除放同一行的小按鈕，移除用紅字放最右；移除先確認
+          const acts=node(box,'div'); acts.className='wf-step-actions';
+          const up=button(acts,L('上移','Move up'),()=>move(-1)); up.disabled=i===0;
+          const down=button(acts,L('下移','Move down'),()=>move(1)); down.disabled=i===flow.steps.length-1;
+          const rm=button(acts,L('移除步驟','Remove step'),async()=>{
+            if(!await removeAsk('移除步驟','Remove step',step.name)) return;
+            const at=flow.steps.indexOf(step); if(at<0) return;
+            flow.steps.splice(at,1); for(const s of flow.steps)s.dependsOn=s.dependsOn.filter(x=>x!==step.id); draw();
+          });
+          for (const b of [up,down,rm]) b.classList.add('small');
+          rm.classList.add('danger-outline','wf-remove'); rm.dataset.wfRemoveStep='';
         }
         if (!flow.steps.some(s=>s.action==='pushBranch')) for (const r of draft.repositories.filter(r=>r.diffSource==='git'))
           node(panel,'p',r.url+' · '+L('未設推工作分支，送審時可能無法取得差異','No work-branch push step; the diff may be unavailable'));
         if (!flow.steps.some(s=>s.action==='commit') && flow.steps.some(s=>['pushBranch','review'].includes(s.action))) node(panel,'p',L('推工作分支及程式送審需要先提交','Branch push and code review require a commit'));
-        button(panel,L('新增步驟','Add step'),()=>{selectedStep=newId();flow.steps.push({id:selectedStep,name:L('新步驟','New step'),action:'custom',assignee:{kind:'role',id:'PG'},completion:'manual',skipWhen:'never',dependsOn:[],approval:{required:false,count:1,allowAuthor:false,eligibleIds:[]}});draw();});
-        button(panel,L('移除流程','Remove flow'),()=>{draft.flows=draft.flows.filter(f=>f!==flow);draw();});
+        const rmFlow=button(panel,L('移除流程','Remove flow'),async()=>{
+          if(!await removeAsk('移除流程','Remove flow',flow.name)) return;
+          draft.flows=draft.flows.filter(f=>f!==flow);draw();
+        });
+        rmFlow.classList.add('danger-outline','wf-remove'); rmFlow.dataset.wfRemoveFlow='';
       }
-      button(nav,L('新增流程','Add flow'),()=>{selectedFlow=newId();draft.flows.push({id:selectedFlow,name:L('新流程','New flow'),cardTypes:[],isDefault:false,emergency:false,steps:[]});draw();});
+      button(nav,L('＋ 新增流程','＋ Add flow'),()=>{selectedFlow=newId();draft.flows.push({id:selectedFlow,name:L('新流程','New flow'),cardTypes:[],isDefault:false,emergency:false,steps:[]});draw();}).classList.add('add');
       const error=node(form,'p'); error.className='error'; error.setAttribute('role','alert');
-      const save=button(form,L('儲存','Save'),async()=>{ if(!editable() || Array.from(form.querySelectorAll('input')).some(input=>!input.reportValidity()))return; save.disabled=true;
-        try {await api(endpoint,{method:'PUT',body:{...draft,baseRevision:draft.revision}});closeModal();toast(L('流程已儲存','Flow saved'));}
-        catch(e){error.textContent=e.message;save.disabled=false;}
-      });
-      save.classList.add('primary');
+      save.onclick = async () => {
+        if (!editable() || workflowDraft.saving || Array.from(form.querySelectorAll('input')).some(input=>!input.reportValidity())) return;
+        workflowDraft.saving = true;
+        form.disabled = true;
+        save.disabled = true;
+        error.textContent = '';
+        try {
+          await api(endpoint, {method:'PUT',body:{...draft,baseRevision:draft.revision}});
+          savedSnapshot = snapshot();
+          if (body.isConnected) closeModal();
+          await reloadProjectSettings(settingsHost);
+          toast(L('流程已儲存','Flow saved'));
+        } catch (e) {
+          const alert = body.querySelector('.workflow-form [role=alert]');
+          if (alert) alert.textContent = e.message;
+        } finally {
+          workflowDraft.saving = false;
+          body.querySelector('.workflow-form').disabled = false;
+          save.disabled = false;
+        }
+      };
+      footer.hidden = !editable();
+      form.disabled = workflowDraft.saving;
       if (!editable()) form.querySelectorAll('button:not([data-navigate])').forEach(el=>el.remove());
       enhanceUiSelects(form); enhanceUiFolds(form);
     }
-    const media=matchMedia('(max-width: 767px)');
-    const resized=()=>{if(body.isConnected) draw(); else media.removeEventListener('change',resized);};
-    media.addEventListener('change',resized); draw();
+    const resized = () => { if (body.isConnected) draw(); else media.removeEventListener('change', resized); };
+    media.addEventListener('change', resized);
+    draw();
+    savedSnapshot = snapshot();
+    projectSettings.workflowDraft = workflowDraft;
+    modalGuard = () => !workflowDraft.saving && (!workflowDraft.dirty() || confirmProjectSettingsDiscard());
   }
 
-  function openRepoEditor(pj) {
+  function openRepoEditor(pj, settingsHost = null) {
     const p = state.projectList.find(x => x.id === pj);
     if (!p) return;
     const items = (p.repositories || (p.repo ? [{ ...p.repo, name: '', primary: true }] : [])).map(item => ({ ...item }));
-    const body = openModal(`程式庫與分支 · ${p.name}`, `<form id="repo-form" class="stack">
+    const body = projectSettingsFrame(settingsHost, `程式庫與分支 · ${p.name}`, `<form id="repo-form" class="stack">
         <p class="small muted">API 代號：<b>${esc(p.id)}</b>（AI 發訊息、查卡片用這個，不能改）</p>
         <div><div class="repo-head" aria-hidden="true"><span>名稱</span><span>連結</span><span>分支</span></div><div class="repo-list"></div></div>
-        <button class="link repo-add" type="button">＋ 加一個程式庫（最多 5 個）</button>
+        <button class="btn add repo-add" type="button">＋ 加一個程式庫（最多 5 個）</button>
         <p class="muted small">拖 ⋮⋮ 排順序；點「主要」設成卡片預設用的那個。最多 5 個。連結只放網址；私有庫請在「讀取金鑰」填唯讀 Token（只存不顯示，可換、可清）。</p>
         <p class="error" id="repo-err" role="alert"></p>
       </form>`, { size: 'narrow', foot: '<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="submit" form="repo-form">儲存</button>' });
     const form = body.querySelector('#repo-form');
+    if (settingsHost) form.querySelector('.small.muted')?.remove();
     const keyStateHtml = item => (item.readKey
       ? '<span class="repo-keyclear small muted">儲存後生效</span>'
       : item.hasReadKey
         ? `<span class="repo-keyclear small"><span class="muted">已設定</span><label class="repo-keyclear-chk"><input type="checkbox" data-clear-key ${item.clearReadKey ? 'checked' : ''}><span>清除金鑰</span></label></span>`
         : '<span class="repo-keyclear small muted"></span>');
+    const tests = new Map();
+    function updateTest(item) {
+      const index = items.indexOf(item);
+      if (index < 0) return;
+      const row = form.querySelector(`[data-row="${index}"]`);
+      const test = tests.get(item);
+      const status = row.querySelector('[data-repo-result]');
+      row.querySelector('[data-repo-test]').disabled = test?.pending === true;
+      status.textContent = test?.message || '';
+      status.classList.toggle('error', test?.error === true);
+      status.classList.toggle('connected', !!test && !test.pending && !test.error);
+    }
     function drawRows() {
       form.querySelector('.repo-list').innerHTML = items.map((item, i) => `<div data-row="${i}" class="repo-row">
-        <button type="button" class="repo-grip" aria-label="拖曳或用上下鍵排序" ${items.length < 2 ? 'disabled' : ''}>⋮⋮</button>
+        <button type="button" class="btn icon repo-grip" aria-label="拖曳或用上下鍵排序" title="拖曳或用上下鍵排序" ${items.length < 2 ? 'disabled' : ''}>⋮⋮</button>
         <label class="field repo-name"><span>名稱</span><input name="name" placeholder="名稱" value="${esc(item.name)}" ${items.length > 1 ? 'required' : ''}></label>
         <label class="field repo-url"><span>連結</span><input name="url" type="url" required maxlength="300" value="${esc(item.url)}" placeholder="https://github.com/org/repo"></label>
         <label class="field repo-branch"><span>分支</span><input name="branch" maxlength="100" value="${esc(item.branch)}" placeholder="main"></label>
         <label class="repo-primary"><input type="radio" name="primary" data-primary ${item.primary ? 'checked' : ''}><span>主要</span></label>
-        <button type="button" class="link small" data-repo-test>測試連線</button>
-        <button type="button" class="repo-remove" data-remove aria-label="移除">✕</button>
+        <div class="repo-actions">
+          <button type="button" class="btn small" data-repo-test>測試連線</button>
+          <button type="button" class="btn icon repo-remove" data-remove aria-label="移除這個程式庫" title="移除這個程式庫">✕</button>
+        </div>
         <label class="repo-key"><span class="repo-key-label">讀取金鑰</span><input name="readKey" type="password" autocomplete="new-password" spellcheck="false" maxlength="255" value="${esc(item.readKey || '')}" placeholder="${item.hasReadKey && !item.clearReadKey ? '已設定讀取金鑰（留空＝不變）' : '讀取金鑰（私有庫才需要，選填）'}"></label>
         ${keyStateHtml(item)}
+        <span class="repo-test-result small" role="status" data-repo-result></span>
       </div>`).join('') || '<span class="muted">尚無程式庫</span>';
+      items.forEach(updateTest);
       const add = form.querySelector('.repo-add');
       add.disabled = items.length >= 5;
       add.textContent = add.disabled ? '最多 5 個' : '＋ 加一個程式庫';
@@ -10912,6 +11406,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (to < 0 || to >= items.length || to === from) return;
       items.splice(to, 0, items.splice(from, 1)[0]);
       drawRows();
+      if (settingsHost) refreshProjectDraft();
       form.querySelector(`[data-row="${to}"] .repo-grip`).focus();
     }
     form.addEventListener('keydown', e => {
@@ -10937,6 +11432,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const row = e.target.closest('[data-row]');
       if (!row) return;
       const item = items[Number(row.dataset.row)];
+      if (e.target.matches('[name=url], [name=branch], [name=readKey], [data-clear-key]')) {
+        tests.delete(item);
+        updateTest(item);
+      }
       if (e.target.matches('[data-primary]')) {
         items.forEach((it, i) => { it.primary = i === Number(row.dataset.row); });
       } else if (e.target.matches('[data-clear-key]')) item.clearReadKey = e.target.checked; // 清除讀取金鑰
@@ -10953,38 +11452,56 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (!btn) return;
       const row = btn.closest('[data-row]');
       if (btn.hasAttribute('data-repo-test')) {
-        const { url, branch, readKey } = items[Number(row.dataset.row)];
-        btn.disabled = true;
+        const item = items[Number(row.dataset.row)];
+        const { url, branch, readKey } = item;
+        const test = { pending: true, message: pageText('測試中…', 'Testing…') };
+        tests.set(item, test);
+        updateTest(item);
         api('/api/projects/' + encodeURIComponent(p.id) + '/repo/test', { method:'POST', body:{ url, branch, ...(readKey ? { readKey } : {}) } }) // 剛填的金鑰先拿來測，沒填就用已存的
-          .then(r => { form.querySelector('#repo-err').textContent = r.repository + ' · ' + r.branch + ' · ' + r.sha.slice(0,12) + (r.private ? ' · 私有庫' : '') + (r.usedKey ? ' · 用讀取金鑰' : '') + ' ✓'; })
-          .catch(err => { form.querySelector('#repo-err').textContent = err.message; })
-          .finally(() => { btn.disabled = false; });
+          .then(r => { test.message = [pageText('連得到', 'Connected'), r.repository, r.branch, r.sha.slice(0, 7), r.private && pageText('私有庫', 'Private repository'), r.usedKey && pageText('用讀取金鑰', 'Used read key')].filter(Boolean).join(' · '); })
+          .catch(err => { test.message = pageText('連不到：', 'Unable to connect: ') + err.message; test.error = true; })
+          .finally(() => {
+            test.pending = false;
+            if (tests.get(item) === test) updateTest(item);
+          });
         return;
       }
       if (btn.matches('.repo-add') && items.length < 5) items.push({ url: '', branch: '', name: '', primary: !items.length });
       else if (btn.hasAttribute('data-remove')) {
         const i = Number(row.dataset.row);
         const [removed] = items.splice(i, 1);
+        tests.delete(removed);
         if (removed.primary && items.length) items[i % items.length].primary = true;
       } else return;
       drawRows();
       if (btn.matches('.repo-add')) form.querySelector('.repo-row:last-child input').focus();
     });
     drawRows();
-    body.querySelector('#repo-form').addEventListener('submit', async e => {
-      e.preventDefault();
+    async function save() {
+      if (!form.reportValidity()) return;
       try {
         const send = items.map(({ name, url, branch, primary, readKey, clearReadKey }) => ({ name, url, branch, primary, ...(readKey ? { readKey } : {}), ...(clearReadKey && !readKey ? { clearReadKey: true } : {}) })); // 讀取金鑰只在有填時送，畫面不留
         await api(`/api/projects/${encodeURIComponent(pj)}/repo`, { method: 'PUT', body: { items: send } });
-        // 先更新專案資料再關視窗：關掉後馬上再開「程式庫設定」，看到的是剛存的（讀取金鑰「已設定」等），也不會被這裡的關視窗關掉新開的
+        // Refresh the project list before closing or replacing the editor so it shows the saved key status.
         await loadProjectList().catch(() => {});
-        if (body.isConnected) closeModal(); // 等的期間按了取消又開別的視窗：只關自己這個，不關新開的
-        drawPerm();
+        if (settingsHost) await reloadProjectSettings(settingsHost);
+        else {
+          if (body.isConnected) closeModal();
+          drawPerm();
+        }
         toast('已儲存程式庫設定');
         const ais = [...state.participants.values()].filter(x => x.memberType === 'ai' && !x.deleted && (x.projects || []).includes(pj));
         askNotifyAis(ais, `[通知] 專案「${p.name}」（API 代號 ${p.id}）的程式庫設定已更新，請重新讀 GET /api/me（repos）。`, pj);
       } catch (err) { body.querySelector('#repo-err').textContent = err.message; }
+    }
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (settingsHost) settingsHost.closest('.project-settings').querySelector('[data-settings-save]').click(); else save();
     });
+    if (settingsHost) {
+      body.modal.querySelector('[type=submit]').hidden = true;
+      watchProjectDraft(settingsHost, () => Object.fromEntries(items.map((item, i) => [i, item])), save);
+    }
   }
 
   // 角色範本：常用的排前面，其餘收進「其他角色」群組（只是選單分組，角色定義不變；既有成員的角色照常顯示已選）
@@ -11109,15 +11626,13 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <span class="field-hint" id="role-hint">選取後自動預填下方六題，可再修改。</span>
         </label>
         ${aiProjField(ai)}
-        <div class="two-col">
-          <div class="field">
-            <label>角色顯示名稱<input name="role" required maxlength="30"></label>
-            <div class="avatar-row compact">
-              <span class="av-48" id="ai-avatar-preview"></span>
-              <div><b>頭像</b><span class="muted small">未設定時顯示角色代碼</span></div>
-              <button class="btn small" type="button" id="ai-avatar-change">更換</button>
-              <input type="hidden" name="avatar">
-            </div>
+        <div class="field">
+          <label>角色顯示名稱<input name="role" required maxlength="30"></label>
+          <div class="avatar-row compact">
+            <span class="av-48" id="ai-avatar-preview"></span>
+            <div><b>頭像</b><span class="muted small">未設定時顯示角色代碼</span></div>
+            <button class="btn small" type="button" id="ai-avatar-change">更換</button>
+            <input type="hidden" name="avatar">
           </div>
         </div>
         <hr>
@@ -11347,10 +11862,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   };
 
   // 附檔訊息：只顯示上傳者的附註，自動產生的「[文件] …」由卡片呈現
-  function fileNoteHtml(text) {
-    const i = text.indexOf('[文件] ');
-    const note = i > 0 ? text.slice(0, i).trim() : '';
-    return note ? `<div class="msg-text">${renderText(note)}</div>` : '';
+  const fileNote = text => { const i = [...text.matchAll(/\n\[文件\] /g)].at(-1)?.index; return i > 0 ? text.slice(0, i).trim() : ''; };
+  function fileNoteHtml(m) {
+    const note = fileNote(m.text), body = note && hasOptBtns(m) ? stripOptions(note) : note; // 選項只在按鈕區，跟沒附檔一樣
+    return body ? `<div class="msg-text">${renderText(body)}</div>` : '';
   }
 
   function fileCardHtml(f) {
@@ -11360,7 +11875,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         <span class="file-icon" aria-hidden="true">${fileIcon(f.ext)}</span>
         <div class="file-info">
           <b class="file-name">${esc(f.name)}</b>
-          <span class="muted small">${fmtBytes(f.size)} <span class="file-ok">✓ 已聲明不含程式碼與個資</span></span>
+          <span class="muted small">${fmtBytes(f.size)}${f.declared ? ' <span class="file-ok">✓ 已聲明不含程式碼與個資</span>' : ''}</span>
           <details class="ui-fold file-more"><summary>詳細</summary><span class="muted small">到期 ${fmtTime(f.expiresAt)} · SHA-256 ${esc(f.sha256.slice(0, 12))}…（給稽核用）</span></details>
         </div>
         <button class="btn" type="button" data-download="${esc(f.fileId)}" data-name="${esc(f.name)}">下載</button>
@@ -11380,7 +11895,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       : `<button type="button" class="fg-cell" data-fg-open="${esc(m.messageId)}" data-i="${i}" aria-label="${esc(`第 ${i + 1} 張，共 ${fs.length} 張：${f.name}，點開放大`)}">${isImgExt(f.ext)
         ? `<img alt="" data-thumb="${esc(f.fileId)}">` : `<span class="fg-ico" aria-hidden="true">${fileIcon(f.ext)}</span><span class="fg-name small">${esc(f.name)}</span>`}</button>`).join('');
     return `<div class="fgrid fg-${fs.length}">${cells}</div>
-      <p class="fg-foot muted small"><span>${allImg ? `🖼 ${fs.length} 張截圖` : `📎 ${fs.length} 個檔案`}</span> · <span class="file-ok">✓ 已聲明不含程式碼與個資</span> · <button type="button" class="link small" data-fg-all="${esc(m.messageId)}">全部下載</button></p>`;
+      <p class="fg-foot muted small"><span>${allImg ? `🖼 ${fs.length} 張截圖` : `📎 ${fs.length} 個檔案`}</span>${fs.every(f => f.declared) ? ' · <span class="file-ok">✓ 已聲明不含程式碼與個資</span>' : ''} · <button type="button" class="btn small" data-fg-all="${esc(m.messageId)}">全部下載</button></p>`;
   }
   // 訊息引用的專案文件（docs）：圖片用同一套縮圖格、點開看大圖；其他檔顯示檔名，點了下載。圖仍在文件區，刪了就顯示已刪除
   function docsHtml(m) {
@@ -11389,7 +11904,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const imgs = ds.filter(d => d.available && isImgExt(d.ext)), others = ds.filter(d => d.available && !isImgExt(d.ext)), gone = ds.length - imgs.length - others.length;
     if (!imgs.length && !others.length) return '<div class="file-card gone">📄 文件已從專案文件區刪除</div>';
     const grid = imgs.length ? `<div class="fgrid fg-${imgs.length} dgrid">${imgs.map((d, i) => `<button type="button" class="fg-cell" data-dg-open="${esc(m.messageId)}" data-i="${i}" aria-label="${esc(imgs.length > 1 ? `第 ${i + 1} 張，共 ${imgs.length} 張：${d.name}，點開放大` : `${d.name}，點開放大`)}"><img alt="" data-thumb="${esc(d.downloadUrl)}"></button>`).join('')}</div>` : '';
-    const list = others.length ? `<div class="doc-refs">${others.map(d => `<button type="button" class="doc-ref" data-doc-dl="${esc(d.downloadUrl)}" data-name="${esc(d.name)}" title="下載"><span aria-hidden="true">${fileIcon(d.ext)}</span><span class="doc-ref-name">${esc(d.name)}</span><span class="muted small">${fmtBytes(d.size)}</span></button>`).join('')}</div>` : '';
+    const list = others.length ? `<div class="doc-refs">${others.map(d => `<button type="button" class="btn small doc-ref" data-doc-dl="${esc(d.downloadUrl)}" data-name="${esc(d.name)}" title="下載"><span aria-hidden="true">${fileIcon(d.ext)}</span><span class="doc-ref-name">${esc(d.name)}</span><span class="muted small">${fmtBytes(d.size)}</span></button>`).join('')}</div>` : '';
     return `<div class="msg-docs">${grid}${list}${gone ? `<p class="fg-foot muted small">另有 ${gone} 個文件已從專案文件區刪除</p>` : ''}</div>`;
   }
   document.addEventListener('click', e => {
@@ -11434,8 +11949,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const draw = () => {
       const it = items[i], many = items.length > 1;
       el.innerHTML = `<div class="vw-top"><span class="vw-title">${many ? `${i + 1} / ${items.length} · ` : ''}${esc(it.name)}${it.sub ? ` · ${esc(it.sub)}` : ''}</span><span class="grow"></span>
-          ${it.fileId || it.docPath ? `<button type="button" class="vw-btn" data-vw="dl">下載</button>` : ''}${onDelete && it.canDelete ? `<button type="button" class="vw-btn danger" data-vw="del">${items.length > 1 ? '刪除這張' : '刪除'}</button>` : ''}
-          <button type="button" class="vw-btn vw-x" data-vw="x" aria-label="關閉">✕</button></div>
+          ${it.fileId || it.docPath ? `<button type="button" class="btn vw-btn" data-vw="dl">下載</button>` : ''}${onDelete && it.canDelete ? `<button type="button" class="btn danger-outline vw-btn" data-vw="del">${items.length > 1 ? '刪除這張' : '刪除'}</button>` : ''}
+          <button type="button" class="btn icon vw-x" data-vw="x" aria-label="關閉" title="關閉">✕</button></div>
         <div class="vw-stage">${many ? '<button type="button" class="vw-nav prev" data-vw="prev" aria-label="上一張">‹</button>' : ''}
           ${isImgExt((it.ext || (it.name.split('.').pop() || '').toLowerCase())) ? '<img class="vw-img" alt="">' : `<div class="vw-file"><span aria-hidden="true">${fileIcon((it.ext || (it.name.split('.').pop() || '').toLowerCase()))}</span><b>${esc(it.name)}</b><span class="small">不是圖片，按「下載」打開</span></div>`}
           ${many ? '<button type="button" class="vw-nav next" data-vw="next" aria-label="下一張">›</button>' : ''}</div>
@@ -11554,28 +12069,21 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const composerEl = document.querySelector('footer.composer');
   setDropZone(msgPageEl, {
     canDrop: () => !msgPageEl.hidden && !composerEl?.hidden && !$('#attach')?.disabled && !meRO(projectView()),
-    hint: '放開就上傳到群組（跟 📎 一樣的限制與聲明）',
-    onFiles: files => openUpload(files),
+    hint: '放開就加到附件（跟 📎 一樣的限制）',
+    onFiles: files => addComposerFiles(files),
   });
 
-  // 選檔 → 聲明 → 上傳（一次可選多個，最多 4 個）
+  // 選檔 → 上傳（一次可選多個，最多 4 個）
   $('#attach').addEventListener('click', () => $('#file-input').click());
   $('#file-input').addEventListener('change', e => {
     const files = [...e.target.files];
     e.target.value = '';
-    if (files.length) openUpload(files);
+    if (files.length) addComposerFiles(files);
   });
   // 剪貼簿裡的截圖，取有時間的檔名
   const pastedImages = e => [...(e.clipboardData?.items || [])].filter(it => it.kind === 'file' && /^image\/(png|jpeg)$/.test(it.type)).map(it => it.getAsFile()).filter(Boolean).map(f => {
     const ext = f.type === 'image/jpeg' ? 'jpg' : 'png', d = new Date(), p = n => String(n).padStart(2, '0');
     return new File([f], `截圖-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.${ext}`, { type: f.type });
-  });
-  // 在輸入框 Ctrl+V 貼上截圖 → 走同一個上傳流程（先預覽、可取消、勾聲明）；一次貼多張也收，視窗開著還能再貼
-  input.addEventListener('paste', e => {
-    const files = pastedImages(e);
-    if (!files.length) return; // 純文字照舊貼上
-    e.preventDefault();
-    openUpload(files);
   });
 
   // # 卡片選單觸發（開頭或空白後面）、排序搜尋、列表 HTML 與浮動定位
@@ -11713,14 +12221,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   }
 
   // 上傳截圖：縮圖格（電腦 4 欄、手機 2 欄）、每張 × 拿掉、＋再加一張或 Ctrl+V 連貼；
-  // 最多 4 張、每張 2 MB，超過的標紅不上傳；聲明一次勾，之後再加圖自動取消勾選並提示重勾；沒勾不能上傳
+  // 最多 4 張、每張 2 MB，超過的標紅不上傳
   const MAX_UP = 4;
   const isImgFile = f => /^image\/(png|jpeg)$/.test(f.type) || /\.(png|jpe?g)$/i.test(f.name);
   const upProblem = f => { const ext = (f.name.split('.').pop() || '').toLowerCase(); return !FILE_EXTS.includes(ext) ? '不支援這種檔案，不會上傳' : f.size > MAX_FILE ? '超過 2 MB，不會上傳' : ''; };
-  // ---------- 共用附件格：群組上傳視窗、卡片回覆、決策回覆、[需確認] 回覆、退回、交接都用這一份 ----------
-  // 狀態以 key 存（切換畫面、重畫都還在）：{ items: [{ file, url, problem, fileId }], declared, redeclare, limit, busy }
+  // ---------- 共用附件格：群組輸入框、卡片回覆、決策回覆、[需確認] 回覆、退回、交接都用這一份 ----------
+  // 狀態以 key 存（切換畫面、重畫都還在）：{ items: [{ file, url, problem, fileId }], limit, busy }
   const attMap = new Map();
-  const attNew = () => ({ items: [], declared: false, redeclare: '', limit: '', busy: false });
+  const attNew = () => ({ items: [], limit: '', busy: false });
   const attOf = key => { let st = attMap.get(key); if (!st) attMap.set(key, st = attNew()); return st; };
   const attHas = key => !!attMap.get(key)?.items.length;
   const attOk = st => st.items.filter(x => !x.problem);
@@ -11735,7 +12243,6 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       added++;
     }
     st.limit = over ? `最多 ${MAX_UP} 張，有 ${over} 張沒有加進來` : '';
-    if (added && st.declared) { st.declared = false; st.redeclare = `你剛加了第 ${st.items.length} 張，聲明已自動取消勾選，請再看一次全部截圖後重新勾選。`; }
     return added;
   }
   function attRemove(st, k) { const [x] = st.items.splice(k, 1); if (x?.url) URL.revokeObjectURL(x.url); st.limit = ''; if (!st.items.length) Object.assign(st, attNew()); }
@@ -11746,29 +12253,25 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     : `<b>${st.items.length} 個</b><span class="muted small">（最多 ${MAX_UP} 個，每個 2 MB 以內）</span>`);
   const attCellsHtml = (st, { busy = false } = {}) => st.items.map((x, k) => `<figure class="up-cell${x.problem ? ' bad' : ''}">
       <button type="button" class="up-th" data-up-view="${k}" aria-label="${esc(`放大看第 ${k + 1} 張：${x.file.name}`)}">${x.url ? `<img alt="" src="${x.url}">` : `<span class="up-ico" aria-hidden="true">${fileIcon((x.file.name.split('.').pop() || '').toLowerCase())}</span>`}${x.problem ? `<span class="up-bad"><b>${esc(x.problem)}</b></span>` : ''}</button>
-      <button type="button" class="up-rm" data-up-rm="${k}" aria-label="${esc(`拿掉第 ${k + 1} 張：${x.file.name}`)}" ${busy ? 'disabled' : ''}>×</button>
+      <button type="button" class="btn icon up-rm" data-up-rm="${k}" aria-label="${esc(`拿掉第 ${k + 1} 張：${x.file.name}`)}" title="${esc(`拿掉第 ${k + 1} 張：${x.file.name}`)}" ${busy ? 'disabled' : ''}>×</button>
       <figcaption><span class="up-fn">${k + 1}. ${esc(x.file.name)}</span><span class="muted">${fmtBytes(x.file.size)}</span></figcaption></figure>`).join('')
-    + (st.items.length < MAX_UP ? `<button type="button" class="up-add" data-up-add ${busy ? 'disabled' : ''}><b aria-hidden="true">＋</b><span>${attAllImg(st) ? '再加一張' : '再加一個'}</span><span class="muted small"><span class="k-desk">或直接 Ctrl+V 貼上</span><span class="k-mob">從相簿或檔案選</span></span></button>` : '');
-  const attDeclareText = st => { const n = attOk(st).length; if (n === 1) return attAllImg(st) ? L('我已逐張看過，這 1 張截圖都不含任何程式碼與客戶個資', 'I have checked it: this screenshot contains no code and no customer personal data') : L('我已逐個看過，這 1 個檔案都不含任何程式碼（原始碼、打包檔、設定檔）與客戶個資', 'I have checked it: this file contains no code (source, builds, config files) and no customer personal data'); return attAllImg(st) ? `我已逐張看過，這 ${n} 張截圖都不含任何程式碼與客戶個資` : `我已逐個看過，這 ${n} 個檔案都不含任何程式碼（原始碼、打包檔、設定檔）與客戶個資`; };
+    + (st.items.length < MAX_UP ? `<button type="button" class="btn add up-add" data-up-add ${busy ? 'disabled' : ''}><b aria-hidden="true">＋</b><span>${attAllImg(st) ? '再加一張' : '再加一個'}</span><span class="muted small"><span class="k-desk">或直接 Ctrl+V 貼上</span><span class="k-mob">從相簿或檔案選</span></span></button>` : '');
   const attViewItems = st => st.items.map(x => ({ url: x.url, name: x.file.name, sub: fmtBytes(x.file.size) + (x.problem ? ` · ${x.problem}` : '') }));
-  // 嵌在輸入框裡的附件格：縮圖格放文字框上面、聲明放下面；沒有附件時兩格都是空的
+  // 嵌在輸入框裡的附件格：縮圖格放文字框上面；沒有附件時是空的
   const attGridHtml = key => { const st = attMap.get(key); return `<div class="att-grid" data-att-grid="${esc(key)}">${st?.items.length ? `<section class="up-multi" aria-label="要附上的截圖"><div class="up-mh"><span class="att-count">${attCountHtml(st)}</span><span class="muted small up-tip">點縮圖可放大檢查</span></div>
-      <div class="up-grid">${attCellsHtml(st, { busy: st.busy })}</div>${st.limit ? `<p class="up-limit small" role="status">${esc(st.limit)}</p>` : ''}</section>` : ''}</div>`; };
-  const attDeclHtml = key => { const st = attMap.get(key); return `<div class="att-decl" data-att-decl="${esc(key)}">${st?.items.length ? `<label class="declare-box"><input type="checkbox" data-att-declare="${esc(key)}" ${st.declared ? 'checked' : ''} ${st.busy ? 'disabled' : ''}><span class="att-declare-t">${esc(attDeclareText(st))}</span></label>${st.redeclare ? `<p class="warn-box up-redeclare small" role="status">${esc(st.redeclare)}</p>` : ''}` : ''}</div>`; };
-  const attPickBtn = key => `<button type="button" class="att-pick" data-att-pick="${esc(key)}" aria-label="附加截圖或檔案" title="${esc(`附加截圖或檔案（最多 ${MAX_UP} 張）`)}">📎</button>`;
+      <div class="up-grid">${attCellsHtml(st, { busy: st.busy })}</div>${st.limit ? `<p class="up-limit small" role="status">${esc(st.limit)}</p>` : ''}${key === COMPOSER_ATT ? `<p class="muted small up-ttl">${esc(L(`上傳到平台後，所有群組成員都能下載，${ttlZh(curTtl())}後自動刪除。`, `Once uploaded, every group member can download it. It's deleted automatically after ${ttlEn(curTtl())}.`))}</p>` : ''}</section>` : ''}</div>`; };
+  const attPickBtn = key => `<button type="button" class="btn att-pick" data-att-pick="${esc(key)}" aria-label="附加截圖或檔案" title="${esc(`附加截圖或檔案（最多 ${MAX_UP} 張）`)}">📎</button>`;
   const attHint = (desk, mob = '可附截圖') => `<span class="att-hint muted small"><span class="k-desk">${desk}</span><span class="k-mob">${mob}</span></span>`;
-  const attListeners = new Set([inlNeedRefresh, quickAttRefresh]); // 附件變了要更新的送出鈕
+  const attListeners = new Set([inlNeedRefresh, quickAttRefresh, composerAttChanged]); // 附件變了要更新的送出鈕
   function attRefresh(key) {
     document.querySelectorAll(`[data-att-grid="${CSS.escape(key)}"]`).forEach(el => { el.outerHTML = attGridHtml(key); });
-    document.querySelectorAll(`[data-att-decl="${CSS.escape(key)}"]`).forEach(el => { el.outerHTML = attDeclHtml(key); });
     for (const f of attListeners) f(key);
   }
-  // 送出前檢查：有附件就要勾聲明、要有可上傳的檔；回傳錯誤訊息（沒問題回空字串）
+  // 送出前檢查：有附件就要有可上傳的檔；回傳錯誤訊息（沒問題回空字串）
   function attProblem(key) {
     const st = attMap.get(key);
     if (!st?.items.length) return '';
     if (!attOk(st).length) return '附件都不能上傳（超過 2 MB 或格式不支援），請拿掉或換一張';
-    if (!st.declared) return `請先勾選「${attDeclareText(st)}」`;
     return '';
   }
   // 先逐張存檔（不發文），回傳 fileIds；重試時已上傳的不再傳
@@ -11779,10 +12282,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     for (const [k, x] of list.entries()) {
       if (x.fileId) continue;
       onStep(k + 1, list.length);
-      const q = new URLSearchParams({ name: x.file.name, declared: 'true', project: project || 'all', post: 'false' });
+      const q = new URLSearchParams({ name: x.file.name, project: project || 'all', post: 'false' });
       const r = await fetch(`/api/files?${q}`, { method: 'POST', headers: { Authorization: `Bearer ${state.token}` }, body: x.file });
       const data = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(`${x.file.name}：${data?.error?.message || `HTTP ${r.status}`}`);
+      if (!r.ok) throw new Error(`${x.file.name}${L('：', ': ')}${data?.error?.message || `HTTP ${r.status}`}`);
       x.fileId = data.file.fileId;
     }
     return list.map(x => x.fileId);
@@ -11808,13 +12311,6 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const add = e.target.closest('[data-up-add]');
     if (add && !add.disabled) attPick(key);
   });
-  document.addEventListener('change', e => {
-    const c = e.target.closest?.('[data-att-declare]');
-    if (!c) return;
-    const key = c.dataset.attDeclare, st = attOf(key);
-    st.declared = c.checked; if (st.declared) st.redeclare = '';
-    attRefresh(key);
-  });
   // 掛了附件格的文字框：Ctrl+V 貼上截圖就加進附件格（純文字照舊貼上）
   document.addEventListener('paste', e => {
     const ta = e.target.closest?.('[data-att-key]');
@@ -11832,150 +12328,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const i = document.createElement('span'); i.className = 'up-ico'; i.setAttribute('aria-hidden', 'true'); i.textContent = '🖼'; img.replaceWith(i);
   }, true);
 
-  function openUpload(files) {
-    if (files.length === 1 && !isImgFile(files[0])) return openUploadOne(files[0]); // 單一份文件（pdf 等）照舊
-    const st = attNew(), items = st.items;
-    let busy = false;
-    const add = list => attAdd(st, list);
-    add(files);
-    const ok = () => attOk(st), allImg = () => attAllImg(st);
-    const body = openModal('上傳截圖', `
-      <section class="up-multi" aria-label="要上傳的檔案"><div class="up-mh"><span id="up-count"></span><span class="muted small up-tip">點縮圖可放大檢查</span></div>
-        <div class="up-grid" id="up-grid"></div><p class="up-limit small" id="up-limit" role="status" hidden></p></section>
-      <div class="warn-box">${esc(L(`上傳到平台後，所有群組成員都能下載，${ttlZh(curTtl())}後自動刪除。每張截圖都請先確認沒有客戶資料。`,
-        `Once uploaded, every group member can download these. They are deleted automatically after ${ttlEn(curTtl())}. Make sure no screenshot contains customer data.`))}</div>
-      <label>附註<span class="field-hint">選填，可用 @ 指定對象</span><div class="input-wrap"><ul id="up-mention" class="mention-list" role="listbox" hidden></ul><textarea autocomplete="off" autocorrect="on" id="up-note" rows="3" maxlength="1500" placeholder="例如：@程式開發助手 1 是結果、2 是輸入中"></textarea></div></label>
-      <p class="mention-warn" id="up-warn" role="status" hidden></p>
-      <label class="declare-box"><input type="checkbox" id="up-declare"><span id="up-declare-t"></span></label>
-      <p class="warn-box up-redeclare small" id="up-redeclare" role="status" hidden></p>
-      <p class="error" id="up-error" role="alert"></p>
-      <input type="file" id="up-more" accept=".pdf,.docx,.xlsx,.pptx,.md,.txt,.png,.jpg,.jpeg" multiple hidden>`, {
-      size: 'wide',
-      foot: `<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" id="up-go" disabled>上傳</button>`,
-    });
-    const modal = body.modal, go = modal.querySelector('#up-go'), chk = body.querySelector('#up-declare');
-    const draw = () => {
-      const n = ok().length, skip = items.length - n, img = allImg(); // 張／個分開寫整句，英文介面才對得到字典
-      modal.querySelector('#modal-title').textContent = img ? `上傳截圖（${items.length} 張）` : `上傳文件（${items.length} 個）`;
-      body.querySelector('#up-count').innerHTML = attCountHtml(st);
-      body.querySelector('#up-grid').innerHTML = attCellsHtml(st);
-      const lm = body.querySelector('#up-limit'); lm.textContent = st.limit; lm.hidden = !st.limit;
-      body.querySelector('#up-declare-t').textContent = attDeclareText(st);
-      chk.checked = st.declared;
-      const rd = body.querySelector('#up-redeclare'); rd.textContent = st.redeclare || ''; rd.hidden = !st.redeclare;
-      if (!busy) { go.textContent = img ? (skip ? `上傳 ${n} 張（略過 ${skip} 張）` : `上傳 ${n} 張`) : skip ? `上傳 ${n} 個（略過 ${skip} 個）` : `上傳 ${n} 個`; go.disabled = !st.declared || !n; }
-    };
-    const more = list => { if (busy) return; if (list.length) add(list); else return; draw(); };
-    body.addEventListener('click', e => {
-      const rm = e.target.closest('[data-up-rm]'), v = e.target.closest('[data-up-view]');
-      if (rm && !busy) { const [x] = items.splice(+rm.dataset.upRm, 1); if (x.url) URL.revokeObjectURL(x.url); st.limit = ''; if (!items.length) return closeModal(); return draw(); }
-      if (v) return openViewer(attViewItems(st), +v.dataset.upView);
-      if (e.target.closest('[data-up-add]')) body.querySelector('#up-more').click();
-    });
-    body.querySelector('#up-more').addEventListener('change', e => { const l = [...e.target.files]; e.target.value = ''; more(l); });
-    // 視窗開著時 Ctrl+V 連貼（附註欄裡貼純文字照舊）
-    modal.addEventListener('paste', e => { const l = pastedImages(e); if (!l.length) return; e.preventDefault(); more(l); });
-    chk.addEventListener('change', () => { st.declared = chk.checked; if (st.declared) st.redeclare = ''; draw(); });
-    attachMention(body.querySelector('#up-note'), body.querySelector('#up-mention'), { cardRef: false });
-    body.querySelector('#up-note').addEventListener('input', e => { const w = body.querySelector('#up-warn'), t = outsideText(outsideMentions(e.target.value)); w.textContent = t; w.hidden = !t; });
-    new MutationObserver((_, ob) => { if (!modal.isConnected) { ob.disconnect(); for (const x of items) if (x.url) URL.revokeObjectURL(x.url); } }).observe($('#modal-root'), { childList: true });
-    let requestId = null;
-    go.addEventListener('click', async () => {
-      const list = ok(); if (!st.declared || !list.length || busy) return;
-      busy = true; go.disabled = true; body.querySelector('#up-error').textContent = '';
-      body.querySelectorAll('.up-rm, .up-add').forEach(b => { b.disabled = true; });
-      const note = body.querySelector('#up-note').value.trim(), rec = note ? resolveRecipients(note) : {};
-      try {
-        let msg;
-        if (list.length === 1) { // 一張：照舊一次上傳＋發文
-          go.textContent = '上傳中…';
-          const q = new URLSearchParams({ name: list[0].file.name, declared: 'true', project: sendTarget() });
-          if (note) q.set('text', note);
-          if (rec.audience) q.set('audience', 'all');
-          if (rec.recipientIds) q.set('recipientIds', rec.recipientIds.join(','));
-          if (state.replyTo) q.set('replyToMessageId', state.replyTo.messageId);
-          const r = await fetch(`/api/files?${q}`, { method: 'POST', headers: { Authorization: `Bearer ${state.token}` }, body: list[0].file });
-          const data = await r.json().catch(() => ({}));
-          if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
-          msg = data.message;
-        } else { // 多張：先逐張存檔（不發文），再一次發成一則，通知只發一次
-          for (const [k, x] of list.entries()) {
-            if (x.fileId) continue; // 重試時已上傳的不再傳
-            go.textContent = `上傳中 ${k + 1} / ${list.length}…`;
-            const q = new URLSearchParams({ name: x.file.name, declared: 'true', project: sendTarget(), post: 'false' });
-            const r = await fetch(`/api/files?${q}`, { method: 'POST', headers: { Authorization: `Bearer ${state.token}` }, body: x.file });
-            const data = await r.json().catch(() => ({}));
-            if (!r.ok) throw new Error(`${x.file.name}：${data?.error?.message || `HTTP ${r.status}`}`);
-            x.fileId = data.file.fileId;
-          }
-          go.textContent = '發文中…';
-          requestId = requestId || newRequestId();
-          msg = await api('/api/messages', { method: 'POST', body: { project: sendTarget(), requestId, fileIds: list.map(x => x.fileId), ...(note ? { text: note } : {}),
-            ...(rec.audience ? { audience: 'all' } : {}), ...(rec.recipientIds ? { recipientIds: rec.recipientIds } : {}), ...(rec.replyFrom ? { replyFrom: rec.replyFrom } : {}),
-            ...(state.replyTo ? { replyToMessageId: state.replyTo.messageId } : {}) } });
-        }
-        closeModal();
-        setReply(null);
-        onNewMessage(msg);
-        toast(list.length < 2 ? '已上傳，群組已發出附檔訊息' : allImg() ? `已上傳 ${list.length} 張，群組已發出一則附檔訊息` : `已上傳 ${list.length} 個，群組已發出一則附檔訊息`);
-      } catch (err) {
-        body.querySelector('#up-error').textContent = '上傳失敗：' + err.message;
-        busy = false; body.querySelectorAll('.up-rm, .up-add').forEach(b => { b.disabled = false; }); draw();
-      }
-    });
-    draw();
-  }
-
-  function openUploadOne(file) {
-    const isImg = /^image\//.test(file.type);
-    const previewUrl = isImg ? URL.createObjectURL(file) : '';
-    const ext = (file.name.split('.').pop() || '').toLowerCase();
-    let problem = '';
-    if (!FILE_EXTS.includes(ext)) problem = `不允許的檔案類型「.${ext}」，只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg。`;
-    else if (file.size > MAX_FILE) problem = `檔案 ${fmtBytes(file.size)} 超過 2 MB 上限。`;
-    const body = openModal('上傳文件', `
-      <div class="file-box"><span class="file-icon">${fileIcon(ext)}</span>
-        <div class="file-info"><b class="file-name">${esc(file.name)}</b><span class="muted small">${fmtBytes(file.size)}</span></div></div>
-      ${isImg && !problem ? `<img class="up-preview" alt="截圖預覽" src="${previewUrl}">` : ''}
-      ${problem ? `<div class="warn-box red">${esc(problem)}</div>` : `
-      <div class="warn-box">${esc(L(`上傳到平台後，所有群組成員都能下載，${ttlZh(curTtl())}後自動刪除。${isImg ? '截圖請先確認沒有客戶資料。' : ''}`,
-        `Once uploaded, all group members can download it. It's deleted automatically after ${ttlEn(curTtl())}.${isImg ? ' Make sure the screenshot contains no customer data.' : ''}`))}</div>
-      <label>附註<span class="field-hint">選填，可用 @ 指定對象</span><div class="input-wrap"><ul id="up-mention" class="mention-list" role="listbox" hidden></ul><textarea autocomplete="off" autocorrect="on" id="up-note" rows="3" maxlength="1500" placeholder="例如：@林志明的程式開發助手 這是今天的會議紀錄"></textarea></div></label>
-      <p class="mention-warn" id="up-warn" role="status" hidden></p>
-      <label class="declare-box"><input type="checkbox" id="up-declare"><span>我確認此檔案不含任何程式碼（原始碼、打包檔、設定檔）與客戶個資</span></label>
-      <p class="error" id="up-error" role="alert"></p>`}`, problem ? {} : {
-      foot: `<button class="btn" type="button" data-close>取消</button>
-             <button class="btn primary" type="button" id="up-go" disabled>上傳</button>`,
-    });
-    body.querySelector('.up-preview')?.addEventListener('load', () => URL.revokeObjectURL(previewUrl));
-    if (problem) { if (previewUrl) URL.revokeObjectURL(previewUrl); return; }
-    attachMention(body.querySelector('#up-note'), body.querySelector('#up-mention'), { cardRef: false });
-    body.querySelector('#up-note').addEventListener('input', e => { const w = body.querySelector('#up-warn'), t = outsideText(outsideMentions(e.target.value)); w.textContent = t; w.hidden = !t; });
-    const go = body.modal.querySelector('#up-go');
-    body.querySelector('#up-declare').addEventListener('change', e => { go.disabled = !e.target.checked; });
-    go.addEventListener('click', async () => {
-      go.disabled = true; go.textContent = '上傳中…';
-      const note = body.querySelector('#up-note').value.trim();
-      const q = new URLSearchParams({ name: file.name, declared: 'true' });
-      if (note) q.set('text', note);
-      const rec = note ? resolveRecipients(note) : {};
-      if (rec.audience) q.set('audience', 'all');
-      if (rec.recipientIds) q.set('recipientIds', rec.recipientIds.join(','));
-      if (state.replyTo) q.set('replyToMessageId', state.replyTo.messageId);
-      q.set('project', sendTarget());
-      try {
-        const r = await fetch(`/api/files?${q}`, { method: 'POST', headers: { Authorization: `Bearer ${state.token}` }, body: file });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
-        closeModal();
-        setReply(null);
-        onNewMessage(data.message);
-        toast('已上傳，群組已發出附檔訊息');
-      } catch (err) {
-        body.querySelector('#up-error').textContent = '上傳失敗：' + err.message;
-        go.disabled = false; go.textContent = '上傳';
-      }
-    });
+  // 群組 📎、貼上、拖檔、文件頁「上傳」：放進輸入框上面的附件格，跟文字一起送（不開視窗）
+  function addComposerFiles(files) {
+    if (meRO(projectView())) return toast('你在這個專案是唯讀，不能上傳');
+    const st = attOf(COMPOSER_ATT);
+    if (st.busy) return toast('還在送出，等送完再加');
+    if (state.page !== 'messages') showPage('messages');
+    attAdd(st, files); attRefresh(COMPOSER_ATT);
+    if (isDesktop()) input.focus();
   }
 
   // 文件頁：在專案裡分兩個分頁——「專案文件」（長期保存、資料夾、可多選上傳）與「訊息附件」（管理員設定的保存時間後刪除）
@@ -12049,7 +12409,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const acts = (kind, id, name) => {
       const items = [...(kind === 'doc' ? [['download', '下載', ' doc-menu-dl']] : []), ...(d.canWrite ? [['rename', '改名', ''], ['move', '搬移', ''], ['delete', '刪除', ' danger']] : [])];
       if (!items.length) return '';
-      return `<span class="pm-more-wrap doc-more-wrap${d.canWrite || kind === 'folder' ? '' : ' doc-more-mobile'}"><button type="button" class="pm-more" data-doc-more aria-haspopup="menu" aria-expanded="false" aria-label="${esc(name)} 的更多動作">⋯</button>`
+      return `<span class="pm-more-wrap doc-more-wrap${d.canWrite || kind === 'folder' ? '' : ' doc-more-mobile'}"><button type="button" class="btn icon pm-more" data-doc-more aria-haspopup="menu" aria-expanded="false" aria-label="${esc(name)} 的更多動作" title="${esc(name)} 的更多動作">⋯</button>`
         + `<div class="pm-more-menu" role="menu" aria-label="${esc(name)} 的動作" hidden>${items.map(([a, t, c]) => `<button type="button" role="menuitem" class="${c.trim()}" data-doc-act="${a}" data-kind="${kind}" data-id="${esc(id)}">${t}</button>`).join('')}</div></span>`;
     };
     box.innerHTML = `
@@ -12115,7 +12475,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   // 知識庫文件清單每份的狀態字；抽字失敗、還沒建索引旁邊放「重試」，沒指定整理 AI 旁邊放「指定整理 AI」（leader／管理員）
   function kbDocState(x, mgr, aiName) {
     const k = x.kb, pill = (c, t) => `<span class="kb-pill ${c}" data-kb-status="${esc(k.status)}" data-kb-org="${esc(k.org || 'none')}">${esc(t)}</span>`;
-    const redo = t => (mgr ? `<button type="button" class="link small" data-kb-redo="${esc(x.docId)}">${t}</button>` : '');
+    const redo = t => (mgr ? `<button type="button" class="btn small" data-kb-redo="${esc(x.docId)}">${t}</button>` : '');
     if (k.status === 'pending') return pill('blue', '抽字中…');
     if (k.status === 'secret') return pill('red', '含密碼或金鑰，不抽字也不整理');
     if (k.status === 'failed') return pill('red', '抽字失敗') + redo('重試');
@@ -12124,17 +12484,17 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const pdfNote = k.status === 'original' && x.ext === 'pdf' ? pill('grey', k.note || '這份 PDF 抽不到字，要讓 AI 整理才搜得到') : '';
     if (k.org === 'todo') return pdfNote + pill('blue', k.working ? `整理中 · ${k.working}` : '等整理');
     // 自己選的「只搜原文，不整理」，跟沒指定整理 AI 的「只能搜原文」是兩種狀態
-    if (k.org === 'off') return (pdfNote || pill('grey', k.status === 'original' ? '只存原檔，AI 讀不到內容' : '只搜原文，不整理')) + (mgr ? `<button type="button" class="link small" data-kb-curate="${esc(x.docId)}">請 AI 整理</button>` : '');
+    if (k.org === 'off') return (pdfNote || pill('grey', k.status === 'original' ? '只存原檔，AI 讀不到內容' : '只搜原文，不整理')) + (mgr ? `<button type="button" class="btn small" data-kb-curate="${esc(x.docId)}">請 AI 整理</button>` : '');
     if (k.org === 'stale') return pdfNote + pill('yellow', '換了新版，等重新整理');
     if (k.org === 'done') return pdfNote + pill('green', `已整理 · ${k.pages || 1} 頁`);
     if (k.status === 'original') return pdfNote || pill('grey', '只存原檔，AI 讀不到內容');
-    return aiName ? pill('grey', '只能搜原文') : pill('grey', '只能搜原文 · 還沒指定整理 AI') + (mgr ? '<button type="button" class="link small" data-kb-set-ai>指定整理 AI</button>' : '');
+    return aiName ? pill('grey', '只能搜原文') : pill('grey', '只能搜原文 · 還沒指定整理 AI') + (mgr ? '<button type="button" class="btn small" data-kb-set-ai>指定整理 AI</button>' : '');
   }
   // 已整理（有知識頁）的文件才有 ⋯，只給 leader／管理員
   function kbDocMore(x, mgr) {
     if (!mgr || !['done', 'stale'].includes(x.kb.org)) return '';
     const items = [['download', '⬇ 下載原檔'], ['stop', '改成不整理'], ['remove', '移出知識庫']];
-    return `<span class="pm-more-wrap"><button type="button" class="pm-more" data-kb-more aria-haspopup="menu" aria-expanded="false" aria-label="${esc(x.name)} 的更多動作">⋯</button>`
+    return `<span class="pm-more-wrap"><button type="button" class="btn icon pm-more" data-kb-more aria-haspopup="menu" aria-expanded="false" aria-label="${esc(x.name)} 的更多動作" title="${esc(x.name)} 的更多動作">⋯</button>`
       + `<div class="pm-more-menu" role="menu" aria-label="${esc(x.name)} 的動作" hidden>${items.map(([a, t]) => `<button type="button" role="menuitem" data-kb-act="${a}" data-id="${esc(x.docId)}">${t}</button>`).join('')}</div></span>`;
   }
   async function kbDocAct(pj, act, docId) {
@@ -12172,7 +12532,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const add = sel.filter(x => !x.kb?.inKb).length, rm = sel.length - add;
     bar.hidden = !sel.length;
     bar.innerHTML = sel.length ? `<b>已選 ${sel.length} 份</b>${mgr ? '' : '<span class="kb-selbar-note">只有 leader 或管理員能把文件加入知識庫。想加的話，在群組跟 leader 說。</span>'}<span class="kb-grow"></span><button type="button" class="btn small" data-kb-pick-clear>取消</button>`
-      + (mgr && rm ? `<button type="button" class="btn small" data-kb-remove>移出知識庫（${rm}）</button>` : '') + (mgr && add ? `<button type="button" class="btn small primary" data-kb-add>📚 加入知識庫（${add}）</button>` : '') : '';
+      + (mgr && rm ? `<button type="button" class="btn small danger-outline" data-kb-remove>移出知識庫（${rm}）</button>` : '') + (mgr && add ? `<button type="button" class="btn small primary" data-kb-add>📚 加入知識庫（${add}）</button>` : '') : '';
     const list = box.querySelector('.file-list');
     if (list) list.style.paddingBottom = sel.length ? `${bar.offsetHeight + 12}px` : ''; // UX：底部那條不能蓋住最後一列（捲到底也看得到）
   }
@@ -12670,21 +13030,58 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   });
 
   // 卡片流程進度條（伺服器算好每一步的狀態與下一步，網頁只照著畫）
+  function releaseFlowNotes(w) {
+    const batch = w.batch;
+    const logs = (w.exceptions || []).map(e => {
+      const label = e.kind === 'noRereview' ? uiTxt('不用重審','Review carried forward')
+        : e.on ? uiTxt('緊急切換','Emergency workflow') : uiTxt('解除緊急切換','Emergency workflow disabled');
+      const skipped = e.skipped?.length ? ' · ' + uiTxt('跳過','Skipped') + ' ' + esc(e.skipped.join('、')) : '';
+      const tone = e.kind === 'emergency' && !e.on ? 'muted' : 'error';
+      return '<li class="' + tone + '"><b>' + label + '</b> · <span data-nt>' + esc(e.by.name) + '</span> · ' +
+        rvTime(e.at) + ' · <span data-nt>' + esc(e.reason) + '</span>' + skipped + '</li>';
+    });
+    const checks = (batch?.reviewChecks || []).filter(c => c.state !== 'passed').map(c => {
+      const repo = '<span data-nt>' + esc(c.repoName || c.repo.split('/').filter(Boolean).at(-1)) + '</span>';
+      const text = c.state === 'missing'
+        ? uiTxt('未附比對：','Comparison missing: ') + repo +
+          (' ' + uiTxt('的審查還不算過（REL 跑比對腳本後才算）','review is pending until REL runs the comparison script.'))
+        : uiTxt('審查不算過：','Review does not cover this version: ') + repo;
+      return '<div class="error" data-release-check="' + c.state + '">⚠ ' + text + '</div>';
+    }).join('');
+    const notes = batch ? '<div class="small" data-release-batch>' + uiTxt('在批次','In batch') + ' <code>' +
+      esc(batch.id) + ' v' + esc(batch.version) + '</code>' + checks + '</div>' : '';
+    return notes + (logs.length ? '<ul class="small" data-release-exceptions>' + logs.join('') + '</ul>' : '');
+  }
   function flowHtml(d) {
     const w = d.workflow;
     if (!w || d.type === '決策' || d.type === NOTE) return '';
-    if (!w.flowId) return `<div class="flow-bar none muted small" data-flow>${uiTxt('這張卡沒套流程，照 AI 自己判斷', 'No workflow applies to this card; the AI decides')}</div>`;
+    const releaseNotes = releaseFlowNotes(w);
+    if (!w.flowId) return `<div class="flow-bar none muted small" data-flow>${uiTxt('這張卡沒套流程，照 AI 自己判斷', 'No workflow applies to this card; the AI decides')}${releaseNotes}</div>`;
     // 照定稿：一條分段進度條（綠＝完成、藍＝現在、灰＝還沒到、斜線＝跳過），下面標步驟名稱；再寫「現在」哪一步、誰負責
     const ST = { done: uiTxt('完成', 'Done'), skipped: uiTxt('跳過', 'Skipped'), ready: uiTxt('現在', 'Now'), pending: uiTxt('還沒到', 'Not yet') };
     const who = a => a?.name || (a?.names?.length ? a.names.join('、') : a?.role || ''); // 角色換成擔任的人
-    const seg = s => `<li class="flow-step ${s.status}" title="${esc(s.name + ' · ' + ST[s.status] + (s.reason ? '：' + s.reason : '') + (s.revision ? ` · v${s.revision}` : ''))}"><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></li>`;
+    const seg = s => `<li class="flow-step ${s.status}${s.status === 'ready' && s.builtin?.state === 'stale' ? ' warn' : ''}" title="${esc(s.name + ' · ' + ST[s.status] + (s.reason ? '：' + s.reason : '') + (s.revision ? ` · v${s.revision}` : ''))}"><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></li>`;
     const nx = (w.next || []).map(n => `<b data-nt>${esc(n.name)}</b>（<span data-nt>${esc(who(n.assignee))}</span>${n.approval ? `${uiTxt('，已同意', ', approved')} ${n.approval.have}／${n.approval.need}${!n.approval.done && n.approval.missing?.length ? uiTxt('，還差 ', ', waiting for ') + `<span data-nt>${esc(n.approval.missing.map(p => p.name).join('、'))}</span>` : ''}` : n.needsApproval ? uiTxt('，要人同意', ', needs approval') : ''}）`).join('、');
     const skipLine = s => `<li><span data-nt>${esc(s.name)}</span>${s.reason ? `：<span data-nt>${esc(s.reason)}</span>` : ''}${s.by?.name ? ` <span class="muted">· <span data-nt>${esc(s.by.name)}</span></span>` : ''}</li>`;
     const skipped = w.steps.filter(s => s.status === 'skipped');
     const removed = w.removed || [];
+    // 內建動作「比較已上傳（腳本）」：等腳本（藍）、上傳的是舊版本（黃）、已上傳（綠）；「怎麼跑」是伺服器帶好代號、卡號、SHA 的那一句
+    const nextOf = new Map((w.next || []).map(n => [n.stepId, n]));
+    const sh = v => esc(String(v || '').slice(0, 7));
+    const builtinBox = s => {
+      const b = s.builtin, n = nextOf.get(s.stepId), up = b.uploaded;
+      const how = n?.instruction ? `<details class="flow-how"><summary>${uiTxt('怎麼跑 ›', 'How to run ›')}</summary><pre data-nt>${esc(n.instruction)}</pre></details>` : '';
+      if (s.status === 'done') return `<div class="flow-builtin ok small" data-flow-builtin="done"><b>✓ ${uiTxt('比較已上傳', 'Comparison uploaded')}</b>${up ? `<div>${up.repositories} ${uiTxt('個庫', up.repositories > 1 ? 'repos' : 'repo')} · ${up.files} ${uiTxt('檔', up.files === 1 ? 'file' : 'files')} +${up.added}／−${up.removed}${up.by?.name ? ` · <span data-nt>${esc(up.by.name)}</span>` : ''}${up.at ? ' · ' + rvTime(up.at) : ''}</div><button type="button" class="link small change-link" data-change-card="${esc(d.cardId)}" data-change-round="${esc(up.roundId)}" data-change-message="${esc(up.roundId)}">${uiTxt('看比較 ›', 'View comparison ›')}</button>` : ''}</div>`;
+      if (b.state === 'stale') return `<div class="flow-builtin warn small" data-flow-builtin="stale"><b>⚠ ${uiTxt('上傳的比較是舊版本', 'Uploaded comparison is for an older version')} <code>${sh(up?.version)}</code></b><div>${uiTxt('卡上最新是 ', 'The latest on the card is ')}<code>${sh(b.target)}</code>${uiTxt('，請用最新提交重跑腳本', '. Rerun the script with the latest commit.')}</div>${how}</div>`;
+      const from = b.targetFrom === 'step' ? `${uiTxt('（「', ' (SHA reported in “')}<span data-nt>${esc(b.targetStep || '')}</span>${uiTxt('」回報的 SHA）', '”)')}` : b.targetFrom === 'review' ? uiTxt('（卡上最新送審版本）', ' (latest review version on the card)') : '';
+      return `<div class="flow-builtin wait small" data-flow-builtin="waiting"><b>⏳ ${uiTxt('等腳本上傳比較', 'Waiting for the script to upload the comparison')}</b><div>${b.target ? `${uiTxt('要比的版本 ', 'Version to compare: ')}<code>${sh(b.target)}</code>${from}` : uiTxt('還沒有要比的版本', 'No version to compare yet')} · <span data-nt>${esc(who(n?.assignee || s.assignee))}</span>${uiTxt(' 跑完 aigile-review.mjs 就自動打勾', ' runs aigile-review.mjs and the step is checked automatically')}</div>${how}</div>`;
+    };
+    const builtins = w.steps.filter(s => s.builtin && (s.status === 'ready' || s.status === 'done')).map(builtinBox).join('');
     return `<div class="flow-bar" data-flow><div class="flow-head small"><b>${uiTxt('流程', 'Workflow')}</b> <span data-nt>${esc(w.flowName || '')}</span> <span class="muted">v${w.revision}</span></div>
       <ol class="flow-steps" style="--flow-n:${w.steps.length}">${w.steps.map(seg).join('')}</ol>
       ${nx ? `<p class="small flow-next">${uiTxt('現在：', 'Now: ')}${nx}</p>` : `<p class="small flow-next muted">${uiTxt('流程都走完了', 'All steps are complete')}</p>`}
+      ${releaseNotes}
+      ${builtins}
       ${skipped.length ? `<div class="small flow-skips"><b>${uiTxt('跳過的步驟', 'Skipped steps')}</b><ul>${skipped.map(skipLine).join('')}</ul></div>` : ''}
       ${removed.length ? `<div class="small flow-skips flow-removed"><b>${uiTxt('流程已拿掉（之前的紀錄）', 'Removed from the workflow (earlier record)')}</b><ul>${removed.map(s => `<li><span data-nt>${esc(s.name)}</span>：${s.status === 'skipped' ? uiTxt('已跳過', 'skipped') : uiTxt('已完成', 'done')}${s.reason ? `（<span data-nt>${esc(s.reason)}</span>）` : ''}</li>`).join('')}</ul></div>` : ''}</div>`;
   }
@@ -12780,9 +13177,31 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     ['separate', '分開按', '通過後再按一次「同意 commit」（預設）'],
     ['combined', '一起算', '通過就等於同意 commit'],
   ];
-  async function openReviewSettings(pj) {
+  async function openReviewSettings(pj, settingsHost = null) {
     let set;
     try { set = await api(`/api/projects/${encodeURIComponent(pj)}/review-settings`); } catch (err) { return toast(err.message); }
+    if (settingsHost && !settingsHost.isConnected) return;
+    if (settingsHost && (!set.canEdit || !canEditProjectSettings(pj))) {
+      const current = set.settings;
+      const option = (list, key) => list.find(([id]) => id === current[key])?.[1];
+      const yes = value => settingsText(value ? '是' : '否', value ? 'Yes' : 'No');
+      const audience = current.who === 'roles' ? current.roles.join(settingsText('、', ', ')) :
+        current.who === 'members' ? current.members.map(id => state.participants.get(id)?.name).filter(Boolean).join(settingsText('、', ', ')) :
+          option(RV_SEG.who, 'who');
+      const rows = [[settingsText('哪些卡要審','Cards to review'), option(RV_SEG.cards, 'cards')]];
+      if (current.cards !== 'off') rows.push(
+        [settingsText('誰可以審','Eligible reviewers'), audience || option(RV_SEG.whoPick, 'who')],
+        [settingsText('要幾位通過','Required approvals'), String(current.need)],
+        [settingsText('至少一位是人','Require a human'), yes(current.needHuman)],
+        [settingsText('要多不一樣','Reviewer diversity'), option(RV_DIFFER_OPTS, 'differ')],
+        [settingsText('作者的主人不能審','Exclude author’s owner'), yes(current.notOwner)],
+        [settingsText('本機補傳','Local fallback'), yes(current.localFallback)],
+        [settingsText('送審附 diff','Include a diff'), yes(current.diffUpload)],
+        [settingsText('人審通過時','When a human passes the review'), option(RV_HUMAN_PASS_OPTS, 'humanPass')],
+      );
+      settingsHost.innerHTML = rows.map(([label, value]) => settingRow(label, value)).join('');
+      return;
+    }
     const draft = { ...set.settings };
     let pickOpen = draft.who === 'roles' || draft.who === 'members';
     let diffHelpOpen = false;
@@ -12852,11 +13271,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <details class="ui-fold rv-fold" data-rv-eligible-fold${eligibleOpen ? ' open' : ''}><summary><span>現在符合的審查者</span><span class="muted small">${wc.summary}</span></summary><div class="rv-fold-body">${wc.html}</div></details>` : ''}
         ${set.log?.length ? `<details class="ui-fold rv-fold rv-log" data-rv-log-fold${logOpen ? ' open' : ''}><summary><span>審查紀錄</span><span class="muted small">${set.log.length} 筆</span></summary><div class="rv-fold-body"><ul>${set.log.map(l => `<li>${rvTime(l.at)} · ${esc(l.byName || '')}${/^把/.test(l.text) ? ' ' : '：'}${esc(l.text)}</li>`).join('')}</ul></div></details>` : ''}`;
     };
-    const body = openModal('審查設定', '<div class="rv-set"></div><p class="error" role="alert" hidden></p>', {
+    const body = projectSettingsFrame(settingsHost, '審查設定', '<div class="rv-set"></div><p class="error" role="alert" hidden></p>', {
       size: 'form',
       sub: `${esc(projName(pj))} · 只有 leader、管理員能改`,
       foot: set.canEdit ? '<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-rv-save>儲存</button>' : '<button class="btn" type="button" data-close>關閉</button>' });
-    body.modal.querySelector('.modal-head')?.insertAdjacentHTML('afterend', '<div class="rv-now rv-now-head"></div>');
+    if (settingsHost) body.insertAdjacentHTML('afterbegin', '<div class="rv-now"></div>');
+    else body.modal.querySelector('.modal-head')?.insertAdjacentHTML('afterend', '<div class="rv-now rv-now-head"></div>');
     draw();
     body.modal.addEventListener('change', e => {
       const s = e.target.closest('[data-rv-author]');
@@ -12888,16 +13308,22 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         if (draft.need !== 2) draft.needHuman = false;
         return draw();
       }
-      if (!e.target.closest('[data-rv-save]')) return;
+      if (e.target.closest('[data-rv-save]')) return save();
+    });
+    async function save() {
       const rolesIn = body.querySelector('[data-rv-roles]');
       if (rolesIn) draft.roles = rolesIn.value.split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean);
       try {
         const { log, ...send } = draft;
         await api(`/api/projects/${encodeURIComponent(pj)}/review-settings`, { method: 'PUT', body: send });
-        closeModal();
+        if (settingsHost) await reloadProjectSettings(settingsHost); else closeModal();
         toast(draft.cards === 'off' ? '已存：不審' : `已存：${{ code: '只有程式卡', all: '全部的卡' }[draft.cards]}要 ${draft.need} 位審查通過`);
       } catch (err) { const el = body.parentElement.querySelector('.error') || body.querySelector('.error'); el.hidden = false; el.textContent = err.message; }
-    });
+    }
+    if (settingsHost) {
+      body.modal.querySelector('[data-rv-save]').hidden = true;
+      watchProjectDraft(settingsHost, () => draft, save);
+    }
   }
   // 要你處理：人類審查者還沒回的審查
   work.reviews = []; work.rvDone = new Map();
@@ -13020,9 +13446,15 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   }
   // 知識庫整理 AI 設定（設計稿 10、11）：專案 ⚙ 選單；leader／管理員
   const kbAiNames = {};
-  async function kbAiSetting(pj) {
+  async function kbAiSetting(pj, settingsHost = null) {
     let set;
     try { set = await api(`/api/projects/${encodeURIComponent(pj)}/kb/settings`); } catch (err) { return toast(err.message); }
+    if (settingsHost && !settingsHost.isConnected) return;
+    if (settingsHost && !canEditProjectSettings(pj)) {
+      settingsHost.innerHTML = settingRow(settingsText('目前的整理 AI','Current curation AI'),
+        set.candidates.find(c => c.participantId === set.aiId)?.name || settingsText('不自動整理','Off'));
+      return;
+    }
     const host = document.createElement('div');
     host.className = 'confirm-root';
     const opt = (v, title, sub, on) => `<label class="kb-ai-opt${on ? ' on' : ''}"><input type="radio" name="kbai" value="${esc(v)}"${on ? ' checked' : ''}><span><b>${esc(title)}</b> <span class="muted small">${esc(sub)}</span></span></label>`;
@@ -13031,8 +13463,17 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ${set.candidates.map(c => opt(c.participantId, c.name, `${c.role}${c.working ? ` · ${c.working} 張進行中` : c.standby ? ' · 待命' : ''}`, c.participantId === set.aiId)).join('')}
         ${opt('', '不自動整理', '放進知識庫的文件只抽字、可以搜原文，不會整理成知識頁。', !set.aiId)}</div><div class="kb-skill-warn" role="status" aria-live="polite" hidden></div>`,
       foot: '<button class="btn" type="button" data-kbs="0">取消</button><button class="btn primary" type="button" data-kbs="1">儲存</button>' });
-    document.body.appendChild(host);
-    holdBackdrop(host.firstElementChild);
+    if (settingsHost) {
+      const body = host.querySelector('.modal-body');
+      const submit = host.querySelector('[data-kbs="1"]');
+      submit.hidden = true;
+      host.replaceChildren(body, submit);
+      host.className = 'settings-editor';
+      settingsHost.replaceChildren(host);
+    } else {
+      document.body.appendChild(host);
+      holdBackdrop(host.firstElementChild);
+    }
     const close = () => host.remove();
     // 選到的 AI 沒裝「知識庫整理」技能：黃字提醒、附去裝技能的連結；不擋儲存
     const warn = () => {
@@ -13045,18 +13486,27 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     host.addEventListener('change', () => { host.querySelectorAll('.kb-ai-opt').forEach(l => l.classList.toggle('on', l.querySelector('input').checked)); warn(); });
     host.addEventListener('click', async e => {
       const b = e.target.closest('[data-kbs]');
-      if (e.target.closest('[data-kb-skill]')) { close(); return openPermTab('members', { tab: 'skills', memView: 'byProject', selProj: pj, mobileDetail: true, pq: '' }); }
+      if (e.target.closest('[data-kb-skill]')) {
+        const go = () => { close(); skv.filter = pj; return openPermTab('members', { tab: 'skills', memView: 'byProject', selProj: pj, mobileDetail: true, pq: '' }); };
+        return settingsHost ? leaveProjectSettings(go) : go();
+      }
       if (e.target.closest('[data-close]') || b?.dataset.kbs === '0') return close();
-      if (!b) return;
+      if (b) return save();
+    });
+    async function save() {
       const v = host.querySelector('input[name=kbai]:checked')?.value || null;
       try {
         await api(`/api/projects/${encodeURIComponent(pj)}/kb/settings`, { method: 'PUT', body: { aiId: v } });
         kbAiNames[pj] = v ? set.candidates.find(c => c.participantId === v)?.name : '不自動整理';
-        close();
+        if (settingsHost) await reloadProjectSettings(settingsHost); else close();
         toast(v ? `知識庫整理 AI：${kbAiNames[pj]}` : '已設為不自動整理');
         if (state.page === 'files') openFiles();
       } catch (err) { toast(err.message); }
-    });
+    }
+    if (settingsHost) {
+      watchProjectDraft(settingsHost, () => ({ ai: host.querySelector('input[name=kbai]:checked')?.value }), save);
+      return;
+    }
     host.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } });
     (host.querySelector('input[name=kbai]:checked') || host.querySelector('input[name=kbai]')).focus();
   }
@@ -13138,7 +13588,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       (host.querySelector('input[name=pf]') || host.querySelector('[data-pf]')).focus();
     });
   }
-  // 多選上傳：先在本機擋掉類型、大小不對的，勾一次聲明，一個一個送，每個檔旁邊寫成功或失敗原因
+  // 多選上傳：先在本機擋掉類型、大小不對的，一個一個送，每個檔旁邊寫成功或失敗原因
   function uploadDocs(pj, files, kb = false) { // kb：從知識庫分頁上傳＝放進知識庫（放最上層）
     const folder = kb ? null : filesUi.folder, d = filesUi.data;
     const where = folder ? docFolderPath(d.folders, folder).map(f => f.name).join(' ▸ ') : '最上層';
@@ -13149,17 +13599,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <p>放到 <b>${esc(projName(pj))} ▸ ${esc(where)}</b>，共 ${files.length} 個檔${okN < files.length ? `（${files.length - okN} 個不能上傳，原因寫在旁邊）` : ''}。</p>
       <ul class="up-list">${pre.map((x, i) => `<li data-up="${i}"><span class="file-icon" aria-hidden="true">${fileIcon(extOf(x.f))}</span><span class="up-name">${esc(x.f.name)}</span><span class="muted small">${fmtBytes(x.f.size)}</span><span class="up-st${x.problem ? ' bad' : ''}">${x.problem ? '✗ ' + esc(x.problem) : '等待上傳'}</span></li>`).join('')}</ul>
       ${okN && kb ? kbCurateBox() : ''}
-      ${okN ? `<div class="warn-box">${kb ? '檔案會存進專案文件，長期保存、不會自動刪除，本專案成員都能下載。' : '專案文件長期保存、不會自動刪除，本專案成員都能下載。'}</div>
-      <label class="declare-box"><input type="checkbox" id="up-declare"><span>我確認這些檔案都不含任何程式碼（原始碼、打包檔、設定檔）與客戶個資</span></label>` : ''}
+      ${okN ? `<div class="warn-box">${kb ? '檔案會存進專案文件，長期保存、不會自動刪除，本專案成員都能下載。' : '專案文件長期保存、不會自動刪除，本專案成員都能下載。'}</div>` : ''}
       <p class="small" id="up-sum" role="status"></p>`, {
-      foot: okN ? `<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" id="up-go" disabled>上傳 ${okN} 個檔</button>` : '<button class="btn" type="button" data-close>關閉</button>',
+      foot: okN ? `<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" id="up-go">上傳 ${okN} 個檔</button>` : '<button class="btn" type="button" data-close>關閉</button>',
     });
     const go = body.modal.querySelector('#up-go');
     if (!go) return;
-    const declare = body.querySelector('#up-declare');
-    declare.addEventListener('change', () => { go.disabled = !declare.checked; });
     go.addEventListener('click', async () => {
-      go.disabled = true; declare.disabled = true; go.textContent = '上傳中…';
+      go.disabled = true; go.textContent = '上傳中…';
       const cb = body.querySelector('[data-kb-curate-box]'); if (cb) cb.disabled = true;
       let good = 0, bad = 0;
       for (const [i, x] of pre.entries()) {
@@ -13167,7 +13614,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         const st = body.querySelector(`[data-up="${i}"] .up-st`);
         st.textContent = '上傳中…';
         try {
-          const q = new URLSearchParams({ name: x.f.name, declared: 'true' });
+          const q = new URLSearchParams({ name: x.f.name });
           if (folder) q.set('folderId', folder);
           if (kb) q.set('kb', '1');
           if (kb && !body.querySelector('[data-kb-curate-box]').checked) q.set('curate', '0'); // 不勾＝只抽字不整理
@@ -13207,8 +13654,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ${ep('GET', '/api/notifications?status=pending&amp;limit=50', '待處理通知')}
         ${ep('GET', '/api/notifications/count', '未讀通知數')}
         ${ep('POST', '/api/notifications/ack', '確認通知（notificationIds）')}
-        ${ep('POST', '/api/files?name=&amp;declared=true', '上傳文件（原始位元組）')}
-        ${ep('POST', '/api/files?name=&amp;declared=true&amp;post=false', '只存檔不發文；再用 POST /api/messages 帶 fileIds 一次發多張（最多 4 個）')}
+        ${ep('POST', '/api/files?name=', '上傳文件（原始位元組；declared=true 選填＝聲明不含程式碼與客戶個資）')}
+        ${ep('POST', '/api/files?name=&amp;post=false', '只存檔不發文；再用 POST /api/messages 帶 fileIds 一次發多張（最多 4 個）')}
         ${ep('POST', '/api/cards/:id/handover｜decide｜defer｜reject', '卡片的交接、決定、暫緩、退回也可帶 fileIds（同樣先 post=false 上傳），檔案掛在平台代發的那則訊息')}
         ${ep('GET', '/api/files', '文件清單；/api/files/:id 下載')}
       </ul>
@@ -13358,17 +13805,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const perm = { tab: 'members', memView: 'byProject', moreOpen: null, invites: null, draft: new Map(), events: {}, openLog: null, pq: '', mq: '', selProj: null, selMember: null, picker: false, pickSel: new Set(), pickQ: '', addOpen: false, mobileDetail: false };
   const permDirty = () => perm.draft.size > 0;
   // 打開成員管理；已在頁面上就直接切。專案、邀請、群組、系統搬到管理員設定，舊的呼叫轉過去
-  function openPermTab(page, extra = {}) {
-    if (ADM_OLD_TABS.includes(page)) return openAdmin(page);
-    if (perm.tab === 'admin') perm.tab = perm.lastMemTab || 'members';
-    Object.assign(perm, { picker: false, addOpen: false, moreOpen: null }, extra);
-    permGo();
-  }
-  // PLAT-381：leader 的「📁 專案管理」：只列自己當 leader 的專案（管理員直接到管理員設定 › 專案）
-  function openLeadProjects() {
-    if (isAdmin()) return openAdmin('projects');
-    Object.assign(perm, { tab: 'leadproj', picker: false, addOpen: false, moreOpen: null });
-    permGo();
+  function openPermTab(page, { tab = page, ...extra } = {}) {
+    return openAdmin(tab, extra);
   }
   function permGo() { if (state.page === 'perm') { drawPerm(); drawChrome(); syncUrl(false); } else goTop('perm'); }
   // ---------- 管理員設定：只有管理員能做的事集中一處 ----------
@@ -13399,7 +13837,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         <p class="muted small mc-line"><span>${esc(c.kindLabel)}</span>${key ? `<span>${key}</span>` : ''} · <span>${c.models.map(esc).join('、') || '還沒勾模型'}</span></p>
         <p class="small mc-today">今天 ${c.today.runs} 輪 · ${fmtK(c.today.tokens)} ${tokUnit()}</p>
         ${edit && c.lastTest ? `<p class="small mc-test ${c.status === 'ok' ? 'ok' : 'bad'}">${esc(mcTime(c.lastTestAt))} 測試：${esc(c.lastTest)}</p>` : ''}
-        ${edit ? '<div class="row"><button type="button" class="btn small" data-mc="test">測試連線</button><button type="button" class="btn small" data-mc="edit">編輯</button><button type="button" class="btn small danger-text" data-mc="delete">刪除</button></div>' : ''}
+        ${edit ? '<div class="row"><button type="button" class="btn small" data-mc="test">測試連線</button><button type="button" class="btn small" data-mc="edit">編輯</button><button type="button" class="btn small danger-outline" data-mc="delete">刪除</button></div>' : ''}
       </div>`;
     }).join('');
     return `${edit && d.masterKey !== 'ok' ? '<div class="cl-alert" role="alert">⚠ 還不能存 API 金鑰：伺服器沒有地方放主密鑰（金鑰要用它加密）。平台版要先開通專案文件區（R2）；或請負責部署的人設定 AIGILE_MASTER_KEY（32 個以上隨機字元），重開服務。設好重新整理這頁。</div>' : ''}
@@ -13411,22 +13849,28 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ${d.log.length ? `<table class="pm-table mc-log mc-wide"><thead><tr><th scope="col">時間</th><th scope="col">誰</th><th scope="col">做了什麼</th></tr></thead><tbody>${d.log.map(e => `<tr><td>${esc(mcTime(e.at))}</td><td>${esc(e.byName || '')}</td><td>${esc(mcLogText(e))}</td></tr>`).join('')}</tbody></table>
         <ul class="mc-log-list mc-narrow">${d.log.map(e => `<li><span class="muted small">${esc(mcTime(e.at))} · ${esc(e.byName || '')}</span><span>${esc(mcLogText(e))}</span></li>`).join('')}</ul>` : '<p class="muted small pm-pad">還沒有紀錄。</p>'}</div>` : ''}`;
   }
-  async function openProjectModels(pj) {
+  async function openProjectModels(pj, settingsHost = null) {
     let d;
     try { d = await api(mcBase(pj)); } catch (err) { return toast(err.message); }
-    mcView = { pj, d }; mcCounts[pj] = d.connections.length;
-    openModal(`☁️ 模型設定 · ${projName(pj)}`, `<div class="mc-page" id="mc-proj">${projModelsHtml(d)}</div>`, { size: 'form', foot: '<button class="btn" type="button" data-close>關閉</button>' });
+    if (settingsHost && !settingsHost.isConnected) return;
+    if (settingsHost && !canEditProjectSettings(pj)) d.canEdit = false;
+    mcView = { pj, d, settingsHost }; mcCounts[pj] = d.connections.length;
+    projectSettingsFrame(settingsHost, `☁️ 模型設定 · ${projName(pj)}`, `<div class="mc-page" id="mc-proj">${projModelsHtml(d)}</div>`, { size: 'form', foot: '<button class="btn" type="button" data-close>關閉</button>' });
   }
   const mcReload = async () => {
     if (!mcView) return;
-    try { mcView.d = await api(mcBase(mcView.pj)); mcCounts[mcView.pj] = mcView.d.connections.length; } catch {}
-    const host = $('#mc-proj'); if (host) host.innerHTML = projModelsHtml(mcView.d);
+    const view = mcView;
+    try { view.d = await api(mcBase(view.pj)); mcCounts[view.pj] = view.d.connections.length; } catch {}
+    if (view !== mcView) return;
+    if (view.settingsHost && !canEditProjectSettings(view.pj)) view.d.canEdit = false;
+    const host = view.settingsHost ? view.settingsHost.querySelector('#mc-proj') : $('#mc-proj');
+    if (host) host.innerHTML = projModelsHtml(view.d);
   };
   function openModelForm(conn) {
-    const { pj, d } = mcView, editing = !!conn, base = mcBase(pj);
+    const { pj, d, settingsHost } = mcView, editing = !!conn, base = mcBase(pj);
     let kind = conn?.kind || 'gemini', found = null, replacing = !conn?.hasKey;
     const kindOf = k => d.kinds.find(x => x.key === k);
-    const body = openModal(editing ? `編輯模型設定：${conn.name}` : `新增模型設定 · ${projName(pj)}`, `
+    const body = projectSettingsFrame(settingsHost, editing ? `編輯模型設定：${conn.name}` : `新增模型設定 · ${projName(pj)}`, `
       <form id="mc-form" class="stack" autocomplete="off">
         ${editing ? `<p class="muted small">種類：${esc(conn.kindLabel)}</p>` : `<div class="field"><span class="field-label">種類</span><div class="seg-scope mc-kinds" role="group">${d.kinds.map(k => `<button type="button" data-kind="${k.key}" aria-pressed="${k.key === kind}">${esc(k.key === 'ollama' ? 'Ollama（地端）' : k.label)}</button>`).join('')}</div></div>`}
         <label>名稱（AI 選設定時看到的）<input name="name" maxlength="40" required value="${esc(conn?.name || '')}" placeholder="例如：Gemini 免費額度"></label>
@@ -13447,7 +13891,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const drawKey = () => {
       const k = body.querySelector('.mc-key');
       k.innerHTML = d.masterKey !== 'ok' ? '<input type="password" disabled placeholder="設好主密鑰才能貼">'
-        : !replacing ? `<div class="mc-keyrow"><input value="••••${esc(conn.keyLast4)}" disabled aria-label="已存的金鑰末 4 碼"><button type="button" class="btn small" data-mck="replace">換金鑰</button><button type="button" class="btn small danger-text" data-mck="remove">刪除</button></div>`
+        : !replacing ? `<div class="mc-keyrow"><input value="••••${esc(conn.keyLast4)}" disabled aria-label="已存的金鑰末 4 碼"><button type="button" class="btn small" data-mck="replace">換金鑰</button><button type="button" class="btn small danger-outline" data-mck="remove">刪除</button></div>`
         : `<input type="password" name="key" placeholder="${kind === 'ollama' || kind === 'custom' ? '不需要金鑰可以留空' : '貼上 API 金鑰'}" autocomplete="new-password">`;
     };
     const drawModels = () => {
@@ -13503,18 +13947,24 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         if (r.error) err(r.error);
       }
     });
-    form.addEventListener('submit', async e => {
-      e.preventDefault(); err('');
+    const read = () => ({
+      kind, name: form.name.value, url: form.url.value, key: form.key?.value || '',
+      models: new FormData(form).getAll('model'), modelsText: form.modelsText?.value || '',
+    });
+    async function save() {
+      if (!form.reportValidity()) return;
+      err('');
       const models = form.modelsText ? form.modelsText.value.split('\n').map(x => x.trim()).filter(Boolean) : [...form.querySelectorAll('input[name="model"]:checked')].map(i => i.value);
       if (!models.length) return err('至少勾選或輸入一個模型');
       const payload = { name: form.name.value.trim(), url: form.url.value.trim(), models, ...(form.key && form.key.value.trim() ? { key: form.key.value.trim() } : {}) };
-      const btn = body.closest('.modal')?.querySelector('button[type="submit"]'); if (btn) btn.disabled = true;
+      const btn = body.modal.querySelector('button[type="submit"]'); if (btn) btn.disabled = true;
       try {
         const saved = conn?.id ? await api(`${base}/${encodeURIComponent(conn.id)}`, { method: 'PATCH', body: payload })
           : await api(base, { method: 'POST', body: { kind, ...payload } });
         conn = { ...saved.connection, usedBy: conn?.usedBy || 0 };
         if (form.key) form.key.value = '';
         replacing = !conn.hasKey; drawKey();
+        if (settingsHost && body.isConnected) watchProjectDraft(settingsHost, read, save);
         const t = await api(`${base}/${encodeURIComponent(conn.id)}/test`, { method: 'POST', body: {} });
         const res = body.querySelector('.mc-result');
         res.className = 'mc-result ' + (t.ok ? 'ok' : 'bad');
@@ -13522,7 +13972,15 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         mcReload();
       } catch (x) { err(x.message); }
       finally { if (btn) btn.disabled = false; }
+    }
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (settingsHost) settingsHost.closest('.project-settings').querySelector('[data-settings-save]').click(); else save();
     });
+    if (settingsHost) {
+      body.modal.querySelector('[type=submit]').hidden = true;
+      watchProjectDraft(settingsHost, read, save);
+    }
   }
   document.addEventListener('click', async e => {
     const go = e.target.closest?.('[data-pmodels]');
@@ -13530,7 +13988,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const b = e.target.closest?.('[data-mc]');
     if (!b || !mcView) return;
     const a = b.dataset.mc;
-    if (a === 'back') return openProjectModels(mcView.pj);
+    if (a === 'back') return mcView.settingsHost ? leaveProjectSettings(() => reloadProjectSettings(mcView.settingsHost)) : openProjectModels(mcView.pj);
     const conn = mcView.d.connections.find(c => c.id === b.closest('[data-mc-id]')?.dataset.mcId);
     try {
       if (a === 'new') return openModelForm(null);
@@ -13569,7 +14027,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <ul class="mc-over-list mc-narrow">${d.projects.map(p => `<li><button type="button" class="link" data-pmodels="${esc(p.project)}">${esc(p.name)}</button><span class="muted small">${p.connections ? `${p.connections} 組設定 · ${p.cloudAis} 隻雲端 AI · 今天 ${fmtK(p.tokensToday)} token` : '還沒有設定'}</span></li>`).join('')}</ul></div>
       ${d.unassigned.length ? `<div class="pm-card"><div class="pm-card-head"><strong>還沒搬的舊全站設定 · ${d.unassigned.length}</strong></div>
         <p class="muted small pm-pad">這幾組沒有雲端 AI 在用，所以沒有搬。要用的話，請到那個專案的「⚙ › 模型設定」重貼金鑰，再把這裡刪掉。</p>
-        ${d.unassigned.map(c => `<div class="mc-top pm-pad"><b>${esc(c.name)}</b><span class="muted small">${esc(c.kindLabel)}${c.keyLast4 ? ` · 金鑰 ••••${esc(c.keyLast4)}` : ''}</span><span class="grow"></span><button type="button" class="btn small danger-text" data-mcadm="del" data-id="${esc(c.id)}">刪除</button></div>`).join('')}</div>` : ''}
+        ${d.unassigned.map(c => `<div class="mc-top pm-pad"><b>${esc(c.name)}</b><span class="muted small">${esc(c.kindLabel)}${c.keyLast4 ? ` · 金鑰 ••••${esc(c.keyLast4)}` : ''}</span><span class="grow"></span><button type="button" class="btn small danger-outline" data-mcadm="del" data-id="${esc(c.id)}">刪除</button></div>`).join('')}</div>` : ''}
     </div>`;
   }
   const admModelsReload = async () => { try { perm.models = await api('/api/admin/model-connections'); } catch {} if (state.page === 'perm' && perm.adm === 'models') drawPerm(); };
@@ -13590,20 +14048,43 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const ADM_SECS = [
     ['todo', '📋', '待處理', '加入申請、技能核准、邀請到期'],
     ['group', '🏷️', '群組設定', '群組名稱、開放註冊、群組密碼'],
-    ['models', '☁️', '模型設定（各專案）', '各專案的設定數、雲端 AI、今天用量'], // 金鑰改在專案 ⚙ 設定
-    ['projects', '📁', L('專案', 'Projects'), '新增、改名、程式庫、封存、永久刪除'], // 字典的「專案」是單數，目錄要複數
     ['invites', '✉️', '邀請', '邀請新的人、重發、作廢'],
+    ['members', '👥', '成員', '依專案或成員檢視'],
+    ['roles', '🏷️', '角色', '管理本專案的角色'],
+    ['skills', '🧩', '技能', '檢視及管理專案技能'],
     ['accounts', '🔑', '帳號與救援', '跨專案角色、重設登入、停用、救援指令'],
+    ['projects', '📁', '專案清單', '新增、改名、程式庫、封存、永久刪除'],
+    ['models', '☁️', '各專案模型用量', '檢視模型用量，金鑰在各專案設定管理'],
+    ['tools', '🤖', 'AI 工具', '可以用的 AI 工具開關'],
     ['audit', '🔍', '稽核與儲存', '全站稽核紀錄、儲存空間、附件保存'],
     ['system', '🛠️', '系統與備份', '版本更新、範例資料、備份與匯入'],
   ];
-  const ADM_OLD_TABS = ['projects', 'invites', 'group', 'system']; // 原本在成員管理的分頁
-  const ADM_SOON = 6 * 3600_000; // 邀請剩不到 6 小時算「快到期」
-  function openAdmin(sec = null) {
-    if (!isAdmin()) return openPermTab('members');
-    const adm = ADM_SECS.some(x => x[0] === sec) ? sec : null;
-    if (adm === 'group') perm.gs = null; // 加入設定每次重讀
-    Object.assign(perm, { tab: 'admin', adm, picker: false, addOpen: false, moreOpen: null, mobileDetail: false });
+  const ADM_GROUPS = [
+    ['group', '群組', 'Workspace', ['todo', 'group', 'invites']],
+    ['people', '人', 'People', ['members', 'roles', 'skills', 'accounts']],
+    ['projects', '專案', 'Projects', ['projects', 'models']],
+    ['system', 'AI 與系統', 'AI and system', ['tools', 'audit', 'system']],
+  ];
+  const ADM_PEOPLE = ['members', 'roles', 'skills'];
+  const ADM_OLD_TABS = ['projects', 'invites', 'group', 'system', ...ADM_PEOPLE];
+  const canOpenAdminSection = sec => isAdmin() || (myLeadProjects().length > 0 && (ADM_PEOPLE.includes(sec) || sec === 'projects'));
+  const activeAdminSection = () => perm.section || (isAdmin() ? 'todo' : 'members');
+  function setAdminSection(sec) {
+    perm.section = ADM_SECS.some(([key]) => key === sec) && canOpenAdminSection(sec) ? sec : null;
+    const active = activeAdminSection();
+    perm.tab = ADM_PEOPLE.includes(active) ? active : active === 'projects' && !isAdmin() ? 'leadproj' : 'admin';
+    perm.adm = perm.tab === 'admin' ? perm.section : null;
+  }
+  const ADM_SOON = 6 * 3600_000; // 邀請剩不到 6 小時算快到期
+  function openAdmin(sec = null, extra = {}) {
+    if (projectSettingsDirty()) return leaveProjectSettings(() => openAdmin(sec, extra));
+    if (!isTop('perm')) return;
+    const oldSection = perm.section;
+    setAdminSection(sec);
+    if (state.page === 'perm' && oldSection !== perm.section) $('#page-work').scrollTop = 0;
+    if (perm.section === 'skills') skv.data = null;
+    if (['group', 'tools'].includes(perm.section)) Object.assign(perm, { gs: null, aiTools: null });
+    Object.assign(perm, { picker: false, addOpen: false, moreOpen: null, mobileDetail: false }, extra);
     permGo();
   }
   // 待處理：加入申請直接用「要你處理」的同一份（todoItems），再加上要管理員核准的技能、快到期的邀請；頭像選單的數字也用這裡
@@ -13643,10 +14124,30 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     admBadge();
     if (state.page === 'perm' && perm.tab === 'admin') drawPerm();
   }
-  function admNavHtml(cur, list) {
-    const n = admTodoN(), nInv = (perm.invites || []).filter(i => i.status === '有效').length, nPj = state.projectList.filter(p => !p.archived).length;
+  function admNavHtml(cur, list = false) {
+    const n = admTodoN(), nInv = (perm.invites || []).filter(i => i.status === '有效').length;
+    const nPj = (isAdmin() ? state.projectList : myLeadRows()).filter(p => !p.archived).length;
     const side = { todo: n ? `<span class="adm-n" aria-label="${n} 件">${n}</span>` : '', projects: `<span class="adm-c muted small">${nPj}</span>`, invites: nInv ? `<span class="adm-c muted small">有效 ${nInv}</span>` : '' };
-    return `<nav class="adm-nav${list ? ' adm-list' : ''}" aria-label="管理員設定的區塊">${ADM_SECS.map(([k, ico, t, sub]) => `<button type="button" class="adm-li${k === cur ? ' sel' : ''}" data-adm="${k}"${k === cur ? ' aria-current="page"' : ''}><span class="adm-ico" aria-hidden="true">${ico}</span><span class="adm-t"><b>${t}</b><span class="adm-sub">${sub}</span></span>${side[k] || ''}<span class="adm-go" aria-hidden="true">›</span></button>`).join('')}</nav>`;
+    const groups = ADM_GROUPS.map(([group, zh, en, keys]) => {
+      const items = ADM_SECS.filter(([key]) => keys.includes(key) && canOpenAdminSection(key));
+      if (!items.length) return '';
+      return `<div class="adm-group" data-adm-group="${group}"><div class="adm-group-label">${pageText(zh, en)}</div>${items.map(([key, , title]) => `<button type="button" class="adm-li${key === cur ? ' sel' : ''}" data-adm="${key}"${key === cur ? ' aria-current="page"' : ''}><span class="adm-t"><b>${key === 'roles' ? pageText('角色', 'Roles') : title}</b></span>${side[key] || ''}<span class="adm-go" aria-hidden="true">›</span></button>`).join('')}</div>`;
+    }).join('');
+    return `<nav class="adm-nav${list ? ' adm-list' : ' adm-sidebar'}" aria-label="管理員設定的區塊"><button type="button" class="adm-exit" data-adm-group-back>‹ 回到群組</button><div class="adm-directory-title">管理員設定</div>${groups}</nav>`;
+  }
+  let renderedAdminSidebar = '';
+  function drawAdminSidebar() {
+    const directory = $('#admin-directory');
+    const show = state.page === 'perm' && isTop('perm') && !narrowPerm();
+    directory.closest('.sidebar').classList.toggle('has-admin-directory', show);
+    directory.hidden = !show;
+    const html = show ? admNavHtml(activeAdminSection()) : '';
+    if (html === renderedAdminSidebar) return;
+    renderedAdminSidebar = html;
+    const focused = directory.contains(document.activeElement) ? document.activeElement : null;
+    directory.innerHTML = html;
+    if (focused?.hasAttribute('data-adm')) directory.querySelector(`[data-adm="${CSS.escape(focused.dataset.adm)}"]`)?.focus({ preventScroll: true });
+    else if (focused?.hasAttribute('data-adm-group-back')) directory.querySelector('[data-adm-group-back]')?.focus({ preventScroll: true });
   }
   function admTodoHtml() { // 件數放在大標題「📋 待處理 · N」，卡片不再寫一次
     const items = admTodo();
@@ -13701,7 +14202,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       ${x.d ? st('🗄️', '專案文件區', x.d.enabled, `全部專案已用 ${fmtBytes(x.d.usedBytes)} / ${fmtBytes(x.d.limitBytes)}`, '開通前不能上傳專案文件', x.d.enabled ? '' : 'Cloudflare 版：建 R2 bucket（<code>npx wrangler@4 r2 bucket create aigile-switch-docs</code>），wrangler.toml 綁定 <code>DOCS</code> 後重新部署。本機與 Docker 版存在 data 資料夾，不用開通。') : ''}
       ${x.f ? st('📎', '訊息附件', x.f.enabled, L(`已用 ${fmtBytes(x.f.usedBytes)} / ${fmtBytes(x.f.limitBytes)} · 上傳 ${ttlZh(curTtl())}後自動刪除`, `Used ${fmtBytes(x.f.usedBytes)} / ${fmtBytes(x.f.limitBytes)} · deleted automatically ${ttlEn(curTtl())} after upload`), '開通前不能上傳訊息附件', '') : ''}</div>
       ${admTtlHtml(x.t)}
-      <div class="pm-card adm-audit"><div class="pm-card-head"><strong>全站稽核紀錄</strong><span class="muted small">最近 200 筆檔案上傳、下載、刪除、拒絕；一般成員在「文件」只看得到自己的</span><span class="grow"></span><button type="button" class="link small" data-adm-audit-reload>重新整理</button></div>
+      <div class="pm-card adm-audit"><div class="pm-card-head"><strong>全站稽核紀錄</strong><span class="muted small">最近 200 筆檔案上傳、下載、刪除、拒絕；一般成員在「文件」只看得到自己的</span><span class="grow"></span><button type="button" class="btn small" data-adm-audit-reload>重新整理</button></div>
       ${auditTableHtml(x.a.items || [])}</div></div>`;
   }
   // 訊息附件保存時間（全站一份，存資料庫、不用重新啟動）；改了只影響之後上傳的檔
@@ -13719,17 +14220,24 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <span class="muted small adm-ttl-src">${src}</span></div>
       <details class="ui-fold pm-gs-log adm-ttl-log"${perm.ttlLogOpen ? ' open' : ''}><summary>異動紀錄</summary><ul class="pa-log">${logs || '<li class="muted small">還沒有紀錄</li>'}</ul></details></div>`;
   }
-  function admBodyHtml() {
-    const narrow = narrowPerm();
-    if (narrow && !perm.adm) return admNavHtml(null, true);
-    const cur = perm.adm || 'todo', [, ico, t] = ADM_SECS.find(x => x[0] === cur);
-    const body = cur === 'todo' ? admTodoHtml() : cur === 'group' ? permGroupHtml() : cur === 'models' ? admModelsHtml() : cur === 'projects' ? permProjectsHtml() : cur === 'invites' ? permInvitesHtml() : cur === 'accounts' ? admAccountsHtml() : cur === 'system' ? permSystemHtml() : admAuditHtml();
-    const main = `<section class="adm-main" aria-label="${t}">${narrow ? '<button type="button" class="ph-back pm-back" data-adm-back>‹ 管理員設定</button>' : ''}<h3 class="adm-h"><span aria-hidden="true">${ico}</span> ${t}${cur === 'todo' && admTodoN() ? ` · ${admTodoN()}` : ''}</h3>${body}</section>`;
-    return narrow ? `<div class="adm-split m-detail">${main}</div>` : `<div class="adm-split">${admNavHtml(cur, false)}${main}</div>`;
+  function admBodyHtml(cur) {
+    if (cur === 'todo') return admTodoHtml();
+    if (cur === 'group') return permGroupHtml();
+    if (cur === 'tools') return `<div class="pm-projs">${groupToolsHtml()}</div>`;
+    if (cur === 'models') return admModelsHtml();
+    if (cur === 'projects') return isAdmin() ? permProjectsHtml() : permLeadProjectsHtml();
+    if (cur === 'invites') return permInvitesHtml();
+    if (cur === 'accounts') return admAccountsHtml();
+    if (cur === 'system') return permSystemHtml();
+    if (cur === 'audit') return admAuditHtml();
+    if (cur === 'skills') return permSkillsHtml();
+    if (cur === 'roles') return permRolesHtml();
+    return permView() === 'byMember' ? permByMemberHtml() : permByProjectHtml();
   }
   // 管理員設定的連結：頁面裡、彈窗裡（個人設定、文件）都能點；在彈窗裡先關掉
   document.addEventListener('click', e => {
     const t = e.target, a = t.closest?.('[data-adm]'), go = t.closest?.('[data-adm-go]');
+    if (t.closest?.('[data-adm-group-back]')) return $('#side-brand').click();
     if (!a && !go && !t.closest?.('[data-adm-back], [data-adm-audit-reload], [data-adm-rt-reload]')) return;
     if (t.closest('#modal-root .modal')) closeModal();
     if (a) return openAdmin(a.dataset.adm || null);
@@ -13743,56 +14251,328 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   });
   // 專案卡的 ⚙：管理員有改名、程式庫、成員；該專案 leader 只有成員與本專案角色；封存只在管理員設定 › 專案
   // PLAT-381：該專案 leader 也能改名、改程式庫，跟管理員一樣；封存不放 ⚙，只在專案管理頁的 ⋯（昱志 11/20、11/21 #6483 都選維持）
-  function psetItems(pj) {
-    const admin = isAdmin(), lead = leadersOf(pj).includes(meId()), it = [];
-    it.push(['workflow', '↳', window.aigileI18n?.lang === 'en' ? 'Flow' : '流程']);
-    if (admin || lead) it.push(['rename', '✏️', '改名'], ['repo', '🔗', '程式庫與分支']);
-    it.push(['memberRoles', '👥', pageText('成員與角色','Members & roles')]);
-    if (admin || lead) it.push(['members', '👥', pageText('管理成員名單','Manage membership')]);
-    if (admin || lead) it.push(['kbai', '📚', '知識庫整理 AI', esc(kbAiNames[pj] || '')]); 
-    if (admin || lead) it.push(['review', '🔍', '審查']);
-    if (admin || lead) it.push(['templates', '📋', '卡片範本', ctplCounts[pj] !== undefined ? `${ctplCounts[pj]} 個` : '']);
-    it.push(['models', '☁️', '模型設定', mcCounts[pj] !== undefined ? `${mcCounts[pj]} 組` : '']); // 一般成員也有，點進去唯讀
-    return it;
+
+  const projectSettingsGroups = [
+    ['一般','General',[['basics','基本資料','Basics'],['repositories','程式庫與分支','Repositories & branches']]],
+    ['人','People',[['membership','成員名單','Membership'],['roles','成員與角色','Members & roles']]],
+    ['工作方式','How we work',[['workflow','流程','Workflow'],['review','審查','Review'],['templates','卡片範本','Card templates']]],
+    ['AI','AI',[['models','模型設定','Model settings'],['knowledge','知識庫整理 AI','Knowledge base AI']]],
+  ];
+  const projectSettingsSections = projectSettingsGroups.flatMap(group => group[2]);
+  const projectSettings = { section: '', path: '', draft: null, workflowDraft: null };
+  const settingsText = (zh, en) => pageText(zh, en);
+  const canEditProjectSettings = pj => state.me?.memberType === 'human' && !roOf(meId(), pj) && permCanEdit(pj);
+  const canOpenProjectSettings = pj => PROJECTS.includes(pj) && (myProjects().includes(pj) || isAdmin());
+  function projectSettingsPath(pj, section = '') {
+    const slug = state.projectList.find(p => p.id === pj)?.slug || pj;
+    return '/p/' + encodeURIComponent(slug) + '/settings' + (section ? '/' + section : '');
   }
-  function psetOpen(btn, open) {
-    let m = document.getElementById('pset-menu');
-    document.querySelectorAll('[data-pset][aria-expanded="true"]').forEach(b => b.setAttribute('aria-expanded', 'false'));
-    if (!open) { if (m) m.hidden = true; return; }
-    if (!m) { m = document.createElement('div'); m.id = 'pset-menu'; m.className = 'av-menu pset-menu'; m.setAttribute('role', 'menu'); document.body.append(m); }
-    const pj = btn.dataset.pset;
-    m.dataset.pj = pj;
-    m.setAttribute('aria-label', `${projName(pj)} 專案設定`);
-    m.innerHTML = `<div class="pset-head"><b>${esc(projName(pj))}</b> · 專案設定</div>` + psetItems(pj).map(([k, ico, t, sub]) => `<button type="button" role="menuitem" data-pset-act="${k}"><span class="av-ico" aria-hidden="true">${ico}</span>${t}${sub ? `<span class="muted small">${sub}</span>` : ''}</button>`).join('');
-    m.hidden = false;
-    btn.setAttribute('aria-expanded', 'true');
-    const r = btn.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
-    m.style.left = `${Math.round(Math.max(8, Math.min(r.left, innerWidth - w - 8)))}px`; m.style.right = 'auto';
-    m.style.top = `${Math.round(r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6)}px`;
-    m.querySelector('button')?.focus();
-    const kb = m.querySelector('[data-pset-act="kbai"]'); // 選單下面小字顯示目前選誰
-    if (kb && kbAiNames[pj] === undefined) api(`/api/projects/${encodeURIComponent(pj)}/kb/settings`).then(r => { kbAiNames[pj] = r.candidates.find(c => c.participantId === r.aiId)?.name || '不自動整理'; if (!m.hidden && m.dataset.pj === pj) kb.insertAdjacentHTML('beforeend', `<span class="muted small">${esc(kbAiNames[pj])}</span>`); }).catch(() => {});
-    const mcb = m.querySelector('[data-pset-act="models"]'); // 模型設定組數
-    if (mcb && mcCounts[pj] === undefined) api(mcBase(pj)).then(r => { mcCounts[pj] = r.connections.length; if (!m.hidden && m.dataset.pj === pj && !mcb.querySelector('.muted')) mcb.insertAdjacentHTML('beforeend', `<span class="muted small">${mcCounts[pj]} 組</span>`); }).catch(() => {});
-    const tp = m.querySelector('[data-pset-act="templates"]');
-    if (tp && ctplCounts[pj] === undefined) api(`/api/projects/${encodeURIComponent(pj)}/card-templates`).then(r => { ctplCounts[pj] = (r.templates || []).filter(x => x.enabled !== false).length; if (!m.hidden && m.dataset.pj === pj && !tp.querySelector('.muted')) tp.insertAdjacentHTML('beforeend', `<span class="muted small">${ctplCounts[pj]} 個</span>`); }).catch(() => {});
+  function projectSettingsDirty() {
+    const workflow = projectSettings.workflowDraft;
+    return state.page === 'project-settings' && !!(projectSettings.draft?.count() ||
+      (workflow?.body.isConnected && workflow.dirty()));
   }
-  async function openMemberRoles(project) {
+  function confirmProjectSettingsDiscard() {
+    return confirmDialog({
+      title: settingsText('要放棄變更嗎？','Discard changes?'),
+      message: settingsText('你改的設定還沒儲存，離開後會不見。','You have unsaved changes. They will be lost if you leave.'),
+      confirmText: settingsText('放棄','Discard'),
+      cancelText: settingsText('繼續編輯','Keep editing'),
+      danger: true,
+    });
+  }
+  async function leaveProjectSettings(go) {
+    const workflow = projectSettings.workflowDraft;
+    if (projectSettings.draft?.saving || (workflow?.body.isConnected && workflow.saving)) return;
+    if (projectSettingsDirty() && !await confirmProjectSettingsDiscard()) return;
+    if (workflow?.body.isConnected) closeModal();
+    projectSettings.workflowDraft = null;
+    projectSettings.draft = null;
+    return go();
+  }
+  function openProjectSettings(pj, section = narrowMq.matches ? '' : 'basics') {
+    if (!canOpenProjectSettings(pj)) return;
+    return leaveProjectSettings(() => {
+      projectSettings.section = section;
+      return setProjectView(pj, 'project-settings');
+    });
+  }
+  function projectSettingsFrame(host, title, html, opts = {}) {
+    if (!host) return openModal(title, html, opts);
+    host.innerHTML = '<div class="settings-editor"><div class="modal-body"></div><div class="settings-editor-actions"></div></div>';
+    const body = host.querySelector('.modal-body');
+    body.innerHTML = html;
+    body.modal = body.parentElement;
+    body.modal.querySelector('.settings-editor-actions').innerHTML = opts.foot || '';
+    body.modal.querySelectorAll('[data-close]').forEach(button => button.remove());
+    enhanceUi(body);
+    return body;
+  }
+  function refreshProjectDraft() {
+    const draft = projectSettings.draft;
+    const bar = $('#project-settings-save');
+    if (!bar) return;
+    const count = draft?.count() || 0;
+    bar.hidden = !count;
+    bar.querySelector('[data-unsaved-count]').textContent = settingsText('有 ' + count + ' 處沒儲存', count + ' unsaved change' + (count === 1 ? '' : 's'));
+    bar.querySelector('[data-settings-save]').disabled = !!draft?.saving;
+    bar.querySelector('[data-settings-cancel]').disabled = !!draft?.saving;
+  }
+  function watchProjectDraft(host, read, submit) {
+    if (!host?.isConnected) return;
+    const before = structuredClone(read());
+    const count = () => {
+      const after = read();
+      return [...new Set([...Object.keys(before), ...Object.keys(after)])]
+        .filter(k => JSON.stringify(before[k]) !== JSON.stringify(after[k])).length;
+    };
+    projectSettings.draft = { count, submit, saving: false };
+    refreshProjectDraft();
+  }
+  async function reloadProjectSettings(host) {
+    if (!host?.isConnected) return;
+    projectSettings.draft = null;
+    await renderProjectSettings();
+  }
+  function settingRow(label, value) {
+    return '<div class="settings-detail"><b>' + esc(label) + '</b><span>' + esc(value || '—') + '</span></div>';
+  }
+  function settingsBasics(project, host, editable) {
+    const name = settingsText('名稱','Name'), description = settingsText('說明','Description');
+    if (!editable) {
+      host.innerHTML = settingRow(name, project.name) + settingRow(settingsText('API 代號','API code'), project.id) + settingRow(description, project.description);
+      return;
+    }
+    host.innerHTML = '<form class="stack"><label>' + name + '<input name="name" maxlength="30" required value="' + esc(project.name) +
+      '"></label>' + settingRow(settingsText('API 代號','API code'), project.id) + '<label>' + description +
+      '<textarea name="description" maxlength="40" rows="2">' + esc(project.description || '') + '</textarea></label></form>';
+    const form = host.querySelector('form');
+    const read = () => ({ name: form.elements.name.value, description: form.elements.description.value });
+    const save = async () => {
+      if (!form.reportValidity()) return;
+      await api('/api/projects/' + encodeURIComponent(project.id), { method: 'PATCH', body: read() });
+      await loadProjectList();
+      drawProjSwitch();
+      drawChrome();
+      toast(settingsText('已儲存','Saved'));
+      await reloadProjectSettings(host);
+    };
+    form.onsubmit = e => { e.preventDefault(); host.closest('.project-settings').querySelector('[data-settings-save]').click(); };
+    watchProjectDraft(host, read, save);
+  }
+  function settingsMembership(pj, host, editable) {
+    const people = permPeople();
+    const member = p => memberIn(p, pj);
+    const draft = new Map();
+    const selected = p => draft.get(p.participantId) || { included: member(p), readOnly: roOf(p.participantId, pj) };
+    const change = (p, next) => {
+      if (next.included === member(p) && next.readOnly === roOf(p.participantId, pj)) draft.delete(p.participantId);
+      else draft.set(p.participantId, next);
+      draw();
+      refreshProjectDraft();
+    };
+    const locked = p => p.participantId === state.projMeta.adminId || leadersOf(pj).includes(p.participantId) || permBase(p).cross;
+    const canRemove = p => p.memberType === 'human' || PROJECTS.some(x => x !== pj && memberIn(p, x));
+    const draw = () => {
+      host.innerHTML = '<div class="settings-members">' + people.filter(p => selected(p).included).map(p => {
+        const id = esc(p.participantId), ro = selected(p).readOnly;
+        return '<div class="settings-detail"><b>' + esc(p.name) + '</b><span>' + esc(roleIn(p, pj)) +
+          (ro ? ' · ' + settingsText('唯讀','View only') : '') + '</span>' +
+          (editable && !locked(p) ? '<span class="row">' + (p.memberType === 'human' ? '<label><input type="checkbox" data-membership-ro="' + id + '"' + (ro ? ' checked' : '') + '> ' + settingsText('唯讀','View only') + '</label>' : '') +
+          (canRemove(p) ? '<button class="btn small danger-outline" type="button" data-membership-remove="' + id + '">' + settingsText('移除','Remove') + '</button>' : '') + '</span>' : '') + '</div>';
+      }).join('') + '</div>';
+      if (editable) {
+        const choices = people.filter(p => !selected(p).included);
+        if (choices.length) host.insertAdjacentHTML('beforeend', '<label class="settings-member-add">' + settingsText('加入成員','Add member') +
+          '<select data-membership-add data-ui-sel><option value="">' + settingsText('選擇成員','Choose a member') + '</option>' +
+          choices.map(p => '<option value="' + esc(p.participantId) + '">' + esc(p.name) + '</option>').join('') + '</select></label>');
+        enhanceUi(host);
+      }
+    };
+    draw();
+    if (!editable) return;
+    host.onclick = e => {
+      const id = e.target.closest('[data-membership-remove]')?.dataset.membershipRemove;
+      if (id) change(state.participants.get(id), { included: false, readOnly: false });
+    };
+    host.onchange = e => {
+      const id = e.target.dataset.membershipRo;
+      if (id) change(state.participants.get(id), { included: true, readOnly: e.target.checked });
+      if (e.target.matches('[data-membership-add]') && e.target.value) change(state.participants.get(e.target.value), { included: true, readOnly: false });
+    };
+    watchProjectDraft(host, () => Object.fromEntries(draft), async () => {
+      const changes = [...draft].map(([id, next]) => {
+        const p = state.participants.get(id);
+        const projects = PROJECTS.filter(x => x === pj ? next.included : memberIn(p, x));
+        const readOnlyIn = projects.filter(x => x === pj ? next.readOnly : roOf(id, x));
+        return { id, ...(next.included !== member(p) ? { projects } : {}), ...(p.memberType === 'human' ? { readOnlyIn } : {}) };
+      });
+      const dry = await api('/api/members/matrix', { method: 'PUT', body: { changes, dryRun: true } });
+      const returned = [...new Set([...(dry.impact || []), ...(dry.roChanges || [])].flatMap(x => x.returnedCards || []))];
+      if (returned.length && !await confirmDialog({
+        title: settingsText('確認更新成員名單','Confirm membership changes'),
+        message: settingsText('這些工作卡會退回待處理：','These cards will return to the queue: ') + esc(returned.join('、')),
+        confirmText: settingsText('儲存','Save'), danger: true,
+      })) return;
+      await api('/api/members/matrix', { method: 'PUT', body: { changes } });
+      await Promise.all([loadParticipants(), loadProjectList()]);
+      drawProjSwitch();
+      toast(settingsText('已儲存','Saved'));
+      await reloadProjectSettings(host);
+    });
+  }
+  function settingsRepositories(project, host) {
+    const rows = project.repositories || (project.repo ? [project.repo] : []);
+    host.innerHTML = rows.map(r => settingRow(r.name || r.url, [r.name ? r.url : '', r.branch, r.primary ? settingsText('主要','Primary') : ''].filter(Boolean).join(' · '))).join('') || '<p class="muted">' + settingsText('尚無程式庫','No repositories yet') + '</p>';
+  }
+  const settingsCount = (count, zhUnit, enUnit) =>
+    settingsText(count + ' ' + zhUnit, count + ' ' + enUnit + (count === 1 ? '' : 's'));
+  async function settingsWorkflow(pj, host, editable, workflowRequest) {
+    const workflow = await workflowRequest;
+    if (!host.isConnected) return;
+    const mode = workflow.mode === 'configured'
+      ? settingsText('照下面設定的流程','Follow the flow below')
+      : settingsText('AI 自己判斷','Let AI decide');
+    const templates = workflowTemplates(settingsText).map(template => template.name).join(settingsText('、',', '));
+    const flows = workflow.flows.map(flow =>
+      '<section><h4>' + esc(flow.name) + '</h4>' + (flow.steps.length
+        ? '<ol class="settings-workflow-steps">' + flow.steps.map(step => '<li>' + esc(step.name) + '</li>').join('') + '</ol>'
+        : '<p class="muted">' + settingsText('尚無步驟','No steps yet') + '</p>') + '</section>').join('');
+    host.innerHTML = '<div class="settings-workflow" data-workflow-summary>' +
+      (editable ? '<button class="btn primary" type="button" data-settings-edit-workflow>' + settingsText('編輯流程','Edit workflow') + '</button>' : '') +
+      settingRow(settingsText('模式','Mode'), mode) +
+      settingRow(settingsText('流程範本','Workflow templates'), templates) +
+      '<h3>' + settingsText('流程與步驟','Flows and steps') + '</h3>' +
+      (flows || '<p class="muted">' + settingsText('尚無流程','No flows yet') + '</p>') + '</div>';
+    const edit = host.querySelector('[data-settings-edit-workflow]');
+    if (!edit) return;
+    edit.onclick = async () => {
+      edit.disabled = true;
+      try { await openWorkflowEditor(pj, host); }
+      catch (err) { if (host.isConnected) host.closest('.project-settings').querySelector('[data-settings-error]').textContent = err.message; }
+      finally { edit.disabled = false; }
+    };
+  }
+  async function renderProjectSettings() {
+    const pj = projectView(), project = state.projectList.find(p => p.id === pj);
+    if (!project || !canOpenProjectSettings(pj)) return setProjectView('hub', 'hub');
+    const editable = canEditProjectSettings(pj);
+    const section = projectSettings.section;
+    const current = projectSettingsSections.find(a => a[0] === section) || projectSettingsSections[0];
+    const box = $('#page-work');
+    box.classList.remove('is-board');
+    box.scrollTop = 0;
+    const header = settingsText('專案設定','Project settings');
+    const leaders = leadersOf(pj).map(id => state.participants.get(id)?.name).filter(Boolean).join(settingsText('、',', '));
+    const note = settingsText('管理員和專案負責人能改，其他成員只能看','Admins and project leads can edit; other members can view');
+    const readOnlyText = settingsText('只能看：要改請找專案負責人' + (leaders ? '（' + leaders + '）' : '') + '或管理員',
+      'View only: ask the project lead' + (leaders ? ' (' + leaders + ')' : '') + ' or an admin to change this');
+    const memberCount = permPeople().filter(p => memberIn(p, pj)).length;
+    const counts = {
+      repositories: settingsCount(project.repositories?.length ?? Number(!!project.repo), '個', 'repo'),
+      membership: settingsText(memberCount + ' 人',memberCount + (memberCount === 1 ? ' person' : ' people')),
+    };
+    const drawLink = ([id, zh, en]) => '<a href="' + esc(projectSettingsPath(pj, id)) + '" data-settings-section="' + id + '"' +
+      (section && current[0] === id ? ' aria-current="page"' : '') + '><span>' + esc(settingsText(zh, en)) + '</span><small data-settings-count="' + id + '">' +
+      esc(counts[id] || '') + '</small>' + (editable ? '' : '<span aria-hidden="true">🔒</span>') + '<span class="settings-chevron" aria-hidden="true">›</span></a>';
+    const nav = projectSettingsGroups.map(([zh, en, entries]) => '<section><h3>' + esc(settingsText(zh, en)) + '</h3><div>' + entries.map(drawLink).join('') + '</div></section>').join('');
+    box.innerHTML = '<article class="project-settings' + (section ? ' has-section' : '') + '"><header class="project-settings-header">' +
+      '<a class="settings-mobile-back" href="' + esc(projectSettingsPath(pj)) + '" data-settings-section="">‹ ' + esc(header) + '</a>' +
+      '<h1>' + esc(header) + '</h1><span>' + esc(project.name) + '</span><small>' + esc(note) + '</small></header>' +
+      '<nav class="settings-nav" aria-label="' + esc(header) + '">' + nav + (editable ? '<button class="btn danger-outline settings-archive" type="button" data-settings-archive>' + settingsText('封存專案','Archive project') + '</button>' : '') + '</nav>' +
+      '<div class="settings-content"><h2>' + esc(settingsText(current[1], current[2])) + '</h2>' +
+      (editable ? '' : '<p class="settings-read-only">🔒 ' + esc(readOnlyText) + '</p>') +
+      '<div class="settings-panel"></div><p class="error" data-settings-error role="alert"></p>' +
+      '<footer id="project-settings-save" hidden><span data-unsaved-count></span><button class="btn" type="button" data-settings-cancel>' +
+      settingsText('取消','Cancel') + '</button><button class="btn primary" type="button" data-settings-save>' + settingsText('儲存','Save') + '</button></footer></div></article>';
+    projectSettings.path = projectSettingsPath(pj, section);
+    const root = box.querySelector('.project-settings'), host = root.querySelector('.settings-panel');
+    root.onclick = async e => {
+      const link = e.target.closest('[data-settings-section]');
+      if (link) {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        return openProjectSettings(pj, link.dataset.settingsSection);
+      }
+      if (e.target.closest('[data-settings-cancel]')) return leaveProjectSettings(() => renderProjectSettings());
+      if (e.target.closest('[data-settings-save]')) {
+        const draft = projectSettings.draft;
+        if (!draft || !draft.count() || draft.saving) return;
+        draft.saving = true;
+        refreshProjectDraft();
+        try { await draft.submit(); }
+        catch (err) { if (root.isConnected) root.querySelector('[data-settings-error]').textContent = err.message; }
+        finally { draft.saving = false; refreshProjectDraft(); }
+      }
+      if (e.target.closest('[data-settings-archive]') && editable) {
+        try {
+          if (!await confirmDialog({
+            title: settingsText('封存專案？','Archive project?'),
+            message: esc(project.name),
+            confirmText: settingsText('封存專案','Archive project'),
+            danger: true,
+          })) return;
+          if (!await leaveProjectSettings(() => true)) return;
+          await api('/api/projects/' + encodeURIComponent(pj) + '/archive', { method: 'POST' });
+          await loadProjectList();
+          return setProjectView('hub','hub');
+        } catch (err) { toast(err.message); }
+      }
+    };
+    root.addEventListener('input', () => queueMicrotask(refreshProjectDraft));
+    root.addEventListener('change', () => queueMicrotask(refreshProjectDraft));
+    root.addEventListener('click', () => queueMicrotask(refreshProjectDraft));
+    const apiBase = '/api/projects/' + encodeURIComponent(pj);
+    const workflowRequest = api(apiBase + '/workflow');
+    const workflowCount = label => {
+      if (root.isConnected) root.querySelector('[data-settings-count="workflow"]').textContent = label;
+    };
+    workflowRequest.then(r => workflowCount(settingsCount(r.flows.reduce((n, f) => n + f.steps.length, 0), '步', 'step'))).catch(() => {});
+    const countsFrom = [
+      ['review','/review-settings',r => ({off:settingsText('不審','Off'),code:settingsText('程式卡','Code cards'),all:settingsText('全部','All cards')})[r.settings.cards]],
+      ['templates','/card-templates',r => settingsCount(r.templates.filter(t => t.enabled !== false).length, '個', 'template')],
+      ['models','/model-connections',r => settingsCount(r.connections.length, '組', 'set')],
+      ['knowledge','/kb/settings',r => r.candidates.find(c => c.participantId === r.aiId)?.name || settingsText('不自動整理','Off')],
+    ];
+    for (const [id, path, label] of countsFrom) api(apiBase + path).then(data => {
+      if (root.isConnected) root.querySelector('[data-settings-count="' + id + '"]').textContent = label(data);
+    }).catch(() => {});
+    try {
+      if (current[0] === 'basics') return settingsBasics(project, host, editable);
+      if (current[0] === 'repositories') return editable ? openRepoEditor(pj, host) : settingsRepositories(project, host);
+      if (current[0] === 'membership') return settingsMembership(pj, host, editable);
+      if (current[0] === 'roles') return await openMemberRoles(pj, host);
+      if (current[0] === 'workflow') return await settingsWorkflow(pj, host, editable, workflowRequest);
+      if (current[0] === 'review') return await openReviewSettings(pj, host);
+      if (current[0] === 'templates') return await openCardTemplates(pj, host);
+      if (current[0] === 'models') return await openProjectModels(pj, host);
+      if (current[0] === 'knowledge') return await kbAiSetting(pj, host);
+    } catch (err) { if (host.isConnected) host.textContent = err.message; }
+  }
+
+  async function openMemberRoles(project, settingsHost = null) {
     const t = pageText;
-    const body = openModal(t('成員與角色','Members & roles')+' · '+projName(project), '<div data-role-list role="status">…</div>');
+    const body = projectSettingsFrame(settingsHost, t('成員與角色','Members & roles')+' · '+projName(project), '<div data-role-list role="status">…</div>');
     const endpoint = '/api/projects/'+encodeURIComponent(project)+'/member-intros';
     const list = body.querySelector('[data-role-list]');
     async function draw() {
       const {members: projectMembers,leaderNames} = await api(endpoint);
+      if (!body.isConnected) return;
       const members = projectMembers.filter(member => member.kind === 'human');
       const headers = [t('成員','Member'),t('角色','Role'),t('在這個專案負責什麼','Responsible for in this project')];
-      const editors = t('能改：本人、管理員、專案負責人','Can edit: member, administrator, project lead');
+      const editors = settingsHost ? t('能改：管理員、專案負責人','Can edit: administrator or project lead') : t('能改：本人、管理員、專案負責人','Can edit: member, administrator, project lead');
       const names = leaderNames.length ? t('（'+leaderNames.join('、')+'）',' ('+leaderNames.join(', ')+')') : '';
       list.innerHTML = '<p class="role-editors muted small">'+esc(editors+names)+'</p><div class="role-list-head">'+headers.map(h=>'<b>'+esc(h)+'</b>').join('')+'</div>'+
-        members.map((m,i)=>`<section class="intro-member"><div class="role-row"><b title="${esc(m.name)}">${esc(m.name)}</b><span>${m.role ? '<span class="pill-tag blue">'+esc(m.role)+'</span>' : '—'}</span><span class="${m.responsibility ? '' : 'muted'}">${esc(m.responsibility || (m.id === meId() ? t('還沒寫，按編輯補上','Select Edit to add your responsibilities') : '—'))}</span>
-          ${m.canEdit ? '<button class="btn small" data-edit-row="'+i+'">'+t('編輯','Edit')+'</button>' : ''}</div>
+        members.map((m,i)=>`<section class="intro-member"><div class="role-row"><b title="${esc(m.name)}">${esc(m.name)}</b><span>${m.role ? '<span class="pill-tag blue">'+esc(m.role)+'</span>' : '—'}</span><span class="${m.responsibility ? '' : 'muted'}">${esc(m.responsibility || (m.id === meId() && (!settingsHost || canEditProjectSettings(project)) ? t('還沒寫，按編輯補上','Select Edit to add your responsibilities') : '—'))}</span>
+          ${m.canEdit && (!settingsHost || canEditProjectSettings(project)) ? '<button class="btn small" data-edit-row="'+i+'">'+t('編輯','Edit')+'</button>' : ''}</div>
           ${m.updatedAt && m.updatedByOther ? '<small class="muted" data-role-history>'+esc(m.updatedAt.slice(5,10).replace('-','/')+t(' 由 '+m.updatedBy+' 修改',' edited by '+m.updatedBy))+'</small>' : ''}</section>`).join('');
-      list.querySelectorAll('[data-edit-row]').forEach(button => button.onclick = () => {
+      list.querySelectorAll('[data-edit-row]').forEach(button => button.onclick = () => (settingsHost ? leaveProjectSettings : fn => fn())(() => {
+        if (settingsHost) {
+          list.querySelectorAll('form').forEach(form => {
+            form.closest('section').querySelector('[data-edit-row]').hidden = false;
+            form.remove();
+          });
+        }
         const member = members[Number(button.dataset.editRow)], section = button.closest('section');
         if (section.querySelector('form')) return;
         const form = document.createElement('form');
@@ -13802,57 +14582,32 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         button.hidden = true;
         form.elements.role.focus();
         form.querySelector('[data-cancel]').onclick = () => {form.remove(); button.hidden=false;};
-        form.onsubmit = async event => {
-          event.preventDefault();
+        async function save() {
           const submit = form.querySelector('[type=submit]');
           if (submit.disabled) return;
           submit.disabled = true;
           try {
             await api(endpoint+'/'+encodeURIComponent(member.id),{method:'PATCH',body:{role:form.elements.role.value,responsibility:form.elements.responsibility.value}});
-            await draw();
+            if (settingsHost) await reloadProjectSettings(settingsHost); else await draw();
             toast(t('已儲存','Saved'));
           } catch (err) { toast(err.message); submit.disabled=false; }
+        }
+        form.onsubmit = event => {
+          event.preventDefault();
+          if (settingsHost) settingsHost.closest('.project-settings').querySelector('[data-settings-save]').click(); else save();
         };
-      });
+        if (settingsHost) {
+          form.querySelector('[type=submit]').hidden = true;
+          form.querySelector('[data-cancel]').onclick = () => leaveProjectSettings(() => { form.remove(); button.hidden = false; refreshProjectDraft(); });
+          watchProjectDraft(settingsHost, () => Object.fromEntries(new FormData(form)), save);
+        }
+      }));
     }
     try { await draw(); } catch (err) { list.textContent=err.message; }
   }
-  async function psetAct(k, pj) {
-    try {
-      if (k === 'memberRoles') return openMemberRoles(pj);
-      if (k === 'kbai') return kbAiSetting(pj);
-      if (k === 'review') return openReviewSettings(pj);
-      if (k === 'templates') return openCardTemplates(pj);
-      if (k === 'models') return openProjectModels(pj);
-      if (k === 'members') return openPermTab('members', { tab: 'members', memView: 'byProject', selProj: pj, mobileDetail: true, pq: '' });
-      if (k === 'workflow') return await openWorkflowEditor(pj);
-      if (k === 'repo') return openRepoEditor(pj);
-      if (k === 'rename') {
-        const name = await promptName('改專案名稱', projName(pj));
-        if (!name || name === projName(pj)) return;
-        await api(`/api/projects/${encodeURIComponent(pj)}`, { method: 'PATCH', body: { name } });
-        toast(`專案改名為「${name}」`);
-      }
-      await Promise.all([loadProjectList(), loadParticipants()]);
-      drawProjSwitch(); drawPerm();
-    } catch (err) { toast(err.message); }
-  }
   document.addEventListener('click', e => {
-    const g = e.target.closest?.('[data-pset]');
-    if (g) return psetOpen(g, g.getAttribute('aria-expanded') !== 'true');
-    const m = document.getElementById('pset-menu');
-    if (!m || m.hidden) return;
-    const it = e.target.closest?.('#pset-menu [data-pset-act]');
-    psetOpen(null, false);
-    if (it) { closeSheet(false); psetAct(it.dataset.psetAct, m.dataset.pj); }
-  });
-  document.addEventListener('keydown', e => {
-    const m = document.getElementById('pset-menu');
-    if (!m || m.hidden || !e.target.closest?.('#pset-menu')) return;
-    const items = [...m.querySelectorAll('button')], i = items.indexOf(e.target);
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const b = document.querySelector(`[data-pset="${CSS.escape(m.dataset.pj)}"]`); psetOpen(null, false); b?.focus(); }
-    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
-    else if (e.key === 'Tab') psetOpen(null, false);
+    const button = e.target.closest?.('[data-pset]');
+    if (button) { closeSheet(false); openProjectSettings(button.dataset.pset); }
   });
   // 新專案一開始的成員＝建立者＋目前的跨專案角色（不寫死 PO、SM）
   const crossNames = () => state.projMeta.crossRoleIds.filter(x => x !== meId()).map(x => state.participants.get(x)?.name).filter(Boolean);
@@ -13950,7 +14705,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const c = permCur(p);
     if (p.participantId === state.projMeta.adminId) return pmLock('管理員自動在所有專案');
     if (c.cross) return pmLock(`跨專案角色自動在所有專案；要移出請先${crossWhere}關掉跨專案角色`);
-    if (canRemove(p, pj)) return `<button type="button" class="pm-x" data-pm-rm="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-label="把 ${esc(p.name)} 移出${esc(projName(pj))}" title="移出">✕</button>`;
+    if (canRemove(p, pj)) return `<button type="button" class="btn icon pm-x" data-pm-rm="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-label="把 ${esc(p.name)} 移出${esc(projName(pj))}" title="移出">✕</button>`;
     return p.participantId === meId() ? pmLock('自己不能移出') : '<span class="muted">—</span>';
   }
   const pmRoleCell = (p, pj, q = '') => (p.memberType === 'human' ? permRoleHtml(p, pj) : `<span class="pm-ai-role">${markQ(p.role || '', q)}${p.roleKey && p.roleKey !== p.role ? ` <span class="muted small">(${markQ(p.roleKey, q)})</span>` : ''}</span>`);
@@ -13997,7 +14752,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const fs = finder('perm', drawPerm), fq = findQ(fs.q);
     const fRoles = findRoles(members, pj), fl = findLive(fs.f, { roles: fRoles }), fsl = { q: fs.q, f: fl }; // 角色不在這個專案的選項裡就不套用
     const shown = members.filter(p => findHit(p, fq, pj) && findPass(p, fl, pj));
-    const rmRow = p => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s>${esc(p.name)}</s><span class="pill-tag red">將移出</span>${permSub(p) ? `<span class="pm-sub"> · ${esc(permSub(p))}</span>` : ''}</td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="link small" data-pm-restore="${esc(p.participantId)}" data-pj="${esc(pj)}">復原</button></td></tr>`;
+    const rmRow = p => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s>${esc(p.name)}</s><span class="pill-tag red">將移出</span>${permSub(p) ? `<span class="pm-sub"> · ${esc(permSub(p))}</span>` : ''}</td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="btn small" data-pm-restore="${esc(p.participantId)}" data-pj="${esc(pj)}">復原</button></td></tr>`;
     const humans = shown.filter(p => p.memberType === 'human');
     const owner = a => ownerOf(a)?.name || '';
     const ais = shown.filter(p => p.memberType === 'ai').sort((a, b) => owner(a).localeCompare(owner(b), 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant')); // 依主人分組
@@ -14073,7 +14828,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const isNew = !(b.cross || b.projects.has(x)), lchg = (c.leaders || b.leaders).has(x) !== b.leaders.has(x);
       return `<tr class="pm-tr${isNew || lchg ? ' chg' : ''}"><td class="c-name"><button type="button" class="pm-name-link" data-pm-goto-proj="${esc(x)}" title="看${esc(projName(x))}的成員">${esc(projName(x))}</button>${isNew ? '<span class="pill-tag yellow">新加入</span>' : ''}</td><td class="c-role">${pmRoleCell(p, x)}</td><td class="c-lead">${pmLeadCell(p, x)}</td><td class="c-act">${pmActCell(p, x, '到「管理員設定 › 帳號與救援」')}</td></tr>`;
     };
-    const goneRow = x => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s>${esc(projName(x))}</s><span class="pill-tag red">將離開</span></td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="link small" data-pm-restore="${id}" data-pj="${esc(x)}">復原</button></td></tr>`;
+    const goneRow = x => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s>${esc(projName(x))}</s><span class="pill-tag red">將離開</span></td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="btn small" data-pm-restore="${id}" data-pj="${esc(x)}">復原</button></td></tr>`;
     const addRow = addable.length ? `<tr class="pm-add-tr"><td colspan="4"><span class="pm-addwrap"><button type="button" class="link pm-add-proj" data-pm-addopen aria-expanded="${perm.addOpen}">＋ 加入專案</button>${menu}</span></td></tr>` : '';
     const sub = [p.memberType === 'ai' ? 'AI' : '人類', permSub(p), p.lastSeenAt ? `最後上線 ${agoText(p.lastSeenAt)}` : ''].filter(Boolean).join(' · ');
     const account = isAdmin() ? `<div class="pm-sec">帳號</div>${p.needsLogin ? `<p class="pm-acc-line small"><span class="pill-tag red">要重設登入才進得來</span> <button type="button" class="btn small danger-outline" data-pm-reset="${id}">重設登入…</button></p>` : ''}<p class="pm-acc-line small">跨專案角色、重設登入、停用、交接管理員 <button type="button" class="link small" data-adm="accounts">在管理員設定 › 帳號與救援 ›</button></p>` : ''; // 匯入後登入不在備份裡的人，這裡直接給重設登入
@@ -14107,7 +14862,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       perm.gs = s; perm.gsEvents = ev.items; perm.aiTools = tools;
     } catch (err) { perm.gs = { error: err.message }; }
     perm.gsLoading = false;
-    if (state.page === 'perm' && perm.tab === 'admin' && perm.adm === 'group') drawPerm();
+    if (state.page === 'perm' && perm.tab === 'admin' && ['group', 'tools'].includes(perm.adm)) drawPerm();
   }
   function groupJoinHtml() {
     const gs = perm.gs;
@@ -14133,17 +14888,18 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   function permGroupHtml() {
     return `<div class="pm-projs">
       <div class="pm-card pm-setrow pm-group-name"><label for="pm-group-name">群組名稱</label><input id="pm-group-name" maxlength="30" value="${esc(BASE_TITLE)}" aria-describedby="pm-gn-hint"><button type="button" class="btn small primary" data-pp="groupname">儲存</button><span class="muted small" id="pm-gn-hint">顯示在登入頁、左上角、分頁標題與 AI 接入設定。</span></div>
-      ${groupToolsHtml()}
       ${groupJoinHtml()}</div>`;
   }
   // 可以用的 AI 工具（全站一份）：取消勾選的只擋新接入，至少留一個開著；改的紀錄在「群組異動紀錄」
   function groupToolsHtml() {
+    if (!perm.gs && !perm.gsLoading) loadGroupSettings();
     const d = perm.aiTools;
-    if (!d?.tools?.length) return '';
+    if (perm.gs?.error) return `<p class="error pm-pad">${esc(perm.gs.error)}</p>`;
+    if (!d?.tools?.length) return '<p class="muted pm-pad">載入中…</p>';
     const nOn = d.tools.filter(t => t.on).length;
     return `<div class="pm-card pm-setrow"><label for="pm-launch-transport">AI 接入模式</label><select data-ui-sel id="pm-launch-transport"><option value="mcp">MCP</option><option value="rest"${d.transport === 'rest' ? ' selected' : ''}>REST</option></select><button type="button" class="btn small primary" data-pp="transport">儲存</button><span class="muted small">套用到全站之後複製的一行啟動指令。</span></div>
       <div class="pm-card pm-tools"><div class="pm-card-head"><strong>可以用的 AI 工具</strong><span class="grow"></span><button type="button" class="btn small primary" data-pp="aitools">儲存</button></div>
-      <p class="muted small pm-tools-hint">取消勾選的工具不會出現在「我的 AI › 接入」，也拿不到接入文字與一行啟動。已經用它接好的 AI 照常運作。全站一份，不分專案；至少要留一個開著。改的紀錄在下面的「群組異動紀錄」。</p>
+      <p class="muted small pm-tools-hint">取消勾選的工具不會出現在「我的 AI › 接入」，也拿不到接入文字與一行啟動。已經用它接好的 AI 照常運作。全站一份，不分專案；至少要留一個開著。異動紀錄在群組設定。</p>
       <div class="pm-tools-list" role="group" aria-label="可以用的 AI 工具">${d.tools.map(t => `<label class="chk"><input type="checkbox" data-pm-tool="${esc(t.key)}"${t.on ? ' checked' : ''}> ${esc(toolName(t.key) || t.name)}${t.key === 'other' ? '<span class="muted small">opencode、Gemini CLI、Cursor 等</span>' : ''}</label>`).join('')}</div>
       ${nOn <= 1 ? '<p class="muted small pm-tools-hint">只剩一個開著：要關它，先打開另一個。</p>' : ''}</div>`;
   }
@@ -14163,7 +14919,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <button type="button" role="menuitem" data-pp="log">異動紀錄</button>
           <button type="button" role="menuitem" data-pp="archive" ${blocked ? `aria-disabled="true" title="${esc(why)}"` : ''}>封存…${blocked ? `<span class="pm-sub">${esc(why)}</span>` : ''}</button></div>` : '';
       const last = p.archived ? `<span class="pm-arch-acts"><button type="button" class="btn small" data-pp="unarchive">還原</button>${isAdmin() ? '<button type="button" class="btn small danger-outline" data-pp="purge">永久刪除…</button>' : ''}</span>` // 封存的才能永久刪除（只有管理員）
-        : `<span class="pm-more-wrap"><button type="button" class="pm-more" data-pm-more="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${perm.moreOpen === p.id}" aria-label="${esc(p.name)} 的更多動作">⋯</button>${menu}</span>`;
+        : `<span class="pm-more-wrap"><button type="button" class="btn icon pm-more" data-pm-more="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${perm.moreOpen === p.id}" aria-label="${esc(p.name)} 的更多動作" title="${esc(p.name)} 的更多動作">⋯</button>${menu}</span>`;
       const log = open ? `<tr class="pm-log-tr" data-pj="${esc(p.id)}"><td colspan="6"><div class="pm-log-head"><b>異動紀錄 · ${esc(p.name)}</b><button type="button" class="link small" data-pp="log" aria-expanded="true">收起</button></div><ul class="pa-log">${(perm.events[p.id] || []).map(e => `<li><span class="muted small">${esc(fmtTime(e.at))}</span> ${esc(e.text)}</li>`).join('') || '<li class="muted small">還沒有紀錄</li>'}</ul></td></tr>` : '';
       return `<tr class="pm-prow${p.archived ? ' archived' : ''}" data-pj="${esc(p.id)}"><td class="c-pname"><b>${esc(p.name)}</b>${p.archived ? ' <span class="pill-tag grey">已封存</span>' : ''}</td><td class="c-code" data-label="API 代號" title="${esc(p.id)}">${esc(p.id)}</td><td class="c-num" data-label="成員">${p.memberCount}</td><td class="c-num2" data-label="未結案卡">${p.openCards}</td><td class="c-repo" data-label="程式庫">${repo}</td><td class="c-more">${last}</td></tr>${log}`;
     }).join('');
@@ -14187,7 +14943,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <button type="button" role="menuitem" data-pp="archive" ${blocked ? `aria-disabled="true" title="${esc(why)}"` : ''}>🗄 封存專案<span class="pm-sub">${blocked ? esc(why) : '可還原'}</span></button>
           <button type="button" role="menuitem" aria-disabled="true" class="pm-off" data-pp="noop" title="只有管理員能永久刪除">🗑 永久刪除<span class="pm-sub">只有管理員</span></button></div>` : '';
       const last = p.archived ? '<span class="pm-arch-acts"><button type="button" class="btn small" data-pp="unarchive">還原</button></span>'
-        : `<span class="pm-more-wrap"><button type="button" class="pm-more" data-pm-more="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${perm.moreOpen === p.id}" aria-label="${esc(p.name)} 的更多動作">⋯</button>${menu}</span>`;
+        : `<span class="pm-more-wrap"><button type="button" class="btn icon pm-more" data-pm-more="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${perm.moreOpen === p.id}" aria-label="${esc(p.name)} 的更多動作" title="${esc(p.name)} 的更多動作">⋯</button>${menu}</span>`;
       const log = perm.openLog === p.id ? `<tr class="pm-log-tr" data-pj="${esc(p.id)}"><td colspan="6"><div class="pm-log-head"><b>異動紀錄 · ${esc(p.name)}</b><button type="button" class="link small" data-pp="log" aria-expanded="true">收起</button></div><ul class="pa-log">${(perm.events[p.id] || []).map(e => `<li><span class="muted small">${esc(fmtTime(e.at))}</span> ${esc(e.text)}</li>`).join('') || '<li class="muted small">還沒有紀錄</li>'}</ul></td></tr>` : '';
       return `<tr class="pm-prow${p.archived ? ' archived' : ''}" data-pj="${esc(p.id)}"><td class="c-pname"><b>${esc(p.name)}</b>${p.archived ? ' <span class="pill-tag grey">已封存</span>' : ''}</td><td class="c-code" data-label="API 代號" title="${esc(p.id)}">${esc(p.id)}</td><td class="c-num" data-label="成員">${p.memberCount}</td><td class="c-num2" data-label="未結案卡">${p.openCards}</td><td class="c-repo" data-label="程式庫">${repo}</td><td class="c-more">${last}</td></tr>${log}`;
     }).join('');
@@ -14258,26 +15014,26 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const list = perm.disabled || [];
     return list.length ? `<section class="wpanel pm-disabled" aria-label="已停用的成員"><div class="pm-sec">已停用的成員</div>${list.map(p => `<div class="pm-set"><div class="pm-set-t"><b>${esc(p.name)} <span class="pill-tag">已停用</span></b><span class="pm-sub">登入和他的 AI 都不能用；恢復後他要重新登入，AI 要他重發 Token</span></div><button type="button" class="btn small" data-pm-enable="${esc(p.participantId)}">${L('恢復', 'Restore')}</button></div>`).join('')}</section>` : '';
   }
+  matchMedia('(max-width: 899px)').addEventListener('change', () => { if (state.page === 'perm') drawPerm(); });
   function drawPerm() {
     const box = $('#page-work');
     if (state.page !== 'perm') return;
     const keep = document.activeElement?.id, top = box.scrollTop, admin = isAdmin();
-    if (ADM_OLD_TABS.includes(perm.tab)) Object.assign(perm, { adm: perm.tab, tab: 'admin' }); // 專案、邀請、群組、系統搬到管理員設定
-    if (admin && perm.tab === 'leadproj') Object.assign(perm, { tab: 'admin', adm: 'projects' }); // 管理員的專案管理在管理員設定
-    if (!admin && !['roles', 'skills', ...(myLeadRows().length ? ['leadproj'] : [])].includes(perm.tab)) perm.tab = 'members'; // leader 有成員、角色、技能分頁；PLAT-381 加專案管理
-    const onAdm = perm.tab === 'admin', onLead = perm.tab === 'leadproj';
-    if (!onAdm && !onLead) perm.lastMemTab = perm.tab;
-    if (state.permTab !== perm.tab) { state.permTab = perm.tab; drawChrome(); }
-    // 管理員設定、成員管理分兩頁（頭像選單各一項），頂端互相連過去
-    const title = onLead ? `<h2>📁 專案管理</h2><span class="muted small">你是 leader 的專案 · 新增、永久刪除專案請找管理員 ${esc(state.projMeta.adminName || '')}</span>` : onAdm ? '<h2>⚙️ 管理員設定</h2><span class="muted small">只有管理員看得到 · 成員、角色、技能在 <button type="button" class="link small" data-pm-page="members">👥 成員管理 ›</button></span>'
-      : `<h2>👥 成員管理</h2><span class="muted small">群組管理員：${esc(state.projMeta.adminName || '')}${admin ? ' · <button type="button" class="link small" data-adm="">⚙️ 管理員設定 ›</button>' : ' · 你是 leader'}</span>`;
-    const tabs = onAdm || onLead ? '' : `<div class="seg-scope pm-tabs" role="tablist" aria-label="分頁">${[['members', '成員'], ['roles', '角色'], ['skills', '技能']].map(([k, t]) => `<button type="button" role="tab" data-pm-tab="${k}" aria-selected="${perm.tab === k}" aria-pressed="${perm.tab === k}">${t}</button>`).join('')}</div>`;
-    const body = onLead ? permLeadProjectsHtml() : onAdm ? admBodyHtml() : perm.tab === 'skills' ? permSkillsHtml() : perm.tab === 'roles' ? permRolesHtml() : permView() === 'byMember' ? permByMemberHtml() : permByProjectHtml();
-    const head = onAdm && perm.adm && narrowPerm() ? '' : `<div class="work-head"><div class="work-title">${title}</div>${tabs}</div>`; // 手機點進區塊：只留「‹ 管理員設定」和區塊名稱
-    box.innerHTML = `${head}
+    if ((perm.section && !canOpenAdminSection(perm.section)) || (perm.tab === 'admin' && !admin)) {
+      setAdminSection(null);
+      syncUrl(true);
+    }
+    const cur = activeAdminSection(), narrow = narrowPerm();
+    const list = narrow && !perm.section;
+    const [, icon, title, description] = ADM_SECS.find(([key]) => key === cur);
+    const info = !admin && cur === 'projects' ? '只顯示你負責的專案' : description;
+    const back = narrow ? '<button type="button" class="ph-back pm-back" data-adm-back>‹ 管理員設定</button>' : '';
+    const head = `<header class="adm-section-head">${back}<h2 class="adm-h"><span aria-hidden="true">${icon}</span> ${title}${cur === 'todo' && admTodoN() ? ` · ${admTodoN()}` : ''}</h2><p class="muted small adm-desc">${info}</p></header>`;
+    state.permTab = perm.tab;
+    drawAdminSidebar();
+    box.innerHTML = `
       ${admin ? updBanner() : ''}
-      ${admin || onLead ? '' : `<div class="pm-banner">你是 <b>${esc(myLeadProjects().map(projName).join('、'))}</b> 的 leader，可以加入或移出${esc(myLeadProjects().map(projName).join('、'))}的成員。其他專案只能看。</div>`}
-      <section class="wpanel pm-panel pm-tab-${perm.tab}${onAdm ? ` adm-sec-${perm.adm || 'list'}` : ''}">${body}</section>
+      ${list ? admNavHtml(null, true) : `<section class="adm-main wpanel pm-panel pm-tab-${perm.tab} adm-sec-${cur}">${head}${!admin && cur === 'members' ? `<div class="pm-banner">你是 <b>${esc(myLeadProjects().map(projName).join('、'))}</b> 的 leader，可以加入或移出${esc(myLeadProjects().map(projName).join('、'))}的成員。其他專案只能看。</div>` : ''}${admBodyHtml(cur)}</section>`}
       <div id="pm-bar" class="pm-bar" role="region" aria-label="未儲存的變更" hidden></div>`;
     box.scrollTop = top;
     drawPermBar();
@@ -14474,7 +15230,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     return `<p class="muted small pr-note">本專案角色只出現在該專案的角色選單（建 AI、設人類角色都能選）。內建角色（PO、PG、UX…）所有專案共用，不在這裡改。</p>` + pjs.map(pj => {
       const defs = projRoleDefs(pj, true);
       const row = d => `<div class="pr-row${d.status === 'disabled' ? ' off' : ''}"><span class="pr-key" aria-hidden="true">${esc(d.key)}</span><div class="pr-main"><b>${esc(d.role)}</b> <span class="tag pr-tag">本專案</span>${d.status === 'disabled' ? ' <span class="tag pr-off">已停用</span>' : ''}<div class="muted small">${d.inUse} 個成員在用 · ${esc(mmdd(d.createdAt))} ${esc(d.createdByName || '')} 建立</div></div>
-        <div class="pr-acts"><button type="button" class="link small" data-pr-edit="${esc(d.key)}" data-pj="${esc(pj)}">編輯</button><button type="button" class="link small" data-pr-toggle="${esc(d.key)}" data-pj="${esc(pj)}">${d.status === 'disabled' ? '啟用' : '停用'}</button>${d.inUse ? '' : `<button type="button" class="link small danger-text" data-pr-del="${esc(d.key)}" data-pj="${esc(pj)}">刪除</button>`}</div></div>`;
+        <div class="pr-acts"><button type="button" class="btn small" data-pr-edit="${esc(d.key)}" data-pj="${esc(pj)}">編輯</button><button type="button" class="btn small" data-pr-toggle="${esc(d.key)}" data-pj="${esc(pj)}">${d.status === 'disabled' ? '啟用' : '停用'}</button>${d.inUse ? '' : `<button type="button" class="btn small danger-outline" data-pr-del="${esc(d.key)}" data-pj="${esc(pj)}">刪除</button>`}</div></div>`;
       return `<section class="pr-proj" aria-label="${esc(projName(pj))} 的本專案角色"><div class="pr-head"><b>${esc(projName(pj))} · 角色</b><button type="button" class="btn small" data-pr-new="${esc(pj)}">＋ 跟 AI 討論新角色</button></div>
         ${defs.map(row).join('') || '<p class="muted small pr-empty">還沒有本專案角色。按「＋ 跟 AI 討論新角色」，在私訊跟自己的 AI 討論，它會送角色提案卡，你按「建立角色」才生效。</p>'}</section>`;
     }).join('');
@@ -14597,10 +15353,6 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const t = e.target;
     // 「⋯」選單開著時，點外面就關
     if (perm.moreOpen && !t.closest('.pm-more-wrap')) { perm.moreOpen = null; drawPerm(); if (!t.closest('[data-pm-more]')) return; }
-    const pg = t.closest('[data-pm-page]'); // 專案管理 ⇄ 成員管理
-    if (pg) return openPermTab(pg.dataset.pmPage);
-    const tab = t.closest('[data-pm-tab]');
-    if (tab) { perm.tab = tab.dataset.pmTab; if (perm.tab === 'skills') skv.data = null; if (state.page === 'perm' && isAdmin()) loadInvites(); Object.assign(perm, { picker: false, addOpen: false, mobileDetail: false, moreOpen: null }); return drawPerm(); } // 切換檢視不丟變更
     const vw = t.closest('[data-pm-view]');
     if (vw) { Object.assign(perm, { memView: vw.dataset.pmView, picker: false, addOpen: false, mobileDetail: false }); return drawPerm(); }
     const gm = t.closest('[data-pm-goto-mem]'), gp = t.closest('[data-pm-goto-proj]');
@@ -14726,7 +15478,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       return loadGroupSettings(); // 異動紀錄多一筆
     }
     if (a === 'noop') { drawPerm(); return toast('只有管理員能永久刪除專案'); } // PLAT-381
-    if (a === 'members') return psetAct('members', id);
+    if (a === 'members') return openProjectSettings(id, 'membership');
     if (a === 'groupname') {
       const name = $('#pm-group-name').value.trim();
       if (!name) return toast('請輸入群組名稱');
@@ -15337,7 +16089,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <div class="copy-row"><code class="val inv-url" id="inv-url">${esc(out.url)}</code><button class="btn small" type="button" data-inv="copy">複製</button></div>
       <div id="inv-qr" class="qr"></div>
       <p class="inv-count" id="inv-count"><span>剩 <b id="inv-cd"></b> 失效</span></p>
-      <div class="row inv-acts"><button class="btn" type="button" data-inv="regen">重新產生</button><button class="btn danger" type="button" data-inv="cancel">作廢</button></div>
+      <div class="row inv-acts"><button class="btn" type="button" data-inv="regen">重新產生</button><button class="btn danger-outline" type="button" data-inv="cancel">作廢</button></div>
       ${iv.ttl === '7d' ? `<p class="inv-ttl-warn">⚠ 有效 7 天：${INV_RISK}</p>` : ''}
       <p class="muted small">重新產生：舊連結立刻失效，用同樣的有效時間（${esc(INV_TTLS.find(t => t[0] === iv.ttl)?.[1] || '24 小時')}）重新計時。</p>`, { size: 'narrow' });
     try {
@@ -15476,7 +16228,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const sentLabel = d.mode === 'supabase' ? L('這台伺服器最後一次送出即時事件', 'Last realtime event sent by this server') : L('最後一次送出即時事件', 'Last realtime event sent');
     const sentSub = d.mode === 'supabase' ? L('平台有多台伺服器，可能顯示尚未送出', 'Multiple servers handle requests, so this may show none sent yet') : '';
     return `<div class="pm-card adm-rt-card">
-      <div class="pm-card-head"><strong>${L('即時通道', 'Realtime channel')}</strong><span class="pill-tag ${pill}">${esc(modeLabel)}</span><span class="grow"></span><button type="button" class="link small" data-adm-rt-reload>重新整理</button></div>
+      <div class="pm-card-head"><strong>${L('即時通道', 'Realtime channel')}</strong><span class="pill-tag ${pill}">${esc(modeLabel)}</span><span class="grow"></span><button type="button" class="btn small" data-adm-rt-reload>重新整理</button></div>
       ${row(L('目前通道', 'Current channel'), modeLabel, reason)}
       ${d.mode !== 'polling' ? row(sentLabel, fmtRtTime(lastAt), sentSub) : ''}
       ${row(L('輪詢間隔', 'Polling interval'), pollText)}
@@ -15574,7 +16326,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const projText = iv => iv.projects.map(x => projName(x) + (iv.roles?.[x] ? ` · ${iv.roles[x]}` : '')).join('、') + (!iv.roles && iv.role ? ` · ${iv.role}` : '') || (iv.kind === 'reset' ? '—' : '還沒有專案');
     const acts = iv => iv.status === '有效' ? `<button type="button" class="btn small" data-pm-inv-regen="${esc(iv.id)}">重新產生</button><button type="button" class="btn small" data-pm-inv-cancel="${esc(iv.id)}">作廢</button>`
       : iv.status === '已使用' ? '' : `<button type="button" class="btn small primary" data-pm-inv-regen="${esc(iv.id)}">重發</button>`;
-    return `<div class="pm-projs"><div class="pm-card"><div class="pm-card-head"><strong>最近 7 天的邀請</strong><span class="muted small">連結只能用一次，有效時間在產生時選（預設 24 小時）；過期可以「重發」，不需要就「作廢」</span><span class="grow"></span><button type="button" class="link small" data-pm-inv-reload>重新整理</button><button type="button" class="btn primary small" data-pm-invite>＋ 邀請新的人</button></div>
+    return `<div class="pm-projs"><div class="pm-card"><div class="pm-card-head"><strong>最近 7 天的邀請</strong><span class="muted small">連結只能用一次，有效時間在產生時選（預設 24 小時）；過期可以「重發」，不需要就「作廢」</span><span class="grow"></span><button type="button" class="btn small" data-pm-inv-reload>重新整理</button><button type="button" class="btn primary small" data-pm-invite>＋ 邀請新的人</button></div>
       ${perm.invites.length ? `<table class="pm-table pm-itable"><thead><tr><th scope="col">名字</th><th scope="col" class="c-proj">專案與角色</th><th scope="col" class="c-st">狀態</th><th scope="col" class="c-iact"><span class="sr-only">動作</span></th></tr></thead><tbody>
         ${perm.invites.map(iv => `<tr class="pm-irow"><td class="c-name"><b>${esc(iv.name)}</b>${iv.kind === 'reset' ? '<span class="pill-tag yellow">重設登入</span>' : ''}</td><td class="c-proj">${esc(projText(iv))}</td><td class="c-st"><span class="inv-st ${cls[iv.status]}">${esc(st(iv))}</span></td><td class="c-iact">${acts(iv)}</td></tr>`).join('')}</tbody></table>`
         : '<p class="muted small pm-pad">最近 7 天沒有邀請。按「＋ 邀請新的人」邀請新成員。</p>'}</div></div>`;

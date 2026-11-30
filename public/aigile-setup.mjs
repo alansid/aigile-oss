@@ -20,6 +20,7 @@
 //   有指定（角色或 AI）的技能一律裝 .aigile/<代號>/skills（同資料夾別的 AI 不會載入）
 //   --mode（codex、antigravity 用）：對話接續方式；設 WAKE_CMD 指向對應喚醒腳本（有事才在背景跑一輪）
 //   --skills-only 只同步技能（主人在網頁按「同步」時用），不動 watcher
+//   --project <專案代號> 只同步這個專案的技能（網頁按「同步這個專案」時帶）；別的專案的技能照舊不動
 //   Token 先讀 .aigile/<代號>/.token；沒有檔才用環境變數 AIGILE_TOKEN_<代號>（例 AIGILE_TOKEN_PG）或 AIGILE_TOKEN。
 //   環境變數跟檔案不一樣會提醒（舊的環境變數會蓋掉 watcher 讀的檔案，換了 Token 還是 401）。代理：設 HTTPS_PROXY 並加 NODE_USE_ENV_PROXY=1。
 // 結束碼：0 全部完成；1 某一步失敗（最後一行寫卡在哪、怎麼辦，照著告訴所屬人類，不要自己換寫法重試）
@@ -47,6 +48,7 @@ const inCodexSandbox = process.env.CODEX_SANDBOX_NETWORK_DISABLED === '1';
 const bundled = args.includes('--bundled');
 const restMode = args.includes('--no-mcp');
 const SKILLS_ONLY = args.includes('--skills-only');
+const SCOPE = opt('project');
 // 工具：這次有帶 --tool 就用它（並記進 watcher.env 的 SKILL_TOOL）；沒帶就用上次記的；都沒有才自己判斷
 const envTool = (() => { try { return /^SKILL_TOOL=(.*)$/m.exec(fs.readFileSync(path.join('.aigile', AGENT || '_', 'watcher.env'), 'utf8'))?.[1].trim() || ''; } catch { return ''; } })();
 const TOOL = opt('tool') || envTool || (process.env.CLAUDECODE === '1' ? 'claude' : process.env.CODEX_SANDBOX_NETWORK_DISABLED !== undefined || process.env.CODEX_HOME ? 'codex' : 'other');
@@ -123,11 +125,13 @@ if (opt('model')) {
 async function syncSkills() {
   REPORT = true;
   if (!['claude', 'codex', 'antigravity', 'copilot', 'other'].includes(TOOL)) fail('技能', `--tool 只能是 claude、codex、antigravity、copilot、other（收到 ${TOOL}）`, '照接入設定寫的 --tool 原樣執行');
-  await report('/api/me/skills/sync-status', { state: 'running', tool: TOOL, setupSha: SELF_SHA });
+  await report('/api/me/skills/sync-status', { state: 'running', tool: TOOL, setupSha: SELF_SHA, ...(SCOPE ? { project: SCOPE } : {}) });
   const r = await fetch(BASE + '/api/me/skills', { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Aigile-Source': 'setup' }, signal: AbortSignal.timeout(20_000) }).catch(() => null);
   if (!r || r.status === 404) return out('（平台沒有技能庫，略過技能）');
   if (!r.ok) fail('技能', `/api/me/skills 回 HTTP ${r.status}`, '把這行告訴所屬人類');
-  const list = (await r.json()).items;
+  const data = await r.json(), all = data.items;
+  const inScope = pj => !SCOPE || pj === SCOPE;
+  const list = all.filter(it => inScope(it.project)); // --project：只處理這個專案的
   const root = { claude: '.claude/skills', codex: '.agents/skills', antigravity: '.agents/skills', copilot: '.agents/skills' }[TOOL] || path.join(DIR, 'skills');
   // 249：有指定（角色或 AI）的技能一律裝到自己的代號資料夾（同資料夾的別的 AI 不會載入）；發給所有 AI 的才照 --tool 裝到共用區
   // 平台回 own；舊平台沒有 own 時照舊看 roles
@@ -149,6 +153,8 @@ async function syncSkills() {
   let add = 0, upd = 0, rm = 0;
   for (const [name, m] of Object.entries(man)) {
     const w = want.get(name);
+    // --project：別的專案的（或認不出專案的舊紀錄）不動
+    if (SCOPE && !w && !inScope(m.project || mark(m.dir)?.project || all.find(it => it.name === name)?.project)) continue;
     if (w && m.dir === dirOf(w)) continue;
     if (mine(m.dir)) fs.rmSync(m.dir, { recursive: true, force: true });
     delete man[name];
@@ -171,9 +177,9 @@ async function syncSkills() {
     for (const x of pkg.files) if (path.isAbsolute(x.path) || x.path.split('/').some(seg => !seg || seg === '.' || seg === '..')) fail('技能', `${name} 有不合法的檔名 ${x.path}`, '不要安裝，告訴所屬人類');
     fs.rmSync(dir, { recursive: true, force: true });
     for (const x of pkg.files) { const p = path.join(dir, ...x.path.split('/')); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, x.text); }
-    fs.writeFileSync(path.join(dir, '.aigile-skill.json'), JSON.stringify({ agent: AGENT, skillId: it.skillId, version: it.version, sha256: it.sha256 }));
+    fs.writeFileSync(path.join(dir, '.aigile-skill.json'), JSON.stringify({ agent: AGENT, skillId: it.skillId, version: it.version, sha256: it.sha256, project: it.project }));
     man[name] ? upd++ : add++;
-    man[name] = { skillId: it.skillId, version: it.version, sha256: it.sha256, dir };
+    man[name] = { skillId: it.skillId, version: it.version, sha256: it.sha256, dir, project: it.project };
   }
   fs.mkdirSync(DIR, { recursive: true });
   fs.writeFileSync(manPath, JSON.stringify(man, null, 1));
@@ -187,11 +193,24 @@ async function syncSkills() {
   // 回報裝了哪些版本（技能庫的「已裝」）；同資料夾別的 AI 已裝同一版也算
   // 另帶位置類別（own＝自己的代號資料夾、shared＝共用區）、工具、同步工具的 SHA-256
   const done = [...want.values()].filter(it => mark(dirOf(it))?.sha256 === it.sha256);
-  await report('/api/me/skills/installed', { skillIds: done.map(it => it.skillId), places: Object.fromEntries(done.map(it => [it.skillId, isPack(it) || path.dirname(dirOf(it)) === own ? 'own' : 'shared'])), tool: TOOL, setupSha: SELF_SHA });
+  // 共用區裡別的 AI 裝的、不是你專案的技能（同資料夾的 AI 都會讀到）→ 只提醒，不動它
+  // 標記寫了專案：只看是不是你實際所在的專案（平台給的 projects；舊平台沒給才用技能清單推），不同專案可以有同名技能；
+  // 舊的標記沒寫專案：才用名稱判斷，名稱不在你的技能清單裡就算
+  const myPjs = new Set(Array.isArray(data.projects) ? data.projects : all.map(it => it.project)), myNames = new Set(all.map(it => it.name));
+  let sharedOthers = [];
+  if (path.resolve(root) !== path.resolve(own)) {
+    try {
+      sharedOthers = fs.readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => [d.name, mark(path.join(root, d.name))])
+        .filter(([name, m]) => m && m.agent !== AGENT && (m.project ? !myPjs.has(m.project) : !myNames.has(name))).map(([name]) => name).sort();
+    } catch {}
+  }
+  const ir = await report('/api/me/skills/installed', { skillIds: done.map(it => it.skillId), places: Object.fromEntries(done.map(it => [it.skillId, isPack(it) || path.dirname(dirOf(it)) === own ? 'own' : 'shared'])), tool: TOOL, setupSha: SELF_SHA, sharedOthers, ...(SCOPE ? { project: SCOPE } : {}) });
   REPORT = false;
+  if (ir && !ir.ok) { const e = await ir.json().catch(() => ({})); out(`! 平台沒記下這次的結果：${e.error?.message || `HTTP ${ir.status}`}`); } // 例：只同步的專案你已經不在了
   const nOwn = Object.values(man).filter(m => path.dirname(m.dir) === own).length;
-  out(`✓ 技能（${TOOL} → ${root.replace(/\\/g, '/')}）：新裝 ${add}、更新 ${upd}、移除 ${rm}，共 ${Object.keys(man).length} 個${nOwn && own !== root ? `；其中指定給你的 ${nOwn} 個在 ${own.replace(/\\/g, '/')}（新對話開始時讀一次）` : ''}`);
+  out(`✓ 技能${SCOPE ? `【只同步 ${SCOPE}】` : ''}（${TOOL} → ${root.replace(/\\/g, '/')}）：新裝 ${add}、更新 ${upd}、移除 ${rm}，共 ${Object.keys(man).length} 個${nOwn && own !== root ? `；其中指定給你的 ${nOwn} 個在 ${own.replace(/\\/g, '/')}（新對話開始時讀一次）` : ''}`);
   if (skipped.length) out(`! 沒裝：${skipped.join('；')}`);
+  if (sharedOthers.length) out(`! 同資料夾有別的專案的技能（${sharedOthers.join('、')}，在 ${root.replace(/\\/g, '/')}），別的 AI 也會讀到，建議分開資料夾`);
   // 有技能包就印啟動參數（絕對路徑，不靠從哪個資料夾開）
   const packs = Object.entries(man).filter(([, m]) => path.dirname(m.dir) === plugins).map(([n]) => n);
   if (packs.length) out(`✓ 技能包 ${packs.join('、')} 在 ${path.resolve(plugins)}。要用的話這樣啟動 Claude Code（新裝或更新後要重開對話）：claude --plugin-dir "${path.resolve(plugins)}"`);
@@ -563,7 +582,7 @@ out(TOOL === 'copilot' ? '完成：接好後開 Copilot CLI 叫它（一行啟�
 } catch (e) {
   if (!(e instanceof Done)) {
     // 同步技能時失敗：把失敗的那一行回報平台（主人的同步清單顯示，平台私訊主人）
-    if (REPORT) await report('/api/me/skills/sync-status', { state: 'failed', lastLine: e instanceof Stop ? LAST : `腳本出錯：${e.message}`, tool: TOOL, setupSha: SELF_SHA });
+    if (REPORT) await report('/api/me/skills/sync-status', { state: 'failed', lastLine: e instanceof Stop ? LAST : `腳本出錯：${e.message}`, ...(SCOPE ? { project: SCOPE } : {}), tool: TOOL, setupSha: SELF_SHA });
     if (!(e instanceof Stop)) throw e;
     process.exitCode = 1;
   }

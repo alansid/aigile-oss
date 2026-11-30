@@ -726,9 +726,48 @@ CREATE TABLE IF NOT EXISTS card_steps (
   status TEXT NOT NULL,
   revision INTEGER NOT NULL,
   reason TEXT,
+  sha TEXT,                            -- 「回報 SHA」標完成時帶的 40 碼 SHA（migrations/023）
   by_id TEXT NOT NULL,
   at TEXT NOT NULL,
   PRIMARY KEY (card_seq, flow_id, step_id)
 );
 -- 請示掛在哪張卡：讀請示時用訊息找卡
 CREATE INDEX IF NOT EXISTS idx_card_msgs_msg ON card_msgs (message_id);
+
+CREATE TABLE IF NOT EXISTS batches (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_batches_project ON batches (project, updated_at);
+
+CREATE TABLE IF NOT EXISTS batch_versions (
+  batch_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  content TEXT NOT NULL,
+  by_id TEXT NOT NULL,
+  at TEXT NOT NULL,
+  PRIMARY KEY (batch_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS card_exceptions (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_seq INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  repo TEXT,
+  from_sha TEXT,
+  to_sha TEXT,
+  round_id TEXT,
+  reason TEXT NOT NULL,
+  details TEXT NOT NULL,
+  by_id TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_card_exceptions_card ON card_exceptions (card_seq, seq);

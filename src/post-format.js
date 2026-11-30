@@ -1,6 +1,6 @@
 // AI 發文的格式檢查。只擋 AI 一看就會改的錯（回 400 附正確範例），判斷模糊的只警告。
 // 同一位作者、同一草稿（同 requestId 或第一行相同）最多擋 2 次，第 3 次照送並在 warnings 說明。
-import { optionWarnings } from './questions.js';
+import { optionWarnings, NO_BUTTONS } from './questions.js';
 export const TAGS = ['接單', '進度', '完成', '需確認', '受阻', '交接', '通知', '回覆', '決策紀錄', '簽到', 'AI 簽到', '文件', '退回', '回報', '已 push', '已發布', '已部署'];
 export const MAX_BLOCKS = 2;
 const TAG_LIST = '[接單]、[進度]、[完成]、[需確認]、[受阻]、[交接]、[通知]、[回覆]、[決策紀錄]';
@@ -16,14 +16,14 @@ function dist1(a, b) { // 兩字串的編輯距離是否 ≤1（差一個字、�
 }
 const known = tag => TAGS.includes(tag) || /^進度[^\]\n]{0,6}$/.test(tag);
 
-const OPTION_EXAMPLE = '範例（中間不空行、不加粗、不加項目符號）：\n問題1：要不要今天上線？\n選項：\nA. 今天上線\nB. 明天再上';
+const OPTION_EXAMPLE = '範例：\n問題1：要不要今天上線？\n選項：\nA. 今天上線\nB. 明天再上';
 
 // 回 { blocks: [擋下的原因（含範例）], warnings: [只提醒的] }
 export function formatProblems(text, { replyFrom } = {}) {
   const blocks = [], warnings = [];
   // PO msg_bZlNJxxk7GH2vWp7 選 A：只擋有 A./B. 條列卻變不成按鈕的 [需確認]；完全沒選項的（等人做事）照舊放行
   // 某一題沒解析到選項（可能是開放題）判斷模糊，照舊只警告（core 那邊的 optionWarnings）
-  if (optionWarnings(text).some(w => w.includes('沒有變成按鈕'))) blocks.push(`這則 [需確認] 有 A./B. 選項，但沒有變成按鈕：每題用「問題N：」開頭，下一行寫「選項：」，再緊接 2～6 行 A.～F.。${OPTION_EXAMPLE}`);
+  for (const w of optionWarnings(text)) if (w.includes(NO_BUTTONS)) blocks.push(`${w}${OPTION_EXAMPLE}`);
   if (Array.isArray(replyFrom) && new Set(replyFrom).size > 1) {
     blocks.push('replyFrom 一則最多一位：要多位接著動手就分開發，每則 replyFrom 只放一位，其他人放 recipientIds 當知會。範例：{"recipientIds":["p_甲","p_乙"],"replyFrom":["p_甲"]}');
   }

@@ -58,7 +58,7 @@ try {
   const tile = '.project-tile:has(.project-entry[data-proj="預設專案"])';
   assert.equal(await js(`document.querySelectorAll('${tile} .project-people .avatar').length`), 1, '新版專案卡顯示一位成員的頭像');
   assert.match(await js(`document.querySelector('${tile} .project-star').getAttribute('aria-label')`), /^Star /, '星號操作有英文名稱');
-  for (const [path, sel, label] of [['/p/main/work', '.work-head', '工作'], ['/p/main/messages', '.msg-text', '訊息'], ['/my-ai', '#ai-list', '我的 AI'], ['/members', '.pm-tabs', '成員管理']]) {
+  for (const [path, sel, label] of [['/p/main/work', '.work-head', '工作'], ['/p/main/messages', '.msg-text', '訊息'], ['/my-ai', '#ai-list', '我的 AI'], ['/members', '.adm-sec-members', '管理員設定']]) {
     await login(boss.token, path);
     await until(() => js(`!!document.querySelector(${JSON.stringify(sel)})`), 15000, label);
     await check(label);

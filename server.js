@@ -109,21 +109,27 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const loadStatic = createStaticCache(); // PLAT-460：gzip＋ETag／304＋Cache-Control
 const sendStatic = (res, r) => { res.writeHead(r.status, r.headers); res.end(r.body || undefined); };
 
-function serveStatic(req, res, pathname, origin) {
+// 長快取（跟正式站一樣）：網頁裡的 app.js、tour.js、style.css、early.js、i18n.js 網址帶內容版本（靜態檔快取算好的 ETag，檔案改了就變）；
+// ?v= 等於目前版本的請求快取一年，沒帶或舊版本的照舊每次問（沒變回 304）
+const ASSET_FILES = ['/app.js', '/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
+const assetVersions = () => Object.fromEntries(ASSET_FILES.map(f => { try { return [f, loadStatic(path.join(PUBLIC_DIR, f)).etag.replace(/[^\w-]/g, '').slice(0, 20)]; } catch { return [f, '']; } }));
+const LONG_CACHE = { 'Cache-Control': 'public, max-age=31536000, immutable' };
+
+function serveStatic(req, res, pathname, origin, v = null) {
   let rel;
   try { rel = pathname === '/' ? '/index.html' : decodeURIComponent(pathname); } catch { rel = '/'; }
   let file = path.normalize(path.join(PUBLIC_DIR, rel));
   if (file.startsWith(PUBLIC_DIR + path.sep) && !path.extname(file) && !fs.existsSync(file)) file = path.join(PUBLIC_DIR, 'index.html'); // /p/平台/訊息（起 /p/<代號>/messages） 等網頁路徑
-  if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile() || path.basename(file) === '_headers') { // _headers 是 Cloudflare 的標頭設定檔，不對外
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     return res.end('Not found');
   }
   const ext = path.extname(file).toLowerCase();
   const base = { ext, reqHeaders: req.headers, method: req.method, extraHeaders: PAGE_HEADERS };
   if (ext === '.html') { // 跟正式環境一樣：換上群組名與連結預覽
-    return handle.pageHtml(fs.readFileSync(file, 'utf8'), origin).then(html => sendStatic(res, staticResponse({ ...base, contentType: MIME['.html'], entry: bufferEntry(Buffer.from(html)) })));
+    return handle.pageHtml(fs.readFileSync(file, 'utf8'), origin, assetVersions()).then(html => sendStatic(res, staticResponse({ ...base, contentType: MIME['.html'], entry: bufferEntry(Buffer.from(html)) })));
   }
-  sendStatic(res, staticResponse({ ...base, contentType: MIME[ext] || 'application/octet-stream', entry: loadStatic(file) }));
+  sendStatic(res, staticResponse({ ...base, ...(v && ASSET_FILES.includes(rel) && v === assetVersions()[rel] ? { extraHeaders: { ...PAGE_HEADERS, ...LONG_CACHE } } : {}), contentType: MIME[ext] || 'application/octet-stream', entry: loadStatic(file) }));
 }
 
 // 公開部署：
@@ -142,7 +148,7 @@ http.createServer(async (req, res) => {
     let url;
     try { url = new URL(req.url, `${proto}://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, 'BAD_REQUEST', '網址不合法'); }
     const base = APP_ORIGIN || url.origin;
-    if (!url.pathname.startsWith('/api/') && !['/docs/ai-integration.md', '/docs/api-reference.md'].includes(url.pathname)) return await serveStatic(req, res, url.pathname, base);
+    if (!url.pathname.startsWith('/api/') && !['/docs/ai-integration.md', '/docs/api-reference.md'].includes(url.pathname)) return await serveStatic(req, res, url.pathname, base, url.searchParams.get('v'));
 
     const len = Number(req.headers['content-length'] || 0);
     if (len > MAX_BODY) { req.resume(); return sendJson(res, 413, 'PAYLOAD_TOO_LARGE', '請求內容過大'); }

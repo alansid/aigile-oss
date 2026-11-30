@@ -130,7 +130,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     };
   });
 
-  // 上傳一個檔（原始位元組）：?name=檔名&folderId=&declared=true&kb=1。多選上傳＝前端一個一個送，各自回成功或失敗原因
+  // 上傳一個檔（原始位元組）：?name=檔名&folderId=&kb=1（declared=true 選填，有帶記在稽核）。多選上傳＝前端一個一個送，各自回成功或失敗原因
   // kb=1＝上傳到知識庫（leader／管理員才能），會抽字、自動排整理卡；沒帶＝一般專案文件，只存原檔
   // kb=1&curate=0＝照樣抽字、搜得到原文，但不排整理卡（kb_org＝off）
   async function readUpload(req, me, pj, q, byteLimit) {
@@ -144,11 +144,10 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     try { bytes = await readBody(req, byteLimit, `檔案超過 ${byteLimit / 1048576} MB 上限`, 'FILE_TOO_LARGE'); }
     catch (e) { if (e instanceof ApiError && e.status === 413) throw await reject(413, e.code, e.message, Number(req.headers.get('content-length')) || byteLimit + 1); throw e; }
     if (!name) throw await reject(400, 'INVALID_REQUEST', '請用 ?name= 提供檔名（含副檔名）');
-    if (!declared) throw await reject(400, 'DECLARATION_REQUIRED', '上傳前必須聲明檔案不含程式碼與客戶個資（declared=true）');
     let info;
     try { info = inspectFile(name, bytes, byteLimit); }
     catch (e) { if (e instanceof FileRejected) throw await reject(e.status, e.code, e.message); throw e; }
-    return { name, bytes, info, reject };
+    return { name, bytes, info, reject, declared };
   }
 
   route('POST', '/api/projects/:id/docs', async ({ ctx, me, req, url, params }) => {
@@ -173,7 +172,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
       if (toKb || q.has('folderId')) throw invalid('附件由卡片指定保存位置');
     }
     const byteLimit = card ? Math.min(maxFileBytes, 10 * 1048576) : maxFileBytes;
-    const { name, bytes, info, reject } = await readUpload(req, me, pj, q, byteLimit);
+    const { name, bytes, info, reject, declared } = await readUpload(req, me, pj, q, byteLimit);
     let folderId = readFolderId(q.get('folderId')) || null;
     if (folderId?.startsWith('card-files:')) throw invalid('附件由卡片指定保存位置');
     if (folderId) await folderOf(pj, folderId);
@@ -197,7 +196,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     catch (error) { await docStorage.delete(`docs/${id}`).catch(() => {}); throw error; }
     if (toKb) await startIndex({ id, project: pj, ext: info.ext, sha256: hash }, bytes, me); // 背景抽字，不擋上傳
     const d = await db.get('SELECT * FROM docs WHERE id = ?', id);
-    await audit('upload', me, { ...d, declared: 1 }, {});
+    await audit('upload', me, { ...d, declared: declared ? 1 : 0 }, {});
     if (!card) await kbHooks.afterUpload?.(d, me); // 同名新文件取代舊的 → 引用舊文件的知識頁標可能過時
     if (!card || card.type !== '人類紀錄') await event(pj, me, `${me.name} 上傳文件「${name}」到 ${await pathOf(pj, folderId)}（${formatBytes(bytes.length)}${toKb ? (noCurate ? '，放進知識庫、不整理' : '，放進知識庫') : ''}）`);
     return { __status: 201, doc: docView(d, await peopleMap(ctx)) };

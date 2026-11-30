@@ -106,9 +106,15 @@ const docxMacro = zip([['[Content_Types].xml', '<Types/>'], ['word/document.xml'
     const msgs = (await json(amy.token, '/api/messages?limit=50')).body.items;
     assert.ok(msgs.some(m => m.file?.fileId === up.body.file.fileId), 'AC1 群組看得到');
 
-    // AC1（AI）：AI 也可以上傳，但必須帶聲明
-    assert.equal((await upload(ai.token, 'AI報告.pdf', pdf)).status, 201, 'AI 可上傳');
-    assert.equal(code(await upload(ai.token, 'AI報告2.pdf', pdf, { declared: false })), 'DECLARATION_REQUIRED', 'AI 未帶聲明被拒');
+    // AC1（AI）：AI 也可以上傳；聲明選填，有帶就記下、訊息寫「已聲明」，沒帶也收、不寫
+    const aiUp = await upload(ai.token, 'AI報告.pdf', pdf);
+    assert.equal(aiUp.status, 201, 'AI 可上傳');
+    assert.equal(aiUp.body.file.declared, true);
+    assert.match(aiUp.body.message.text, /已聲明不含程式碼與客戶個資/);
+    const aiNoDecl = await upload(ai.token, 'AI報告2.pdf', pdf, { declared: false });
+    assert.equal(aiNoDecl.status, 201, '沒帶聲明也收：' + JSON.stringify(aiNoDecl.body));
+    assert.equal(aiNoDecl.body.file.declared, false);
+    assert.doesNotMatch(aiNoDecl.body.message.text, /已聲明/, '沒聲明就不寫已聲明');
 
     // AC2：.exe 改名成 .pdf、含巨集的 Office 會被拒絕
     assert.equal(code(await upload(boss.token, '偽裝.pdf', exe)), 'FILE_SIGNATURE_MISMATCH', 'AC2 exe 偽裝 pdf');
@@ -118,9 +124,7 @@ const docxMacro = zip([['[Content_Types].xml', '<Types/>'], ['word/document.xml'
     assert.equal(code(await upload(boss.token, 'app.js', enc('console.log(1)'))), 'FILE_TYPE_NOT_ALLOWED', '白名單外');
     assert.equal(code(await upload(boss.token, 'a.zip', docx)), 'FILE_TYPE_NOT_ALLOWED', 'zip 不允許');
 
-    // AC3：未聲明、超過 10MB、總容量已滿 → 拒絕並顯示明確原因
-    const noDecl = await upload(boss.token, 'x.pdf', pdf, { declared: false });
-    assert.equal(code(noDecl), 'DECLARATION_REQUIRED'); assert.ok(noDecl.body.error.message.includes('聲明'));
+    // AC3：超過大小、總容量已滿 → 拒絕並顯示明確原因（沒聲明不再擋）
     const big = new Uint8Array(2 * 1024 * 1024 + 1); big.set(pdf);
     const tooBig = await upload(boss.token, 'big.pdf', big);
     assert.equal(code(tooBig), 'FILE_TOO_LARGE'); assert.ok(tooBig.body.error.message.includes('2 MB'));

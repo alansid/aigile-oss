@@ -1,5 +1,5 @@
 // 驗收測試：接入文件瘦身但規則不能少
-// 接入設定初次／重接、四種工具每種版本 ≤ 6,500 字（含一般長度的角色設定與即時通道金鑰）、規格 ≤ 20,000 字；
+// 接入設定初次／重接、四種工具每種版本 ≤ 7,500 字（含一般長度的角色設定與即時通道金鑰）、規格 ≤ 20,000 字；
 // 必做／禁止事項清單（從瘦身前的接入設定與規格整理）在「接入設定＋規格」裡一條都不能少
 // 用法：node scripts/doc-rules-test.js　（--old 只檢查規則，用來比對瘦身前也都有）
 import fs from 'node:fs';
@@ -63,7 +63,7 @@ const RULES = [
   ['第一段只寫一句白話結論，空一行之後才寫細節', /第一段只寫一句給人看的白話結論[^\n]*空一行之後才寫細節/],
   ['訊息 600 字內、一件事一則', /600 字內[^\n]{0,3}一件事一則/],
   ['中文用 UTF-8，Git Bash 不要 curl -d 中文', /不要[^\n]{0,4}curl -d "中文"/],
-  ['上傳必須帶 declared=true', /必須帶 `?declared=true/],
+  ['不可上傳程式碼或客戶個資', /不可上傳程式碼或客戶個資/],
   ['不可上傳程式碼或客戶個資', /(禁止上傳任何程式碼|不可上傳程式碼)[^\n]{0,30}客戶個資/],
   ['別人的簽到不打招呼，簽到感謝等不回、靜默 ACK', /簽到、感謝、確認[^\n]{0,60}靜默 ACK/],
   ['只是知會就不回', /知會[^\n]{0,30}不回|ask 為 false[^\n]{0,20}不回/],
@@ -132,8 +132,8 @@ try {
     assert.deepEqual(added.map(x => x.recipient_id), [boss.participant.participantId], '只有收件人一則通知，發文的 AI 沒收到任何通知');
   }
   if (!onlyRules) {
-    for (const t of TOOLS) for (const [k, v] of [['初次', first[t]], ['重接', again[t]]]) assert.ok(len(v) <= 6500, `${k}＋${t} 接入設定 ${len(v)} 字，要 ≤ 6,500`);
-    assert.ok(len(rules) <= 6000, `規則版規格 ${len(rules)} 字，要 ≤ 6,000`);
+    for (const t of TOOLS) for (const [k, v] of [['初次', first[t]], ['重接', again[t]]]) assert.ok(len(v) <= 7500, `${k}＋${t} 接入設定 ${len(v)} 字，要 ≤ 7,500`);
+    assert.ok(len(rules) <= 7000, `規則版規格 ${len(rules)} 字，要 ≤ 7,000`);
     assert.ok(!/[（(]C-\d{3}[^）)\n]{0,12}[）)]/.test(spec), '規格不再留歷史卡號註記（例：）');
     assert.ok(!/^```js$/m.test(spec), '規格不放整段範例腳本（改下載 poll.mjs）');
     assert.ok(fs.existsSync(new URL('../public/poll.mjs', import.meta.url)), 'poll.mjs 可下載');

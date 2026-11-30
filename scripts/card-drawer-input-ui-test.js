@@ -46,8 +46,7 @@ try {
   await js(`(() => { const ta = document.querySelector('#note-text'); ta.value = '客戶要的是左邊這版。'; ta.dispatchEvent(new Event('input', { bubbles: true }));
     const dt = new DataTransfer(); dt.items.add(new File(['sample agenda'], 'agenda.txt', { type: 'text/plain' }));
     ta.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); return true; })()`);
-  await until(() => js("!!document.querySelector('.dcompose [data-att-declare]')"), 5000, 'declare box');
-  await js("document.querySelector('.dcompose [data-att-declare]').click(); true");
+  await until(() => js("!!document.querySelector('.dcompose .att-grid .up-cell')"), 5000, 'attachment');
   await shot('work-1280-note');
   await js("document.querySelector('.dcompose [data-act=\"add-note\"]').click(); true");
   await until(() => js("!!document.querySelector('.timeline .tl-note') && /agenda\\.txt/.test(document.querySelector('.timeline .tl-note').innerText)"), 10000, 'note with file in timeline');
@@ -62,8 +61,8 @@ try {
   await js(`(() => { const ta = document.querySelector('#note-text'); ta.value = '兩個附件，第二個會失敗'; ta.dispatchEvent(new Event('input', { bubbles: true }));
     const dt = new DataTransfer(); dt.items.add(new File(['first'], 'first.txt', { type: 'text/plain' })); dt.items.add(new File(['second'], 'second.txt', { type: 'text/plain' }));
     ta.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })); return true; })()`);
-  await until(() => js("!!document.querySelector('.dcompose [data-att-declare]')"), 5000, 'declare box 2');
-  await js("document.querySelector('.dcompose [data-att-declare]').click(); document.querySelector('.dcompose [data-act=\"add-note\"]').click(); true");
+  await until(() => js("document.querySelectorAll('.dcompose .att-grid .up-cell').length === 2"), 5000, 'attachments 2');
+  await js("document.querySelector('.dcompose [data-act=\"add-note\"]').click(); true");
   await until(() => js("!!document.querySelector('.dcompose [data-act=\"att-retry\"]')"), 10000, '出現重試上傳附件');
   assert.equal(await js("!!document.querySelector('.dcompose [data-act=\"add-note\"]')"), false, '待重試時不顯示「記下」，避免再建一筆紀錄');
   let after = (await kit.call(liu.token, `/api/cards/${work.cardId}`)).body;
@@ -108,7 +107,7 @@ try {
   await js(`(() => { const ta = document.querySelector('.dcompose [data-cdraft^="h:"]'); ta.value = '匯出欄位都好了'; ta.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
   await shot('work-1280-handover');
   await js("document.querySelector('.dcompose [data-act=\"ho-go\"]').click(); true");
-  await until(() => js("/負責：王小明/.test(document.querySelector('.drawer-status')?.innerText || '')"), 10000, 'owner changed');
+  await until(() => js("/王小明/.test(document.querySelector('#card-drawer .dside')?.innerText || '')"), 10000, 'owner changed');
 
   // 3b. 退回：待確認、等你驗收的卡才有「退回」分頁，按鈕寫「退回給 …」，原因必填
   const vcard = await mk('工作', '驗收用的卡');

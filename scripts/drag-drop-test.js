@@ -15,9 +15,9 @@ const js = fs.readFileSync(appPath, 'utf8');
 const css = fs.readFileSync(cssPath, 'utf8');
 const en = fs.readFileSync(enPath, 'utf8');
 
-// A. 群組訊息頁（含訊息清單＋輸入框）拖放走 openUpload
+// A. 群組訊息頁（含訊息清單＋輸入框）拖放放進輸入框的附件格
 assert.match(js, /setDropZone\(msgPageEl,/, '綁定整個群組訊息頁 #page-messages');
-assert.match(js, /放開就上傳到群組（跟 📎 一樣的限制與聲明）[\s\S]{0,120}onFiles:\s*files\s*=>\s*openUpload\(files\)/, '群組拖檔走現有 openUpload 流程');
+assert.match(js, /放開就加到附件（跟 📎 一樣的限制）[\s\S]{0,120}onFiles:\s*files\s*=>\s*addComposerFiles\(files\)/, '群組拖檔放進附件格，不開視窗');
 
 // B. 卡片抽屜輸入區 .dcompose 拖放＋視覺提示
 assert.match(js, /e\.target\.closest\?\.\('\.dcompose'\)[\s\S]{0,200}drop-over[\s\S]{0,200}放開檔案以加入卡片附件/, '卡片輸入區有拖放提示框');

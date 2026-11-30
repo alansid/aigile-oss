@@ -170,7 +170,7 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
       await goto('/', '首頁');
       await js(`localStorage.setItem('aigile-switch-token', ${JSON.stringify(token)}); true`);
       await goto(page, '登入後的頁面');
-      await until(() => js("document.querySelector('#boot')?.hidden === true && document.querySelector('#app')?.hidden === false"), 20000, '登入完成');
+      await until(() => js("document.querySelector('#boot')?.hidden === true && document.querySelector('#app')?.hidden === false && (performance.getEntriesByName('aigile:shown').length > 0 || !!document.querySelector('[data-msg-reload]'))"), 20000, '登入完成'); // 外框先出、訊息後補：等整頁載好
     };
     const key = async (k, code = k) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, Tab: 9, Enter: 13 }[k] || 0 }); };
     const on = fn => listeners.add(fn);
@@ -180,5 +180,5 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
     await stopBrowsers(ws, kids);
     await removeBrowserFixture(dir);
   }
-  return { BASE, call, aiToken, sql, get, browser, stop };
+  return { BASE, call, aiToken, sql, get, browser, stop, dir }; // dir：測試另開一份伺服器讀同一個暫存庫
 }

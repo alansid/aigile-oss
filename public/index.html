@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Aigile-Switch</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <script src="/early.js"></script><!-- 開頁加速：app.js 下載時先發開頁請求 -->
   <link rel="stylesheet" href="/style.css">
   <script src="/i18n/i18n.js"></script>
 </head>
@@ -118,6 +119,7 @@
       </button>
         <button type="button" id="side-toggle" aria-controls="desktop-projects desktop-navigation" aria-keyshortcuts="[">«</button>
       </div>
+      <div id="admin-directory" hidden></div>
       <div id="desktop-projects" class="proj-switch" aria-label="專案"></div>
       <nav id="desktop-navigation" class="side-nav" aria-label="主要功能">
         <button type="button" data-nav="overview" data-proj-only data-no-cross><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>概觀</button>
@@ -166,6 +168,7 @@
 
       <div id="page-messages" class="page page-messages">
       <div id="filter-bar" class="filter-bar" aria-label="篩選訊息">
+        <input class="flt-q msg-q m-msg-q" type="search" data-flt-msg-q maxlength="50" enterkeyhint="search" autocomplete="off" placeholder="搜尋這個專案的訊息" aria-label="搜尋這個專案的訊息">
         <div class="seg-scope" role="group" aria-label="範圍">
           <button type="button" data-scope="all" aria-pressed="true">全部</button>
           <button type="button" data-scope="mine" aria-pressed="false">給我的</button>
@@ -174,12 +177,12 @@
         <select data-ui-sel id="f-member" aria-label="成員"><option value="">所有成員</option></select>
         <select data-ui-sel id="f-tag" aria-label="訊息類型">
           <option value="">所有類型</option>
-          <option>需確認</option><option>決策紀錄</option><option>接單</option><option>進度</option>
-          <option>完成</option><option>受阻</option><option>交接</option><option>回覆</option>
+          <option value="需確認">需確認</option><option value="決策紀錄">決策紀錄</option><option value="接單">接單</option><option value="進度">進度</option>
+          <option value="完成">完成</option><option value="受阻">受阻</option><option value="交接">交接</option><option value="回覆">回覆</option>
         </select>
         <div class="seg-scope seg-view" role="group" aria-label="顯示"><button type="button" data-msg-view="slim" aria-pressed="false">精簡</button><button type="button" data-msg-view="full" aria-pressed="true">完整</button></div>
         <label class="chk f-ainow"><input type="checkbox" id="f-ainow" checked> AI 現況</label>
-        <button type="button" id="f-clear" class="btn mini" hidden>清除篩選</button>
+        <button type="button" id="f-clear" class="btn small" hidden>清除篩選</button>
         <span id="f-count" class="muted small"></span>
         <div class="m-scope f-mobile" role="group" aria-label="範圍"><button type="button" data-scope="all" aria-pressed="true">全部</button><button type="button" data-scope="mine" aria-pressed="false">給我的</button><button type="button" data-scope="related" aria-pressed="false">與我相關</button></div>
         <button type="button" id="f-open" class="btn f-mobile" aria-expanded="false" aria-controls="msg-flt-drawer">篩選 ▾</button>
@@ -187,6 +190,7 @@
       </div>
       <div id="msg-flt-drawer" class="flt-drawer" aria-label="篩選條件" hidden></div>
       <div id="msg-flt-applied" class="flt-applied" aria-label="已套用篩選" hidden></div>
+      <div id="msg-q-res" class="msg-q-res" role="status" hidden></div>
       <div id="ai-now" class="ai-now" hidden></div>
       <main id="messages" class="messages" aria-live="polite"></main>
       <div id="cloud-busy" class="cloud-busy" role="status" hidden></div>
@@ -199,9 +203,10 @@
           <span>回覆 <b id="reply-to-name"></b>：<span id="reply-to-preview"></span></span>
           <button type="button" id="reply-cancel" class="icon-btn" aria-label="取消回覆">×</button>
         </div>
+        <div class="att-grid" data-att-grid="composer"></div>
         <div class="composer-row">
           <div class="input-wrap">
-            <textarea autocomplete="off" autocorrect="on" id="input" rows="1" placeholder="輸入訊息，輸入 @ 提及成員" aria-describedby="composer-hint"></textarea>
+            <textarea autocomplete="off" autocorrect="on" id="input" rows="1" data-att-key="composer" placeholder="輸入訊息，輸入 @ 提及成員" aria-describedby="composer-hint"></textarea>
             <ul id="mention-list" class="mention-list" role="listbox" hidden></ul>
             <ul id="tag-menu" class="mention-list tag-menu" role="listbox" aria-label="訊息類型" hidden></ul>
           </div>

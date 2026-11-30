@@ -71,7 +71,7 @@ try {
   await until(() => js("!!document.querySelector('#card-drawer .mention-list:not([hidden]) .card-pick-row')"), 5000, '打開 # 選單');
   const patch1 = await call(mate.token, `/api/cards/${c1.cardId}`, 'PATCH', { title: '背景更新後標題', status: '進行中', version: c1.version });
   assert.equal(patch1.status, 200, '陳大文背景改卡成功');
-  await until(() => js("document.querySelector('#drawer-title')?.textContent === '背景更新後標題' && document.querySelector('#card-drawer .drawer-status .cst-pill')?.textContent === '進行中'"), 10000, '抽屜標題與狀態即時更新');
+  await until(() => js("document.querySelector('#drawer-title')?.textContent === '背景更新後標題' && document.querySelector('#card-drawer .dside dd')?.textContent === '進行中'"), 10000, '抽屜標題與狀態即時更新');
   const duringHash = await js(`(() => {
     const dc = document.querySelector('#card-drawer .dcompose'), ta = document.querySelector(${JSON.stringify(replySel)}), m = document.querySelector('#card-drawer .mention-list');
     return { dcKeep: dc.__keep, taKeep: ta.__keep, open: !!m && !m.hidden && m.querySelectorAll('.card-pick-row').length >= 1, val: ta.value, active: document.activeElement === ta, pos: ta.selectionStart };
@@ -107,7 +107,7 @@ try {
   assert.match(await js("document.querySelector('#card-drawer [data-act=\"ho-go\"]').textContent"), /陳大文/, '背景更新前按鈕仍是陳大文');
   const patch3 = await call(mate.token, `/api/cards/${c1.cardId}`, 'PATCH', { ownerId: mate.participant.participantId, version: patch2.body.version });
   assert.equal(patch3.status, 200, '背景把負責人改為陳大文');
-  await until(() => js("document.querySelector('#card-drawer .drawer-status').innerText.includes('陳大文')"), 10000, '抽屜狀態區已更新為陳大文');
+  await until(() => js("document.querySelector('#card-drawer .dside').innerText.includes('陳大文')"), 10000, '抽屜狀態區已更新為陳大文');
   assert.match(await js("document.querySelector('#card-drawer [data-act=\"ho-go\"]').textContent"), /陳大文/, 'pending 期間交接按鈕尚未重畫');
   await js("document.querySelector('#card-drawer [data-act=\"ho-go\"]').click(); true");
   await until(() => js("!!document.querySelector('#card-drawer #cmp-err')?.textContent.trim()"), 5000, '過時交接顯示錯誤提示');

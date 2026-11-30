@@ -55,8 +55,8 @@ try {
     await login(liu.token, '/p/main/files');
     await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案 ⚙');
     await click('[data-pset]');
-    await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"review\"]')"), 5000, '⚙ 選單有審查');
-    await click('#pset-menu [data-pset-act="review"]');
+    await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"review\"]')"), 5000, '⚙ 選單有審查');
+    await click('.settings-nav [data-settings-section="review"]');
     await until(() => js("!!document.querySelector('.rv-differ')"), 8000, '審查設定');
   };
   for (const [w, h, tag] of sizes) {
@@ -90,7 +90,7 @@ try {
     await js("document.querySelector('[data-rv-eligible-fold]')?.scrollIntoView({ block: 'center' }); true");
     await shot(`03-${tag}-審查設定-不同家`);
   }
-  await click('[data-rv-save]');
+  await click('[data-settings-save]');
   await until(async () => (await call(liu.token, SET)).body.settings.differ === 'vendor', 5000, 'A 儲存');
   assert.equal((await call(liu.token, SET)).body.log[0].text, '審查者要多不一樣：不限 → 不同家', 'A 儲存寫審查紀錄');
 

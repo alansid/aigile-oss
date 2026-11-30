@@ -5,7 +5,6 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
-import { randomUUID } from 'node:crypto';
 import { startKit, until } from './browser-kit.js';
 
 const kit = await startKit('launcher-pairing');
@@ -18,8 +17,7 @@ try {
   };
   const create = name => call(owner.token, '/api/my-ais', 'POST', {projects:['預設專案'],roleKey:'PG',role:'PG',name,duties:'test',style:'test',autonomy:'test',mustConfirm:'test',handoff:'test'});
   const first = await create('DemoOne'), second = await create('DemoTwo');
-  const secret = randomUUID(), folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aigile-fixture-work-')));
-  const {code} = await call(null,'/api/launcher/browser-request','POST',{secret,name:'Demo laptop',platform:'win32',folder});
+  const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'aigile-fixture-work-')));
   const {js,cdp,goto,login} = await kit.browser(1280,900);
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:"localStorage.setItem('aigile-lang','en')"});
   await login(owner.token,'/my-ai');
@@ -38,28 +36,20 @@ try {
   await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
   const cliVersion = JSON.parse(fs.readFileSync(path.resolve(process.env.LAUNCHER_CLI_DIR || 'packages/aigile-launcher', 'package.json'), 'utf8')).version;
   const cli = 'npx aigile-cli@' + cliVersion;
-  assert.equal(await js('document.querySelector("[data-pair] code").textContent'), cli + ' ' + kit.BASE);
+  // New computer: the page shows the command with a one-time code; there is no code input
+  await until(()=>js('document.querySelector("[data-pair] code").textContent.includes("--otp")'),10000,'otp command');
+  const pairLine = await js('document.querySelector("[data-pair] code").textContent');
+  assert.ok(pairLine.startsWith(cli + ' ' + kit.BASE + ' --otp '), pairLine);
+  assert.match(pairLine.split(' ').at(-1), /^[A-HJKMNP-Z2-9]{8}$/);
+  assert.equal(await js('!!document.querySelector(".ma-launch-dialog input[name=pairCode]")'), false);
   const screenshot = async name => {
     if (!process.env.LAUNCHER_SHOTS) return;
     fs.mkdirSync(process.env.LAUNCHER_SHOTS,{recursive:true});
     const shot = await cdp('Page.captureScreenshot',{format:'png'});
     fs.writeFileSync(path.join(process.env.LAUNCHER_SHOTS,name+'.png'),Buffer.from(shot.result.data,'base64'));
   };
-  const preview = value => js('(()=>{const x=document.querySelector("[name=pairCode]"); x.value='+JSON.stringify(value)+'; x.dispatchEvent(new Event("input")); document.querySelector("[data-preview]").click()})()');
   assert.ok(await js('document.querySelector(".ma-launch-dialog [type=submit]").disabled'));
   await js('document.querySelector("[name=tool]").value="codex"');
-  await preview(code === '00000000' ? '00000001' : '00000000');
-  await until(()=>js('document.querySelector("[data-code-error]").textContent.length>0'));
-  assert.equal(await js('document.querySelector("[name=tool]").value'),'codex');
-  await screenshot('wrong-code');
-  const expired = await call(null,'/api/launcher/browser-request','POST',{secret:randomUUID(),name:'Expired fixture',platform:'win32',folder});
-  kit.sql('UPDATE launcher_browser_requests SET created_at=0 WHERE name=?','Expired fixture');
-  await preview(expired.code);
-  await until(()=>js('document.querySelector("[data-code-error]").textContent.length>0'));
-  await screenshot('expired-code');
-  await preview(code);
-  await until(()=>js('document.querySelector("[data-detail]")?.textContent.includes("Demo laptop")'));
-  await js('document.querySelector(".ma-launch-dialog [name=tool]").value="codex"');
   for (const width of [1280,375]) {
     await cdp('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
     assert.ok(await js('document.documentElement.scrollWidth <= innerWidth + 1'));
@@ -71,10 +61,16 @@ try {
       fs.writeFileSync(path.join(process.env.LAUNCHER_SHOTS,'pair-'+width+'.png'),Buffer.from(shot.result.data,'base64'));
     }
   }
+  // The computer runs the command (here: the pairing API); the page shows which computer paired, then Start
+  const otp = pairLine.split(' ').at(-1);
+  const device = await call(null,'/api/launcher/pair','POST',{otp,name:'Demo laptop',platform:'win32',workspace:folder});
+  await until(()=>js('document.querySelector("[data-paired]") && !document.querySelector("[data-paired]").hidden && document.querySelector("[data-paired]").textContent.includes("Demo laptop")'),10000,'paired notice');
+  assert.equal(await js('document.querySelector("[name=device]").value'), device.launcherId);
+  assert.equal(await js('document.querySelector("[name=folder]").value'), folder);
+  await screenshot('paired');
+  await js('document.querySelector(".ma-launch-dialog [name=tool]").value="codex"');
   await js('document.querySelector(".ma-launch-dialog form").requestSubmit()');
   await until(()=>js('!document.querySelector(".ma-launch-dialog")'));
-  const ticket = await call(null,'/api/launcher/browser-result','POST',{secret});
-  const device = await call(null,'/api/launcher/pair','POST',{secret,code:ticket.code,name:'Demo laptop',platform:'win32',workspace:folder});
   const state = await call(owner.token,'/api/launcher');
   assert.deepEqual(state.launchers[0].folders,[folder]);
   assert.equal(state.ais[first.participantId].launcherId,device.launcherId);
@@ -135,16 +131,22 @@ try {
   await until(()=>js('!document.querySelector("[data-folder-warning]").hidden'));
   await screenshot('folder-changed');
   kit.sql('UPDATE launcher_folders SET folder=? WHERE launcher_id=?',folder,device.launcherId);
-  const returning = await call(null,'/api/launcher/browser-request','POST',{secret:randomUUID(),name:'Demo laptop',platform:'win32',folder,deviceToken:device.token});
-  await js('(()=>{const d=document.querySelector("[name=device]");d.value="";d.dispatchEvent(new Event("change"))})()');
-  await preview(returning.code);
-  await until(()=>js('!!document.querySelector("[data-detail] p")'));
-  await screenshot('returning');
+  // A paired computer rerun with a new code keeps its record
+  const again = await call(owner.token,'/api/launcher/otp','POST');
+  assert.equal((await call(null,'/api/launcher/pair','POST',{otp:again.otp,deviceToken:device.token,folderControl:1,name:'Demo laptop',platform:'win32',workspace:folder})).launcherId, device.launcherId);
+  assert.equal((await call(owner.token,'/api/launcher')).launchers.length, 1);
   kit.sql('UPDATE launchers SET last_seen_at = 0 WHERE id = ?',device.launcherId);
+  kit.sql("UPDATE launcher_jobs SET status='timeout' WHERE ai_id=? AND status='pending'",first.participantId);
   await openSecond();
   await until(()=>js('!document.querySelector(".ma-launch-dialog [data-offline]").hidden'));
+  assert.equal(await js('document.querySelector('+JSON.stringify(selector)+').textContent'), 'Computer offline…');
   assert.ok(await js('document.querySelector(".ma-launch-dialog [type=submit]").disabled'));
+  assert.equal(await js('document.querySelector(".ma-launch-dialog [data-offline] code").textContent'), cli + ' start ' + kit.BASE);
   await screenshot('offline');
+  // The launcher comes back; the dialog turns online by itself
+  kit.sql('UPDATE launchers SET last_seen_at = ? WHERE id = ?',Date.now(),device.launcherId);
+  await until(()=>js('document.querySelector(".ma-launch-dialog [data-offline]").hidden'),10000,'device back online');
+  kit.sql('UPDATE launchers SET last_seen_at = 0 WHERE id = ?',device.launcherId);
   await js('document.querySelector(".ma-launch-dialog").close()');
   const removeUrl = '/api/launchers/' + device.launcherId + '/unregister-folder';
   const binding = {jobId: localJob.id, folder};
@@ -272,5 +274,5 @@ try {
   const freshFolder = fs.realpathSync(fs.mkdtempSync(path.join(localRoot, 'new-work-')));
   await promisify(execFile)(process.execPath,[path.join(pkg,'bin/aigile-launcher.mjs'),...addCommand.split(' ').slice(2)],{cwd:freshFolder,env});
   assert.ok((await snapshot()).folders.includes(freshFolder));
-  console.log('Launcher browser pairing, shared folder, unbind and responsive layout passed');
+  console.log('Launcher OTP pairing, shared folder, unbind and responsive layout passed');
 } finally { await kit.stop(); }

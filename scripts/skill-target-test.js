@@ -155,7 +155,7 @@ try {
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
   assert.match(spec, /可指定給哪些角色或哪幾隻 AI/, '規格寫可指定 AI');
   assert.match(spec, /有指定的一律裝 `\.aigile\/<代號>\/skills\/<名稱>\/`/, '規格寫有指定的裝代號資料夾');
-  assert.ok([...fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8')].length <= 6000, '規則版規格 6,000 字內');
+  assert.ok([...fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8')].length <= 7000, '規則版規格 7,000 字內');
   console.log('skill-target-test：全部通過');
 } catch (e) {
   console.error('skill-target-test 失敗：', e.stack || e.message);

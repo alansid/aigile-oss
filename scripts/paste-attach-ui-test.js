@@ -1,14 +1,14 @@
 // 畫面測試：全站輸入框統一用群組上傳視窗那一套附件格（📎 選檔或 Ctrl+V 貼上，最多 4 張）
-// A. 卡片回覆：附件格在上、文字框、聲明、底列 📎 ＠ 提示 送出；貼上截圖進附件格（電腦 4 欄）；沒勾聲明擋；
+// A. 卡片回覆：附件格在上、文字框、底列 📎 ＠ 提示 送出；貼上截圖進附件格（電腦 4 欄）；不用勾聲明；
 //    電腦 Enter 送出、Shift+Enter 換行；只附圖也能送；送出後那則掛 2 張、附件格清空
 // B. 決策回覆：Enter 只換行（不送出）；附 1 張按「決定」→ 通知那則掛檔
 // C. [需確認] 回覆：附圖、Enter 送出 → 回覆那則掛檔
-// D. 退回：同一個附件格（原本的「附檔（選填）」和聲明併進來）；點縮圖大圖疊在退回框上、Esc 只關大圖；
-//    有附件沒勾聲明「退回」停用；退回那則原因在前、掛 3 張
+// D. 退回：同一個附件格（原本的「附檔（選填）」併進來）；點縮圖大圖疊在退回框上、Esc 只關大圖；
+//    有附件不用勾聲明就能退回；退回那則原因在前、掛 3 張
 // E. 交接說明：附件格、Enter 只換行；[交接] 那則掛檔
 // F. 手機 375：附件格 2 欄、「從相簿或檔案選」、提示只寫「可附截圖」、Enter 不送出、不橫向捲動、📎 至少 44px；
-//    退回捲到最底聲明勾不被底部按鈕列蓋住；交接框也有附件格
-// G. 英文介面：附件格、提示、聲明、退回框的字都有翻
+//    退回捲到最底 📎 不被底部按鈕列蓋住；交接框也有附件格
+// G. 英文介面：附件格、提示、退回框的字都有翻
 // 本機暫存資料庫＋無頭 Chrome／Edge，不連任何站；截圖都是 canvas 畫的假資料。設 PASTEATT_SHOTS=資料夾 會另外截圖。
 // 用法：node scripts/paste-attach-ui-test.js
 import './test-home.mjs'; // 不寫到真的家目錄
@@ -78,9 +78,8 @@ try {
   const press = async (shift = false, send = false) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, modifiers: shift ? 8 : (send && noPointer ? 2 : 0), ...(type === 'keyDown' ? { text: '\r' } : {}) }); };
   const box = key => J(`(() => { const g = document.querySelector('[data-att-grid="${key}"]'), d = document.querySelector('[data-att-decl="${key}"]'); const root = g?.closest('.att-box');
     return { cells: g ? [...g.querySelectorAll('.up-cell figcaption')].map(c => c.innerText.replace(/\\s+/g, ' ').replace(/ [\\d.]+ KB$/, '').trim()) : [], cols: g?.querySelector('.up-grid') ? getComputedStyle(g.querySelector('.up-grid')).gridTemplateColumns.split(' ').length : 0,
-      count: g?.querySelector('.att-count')?.innerText.replace(/\\s+/g, ' ').trim() || '', add: g?.querySelector('.up-add')?.innerText.replace(/\\s+/g, ' ').trim() || '', declare: d?.querySelector('.att-declare-t')?.textContent || '', checked: !!d?.querySelector('input')?.checked,
+      count: g?.querySelector('.att-count')?.innerText.replace(/\\s+/g, ' ').trim() || '', add: g?.querySelector('.up-add')?.innerText.replace(/\\s+/g, ' ').trim() || '', declare: !!d,
       hint: root?.querySelector('.att-hint')?.innerText.trim() || '', pick: !!root?.querySelector('[data-att-pick]'), order: root ? [...root.children].map(x => x.className.split(' ')[0]) : [] }; })()`);
-  const tick = key => js(`(() => { const c = document.querySelector('[data-att-decl="${key}"] input'); if (!c.checked) c.click(); return true; })()`);
   const cells = (key, k) => until(() => js(`document.querySelector('[data-att-grid="${key}"]')?.querySelectorAll('.up-cell').length === ${k}`), 8000, `${key} 有 ${k} 張`);
   const noHScroll = () => js('document.documentElement.scrollWidth <= innerWidth + 1');
   const openCardReply = async (cardId, key) => {
@@ -120,20 +119,15 @@ try {
   // 卡片抽屜底部輸入區的附件縮成小標籤（不顯示大縮圖與「再加一張」）
   assert.equal(await js(`getComputedStyle(document.querySelector('[data-att-grid="${kk}"] .up-th')).display`), 'none', 'A 輸入區附件是小標籤，沒有大縮圖');
   assert.equal(await js(`getComputedStyle(document.querySelector('[data-att-grid="${kk}"] .up-add')).display`), 'none', 'A 輸入區不顯示再加一張');
-  assert.equal(b.declare, '我已逐張看過，這 2 張截圖都不含任何程式碼與客戶個資', 'A 聲明');
-  assert.deepEqual(b.order, ['att-grid', 'inl-field', 'att-decl', 'att-bar'], 'A 版面：附件格在上、文字框、聲明、底列：' + b.order);
+  assert.equal(b.declare, false, 'A 沒有聲明列');
+  assert.deepEqual(b.order, ['att-grid', 'inl-field', 'att-bar'], 'A 版面：附件格在上、文字框、底列：' + b.order);
   assert.equal(await js(`document.querySelector('[data-inl-root="${kk}"] [data-inl-act=send]').disabled`), false, 'A 只有附圖也能送');
   await js(`__type('[data-inl-text="${kk}"]', '@程式開發助手 修好了，1 是修改前、2 是修改後')`);
   const before = (await msgs()).length;
-  await press(false, true);
-  await until(() => js(`/請先勾選/.test(document.querySelector('[data-inl-err="${kk}"]').textContent)`), 5000, '沒勾聲明擋');
-  assert.equal((await msgs()).length, before, 'A 沒勾聲明不送');
   await press(true);
   assert.match(await js(`document.querySelector('[data-inl-text="${kk}"]').value`), /\n/, 'A Shift+Enter 換行');
   assert.equal((await msgs()).length, before, 'A Shift+Enter 不送');
   await js(`(() => { const t = document.querySelector('[data-inl-text="${kk}"]'); t.value = t.value.replace(/\\n$/, '') + '\\n請再看一次。'; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-  await tick(kk);
-  assert.equal((await box(kk)).checked, true, 'A 勾了聲明');
   await js(`document.querySelector('[data-inl-root="${kk}"] .att-bar').scrollIntoView({ block: 'end' }); true`);
   assert.ok(await js(`(() => { const h = document.querySelector('[data-inl-root="${kk}"] .att-hint'); return h.scrollWidth <= h.clientWidth + 1 && h.getBoundingClientRect().right <= document.querySelector('[data-inl-root="${kk}"] [data-inl-act=send]').getBoundingClientRect().left; })()`), 'A 提示沒被切掉、不壓到送出鈕');
   await shot('1-電腦1280-卡片回覆貼上兩張截圖');
@@ -165,7 +159,6 @@ try {
   assert.equal((await msgs()).length, nB, 'B Enter 不送出');
   await js(`__paste('[data-inl-text="${ck}"]', ['設定'])`);
   await cells(ck, 1);
-  await tick(ck);
   await js(`document.querySelector('[data-inl="${ck}"][data-inl-act=decide][data-result="放"]').click(); true`);
   await until(async () => (await call(lin.token, `/api/cards/${dCard.cardId}`)).body.status === '已完成', 10000, 'B 決定');
   m = (await msgs()).filter(x => x.text.startsWith('[通知]') && x.text.includes(dCard.cardId) && x.text.includes('決定「放」')).at(-1);
@@ -180,7 +173,6 @@ try {
   await js(`__paste('[data-q-text="${ask.messageId}"]', ['搜尋框'])`);
   await cells(qk, 1);
   assert.equal((await box(qk)).hint, 'Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖', 'C 提示');
-  await tick(qk);
   await js(`__type('[data-q-text="${ask.messageId}"]', '注音也要，見圖')`);
   await js(`document.querySelector('[data-q-root="${ask.messageId}"]').scrollIntoView({ block: 'center' }); true`);
   await shot('4-電腦1280-需確認回覆附一張');
@@ -199,7 +191,7 @@ try {
   await cells(rk, 3);
   b = await box(rk);
   assert.equal(b.hint, 'Enter 換行 · 可直接貼上截圖', 'D 提示');
-  assert.equal(b.declare, '我已逐張看過，這 3 張截圖都不含任何程式碼與客戶個資', 'D 聲明');
+  assert.equal(b.declare, false, 'D 沒有聲明列');
   await js(`__type('#rj-input', '搜尋框打「台北」還是會吃字，見截圖 1～3。')`);
   await press();
   assert.ok(await js("!!document.querySelector('#rj-input')"), 'D Enter 不送出');
@@ -210,10 +202,8 @@ try {
   assert.match(await js("document.querySelector('.vw-title').textContent"), /^2 \/ 3 · 截圖-\d{8}-\d{6}-2\.png/, 'D 大圖從第 2 張開始');
   await js("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); true");
   assert.ok(await js("!document.querySelector('.viewer') && !!document.querySelector('#rj-input')"), 'D Esc 只關大圖，退回框還在');
-  assert.equal(await js(`document.querySelector('[data-rj="1"]').disabled`), true, 'D 有附件沒勾聲明：「退回」停用');
+  assert.equal(await js(`document.querySelector('[data-rj="1"]').disabled`), false, 'D 有附件不用勾聲明就能按');
   assert.equal(await js("document.querySelector('.confirm-root .up-add .k-desk').getClientRects().length"), 1, 'D「或直接 Ctrl+V 貼上」不斷字');
-  await tick(rk);
-  assert.equal(await js(`document.querySelector('[data-rj="1"]').disabled`), false, 'D 勾了聲明就能按');
   await js(`document.querySelector('[data-rj="1"]').click(); true`);
   await until(() => js("!document.querySelector('#rj-input')"), 10000, 'D 退回成功');
   m = (await msgs()).filter(x => x.text.startsWith('[退回]')).at(-1);
@@ -231,7 +221,6 @@ try {
   assert.match(await js("document.querySelector('.dcompose .ho-hint').textContent"), /交接後負責人變/, 'E 提示交接後負責人換誰');
   await js(`__paste('${hta}', ['設定'])`);
   await cells(hk, 1);
-  await tick(hk);
   await shot('3-電腦1280-交接附一張截圖');
   await js("document.querySelector('.dcompose [data-act=ho-go]').click(); true");
   await until(async () => (await msgs()).some(x => x.text.startsWith('[交接]') && x.text.includes(hCard.cardId)), 10000, 'E 交接成功');
@@ -250,7 +239,6 @@ try {
   assert.equal(b.cells.length, 2, 'F 手機兩張都成小標籤'); // 抽屜輸入區附件是小標籤（不再是 2 欄縮圖）
   assert.equal(b.hint, '可附截圖', 'F 手機提示（📎 不重複、不擠兩行）');
   assert.equal(await js(`document.querySelector('[data-inl-root="${mk}"] .att-hint .k-mob').getClientRects().length`), 1, 'F 手機提示一行');
-  await tick(mk);
   await js(`__type('[data-inl-text="${mk}"]', '手機上看')`);
   const nF = (await msgs()).length;
   await js(`document.querySelector('[data-inl-text="${mk}"]').focus(); true`);
@@ -272,11 +260,11 @@ try {
   assert.equal((await box('rj:' + v2.cardId)).cols, 2, 'F 手機退回 2 欄');
   assert.ok(await noHScroll(), 'F 手機退回不橫向捲動');
   await shot('6-手機375-退回貼上三張截圖');
-  // 捲到最底，聲明勾不能被底部按鈕列蓋住
-  await js("(() => { const b = document.querySelector('.confirm-root .modal-body') || document.querySelector('.confirm-root .modal'); b.scrollTop = b.scrollHeight; document.querySelector('.confirm-root [data-att-declare]').scrollIntoView({ block: 'nearest' }); return true; })()");
-  await until(() => js("(() => { const c = document.querySelector('.confirm-root [data-att-declare]').getBoundingClientRect(); return !!document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)?.closest('.declare-box'); })()"), 3000, 'F 手機退回：聲明勾沒被底部按鈕列蓋住（等捲動停）');
-  assert.equal(await js(`document.querySelector('[data-rj="1"]').disabled`), true, 'F 手機退回：沒勾聲明「退回」停用');
-  await shot('7-手機375-退回捲到最底看得到聲明');
+  // 捲到最底，📎 不能被底部按鈕列蓋住；不用勾聲明就能退回
+  await js("(() => { const b = document.querySelector('.confirm-root .modal-body') || document.querySelector('.confirm-root .modal'); b.scrollTop = b.scrollHeight; document.querySelector('.confirm-root [data-att-pick]').scrollIntoView({ block: 'nearest' }); return true; })()");
+  await until(() => js("(() => { const c = document.querySelector('.confirm-root [data-att-pick]').getBoundingClientRect(); return !!document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)?.closest('[data-att-pick]'); })()"), 3000, 'F 手機退回：📎 沒被底部按鈕列蓋住（等捲動停）');
+  assert.equal(await js(`document.querySelector('[data-rj="1"]').disabled`), false, 'F 手機退回：不用勾聲明就能按');
+  await shot('7-手機375-退回捲到最底');
   await js("document.querySelector('[data-rj=\"0\"]').click(); true");
   const h2 = await card(lin.token, { title: '手機交接', ownerId: LIN, status: '進行中' });
   await go('/p/main/work', 375, 812, true);
@@ -298,7 +286,7 @@ try {
   await sleep(300); // 等畫面翻譯
   const en = await J(`(() => { const r = document.querySelector('.confirm-root'); return { label: r.querySelector('label[for=rj-input]').textContent.trim(), ph: r.querySelector('#rj-input').placeholder,
     hint: r.querySelector('.att-hint').innerText.trim(), count: [...r.querySelector('.att-count').children].map(x => x.textContent.trim()).join(' '), gap: parseFloat(getComputedStyle(r.querySelector('.att-count b + span')).marginLeft), add: r.querySelector('.up-add').innerText.replace(/\\s+/g, ' ').trim(),
-    declare: r.querySelector('.att-declare-t').textContent, tip: r.querySelector('.up-tip').textContent, pick: r.querySelector('[data-att-pick]').getAttribute('aria-label'), go: r.querySelector('[data-rj="1"]').textContent.trim(), goTitle: r.querySelector('[data-rj="1"]').title }; })()`);
+    declare: !!r.querySelector('.att-declare-t'), tip: r.querySelector('.up-tip').textContent, pick: r.querySelector('[data-att-pick]').getAttribute('aria-label'), go: r.querySelector('[data-rj="1"]').textContent.trim() }; })()`);
   assert.match(en.label, /^Reason \(required/, 'G 退回原因：' + en.label);
   assert.equal(en.ph, 'What is wrong and how to fix it; you can paste screenshots', 'G placeholder');
   assert.equal(en.hint, 'Enter for a new line · paste screenshots directly', 'G 提示：' + en.hint);
@@ -306,11 +294,11 @@ try {
   assert.ok(en.gap > 0, 'G 英文的括號前空一格');
   delete en.gap;
   assert.match(en.add, /^＋ Add another or paste with Ctrl\+V$/, 'G 再加一張：' + en.add);
-  assert.equal(en.declare, 'I have checked each one: these 2 screenshots contain no code and no customer personal data', 'G 聲明：' + en.declare);
+  assert.equal(en.declare, false, 'G 沒有聲明列');
+  delete en.declare;
   assert.equal(en.tip, 'Click a thumbnail to enlarge and check it', 'G 放大提示');
   assert.equal(en.pick, 'Attach screenshots or files', 'G 📎');
   assert.equal(en.go, 'Send back', 'G 退回鈕');
-  assert.equal(en.goTitle, 'Check the declaration above first', 'G 停用的說明');
   assert.ok(!/[㐀-鿿]/.test(Object.values(en).join(' ')), 'G 都沒有中文：' + JSON.stringify(en));
   await shot('9-英文-電腦1280-退回貼上兩張截圖');
 

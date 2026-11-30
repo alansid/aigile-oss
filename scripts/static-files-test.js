@@ -101,7 +101,7 @@ try {
   const page = await get(base, '/', { 'Accept-Encoding': 'gzip' });
   assert.equal(page.status, 200); assert.equal(page.headers['cache-control'], 'no-cache', 'HTML 照舊 no-cache');
   assert.equal(page.headers['content-encoding'], 'gzip');
-  assert.match(zlib.gunzipSync(page.body).toString('utf8'), /<script src="\/app\.js"/, 'HTML 內容正常');
+  assert.match(zlib.gunzipSync(page.body).toString('utf8'), /<script src="\/app\.js(\?v=[\w-]{4,64})?"/, 'HTML 內容正常');
   const deep = await get(base, '/p/main/messages');
   assert.equal(deep.status, 200); assert.match(deep.headers['content-type'], /text\/html/, '網頁路徑照舊回 index.html');
 

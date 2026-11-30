@@ -5,6 +5,7 @@ import { PAGE_HEADERS } from './src/security-headers.js';
 import { wrapD1 } from './src/db-d1.js';
 import { dbStorage } from './src/storage-db.js';
 import { r2Storage } from './src/storage-r2.js'; // 專案文件區
+import { assetVersioner, assetResponse, ASSET_FILES } from './src/asset-versions.js'; // 長快取：靜態檔網址帶內容版本
 import docText from './docs/ai-integration.md';
 import apiRefText from './docs/api-reference.md';
 import flowsText from './docs/flows.md'; // 要登入才讀得到
@@ -12,6 +13,7 @@ import releases from './generated/releases.json'; // npm run deploy 會先產生
 import scriptHashes from './generated/script-hashes.json'; // 同上，AI 下載腳本的 SHA-256
 
 let handle;
+const assetVersions = assetVersioner(); // 長快取：靜態檔內容版本（每個 isolate 讀一次 ETag）
 const app = env => {
   if (handle) return handle;
   const db = wrapD1(env.DB);
@@ -63,6 +65,9 @@ const app = env => {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    // 長快取：app.js 等幾個檔也經過 Worker，帶目前版本的才快取一年；其他 .js、.css 照原樣送（保留 304）。安全標頭照加
+    if (ASSET_FILES.includes(url.pathname)) return assetResponse(env.ASSETS, request, await assetVersions(env.ASSETS, url.origin), PAGE_HEADERS);
+    if (/[.](js|css)$/.test(url.pathname)) { const r = await env.ASSETS.fetch(request), h = new Headers(r.headers); for (const [k, v] of Object.entries(PAGE_HEADERS)) h.set(k, v); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); }
     if (!url.pathname.startsWith('/api/') && url.pathname !== '/docs/ai-integration.md') {
       // 網頁頁面（沒有副檔名的網址，wrangler.toml 的 run_worker_first）：換上群組名與連結預覽；其他靜態檔照舊
       const req = new Request(request);
@@ -72,7 +77,7 @@ export default {
       const h = new Headers(res.headers);
       h.delete('content-length'); h.delete('etag'); h.set('cache-control', 'no-cache');
       for (const [k, v] of Object.entries(PAGE_HEADERS)) h.set(k, v); // CSP 等安全標頭（靜態檔的見 public/_headers）
-      return new Response(await app(env).pageHtml(await res.text(), url.origin), { status: res.status, headers: h });
+      return new Response(await app(env).pageHtml(await res.text(), url.origin, await assetVersions(env.ASSETS, url.origin)), { status: res.status, headers: h });
     }
     return app(env)(request, url.origin, ctx); // 門鈴用這次請求自己的 waitUntil
   },

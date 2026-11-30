@@ -249,7 +249,7 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
 
 export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTerminal = defaultSpawnTerminal } = {}) {
   const cfg = readConfig(home);
-  if (!cfg?.base || !cfg?.token) throw new Error('還沒配對這台電腦，請先執行 npx aigile-cli <站台網址>');
+  if (!cfg?.base || !cfg?.token) throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
   const receipts = path.join(home,'closed-sessions');
   if (fs.existsSync(receipts)) {
     for (const id of fs.readdirSync(receipts).filter(name=>/^ljob_[a-z0-9_-]+$/i.test(name))) {
@@ -269,7 +269,8 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
       const file = path.join(windows, id);
       const pid = Number(fs.readFileSync(file, 'utf8'));
       if (!Number.isSafeInteger(pid) || pid <= 0) continue;
-      try { process.kill(pid, 0); continue; } catch (err) { if (err.code !== 'ESRCH') continue; }
+      const beforeBoot = fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000;
+      if (!beforeBoot) try { process.kill(pid, 0); continue; } catch (err) { if (err.code !== 'ESRCH') continue; }
       const response = await fetchFn(cfg.base + '/api/launcher/jobs/' + id + '/closed', {
         method: 'POST', headers: { Authorization: 'Bearer ' + cfg.token }, signal: AbortSignal.timeout(10000),
       });
@@ -364,30 +365,6 @@ async function checkLauncherVersion(base, fetchFn) {
   }
 }
 
-async function browserPairCode(base, fetchFn, deviceToken) {
-  const secret = randomUUID();
-  const response = await fetchFn(base + '/api/launcher/browser-request', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
-    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret, deviceToken, name: os.hostname(), platform: process.platform, folder: fs.realpathSync(process.cwd()) }),
-  });
-  if (!response.ok) throw new Error('無法建立配對請求（HTTP ' + response.status + '）');
-  const { code: confirmationCode } = await response.json();
-  if (!/^[0-9A-F]{8}$/.test(confirmationCode)) throw new Error('無效的確認碼');
-  console.log('回到原本的「在電腦上跑」視窗，輸入 ' + confirmationCode + '。這組碼十分鐘內有效。');
-  const deadline = Date.now() + 600000;
-  while (Date.now() < deadline) {
-    const res = await fetchFn(base + '/api/launcher/browser-result', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret }),
-    });
-    if (!res.ok) throw new Error('無法查詢瀏覽器授權結果');
-    const { code } = await res.json();
-    if (/^\d{6}$/.test(code)) return { code, secret };
-    await new Promise(resolve => setTimeout(resolve, 2000));
-  }
-  throw new Error('瀏覽器配對已逾時，請重新執行指令');
-}
-
 function siteProfiles(root) {
   const dir = path.join(root, 'sites');
   const homes = [root];
@@ -414,32 +391,47 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
     if (previous && previous.base !== base) home = path.join(home, 'sites', createHash('sha256').update(base).digest('hex'));
     await checkLauncherVersion(base, fetchFn);
     const device = readConfig(home);
-    const consent = await browserPairCode(base, fetchFn, device?.base === base ? device.token : undefined);
-    const name = String(opts.name || os.hostname() || '我的電腦').trim();
-    const r = await fetchFn(`${base}/api/launcher/pair`, {
-      redirect: 'error',
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...consent, folderControl: folderControlVersion(fs.realpathSync(process.cwd()),base,home), ...(device?.base === base && device.token ? { deviceToken: device.token } : {}), name, platform: process.platform, workspace: fs.realpathSync(process.cwd()) }),
-    });
-    const d = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(d?.error?.message || `配對失敗（HTTP ${r.status}）`);
-    const cfg = { base, launcherId: d.launcherId, token: d.token, name: d.name };
-    writeConfig(cfg, home);
+    const paired = device?.base === base && device.token ? device : null;
     const folder = fs.realpathSync(process.cwd());
     const digest = createHash('sha256').update(normPath(folder)).digest('hex');
-    writePrivateJson(path.join(home, 'folders', digest + '.json'), { folder, generation: d.generation || 'legacy' });
-    if (!/^gen_/.test(d.generation || '')) console.warn('目前是舊版登記。請關閉此資料夾的 AI 視窗與舊 watcher，用最新版啟動器重新啟動 AI，確認產生 launcher-binding.json 後再執行 add。若資料夾已搬走，請手動關閉該 AI 視窗，或重新開機。');
+    const folderControl = folderControlVersion(folder, base, home);
+    const otp = typeof opts.otp === 'string' ? opts.otp.trim().toUpperCase() : '';
+    let registration;
+    if (otp) {
+      if (!/^[A-HJKMNP-Z2-9]{8}$/.test(otp)) throw new Error('一次性碼格式不對，請回網頁重新複製整行指令');
+      const name = String(opts.name || os.hostname() || '我的電腦').trim();
+      const r = await fetchFn(`${base}/api/launcher/pair`, {
+        redirect: 'error',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ otp, folderControl, ...(paired ? { deviceToken: paired.token } : {}), name, platform: process.platform, workspace: folder }),
+      });
+      registration = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(registration?.error?.code === 'INVALID_PAIR_CODE' ? '一次性碼不存在、已用過或已過期，請回網頁重新產生' : registration?.error?.message || `配對失敗（HTTP ${r.status}）`);
+      writeConfig({ base, launcherId: registration.launcherId, token: registration.token, name: registration.name }, home);
+    } else if (paired) {
+      // 已配對的電腦重跑不用碼：登記這個資料夾、確保開機自動啟動與常駐程序
+      const r = await fetchFn(base + '/api/launcher/folders', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+        headers: { Authorization: 'Bearer ' + paired.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder, folderControl }),
+      });
+      if (r.status === 401) throw new Error('這台電腦的啟動器已停用，請到網頁「在電腦上跑」選「＋ 新電腦」重新配對');
+      if (!r.ok) throw new Error('資料夾同步失敗，請再執行一次（HTTP ' + r.status + '）');
+      registration = { ...(await r.json()), name: paired.name };
+    } else throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
+    writePrivateJson(path.join(home, 'folders', digest + '.json'), { folder, generation: registration.generation || 'legacy' });
+    if (!/^gen_/.test(registration.generation || '')) console.warn('目前是舊版登記。請關閉此資料夾的 AI 視窗與舊 watcher，用最新版啟動器重新啟動 AI，確認產生 launcher-binding.json 後再執行 add。若資料夾已搬走，請手動關閉該 AI 視窗，或重新開機。');
     installAutostart({ home, env });
     if (!opts['no-daemon']) startDaemonBg(home);
-    console.log(`✓ 已配對「${d.name}」（開機自動啟動已設定）。`);
+    console.log(`✓ 已${otp ? '配對' : '連上'}「${registration.name}」，資料夾：${folder}（開機自動啟動已設定）。回到網頁按「啟動」。`);
     return 0;
   }
 
   if (cmd === 'add') {
     const profiles = siteProfiles(home);
     const selected = pos[1] ? profiles.find(p => p.cfg.base === new URL(pos[1]).origin) : profiles.length === 1 && profiles[0];
-    if (!selected) throw new Error(profiles.length ? '請指定已配對的站台網址' : '請先在這個資料夾執行 npx aigile-cli <站台網址> 配對');
+    if (!selected) throw new Error(profiles.length ? '請指定已配對的站台網址' : '這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
     const folder = fs.realpathSync(process.cwd());
     const digest = createHash('sha256').update(normPath(folder)).digest('hex');
     const response = await fetchFn(selected.cfg.base + '/api/launcher/folders', {
@@ -531,7 +523,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
 
   console.log(`Aigile-Switch AI 啟動器
 用法：
-  npx aigile-cli https://example.com
+  npx aigile-cli https://example.com --otp 網頁給的一次性碼
   npx aigile-cli start | status | stop [站台網址]
   npx aigile-cli add [站台網址]
   npx aigile-launcher list | status | logs | run | uninstall`);

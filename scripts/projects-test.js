@@ -246,7 +246,7 @@ const msg = (tok, text, extra = {}) => call(tok, '/api/messages', 'POST', { requ
     const xb = (await msg(boss.token, '[回覆] 第二專案的訊息', { project: '第二專案' })).body;
     assert.equal((await call(boss.token, `/api/cards/${bc.cardId}/messages`, 'POST', { messageId: xb.messageId })).status, 200, '掛訊息 API：同專案照常可掛');
     // - 解決 [需確認]：別專案的不能解決
-    const bq = (await msg(bank.token, '[需確認] 第二專案要人決定\n\n選項：\n1. 甲\n2. 乙', { project: '第二專案', replyFrom: [bossId] })).body;
+    const bq = (await msg(bank.token, '[需確認] 第二專案要人決定\n\n選項：\nA. 甲\nB. 乙', { project: '第二專案', replyFrom: [bossId] })).body;
     assert.equal((await call(lone.token, `/api/decisions/${bq.messageId}/resolve`, 'POST')).status, 404, 'B1：只屬平台的人類不能解決第二專案的 [需確認]');
     assert.equal((await call(boss.token, `/api/decisions/${bq.messageId}/resolve`, 'POST')).status, 200, 'B1：看得到的人照常可解決');
     // - 專案異動紀錄：只有專案成員或管理員

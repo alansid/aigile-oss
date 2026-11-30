@@ -67,7 +67,7 @@ try {
   await until(() => js("/沒有核准你的申請/.test(document.querySelector('#toast').textContent)"), 8000, '拒絕後幾秒內提示');
   // 4. 管理頁的文字與切換
   await login(boss.token, '/members');
-  await until(() => js("[...document.querySelectorAll('[data-pm-tab]')].length > 0"), 15000, '成員與權限');
+  await until(() => js("[...document.querySelectorAll('[data-adm]')].length > 0"), 15000, '成員與權限');
   await until(() => js("/新成員可以申請加入這個專案/.test(document.querySelector('#page-work').textContent)"), 15000, '管理頁寫新成員可以申請加入這個專案');
   assert.equal(await js("document.querySelector('[data-pj-join]')?.getAttribute('aria-checked')"), 'true', '預設是開的');
   console.log('join-flow-ui-test：全部通過');

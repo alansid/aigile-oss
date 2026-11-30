@@ -49,14 +49,14 @@ try {
     await open(empty.cardId);
     // A 編輯在右上角，跟關閉並排
     assert.ok(await js(`(() => { const a = document.querySelector('${D} .drawer-head .drawer-acts'); return !!a && !!a.querySelector('[data-act="edit"][title="編輯"]') && !!a.querySelector('[data-close-drawer]'); })()`), `A ${tag} 編輯和關閉並排在右上角`);
-    assert.equal(await js(`document.querySelectorAll('${D} .drawer-body .btn[data-act="edit"]').length`), 0, `A ${tag} 內文不再有「編輯」大按鈕`);
+    assert.equal(await js(`document.querySelectorAll('${D} .drawer-body .btn:not(.small)[data-act="edit"]').length`), 0, `A ${tag} 內文不再有「編輯」大按鈕`);
     // B 鎖頭一行；點說明才展開
     assert.equal(await text(`${D} .lock-line summary`), '🔒 AI 看不到這張卡，除非你給它卡號。 說明', `B ${tag} 鎖頭一行小字`);
     assert.equal(await js(`document.querySelector('${D} .lock-line').open`), false, `B ${tag} 預設收起`);
     assert.equal(await js(`document.querySelector('${D} .lock-more').getClientRects().length`), 1, `B ${tag} 「說明」不拆成兩行`);
     assert.equal(await js(`document.querySelectorAll('${D} .lockbar').length`), 0, `B ${tag} 不再有大框`);
     // C 一列＋還沒填
-    assert.equal(await text(`${D} .dmeta`), '專案 預設專案 阻塞 沒有', `C ${tag} 人類紀錄卡負責人只放在狀態那行，一列不重複`);
+    assert.equal(await text(`${D} .dmeta`), '阻塞 沒有', `C ${tag} 人類紀錄卡負責人只放在狀態那行，一列不重複（專案在右欄資訊）`);
     assert.equal(await blankText(), '還沒填：內容、下一步、完成條件 ＋ 補上', `C ${tag} 空的欄位收成一行`);
     assert.equal(await js(`document.querySelectorAll('${D} .dstack').length`), 0, `C ${tag} 沒有填的就沒有欄位`);
     // D 相關訊息 0 不顯示；紀錄輸入框在底部輸入區；建卡等變更在時間軸
@@ -88,7 +88,7 @@ try {
 
     // ---------- 一般工作卡：負責人在狀態那行，一列只放專案、阻塞；⋯ 其他動作沒有編輯 ----------
     await open(work.cardId);
-    assert.equal(await text(`${D} .dmeta`), '專案 預設專案 阻塞 沒有', `C ${tag} 工作卡一列不重複放負責人`);
+    assert.equal(await text(`${D} .dmeta`), '阻塞 沒有', `C ${tag} 工作卡一列不重複放負責人（專案在右欄資訊）`);
     assert.equal(await blankText(), '還沒填：背景／緣由、完成條件 ＋ 補上', `C ${tag} 工作卡的空欄位`);
     assert.equal(await js(`document.querySelectorAll('${D} .more-acts [data-act="edit"]').length`), 0, `A ${tag} ⋯ 其他動作不再有編輯`);
     assert.ok(await js(`!!document.querySelector('${D} .drawer-acts [data-act="edit"]')`), `A ${tag} 工作卡也是右上角編輯`);
@@ -119,7 +119,8 @@ try {
   await until(() => js("document.documentElement.lang === 'en'"), 15000, 'F 英文介面');
   await sleep(300);
   assert.equal(await text(`${D} .lock-line summary`), "🔒 AIs can't see this card unless you give them its number. More", 'F 鎖頭一行');
-  assert.equal(await text(`${D} .dmeta`), 'Project Default project Blocked None', 'F 一列（負責人在狀態那行）');
+  assert.equal(await text(`${D} .dmeta`), 'Blocked None', 'F 一列（負責人在狀態那行、專案在右欄資訊）');
+  assert.match(await js(`document.querySelector('${D} .dside').textContent`), /ProjectDefault project/, 'F 英文右欄有專案');
   assert.equal(await blankText(), 'Not filled in yet: Details, Next step, Done when ＋ Add', 'F 還沒填');
   assert.match(await text(`${D} .timeline`), /created this card/, 'F 時間軸英文');
   assert.match(await text(`${D} .group-title`), /^Timeline/, 'F 時間軸標題英文');

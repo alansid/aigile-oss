@@ -1,5 +1,5 @@
 // 建議的選項才是主按鈕：決策卡看「建議方案」、[需確認] 看「建議：A」或（我建議）
-// 規則：剛好只對到一個選項才標「建議」；對不到或對到多個就全部同一種樣式（不再是第一個選項當綠色主按鈕）
+// 規則：剛好只對到一個選項才標「建議」；對不到或對到多個就全部同一種樣式（不再是第一個選項當藍色主按鈕）
 // 用法：node scripts/recommend-test.js（找不到 Chrome／Edge 就只跑比對規則）
 import fs from 'node:fs';
 import assert from 'node:assert';
@@ -58,8 +58,8 @@ try {
   assert.ok(qHuman && qMine, '同仁與自己的 [需確認] 發送成功');
   const { js, login, cdp } = await kit.browser(1400, 900);
 
-  // 讀出某張決策卡／某則 [需確認] 的選項按鈕：哪些是綠色主按鈕、哪些有「建議」標籤、標籤看不看得到
-  const decBtns = id => js(`JSON.stringify([...document.querySelectorAll('[data-inl-root="c:${id}"] [data-inl-act="decide"][data-result]')].filter(b => b.offsetParent && /^決定「/.test(b.textContent)).map(b => { const t = b.querySelector('.rec-tag'); return { r: b.dataset.result, ok: b.classList.contains('ok'), tag: !!t, seen: !!t && t.getBoundingClientRect().width > 0 && getComputedStyle(t).visibility !== 'hidden', bg: getComputedStyle(b).backgroundColor }; }))`).then(JSON.parse);
+  // 讀出某張決策卡／某則 [需確認] 的選項按鈕：哪些是藍色主按鈕、哪些有「建議」標籤、標籤看不看得到
+  const decBtns = id => js(`JSON.stringify([...document.querySelectorAll('[data-inl-root="c:${id}"] [data-inl-act="decide"][data-result]')].filter(b => b.offsetParent && /^決定「/.test(b.textContent)).map(b => { const t = b.querySelector('.rec-tag'); return { r: b.dataset.result, primary: b.classList.contains('primary'), tag: !!t, seen: !!t && t.getBoundingClientRect().width > 0 && getComputedStyle(t).visibility !== 'hidden', bg: getComputedStyle(b).backgroundColor }; }))`).then(JSON.parse);
   const qBtns = id => js(`JSON.stringify([...document.querySelectorAll('[data-q-root="${id}"] .q-opt')].filter(b => b.offsetParent).map(b => { const t = b.querySelector('.rec-tag'); return { k: b.dataset.qOpt, rec: b.classList.contains('rec'), seen: !!t && t.getBoundingClientRect().width > 0, bw: getComputedStyle(b).borderTopWidth }; }))`).then(JSON.parse);
   // 重壓時（全套一起跑）收件匣會因為通知、團隊狀態陸續回來而重畫：等按鈕數量對了再讀，不要只讀一次
   const ready = (read, n, label) => until(async () => { const x = await read(); return x.length === n ? x : null; }, 10000, label);
@@ -75,11 +75,11 @@ try {
       await until(() => js(`!!document.querySelector('[data-inl-root="c:${id}"]')`), 5000, L1 + '展開 ' + id);
       const b = await ready(() => decBtns(id), 2, L1 + id + ' 兩個選項按鈕畫好');
       if (want) {
-        assert.deepEqual(b.map(x => x.ok), b.map(x => x.r === want), L1 + '只有建議的是主按鈕：' + JSON.stringify(b));
+        assert.deepEqual(b.map(x => x.primary), b.map(x => x.r === want), L1 + '只有建議的是主按鈕：' + JSON.stringify(b));
         assert.ok(b.find(x => x.r === want).seen && !b.find(x => x.r !== want).tag, L1 + '建議的有「建議」標籤且看得到');
         assert.notEqual(b[0].bg, b[1].bg, L1 + '主按鈕跟次要的顏色不同');
       } else {
-        assert.ok(b.every(x => !x.ok && !x.tag), L1 + id + ' 沒對到：不設主按鈕、不標建議：' + JSON.stringify(b));
+        assert.ok(b.every(x => !x.primary && !x.tag), L1 + id + ' 沒對到：不設主按鈕、不標建議：' + JSON.stringify(b));
         assert.equal(b[0].bg, b[1].bg, L1 + id + ' 沒對到：同一種樣式');
       }
     }

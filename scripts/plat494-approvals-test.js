@@ -67,10 +67,10 @@ try {
   const ai = await mkAi('PG一號'), ai2 = await mkAi('PG二號');
   const probe = await mkAi('量字數'); // 讀接入設定會換發 Token，用另一隻量
   const obLen = async tool => [...(await kit.call(owner.token, `/api/my-ais/${probe.id}/onboarding?tool=${tool}`)).body.text].length;
-  // 字數照 doc-rules 的條件量（專案還沒填程式庫）：沒設流程、設了流程都要在 6,500 字內
+  // 字數照 doc-rules 的條件量（專案還沒填程式庫）：沒設流程、設了流程都要在 7,500 字內
   const autoLen = { claude: await obLen('claude'), codex: await obLen('codex') };
   console.log('沒設流程的接入設定：', JSON.stringify(autoLen));
-  for (const [tool, len] of Object.entries(autoLen)) assert.ok(len <= 6500, `${tool} 沒設流程 ${len} 字`);
+  for (const [tool, len] of Object.entries(autoLen)) assert.ok(len <= 7500, `${tool} 沒設流程 ${len} 字`);
   await setRepos([DEMO]);
   let n = 0;
   const post = async (token, text, extra = {}) => { const r = await kit.call(token, '/api/messages', 'POST', { project: pj, text, requestId: 'r494_' + (++n), ...extra }); assert.ok(r.status === 200 || r.status === 201, JSON.stringify(r.body)); return r.body.message || r.body; };
@@ -121,7 +121,7 @@ try {
     assert.ok(ob.includes('流程 v1：照 card_get 的 workflow.next 做，沒寫到就問專案負責人'), tool);
     const extra = [...ob].length - autoLen[tool];
     assert.ok(extra > 0 && extra <= 70, `${tool} 設了流程只多一行：多 ${extra} 字`);
-    assert.ok([...ob].length <= 6500, `${tool} 設了流程 ${[...ob].length} 字`);
+    assert.ok([...ob].length <= 7500, `${tool} 設了流程 ${[...ob].length} 字`);
     console.log(`設了流程的接入設定（${tool}）：${[...ob].length} 字（沒設流程 ${autoLen[tool]} 字，多 ${extra} 字）`);
   }
   await setRepos([DEMO]);

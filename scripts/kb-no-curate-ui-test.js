@@ -50,7 +50,8 @@ try {
   await until(() => js("!!document.querySelector('.modal [data-kb-curate-box]')"), 5000, 'A 上傳視窗有勾選');
   assert.equal(await text('.modal .kb-curate-box'), box, 'A 勾選文字');
   assert.equal(await js("document.querySelector('.modal [data-kb-curate-box]').checked"), true, 'A 預設勾');
-  await js("document.querySelector('.modal [data-kb-curate-box]').click(); document.querySelector('#up-declare').click(); true");
+  await js("document.querySelector('.modal [data-kb-curate-box]').click(); true");
+  assert.equal(await js("!!document.querySelector('#up-declare')"), false, '上傳不用勾聲明');
   await shot('01-1280-上傳到知識庫-不勾');
   await js("document.querySelector('#up-go').click(); true");
   await until(async () => (await docsOf()).get('報價單範本.md')?.kb.status === 'indexed', 10000, 'A 抽完字');

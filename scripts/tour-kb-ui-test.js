@@ -1,6 +1,6 @@
 // 第 6 章「知識庫」聚光燈導覽（一般成員不顯示入口）
 // A. leader 在第 6 章章首看到入口「約 1 分鐘、5 步」；一般成員看不到；第 2 章入口照樣寫 4 步
-// B. 什麼都還沒設：1 框「📚 知識庫」分頁 → 2 打開 ⚙ 選單框「📚 知識庫整理 AI」→ 3 技能彈窗、沒有技能改框「＋ 新增技能」
+// B. 什麼都還沒設：1 框「📚 知識庫」分頁 → 2 打開 ⚙ 選單框「知識庫整理 AI」→ 3 技能彈窗、沒有技能改框「＋ 新增技能」
 //    → 4 空知識庫框兩顆鈕 → 5 到「要你處理」框側欄；按「完成」回說明第 6 章，選單、彈窗都收掉；設定、技能都沒被改
 // C. 已指定整理 AI、套了「知識庫整理」技能還沒同步、知識庫有文件：2 改框 ⚙ 寫「整理 AI：名字」→ 3 打開技能抽屜框「裝到哪些 AI」、
 //    提示請主人同步 → 上一步回 2 抽屜和彈窗收掉 → 4 框頁頂「⬆ 上傳到知識庫」；Esc 結束；同步回報已裝後第 3 步不再提示
@@ -74,9 +74,9 @@ try {
   await tourBtn('next');
   p = await stepIs(2, 'B 第 2 步');
   assert.equal(p.title, '先指定整理 AI');
-  assert.equal(p.text, '按 ⚙，選「📚 知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。');
-  assert.ok(await menuOpen(), 'B 第 2 步打開 ⚙ 選單');
-  assert.ok(await covers(p.hole, `document.querySelector('#pset-menu [data-pset-act="kbai"]')`), 'B 第 2 步框「📚 知識庫整理 AI」');
+  assert.equal(p.text, '按 ⚙，選「知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。');
+  assert.ok(!(await menuOpen()), 'B 第 2 步不展開齒輪選單');
+  assert.ok(await covers(p.hole, `document.querySelector('.ph-gear[data-pset]')`), 'B 第 2 步框專案設定齒輪');
   await shot('B2-1280-指定整理AI-還沒指定');
 
   await tourBtn('next');
@@ -129,7 +129,7 @@ try {
   await tourBtn('next');
   p = await stepIs(2, 'C 第 2 步');
   assert.equal(p.title, '整理 AI：整理助手');
-  assert.equal(p.text, '這個專案已經指定好了。要換人，再從 ⚙ ›「📚 知識庫整理 AI」改。');
+  assert.equal(p.text, '這個專案已經指定好了。要換人，再從 ⚙ ›「知識庫整理 AI」改。');
   assert.ok(!(await menuOpen()), 'C 已指定：不打開選單');
   assert.ok(await covers(p.hole, `[...document.querySelectorAll('.ph-gear[data-pset]')].find(b => b.getClientRects().length)`), 'C 第 2 步框 ⚙');
   await shot('C2-1280-已指定整理AI');
@@ -197,7 +197,7 @@ try {
   await shot('E1-1280-英文-知識庫分頁');
   await tourBtn('next');
   p = await stepEn(2, 'E 第 2 步');
-  assert.deepEqual([p.title, p.text], ['Curator AI: 整理助手', 'This project already has one. To change it, go to ⚙ › "📚 Knowledge base curator AI".']);
+  assert.deepEqual([p.title, p.text], ['Curator AI: 整理助手', 'This project already has one. To change it, go to ⚙ › "Knowledge base AI".']);
   await tourBtn('next');
   p = await stepEn(3, 'E 第 3 步');
   assert.deepEqual([p.title, p.text, p.tip], ['Check that it has the "Knowledge base curation" skill', "Without it the AI still organizes, but writes far fewer pages and won't ask you as the rules say. You're set once it shows \"Installed\".", '']);

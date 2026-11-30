@@ -45,8 +45,8 @@ try {
     await login(tok, '/p/main/messages');
     await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案 ⚙');
     await click('[data-pset]');
-    await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"models\"]')"), 5000, '⚙ 選單');
-    await click('#pset-menu [data-pset-act="models"]');
+    await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"models\"]')"), 5000, '⚙ 選單');
+    await click('.settings-nav [data-settings-section="models"]');
     await until(() => js("!!document.querySelector('#mc-proj')"), 8000, '專案模型設定');
   };
   await openPM(liu.token);
@@ -67,11 +67,11 @@ try {
   await click('[data-mck="discover"]');
   await until(() => js("document.querySelectorAll('.mc-checks input').length === 2"), 5000, '讀到 2 個模型');
   await js("document.querySelectorAll('.mc-checks input').forEach(i => { i.checked = true; }); true");
-  await click('button[type="submit"][form="mc-form"]');
+  await click('[data-settings-save]');
   await until(() => js("/連線成功/.test(document.querySelector('.mc-result')?.textContent || '')"), 10000, '儲存並測試');
   assert.match(await js("document.querySelector('.mc-result').textContent"), /^✓ 已存好。連線成功：qwen2\.5:14b 回應/);
   await shot('models-form-1280');
-  await js("document.querySelector('#modal-root [data-close]').click(); true");
+  await click('[data-settings-section="basics"]');
   // 加一組官方（Gemini，貼金鑰；這裡連不到真的 Gemini，只看列表）
   assert.equal((await kit.call(liu.token, MC, 'POST', { kind: 'gemini', name: 'Gemini 免費額度', key: 'AIza-demo-key-Ij1G', models: ['gemini-2.5-flash', 'gemini-2.5-pro'] })).status, 201);
   await openPM(liu.token);

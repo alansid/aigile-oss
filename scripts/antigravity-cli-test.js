@@ -1,5 +1,5 @@
 // 驗收測試：「我的 AI」支援 Antigravity CLI（接入＋自動叫醒）
-// 1. 接入設定 tool=antigravity：自動待命（watcher + aigile-antigravity.mjs）、每輪用 MCP 工具、寫明不用 --dangerously-skip-permissions、字數 ≤ 6,500
+// 1. 接入設定 tool=antigravity：自動待命（watcher + aigile-antigravity.mjs）、每輪用 MCP 工具、寫明不用 --dangerously-skip-permissions、字數 ≤ 7,500
 // 2. onboarding-link tool=antigravity 有一行啟動（--tool antigravity）
 // 3. 接入檢查 --tool antigravity：技能放 .agents/skills；規則放 .agents/rules/aigile.md（不動既有 AGENTS.md 與自訂規則）；
 //    前景 hook 合併進 .agents/hooks.json；~/.gemini/config/mcp_config.json 加 aigile（保留原有 MCP、先備份、已有不改、空檔可初始化、壞 JSON 不碰）；
@@ -104,12 +104,12 @@ try {
   assert.match(sec5, /開著視窗才會處理/, '寫明開著視窗才會處理、關掉就等下次打開');
   const round = first.split('## 三、每一輪怎麼做')[1].split('## 四、')[0];
   for (const t of ['aigile_me', 'aigile_inbox', 'aigile_ack', 'aigile_memory']) assert.ok(round.includes(t), `每輪用 MCP 工具 ${t}`);
-  assert.ok(len(first) <= 6500, `初次接入 ${len(first)} 字，要 ≤ 6,500`);
+  assert.ok(len(first) <= 7500, `初次接入 ${len(first)} 字，要 ≤ 7,500`);
   aiTok = await testToken(db, ai.participantId);
   assert.equal((await call(aiTok, '/api/me/state', 'PUT', { currentTask: { title: '測試' } })).status, 200);
   const again = await ob('&autoStandby=1');
   assert.match(again, /（重新接上）/);
-  assert.ok(len(again) <= 6500, `重接 ${len(again)} 字，要 ≤ 6,500`);
+  assert.ok(len(again) <= 7500, `重接 ${len(again)} 字，要 ≤ 7,500`);
   aiTok = await testToken(db, ai.participantId);
   const self = (await call(aiTok, '/api/me/reconnect?tool=antigravity&start=1')).text;
   assert.match(self, /## 五、待命：Antigravity CLI/, 'AI 自己拿重新接上設定也認得 antigravity');

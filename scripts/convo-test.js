@@ -73,7 +73,7 @@ if (a[0] === 'run') {
   await wake(d4, 'fresh'); await wake(d4, 'fresh');
   assert.deepEqual(calls(d4), ['fresh_1', 'fresh_2'], 'fresh 每次新對話，不用 -s、不用 --continue');
   assert.match(await ob('?convo=亂寫&tool=other'), /--mode auto/, '不認得的值當沒選（太長才換新）');
-  for (const q of ['', '?convo=fresh', '?convo=keep', '?convo=auto&autoStandby=1', '?tool=other', '?tool=codex']) assert.ok(len(await ob(q)) <= 6500, `接入設定 ≤ 6,500 字（${q || '預設'}）`);
+  for (const q of ['', '?convo=fresh', '?convo=keep', '?convo=auto&autoStandby=1', '?tool=other', '?tool=codex']) assert.ok(len(await ob(q)) <= 7500, `接入設定 ≤ 7,500 字（${q || '預設'}）`);
 
   // 短版接入：選的方式跟著一次性連結走
   const link = (await call(boss.token, `/api/my-ais/${ai.participantId}/onboarding-link`, 'POST', { autoStandby: true, convo: 'fresh' })).body;

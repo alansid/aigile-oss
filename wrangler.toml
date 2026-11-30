@@ -20,7 +20,8 @@ directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 # 網頁頁面先經過 Worker（換上群組名與連結預覽）；有副檔名的靜態檔照舊直接送
-run_worker_first = ["/*", "!/*.js", "!/*.mjs", "!/*.css", "!/*.svg", "!/*.png", "!/*.webp", "!/*.ico", "!/*.md", "!/*.json", "!/*.txt"]
+# 長快取：網頁用的 app.js、tour.js、early.js、style.css、i18n.js 也經過 Worker（帶目前版本的才快取一年，見 src/asset-versions.js）；其他 .js、.css 照原樣送
+run_worker_first = ["/*", "!/*.mjs", "!/*.svg", "!/*.png", "!/*.webp", "!/*.ico", "!/*.md", "!/*.json", "!/*.txt"]
 
 [[rules]]
 type = "Text"

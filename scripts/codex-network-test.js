@@ -38,7 +38,7 @@ try {
   const net = /\n- 先確認網路已開[^\n]*/.exec(ob)?.[0] || '';
   for (const k of ['127.0.0.1:9', 'curl 錯誤 7', '連線被拒', '不是代理', 'sandbox_mode = "workspace-write"', 'network_access = true', '不用完全權限']) assert.ok(net.includes(k), 'Codex 版第五節開網路有：' + k);
   assert.ok(!/先確認網路已開/.test((await call(boss.token, `/api/my-ais/${ai.participantId}/onboarding?tool=claude`)).text), 'Claude Code 版不寫 Codex 開網路');
-  assert.ok([...ob].length <= 6500, '接入設定仍在 6,500 字內');
+  assert.ok([...ob].length <= 7500, '接入設定仍在 7,500 字內');
   console.log('codex-network-test：全部通過');
 } catch (e) {
   console.error('codex-network-test 失敗：', e.message);

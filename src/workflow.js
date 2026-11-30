@@ -3,7 +3,9 @@ const ACTIONS = ['develop', 'commit', 'pushBranch', 'review', 'ux', 'integrate',
 const BATCH = new Set(['integrate', 'pushMain', 'migrate', 'deploy']);
 const PROTECTED = new Set(['pushMain', 'migrate', 'deploy']);
 const ORDER = ['commit', 'pushBranch', 'pushMain', 'migrate', 'deploy'];
-const COMPLETION = ['manual', 'reviewPassed', 'acceptancePassed', 'testsPassed', 'shaReported', 'releaseVerified'];
+// 內建動作（平台給的腳本）只能從清單選、不開放自由填指令；完成由平台依結果判斷，不能手動標
+export const BUILTIN_COMPLETION = ['diffUploaded'];
+const COMPLETION = ['manual', 'reviewPassed', 'acceptancePassed', 'testsPassed', 'shaReported', 'releaseVerified', ...BUILTIN_COMPLETION];
 const SKIP = ['never', 'noUiChanges', 'noDbChanges'];
 
 export function emptyWorkflow(project) {
@@ -127,7 +129,7 @@ export function validateWorkflow(input, { projectName, humans, members, roles, r
   unique(repositories.map(r => r.url));
   return { mode, flows, repositories };
 }
-export function registerWorkflow({ route, db, getJson, projectsOf, isManager, assertWritable, peopleMap, roleDefsMap, reposMap, nameOf, readJson, invalid, ApiError, roIn, createMessage, nowIso }) {
+export function registerWorkflow({ route, db, getJson, projectsOf, isManager, assertWritable, peopleMap, roleDefsMap, reposMap, nameOf, readJson, invalid, ApiError, roIn, roleNamesIn = p => [p.role_key, p.role].filter(Boolean), memberReady = async () => {}, createMessage, nowIso }) {
   const path = '/api/projects/:id/workflow';
   const key = project => 'workflow:' + project;
   async function read(project) {
@@ -147,6 +149,7 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
   }
   route('GET', path, async ({ me, params, ctx }) => {
     member(me, params.id);
+    await memberReady(); // 唯讀名單要先載入
     const families = await reviewFamilies(params.id);
     const eligible = [...(await peopleMap(ctx)).values()].filter(p =>
       p.status === 'active' && ['human','ai'].includes(p.kind) && projectsOf(p).includes(params.id) && !roIn(p, params.id));
@@ -161,6 +164,7 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     if (roIn(me, project) || !await isManager(ctx, me, project)) throw new ApiError(403, 'FORBIDDEN', 'Only a project manager can change the workflow');
     const input = await readJson(req);
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw invalid('Expected a workflow object');
+    await memberReady();
     const row = await db.get('SELECT value FROM app_settings WHERE key=?', key(project));
     const store = row ? JSON.parse(row.value) : null;
     const old = store?.definition || emptyWorkflow(project);
@@ -169,7 +173,7 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     const people = [...(await peopleMap(ctx)).values()].filter(p => p.status === 'active' && ['human','ai'].includes(p.kind) && projectsOf(p).includes(project));
     const members = new Set(people.filter(p => !roIn(p, project)).map(p => p.id));
     const humans = new Set(people.filter(p => p.kind === 'human' && !roIn(p, project)).map(p => p.id));
-    const roles = new Set([...ROLES.map(r => r.key), ...people.flatMap(p => [p.role_key, p.role]), ...((await roleDefsMap())[project] || []).filter(r => r.status !== 'disabled').map(r => r.key)].filter(Boolean));
+    const roles = new Set([...ROLES.map(r => r.key), ...people.flatMap(p => roleNamesIn(p, project)), ...((await roleDefsMap())[project] || []).filter(r => r.status !== 'disabled').map(r => r.key)].filter(Boolean));
     const repositoryUrls = new Set(((await reposMap())[project]?.items || []).map(repo => repo.url));
     const retired = new Set(store?.retired || []);
     const families = await reviewFamilies(project);

@@ -189,12 +189,15 @@ try {
       );
       if (width === 1920) assert.equal(await ui.js('document.querySelector(".project-team").offsetWidth'), 1200);
       await take('team', width);
-      await ui.js('document.querySelector(' + JSON.stringify(width >= 900 ? '[data-tb-filter]' : '.m-flt-btn[data-flt-toggle]') + ').click()');
-      await waitFor('#work-flt-drawer:not([hidden]) [data-flt-team-q]');
-      await ui.js('(() => { const q = document.querySelector("[data-flt-team-q]"); q.value = "團隊開發"; q.dispatchEvent(new Event("input", { bubbles: true })); })()');
+      // 搜尋框直接在頁首（電腦上方列、手機頁面標題下），沒有「篩選」開關
+      const teamQ = width >= 900 ? '#tb-page .tb-team-q' : '.project-team .m-team-q';
+      await waitFor(teamQ);
+      assert.equal(await ui.js('!!document.querySelector(".project-team [data-flt-toggle], #tb-page [data-tb-filter]")'), false);
+      const typeQ = v => ui.js('(() => { const q = document.querySelector(' + JSON.stringify(teamQ) + '); q.value = ' + JSON.stringify(v) + '; q.dispatchEvent(new Event("input", { bubbles: true })); })()');
+      await typeQ('團隊開發');
       assert.equal(await ui.js('document.querySelectorAll(".project-team [data-person-search]:not([hidden])").length'), 1);
-      await ui.js('document.querySelector("#work-flt-drawer [data-flt-clear]").click(); document.querySelector("#work-flt-drawer [data-flt-hide]").click()');
-      assert.ok(await ui.js('document.querySelector("#work-flt-drawer").hidden && document.querySelectorAll(".project-team [data-person-search]:not([hidden])").length > 1'));
+      await typeQ('');
+      assert.ok(await ui.js('document.querySelectorAll(".project-team [data-person-search]:not([hidden])").length > 1'));
       const detail = '.project-member[data-tm-id="' + active + '"]';
       for (const [name, selector] of [['team-detail', detail], ['team-inactive', '.inactive-members']]) {
         await ui.js('(()=>{const d=document.querySelector(' + JSON.stringify(selector) + ');d.open=true;d.scrollIntoView({block:"center"})})()');

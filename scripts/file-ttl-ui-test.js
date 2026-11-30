@@ -59,9 +59,9 @@ try {
     window.__png = name => new Promise(res => { const c = document.createElement('canvas'); c.width = 480; c.height = 300; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 480, 300); g.fillStyle = '#1d4ed8'; g.fillRect(0, 0, 480, 44); g.fillStyle = '#fff'; g.font = 'bold 20px sans-serif'; g.fillText('示範系統（假資料）', 14, 29); c.toBlob(b => res(new File([b], name, { type: 'image/png' })), 'image/png'); });
     return true; })()`;
   // 剛登入時選檔的事件可能還沒接上：視窗沒出來就再選一次
-  const shotDialog = () => until(() => js("(async () => !!document.querySelector('#modal-root .up-multi') || (__pick([await __png('搜尋結果.png')]), false))()"), 10000, '截圖上傳視窗');
-  const docDialog = () => until(() => js("!!document.querySelector('#modal-root .file-box') || (__pick([new File(['會議記錄'], '會議記錄.txt', { type: 'text/plain' })]), false)"), 10000, '單一文件上傳視窗');
-  const closeModal = async () => { await js("document.querySelector('#modal-root [data-close]')?.click(); true"); await sleep(250); };
+  const shotDialog = () => until(() => js("(async () => !!document.querySelector('.composer .up-multi') || (__pick([await __png('搜尋結果.png')]), false))()"), 10000, '截圖附件格');
+  const docDialog = () => until(() => js("/會議記錄/.test(document.querySelector('.composer .up-cell')?.textContent || '') || (__pick([new File(['會議記錄'], '會議記錄.txt', { type: 'text/plain' })]), false)"), 10000, '單一文件附件格');
+  const clearAtt = async () => { await js("document.querySelector('.composer [data-up-rm]')?.click(); true"); await sleep(250); };
 
   // ---------- A 管理員設定（1280） ----------
   await size(1280, 900);
@@ -116,12 +116,12 @@ try {
   await shot('04-電腦1280-一般成員-輸入框提示-上傳的文件6小時後自動刪除');
   await js(helpers);
   await shotDialog();
-  assert.match(await text('#modal-root .warn-box'), /^上傳到平台後，所有群組成員都能下載，6 小時後自動刪除。每張截圖都請先確認沒有客戶資料。$/, 'B 截圖上傳視窗寫 6 小時');
+  assert.match(await text('.composer .up-ttl'), /^上傳到平台後，所有群組成員都能下載，6 小時後自動刪除。$/, 'B 截圖附件格寫 6 小時');
   await shot('05-電腦1280-一般成員-上傳截圖視窗-6小時後自動刪除');
-  await closeModal();
+  await clearAtt();
   await docDialog();
-  assert.match(await text('#modal-root .warn-box'), /^上傳到平台後，所有群組成員都能下載，6 小時後自動刪除。$/, 'B 單一文件上傳視窗寫 6 小時：' + await text('#modal-root .warn-box'));
-  await closeModal();
+  assert.match(await text('.composer .up-ttl'), /^上傳到平台後，所有群組成員都能下載，6 小時後自動刪除。$/, 'B 單一文件附件格寫 6 小時：' + await text('.composer .up-ttl'));
+  await clearAtt();
 
   // ---------- B／C 文件頁「訊息附件」分頁 ----------
   await go(chen.token, '/p/main/files');
@@ -150,9 +150,9 @@ try {
   await until(async () => /上傳的文件 6 小時後自動刪除/.test(await text('#composer-hint')), 15000, '手機訊息頁已載入保存設定');
   await js(helpers);
   await shotDialog();
-  assert.match(await text('#modal-root .warn-box'), /6 小時後自動刪除/, 'B 手機上傳視窗寫 6 小時');
-  assert.ok(!(await hscroll()), 'E 375 上傳視窗沒有橫向捲動');
-  await closeModal();
+  assert.match(await text('.composer .up-ttl'), /6 小時後自動刪除/, 'B 手機附件格寫 6 小時');
+  assert.ok(!(await hscroll()), 'E 375 附件格沒有橫向捲動');
+  await clearAtt();
 
   // ---------- F 英文介面：管理員設定（改成 3 天） ----------
   await size(1280, 900);
@@ -186,13 +186,13 @@ try {
   await until(async () => /^Enter to send · Shift\+Enter for new line · type @ to mention · uploaded files are deleted after 1 hour$/.test(await text('#composer-hint')), 8000, 'F 英文輸入框提示 1 hour：' + await text('#composer-hint'));
   await js(helpers);
   await shotDialog();
-  assert.match(await text('#modal-root .warn-box'), /^Once uploaded, every group member can download these\. They are deleted automatically after 1 hour\. Make sure no screenshot contains customer data\.$/, 'F 英文截圖上傳視窗 1 hour：' + await text('#modal-root .warn-box'));
-  if (await js("document.querySelectorAll('#modal-root .up-cell, #modal-root .att-cell').length") <= 1) assert.equal(await text('#up-declare-t'), 'I have checked it: this screenshot contains no code and no customer personal data', 'F 英文只有 1 張時用單數');
+  assert.match(await text('.composer .up-ttl'), /^Once uploaded, every group member can download it\. It's deleted automatically after 1 hour\.$/, 'F 英文截圖附件格 1 hour：' + await text('.composer .up-ttl'));
+  assert.equal(await js("!!document.querySelector('#up-declare, #up-declare-t')"), false, 'F 上傳不用勾聲明');
   await shot('09-英文-電腦1280-一般成員-上傳截圖視窗-1小時');
-  await closeModal();
+  await clearAtt();
   await docDialog();
-  assert.match(await text('#modal-root .warn-box'), /^Once uploaded, all group members can download it\. It's deleted automatically after 1 hour\.$/, 'F 英文單一文件上傳視窗：' + await text('#modal-root .warn-box'));
-  await closeModal();
+  assert.match(await text('.composer .up-ttl'), /^Once uploaded, every group member can download it\. It's deleted automatically after 1 hour\.$/, 'F 英文單一文件附件格：' + await text('.composer .up-ttl'));
+  await clearAtt();
   await go(chen.token, '/p/main/files', 'en');
   await until(() => js("!!document.querySelector('[data-files-tab=\"att\"]')"), 15000, '英文文件頁');
   await js("document.querySelector('[data-files-tab=\"att\"]').click(); true");

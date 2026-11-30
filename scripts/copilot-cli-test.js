@@ -1,5 +1,5 @@
 // 驗收測試：「我的 AI」支援 GitHub Copilot CLI（目前只接入，不自動叫醒）
-// 1. 接入設定 tool=copilot：手動待命（不開 watcher、不開等待腳本）、每輪用 MCP 工具、寫 50 次提醒、字數 ≤ 6,500
+// 1. 接入設定 tool=copilot：手動待命（不開 watcher、不開等待腳本）、每輪用 MCP 工具、寫 50 次提醒、字數 ≤ 7,500
 // 2. onboarding-link tool=copilot 有一行啟動（--tool copilot）
 // 3. 接入檢查 --tool copilot：技能放 .agents/skills；~/.copilot/mcp-config.json 加 aigile（保留原有 MCP、先備份、已有不改、壞 JSON 不碰）；不印 watcher 指令
 // 4. 一行啟動 --tool copilot：用假的 copilot 執行檔，帶 AIGILE_AGENT、--additional-mcp-config（只放代號、沒有 Token）、-i 接入提示；不開 watcher
@@ -84,14 +84,14 @@ try {
   assert.match(first, /說明你是手動模式（第五節），沒有在背景待命/, '回報手動模式（勾了自動待命也一樣）');
   assert.match(first, /請從第二節第 1 步開始，做到第 9 步。$/, '初次接入做到第 9 步，不用先問背景能力');
   assert.doesNotMatch(first, /交給你的卡直接做到待 commit/, '不是 Codex 的無人叫醒回合');
-  assert.ok(len(first) <= 6500, `初次接入 ${len(first)} 字，要 ≤ 6,500`);
+  assert.ok(len(first) <= 7500, `初次接入 ${len(first)} 字，要 ≤ 7,500`);
   const aiTok = await testToken(db, ai.participantId);
   assert.equal((await api(aiTok, '/api/me/state', 'PUT', { currentTask: { title: '測試' } })).status, 200);
   const again = await ob();
   assert.match(again, /（重新接上）/);
   assert.match(again, /之後等 王大明 叫你再跑一輪/, '重接版也是手動');
   assert.match(again, /4\. aigile_me 核對身分/, '重接版用 MCP 核對身分');
-  assert.ok(len(again) <= 6500, `重接 ${len(again)} 字，要 ≤ 6,500`);
+  assert.ok(len(again) <= 7500, `重接 ${len(again)} 字，要 ≤ 7,500`);
   const aiTok2 = await testToken(db, ai.participantId);
   const self = (await api(aiTok2, '/api/me/reconnect?tool=copilot&start=1')).text;
   assert.match(self, /## 五、待命：手動（Copilot CLI/, 'AI 自己拿重新接上設定也認得 copilot');

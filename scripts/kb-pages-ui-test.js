@@ -48,17 +48,17 @@ try {
   await login(lead.token, '/p/main/files');
   await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案 ⚙');
   await click('[data-pset]');
-  await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"kbai\"]')"), 5000, '⚙ 選單有知識庫整理 AI');
-  await until(async () => /不自動整理/.test(await text('#pset-menu [data-pset-act="kbai"]')), 5000, 'A 小字顯示目前選誰');
+  await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"knowledge\"]')"), 5000, '⚙ 選單有知識庫整理 AI');
+  await until(async () => /不自動整理/.test(await text('.settings-nav [data-settings-section="knowledge"]')), 5000, 'A 小字顯示目前選誰');
   await shot('01-電腦1280-專案設定選單-知識庫整理AI');
-  await click('#pset-menu [data-pset-act="kbai"]');
+  await click('.settings-nav [data-settings-section="knowledge"]');
   await until(() => js("document.querySelectorAll('.kb-ai-opt').length === 3"), 5000, 'A 設定視窗：兩隻 AI＋不自動整理');
   assert.deepEqual(await J("[...document.querySelectorAll('.kb-ai-opt b')].map(b => b.textContent)"), ['整理助手', '另一隻', '不自動整理'].sort((a, b) => (a === '不自動整理') - (b === '不自動整理') || 0), 'A 選項');
   assert.ok(await js("document.querySelector('.kb-ai-opt input[value=\"\"]').checked"), 'A 預設不自動整理');
   assert.ok(await js("[...document.querySelectorAll('.kb-ai-opt')].every(l => { const r = l.querySelector('input').getBoundingClientRect(), b = l.querySelector('b').getBoundingClientRect(), box = l.getBoundingClientRect(); return r.left - box.left < 20 && b.left > r.right && b.left - r.right < 20; })"), 'A 圓點靠左、名字緊接在後（UX 第 6772 則）');
   assert.ok(await js("[...document.querySelectorAll('.kb-ai-opt b + .muted')].every(m => m.getClientRects().length === 1 || m.textContent.length > 12)"), 'A 角色小字不被拆成兩行');
   await shot('02-電腦1280-知識庫整理AI設定');
-  await js(`(() => { const r = document.querySelector('.kb-ai-opt input[value="${kbAi.participantId}"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('[data-kbs="1"]').click(); return true; })()`);
+  await js(`(() => { const r = document.querySelector('.kb-ai-opt input[value="${kbAi.participantId}"]'); r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); document.querySelector('[data-settings-save]').click(); return true; })()`);
   await until(async () => /知識庫整理 AI：整理助手/.test(await text('#toast')), 5000, 'A 儲存提示');
   assert.equal((await call(lead.token, `${KB}/settings`)).body.aiId, kbAi.participantId, 'A 存進設定');
 

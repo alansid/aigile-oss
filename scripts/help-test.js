@@ -72,7 +72,7 @@ try {
 
   // 5. 本機伺服器
   kit = await startKit('help');
-  for (const p of ['/help', '/help/3']) { const r = await fetch(kit.BASE + p); assert.equal(r.status, 200, p); assert.match(await r.text(), /<script src="\/tour\.js"><\/script>\s*<script src="\/app\.js">/, p + ' 回網頁（先載 tour.js 再載 app.js）'); }
+  for (const p of ['/help', '/help/3']) { const r = await fetch(kit.BASE + p); assert.equal(r.status, 200, p); assert.match(await r.text(), /<script src="\/tour\.js(\?v=[\w-]{4,64})?"><\/script>\s*<script src="\/app\.js(\?v=[\w-]{4,64})?">/, p + ' 回網頁（先載 tour.js 再載 app.js）'); }
   const j = await fetch(kit.BASE + '/help.json');
   assert.equal(j.status, 200); assert.match(j.headers.get('content-type'), /application\/json/, 'help.json 是 JSON');
   for (const l of ['zh', 'en']) { const r = await fetch(`${kit.BASE}/help-img/${l}/2-1.webp`); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/webp', l + ' 圖是 image/webp'); }

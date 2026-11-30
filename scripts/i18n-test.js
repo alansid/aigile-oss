@@ -14,6 +14,13 @@ try {
   for (const term of ['卡片', '決策卡', '交接', '驗收', '專案', '群組']) assert.ok(en.glossary[term], `用詞表有「${term}」`);
   const src = fs.readFileSync(new URL('../public/i18n/en.js', import.meta.url), 'utf8');
   assert.ok(src.indexOf('glossary') < src.indexOf('dict:'), '用詞表放在字典前面');
+  // 字典不能有重複的鍵：JS 物件同名的鍵後面蓋掉前面，前面那筆改了也不會生效
+  const seen = new Set(), dup = [];
+  for (const m of src.slice(src.indexOf('dict:')).matchAll(/^ {4}("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*:/gm)) {
+    const k = new Function(`return ${m[1]}`)();
+    if (seen.has(k)) dup.push(k); else seen.add(k);
+  }
+  assert.equal(dup.length, 0, `en.js 字典有 ${dup.length} 個重複的鍵（只留一筆）：\n` + dup.join('\n'));
 
   // 1. 全部翻到
   const keys = [...new Set([...scanUi(), ...scanServer()])].filter(k => !skipKey(k));

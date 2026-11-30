@@ -46,8 +46,8 @@ try {
     await login(tok, '/p/main/messages');
     await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案 ⚙');
     await click('[data-pset]');
-    await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"models\"]')"), 5000, '⚙ 選單有模型設定');
-    await click('#pset-menu [data-pset-act="models"]');
+    await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"models\"]')"), 5000, '⚙ 選單有模型設定');
+    await click('.settings-nav [data-settings-section="models"]');
     await until(() => js("!!document.querySelector('#mc-proj .mc-row')"), 8000, '專案模型設定');
   };
 
@@ -67,7 +67,7 @@ try {
   // 2. 負責人：可編輯
   await openPM(lead.token);
   const lt = await text('#mc-proj');
-  assert.match(await text('#modal-root .modal'), /☁️ 模型設定 · 預設專案/);
+  assert.match(await text('.settings-content h2'), /模型設定/);
   assert.match(lt, /只有專案負責人和管理員能新增、換金鑰、刪除。這個專案的雲端 AI 只能用這裡的設定。/);
   assert.match(lt, /舊的地端[\s\S]*1 隻 AI[\s\S]*金鑰 ••••AB12[\s\S]*今天 0 輪 · 0 token/);
   assert.match(lt, /費用算在這個專案貼的金鑰上，用量也記在本專案。/);
@@ -77,8 +77,8 @@ try {
   await shot('2-負責人-1280');
   await click('#mc-proj [data-mc="new"]');
   await until(() => js("!!document.querySelector('#mc-form')"), 5000, '新增表單');
-  assert.match(await text('#modal-root .modal'), /新增模型設定 · 預設專案/);
-  await click('#modal-root [data-mc="back"]');
+  assert.equal(await js("!!document.querySelector('.settings-panel #mc-form')"), true);
+  await click('.settings-panel [data-mc="back"]');
   await until(() => js("!!document.querySelector('#mc-proj .mc-row')"), 5000, '返回清單');
 
   // 一般成員：唯讀
@@ -143,7 +143,7 @@ try {
   assert.ok(await noHScroll(), '英文 375 負責人不橫向捲動');
   assert.deepEqual(en.split(String.fromCharCode(10)).filter(l => /[一-鿿]/.test(l) && !/舊的地端/.test(l)), [], '英文負責人頁沒有漏翻');
   assert.ok(en.includes('Moved from site-wide settings: 舊的地端 (••••AB12)') && en.includes('System'), '搬家紀錄照語言組字');
-  assert.equal(await js("document.querySelector('#modal-root .modal-foot [data-close]').textContent.trim()"), 'Close', '關閉按鈕是 Close');
+  assert.equal(await js("document.querySelector('.settings-mobile-back').textContent.trim()"), '‹ Project settings', '返回分區使用英文');
   await shot('en-負責人-375');
   await login(lead.token, '/my-ai');
   await until(() => js("!!document.querySelector('#ai-new')"), 15000, '英文我的 AI');

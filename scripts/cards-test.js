@@ -125,12 +125,10 @@ const rid = () => 'req_c' + (++n);
       return form;
     };
     const payload = 'Synthetic screenshot report';
-    const noDeclaration = await RJ(boss.token, rel.cardId, returnForm('review.txt', payload, false));
-    assert.equal(noDeclaration.body.error?.code, 'DECLARATION_REQUIRED', JSON.stringify(noDeclaration.body));
     const oversized = await RJ(boss.token, rel.cardId, returnForm('review.txt', 'a'.repeat(2 * 1024 * 1024 + 1), true));
     assert.equal(oversized.status, 413, JSON.stringify(oversized.body));
     assert.equal((await call(boss.token, '/api/cards/' + rel.cardId)).body.version, reviewing.version, '附件失敗時保留驗收卡與版本');
-    const withFile = await RJ(boss.token, rel.cardId, returnForm('review.txt', payload, true));
+    const withFile = await RJ(boss.token, rel.cardId, returnForm('review.txt', payload, false)); // 不用聲明也能附檔
     assert.equal(withFile.status, 200, JSON.stringify(withFile.body));
     assert.equal(withFile.body.owner.participantId, qa.participantId);
     const result = (await call(qa.token, '/api/mcp', 'POST', {

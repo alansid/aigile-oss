@@ -231,9 +231,9 @@ try {
     fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(r.result.data, 'base64'));
   };
   await size(1280, 900);
-  await login(lin.token, '/members');
-  await until(() => js("!!document.querySelector('[data-pm-tab=\"skills\"]')"), 10000, 'members');
-  await go('[data-pm-tab="skills"]');
+  await login(lin.token, '/admin');
+  await until(() => js("!!document.querySelector('[data-adm=\"skills\"]')"), 10000, 'members');
+  await go('[data-adm="skills"]');
   await until(() => js("!!document.querySelector('.sk-view .sk-intro')"), 10000, 'EN skill intro');
   assert.equal(await js("document.querySelectorAll('.sk-rule, .sk-rules, [data-skrule]').length"), 0, 'EN 不顯示舊灰字規則列');
   const enIntro = await js("document.querySelector('.sk-view .sk-intro').innerText.replace(/\\s+/g, ' ').trim()");
@@ -257,9 +257,9 @@ try {
   await go('.ma-skills [data-sk-intro-x]');
   assert.equal(await js("document.querySelectorAll('.sk-intro').length"), 0, '按 X 收起說明');
   assert.equal(await js("localStorage.getItem('aigile-skill-intro-dismissed')"), '1', 'localStorage 記住收起');
-  await login(lin.token, '/members');
-  await until(() => js("!!document.querySelector('[data-pm-tab=\"skills\"]')"), 10000, 'members reload');
-  await go('[data-pm-tab="skills"]');
+  await login(lin.token, '/admin');
+  await until(() => js("!!document.querySelector('[data-adm=\"skills\"]')"), 10000, 'members reload');
+  await go('[data-adm="skills"]');
   await until(() => js("!!document.querySelector('.sk-view .sk-bar')"), 10000, 'skills view reloaded');
   assert.equal(await js("document.querySelectorAll('.sk-intro').length"), 0, '重整後不再顯示');
   console.log('help-ui-test：全部通過');

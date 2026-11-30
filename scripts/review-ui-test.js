@@ -51,15 +51,15 @@ try {
     await login(liu.token, '/p/main/files');
     await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案 ⚙');
     await click('[data-pset]');
-    await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"review\"]')"), 5000, '⚙ 選單有審查');
-    await click('#pset-menu [data-pset-act="review"]');
+    await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"review\"]')"), 5000, '⚙ 選單有審查');
+    await click('.settings-nav [data-settings-section="review"]');
     await until(() => js("!!document.querySelector('.rv-set .rv-row')"), 8000, '審查設定');
   };
   for (const [w, h, tag] of [...sizes].reverse()) { // 先 375 只看不存，再 1280 存，兩種寬度都看得到預設「不審」
     await size(w, h);
     await openSettings();
-    assert.equal(await text('#modal-root h2'), '審查設定', 'A 標題');
-    assert.match(await text('#modal-root .modal-sub'), /只有 leader、管理員能改$/, 'A 副標');
+    assert.equal(await text('.settings-content h2'), '審查', 'A 標題');
+    assert.match(await text('.project-settings-header small'), /管理員和專案負責人能改/, 'A 副標');
     assert.equal(await text('.rv-now'), '目前：不審（預設不審，不會多花 token）', 'A 不審摘要');
     assert.equal(await js("document.querySelectorAll('.rv-set .rv-row').length"), 1, 'A 不審時只有一列');
     assert.equal(await text('.rv-set .rv-row'), '哪些卡要審 不審 只有程式卡 全部的卡 預設不審，不會多花 token。', 'A 不審時的說明');
@@ -68,7 +68,7 @@ try {
     await click('[data-rv-set="cards"][data-v=\'"code"\']');
     await until(() => js("document.querySelectorAll('.rv-set .rv-row').length > 5"), 3000, 'A 打開後展開其他設定');
     assert.equal(await text('.rv-now'), '目前：只審程式卡 · 1 位人或 AI 通過 · 審查者不是作者就好', 'A 打開後摘要即時更新');
-    assert.equal(await js("!!document.querySelector('.modal-body .rv-now')"), false, 'A 目前摘要固定在標題區、不在捲動區裡');
+    assert.ok(await js("!!document.querySelector('.settings-panel .rv-now')"), 'A 摘要位於設定內容區');
     assert.deepEqual(await js("[...document.querySelectorAll('.rv-grp-h')].map(e => e.textContent)"), ['審哪些卡', '誰來審', '送審與通過'], 'A 分三組');
     assert.match(await text('.rv-set'), /程式卡：有附 commit、分支、diff，或有人請同意 commit 的卡。/, 'A 程式卡說明');
     assert.equal(await js("document.querySelectorAll('[data-rv-set=\"who\"]').length"), 3, 'A 誰可以審只留 3 鈕');
@@ -95,9 +95,9 @@ try {
     await js("document.querySelector('.rv-set .rv-row:nth-of-type(4)')?.scrollIntoView({ block: 'center' }); true");
     await shot(`01a-${tag}-專案設定-審查-只有程式卡`);
     if (tag === '1280') {
-      await click('[data-rv-save]');
+      await click('[data-settings-save]');
       await toastIs(/^已存：只有程式卡要 1 位審查通過$/);
-    } else await click('#modal-root [data-close]');
+    } else { await click('[data-settings-cancel]'); await click('.confirm-root [data-ok]'); }
   }
   assert.equal((await call(liu.token, SET)).body.settings.cards, 'code', 'A 存進去了');
   assert.match((await call(liu.token, SET)).body.log[0].text, /哪些卡要審：不審 → 只有程式卡/, 'A 寫進審查紀錄');
@@ -111,14 +111,14 @@ try {
   await click('[data-rv-member]:not(:checked)');
   await click('[data-rv-pick]');
   assert.equal(await js("document.querySelectorAll('[data-rv-member]').length"), 0, 'A 收起指定框後畫面上無勾選框');
-  await click('[data-rv-save]');
+  await click('[data-settings-save]');
   await toastIs(/^已存：只有程式卡要 1 位審查通過$/);
   const savedMem = (await call(liu.token, SET)).body.settings;
   assert.equal(savedMem.who, 'members', 'A 儲存後 who 為 members');
   assert.equal(savedMem.members.length, 2, 'A 收起指定框後儲存仍保留兩位成員');
   await openSettings();
   await click('[data-rv-set="who"][data-v=\'"any"\']');
-  await click('[data-rv-save]');
+  await click('[data-settings-save]');
   await toastIs(/^已存：只有程式卡要 1 位審查通過$/);
 
   // ---------- B 卡片：還沒送審 → 送審視窗 ----------
@@ -266,7 +266,7 @@ try {
   await openSettings();
   await enReady();
   await sleep(400);
-  assert.equal(await text('#modal-root h2'), 'Review settings', 'H 標題');
+  assert.equal(await text('.settings-content h2'), 'Review', 'H 標題');
   assert.match(await text('.rv-now'), /^Now: code cards only · 1 person or AI · reviewer: anyone but the author$/, 'H 英文摘要');
   assert.match(await text('.rv-lock'), /^🔒 Fixed rule: reviewers can't be the author, in every project\.$/, 'H 固定規則');
   assert.match(await text('.rv-set'), /Cards that need review Off Code cards only All cards/, 'H 哪些卡要審');

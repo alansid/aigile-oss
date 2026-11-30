@@ -2,7 +2,7 @@
 // 安全設計：
 //   - 資料夾與 AI 白名單只能在該電腦本機登記（launcher_regs 僅供網頁顯示；啟動器永遠只信任本機白名單）
 //   - 只有 AI 所屬的人類本人能按「啟動」（管理員也不得代按）
-//   - 配對碼 6 位數、10 分鐘有效、單次使用、不含 AI Token；裝置金鑰只存 SHA-256
+//   - 一次性碼由網頁發給登入的人、8 碼、10 分鐘有效、單次使用、不含 AI Token；一次性碼與裝置金鑰都只存 SHA-256
 
 const ALLOWED_TOOLS = ['claude', 'codex', 'antigravity'];
 const PAIR_TTL_MS = 10 * 60_000;
@@ -11,17 +11,15 @@ const JOB_TIMEOUT_MS = 30_000;
 const JOB_MAX_POLL_AGE_MS = 60_000;
 const LOG_LIMIT = 20;
 
-const randDigits = () => {
-  const arr = new Uint32Array(1);
-  crypto.getRandomValues(arr);
-  return String(arr[0] % 1_000_000).padStart(6, '0');
-};
+const OTP_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const OTP_RE = /^[A-HJKMNP-Z2-9]{8}$/;
+const randOtp = () => [...crypto.getRandomValues(new Uint8Array(8))].map(n => OTP_ALPHABET[n % OTP_ALPHABET.length]).join('');
 
 const safeDetails = new Set(['illegal_request', 'illegal_action', 'illegal_payload', 'folder not registered',
   'folder missing', 'launcher_update_required', 'tool not allowed', 'spawn_failed', '電腦沒回應', '電腦已停用', '電腦不在線']);
 const safeDetail = value => safeDetails.has(value) ? value : value ? 'launch_failed' : '';
 
-export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, isOnline, agentDir, live = null, notifyLauncher = null }) {
+export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, live = null, notifyLauncher = null }) {
   const isLauncherOnline = (row, now = Date.now()) => !!row && !row.revoked_at && (row.last_seen_at || 0) > 0 && now - row.last_seen_at < ONLINE_WINDOW_MS;
 
   async function expireOldJobs(ownerId = null, now = Date.now()) {
@@ -74,21 +72,6 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       throw new ApiError(400, 'INVALID_PAIR_CODE', '配對碼不存在、已使用或已過期');
     }
     return { ipKey, globalKey, checkLock, rejectCode };
-  }
-
-  async function issuePairCode(ownerId, now, aiId, tool, browserHash, expiresAt) {
-    await db.run('DELETE FROM launcher_pair_codes WHERE expires_at < ?', now - 86_400_000);
-    for (let i = 0; i < 20; i++) {
-      const code = randDigits();
-      const exp = expiresAt;
-      const issued = await db.run(
-        'INSERT INTO launcher_pair_codes (code, owner_id, created_at, expires_at, ai_id, tool, browser_hash) VALUES (?,?,?,?,?,?,?) ON CONFLICT(code) DO NOTHING',
-        code, ownerId, now, exp, aiId, tool, browserHash,
-      );
-      if (!issued.changes) continue;
-      return { code, aiId, tool, expiresAt: new Date(exp).toISOString() };
-    }
-    throw new ApiError(500, 'INTERNAL', '暫時無法產生配對碼，請稍後再試');
   }
 
   async function launcherStateFor(me, ctx) {
@@ -152,6 +135,8 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         tool: r?.tool || '',
         agent: r?.agent || agentDir(ai),
         pendingJob: pendingByAi.get(ai.id) || null,
+        // 視窗還開著、而且那台電腦的啟動器在線，才算「已在執行」（重開機後舊視窗不算）
+        running: openWindows.some(w => w.ai_id === ai.id && isLauncherOnline(compMap.get(w.launcher_id), now)),
       };
     }
 
@@ -218,67 +203,31 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     return launcherStateFor(me, ctx);
   });
 
-  route('POST', '/api/launcher/pair-code', async ({ me, req, ctx }) => {
+  // 網頁發一次性碼：綁目前登入的人，電腦帶 --otp 執行就直接配好，不用再把碼貼回網頁
+  route('POST', '/api/launcher/otp', async ({ me }) => {
     requireHuman(me);
-    const { aiId, tool, confirmationCode, browserHash } = await readJson(req);
-    if (browserHash !== undefined) throw invalid('無效的瀏覽器配對請求');
-    const ai = (await peopleMap(ctx)).get(aiId);
-    if (!ai || ai.kind !== 'ai' || ai.cloud_conn || ai.owner_id !== me.id || ai.status !== 'active') throw invalid('請選擇自己名下啟用的 AI');
-    if (!ALLOWED_TOOLS.includes(tool)) throw invalid('請選擇支援的工具');
-    await assertToolOn(tool);
-    const request = await findBrowserRequest(req, confirmationCode, true);
-    await issuePairCode(me.id, Date.now(), aiId, tool, request.secret_hash, request.created_at + PAIR_TTL_MS);
-    return { approved: true };
+    const now = Date.now();
+    await db.run('DELETE FROM launcher_pair_codes WHERE expires_at < ?', now - 86_400_000);
+    for (let i = 0; i < 5; i++) {
+      const otp = randOtp();
+      const issued = await db.run('INSERT INTO launcher_pair_codes (code, owner_id, created_at, expires_at) VALUES (?,?,?,?) ON CONFLICT(code) DO NOTHING',
+        await sha256(otp), me.id, now, now + PAIR_TTL_MS);
+      if (issued.changes) return { otp, expiresAt: new Date(now + PAIR_TTL_MS).toISOString() };
+    }
+    throw new ApiError(500, 'INTERNAL', '暫時無法產生一次性碼，請稍後再試');
   });
 
-  async function findBrowserRequest(req, code, consume) {
-    const now = Date.now();
-    const guard = await pairGuard(req, now);
-    await guard.checkLock();
-    const normalized = typeof code === 'string' ? code.trim().toUpperCase() : '';
-    if (!/^[A-F0-9]{8}$/.test(normalized)) await guard.rejectCode();
-    const where = ' WHERE code_hash = ? AND created_at > ?';
-    const query = consume ? 'DELETE FROM launcher_browser_requests' + where + ' RETURNING *'
-      : 'SELECT * FROM launcher_browser_requests' + where;
-    const row = await db.get(query, await sha256(normalized), now - PAIR_TTL_MS);
-    if (!row) await guard.rejectCode();
-    return row;
-  }
-
-  route('POST', '/api/launcher/browser-request', async ({ req }) => {
-    const { secret, name, platform, folder, deviceToken } = await readJson(req);
-    if (typeof secret !== 'string' || !/^[a-f0-9-]{36}$/.test(secret) || typeof name !== 'string' || !name.trim() || typeof platform !== 'string' || !platform.trim()) throw invalid('無效的瀏覽器配對請求');
-    if (typeof folder !== 'string' || !folder.trim() || folder.length > 500) throw invalid('資料夾路徑無效');
-    const now = Date.now();
-    const guard = await pairGuard(req, now);
-    await guard.checkLock();
-    const ip = req.headers.get('cf-connecting-ip') || 'local';
-    await db.run('DELETE FROM launcher_browser_requests WHERE created_at <= ?', now - PAIR_TTL_MS);
-    const code = crypto.randomUUID().slice(0, 8).toUpperCase();
-    const inserted = await db.run(
-      'INSERT INTO launcher_browser_requests (code_hash, secret_hash, name, platform, ip, created_at) SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM launcher_browser_requests WHERE ip = ?) < 50 ON CONFLICT DO NOTHING',
-      await sha256(code), await sha256(secret), name.slice(0, 80), platform.slice(0, 32), ip, now, ip);
-    if (!inserted.changes) throw invalid('暫時無法產生配對碼，請稍後再試');
-    await db.run('DELETE FROM launcher_pair_workspaces WHERE expires_at <= ?', now);
-    const returning = typeof deviceToken === 'string' && deviceToken.startsWith('lk_') ? await db.get('SELECT id FROM launchers WHERE token_hash = ? AND revoked_at IS NULL', await sha256(deviceToken)) : null;
-    await db.run('INSERT INTO launcher_pair_workspaces (secret_hash, folder, expires_at, returning_id) VALUES (?, ?, ?, ?)', await sha256(secret), folder, now + PAIR_TTL_MS, returning?.id || null);
-    return { code };
-  }, { open: true });
-
-  route('POST', '/api/launcher/browser-preview', async ({ me, req }) => {
+  // 網頁輪詢：碼用掉了就回剛配上的電腦與資料夾
+  route('POST', '/api/launcher/otp/status', async ({ me, req }) => {
     requireHuman(me);
-    const row = await findBrowserRequest(req, (await readJson(req)).confirmationCode, false);
-    const workspace = await db.get('SELECT w.folder, l.id AS returning_id FROM launcher_pair_workspaces w LEFT JOIN launchers l ON l.id = w.returning_id AND l.owner_id = ? AND l.revoked_at IS NULL WHERE w.secret_hash = ? AND w.expires_at > ?', me.id, row.secret_hash, Date.now());
-    if (!workspace) throw invalid('無效的配對請求');
-    return { returning: !!workspace.returning_id, name: row.name, platform: row.platform, folder: workspace.folder, ip: row.ip, createdAt: row.created_at };
+    const { otp } = await readJson(req);
+    const hash = typeof otp === 'string' && OTP_RE.test(otp) ? await sha256(otp) : null;
+    const row = hash && await db.get('SELECT used_at, expires_at FROM launcher_pair_codes WHERE code = ? AND owner_id = ?', hash, me.id);
+    if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到這組一次性碼');
+    if (!row.used_at) return { used: false, expired: row.expires_at <= Date.now() };
+    const paired = await db.get('SELECT w.folder, l.id, l.name, l.platform FROM launcher_pair_workspaces w JOIN launchers l ON l.id = w.returning_id AND l.owner_id = ? AND l.revoked_at IS NULL WHERE w.secret_hash = ?', me.id, hash);
+    return { used: true, launcherId: paired?.id || null, name: paired?.name || '', platform: paired?.platform || '', folder: paired?.folder || '' };
   });
-
-  route('POST', '/api/launcher/browser-result', async ({ req }) => {
-    const { secret } = await readJson(req);
-    if (typeof secret !== 'string' || !/^[a-f0-9-]{36}$/.test(secret)) throw invalid('無效的配對請求');
-    const row = await db.get('SELECT code FROM launcher_pair_codes WHERE browser_hash = ? AND used_at IS NULL AND expires_at > ?', await sha256(secret), Date.now());
-    return { code: row?.code || null };
-  }, { open: true });
 
   // Serialize changes to this device's registration in both SQLite and PostgreSQL.
   const lockDevice = id => ['UPDATE launchers SET name = name WHERE id = ?', [id]];
@@ -443,11 +392,10 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     if (explicit) { reg.tool = target.tool; reg.agent = agentDir(ai); }
     if (!ALLOWED_TOOLS.includes(reg.tool)) throw invalid('請選擇支援的工具');
     await assertToolOn(reg.tool);
-    if (isOnline(ai)) {
-      const last = await db.get("SELECT launcher_id, folder, window_closed_at FROM launcher_jobs WHERE ai_id = ? AND status IN ('opened','pending') ORDER BY created_at DESC LIMIT 1", ai.id);
-      if (!last?.window_closed_at || last.launcher_id !== reg.l_id || last.folder !== reg.folder) throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已在執行');
-    }
     const now = Date.now();
+    const running = await db.get(`SELECT j.id FROM launcher_jobs j JOIN launchers l ON l.id = j.launcher_id AND l.revoked_at IS NULL
+      WHERE j.ai_id = ? AND j.status = 'opened' AND j.window_closed_at IS NULL AND l.last_seen_at > ?`, ai.id, now - ONLINE_WINDOW_MS);
+    if (running) throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已在執行');
     const jobId = randId('ljob');
     if (!isLauncherOnline({ last_seen_at: reg.l_seen, revoked_at: reg.l_revoked }, now)) {
       await db.run(
@@ -519,20 +467,20 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
   // ---------- 電腦啟動器裝置端點（無人類／AI Token，配對換 lk_ 金鑰） ----------
   route('POST', '/api/launcher/pair', async ({ req, base, ctx }) => {
     const body = await readJson(req);
-    const code = String(body.code || '').replace(/\D+/g, '');
-    if (!/^\d{6}$/.test(code)) throw invalid('配對碼必須是 6 位數字');
+    const workspace = typeof body.workspace === 'string' ? body.workspace : '';
+    if (!workspace.trim() || workspace.length > 500) throw invalid('資料夾路徑無效');
     const name = String(body.name || '').trim().slice(0, 80) || '我的電腦';
     const platform = String(body.platform || '').trim().slice(0, 32);
     const now = Date.now();
     const { ipKey, globalKey, checkLock, rejectCode } = await pairGuard(req, now);
     await checkLock();
+    const otp = typeof body.otp === 'string' ? body.otp.trim().toUpperCase() : '';
+    if (!OTP_RE.test(otp)) await rejectCode();
+    const hash = await sha256(otp);
     const claim = await db.get(
-      `UPDATE launcher_pair_codes SET used_at = ? WHERE code = ? AND used_at IS NULL AND expires_at > ?
-       AND browser_hash = ? AND EXISTS (SELECT 1 FROM launcher_pair_workspaces w WHERE w.secret_hash = launcher_pair_codes.browser_hash AND w.folder = ? AND w.expires_at > ?)
+      `UPDATE launcher_pair_codes SET used_at = ? WHERE code = ? AND used_at IS NULL AND expires_at > ? AND browser_hash IS NULL
        AND NOT EXISTS (SELECT 1 FROM login_fails WHERE username IN (?, ?) AND locked_until > ?)
-       AND (ai_id IS NULL OR EXISTS (SELECT 1 FROM participants p WHERE p.id = launcher_pair_codes.ai_id
-         AND p.kind = 'ai' AND p.status = 'active' AND p.owner_id = launcher_pair_codes.owner_id))
-       RETURNING owner_id, ai_id, tool`, now, code, now, typeof body.secret === 'string' && body.secret.length === 36 ? await sha256(body.secret) : null, body.workspace || null, now, ipKey, globalKey, now,
+       RETURNING owner_id`, now, hash, now, ipKey, globalKey, now,
     );
     if (!claim) await rejectCode();
 
@@ -543,34 +491,21 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     ) : null;
     const token = existing ? body.deviceToken : 'lk_' + newToken();
     const id = existing?.id || randId('ln');
-    const people = await peopleMap(ctx);
-    const owner = people.get(claim.owner_id);
-    const ai = people.get(claim.ai_id);
+    const owner = (await peopleMap(ctx)).get(claim.owner_id);
     const stmts = existing ? [[
       'UPDATE launchers SET platform = ?, last_seen_at = ? WHERE id = ? AND owner_id = ? AND revoked_at IS NULL',
       [platform, now, id, claim.owner_id],
-    ]] : [[
+    ], ...withdrawRemoval(id, workspace)] : [[
       'INSERT INTO launchers (id, owner_id, name, platform, token_hash, created_at, last_seen_at) VALUES (?,?,?,?,?,?,?)',
       [id, claim.owner_id, name, platform, await sha256(token), now, now],
     ]];
-    if (existing) stmts.push(...withdrawRemoval(id,body.workspace));
-    stmts.push([registerFolderSql, [id, body.workspace, randId(body.folderControl === 1 ? 'gen' : 'old')]]);
-    if (ai) {
-      stmts.push(['DELETE FROM launcher_regs WHERE ai_id = ?', [ai.id]],
-        ['INSERT INTO launcher_regs (launcher_id, ai_id, agent, folder, tool, updated_at) VALUES (?,?,?,?,?,?)', [id, ai.id, agentDir(ai), body.workspace, claim.tool, now]]);
-    }
-    // Only an AI-specific code from the owner's web session authorizes this
-    // first launch. The client still checks its local workspace registration.
-    if (ai && ai.owner_id === claim.owner_id && ai.status === 'active' && !isOnline(ai) &&
-        typeof body.workspace === 'string' && body.workspace.length > 0 && body.workspace.length <= 500) {
-      stmts.push([
-        "INSERT INTO launcher_jobs (id, owner_id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, updated_at) VALUES (?,?,?,?,?,?,?,'pending','',?,?)",
-        [randId('ljob'), claim.owner_id, ai.id, id, agentDir(ai), body.workspace, claim.tool, now, now],
-      ]);
-    }
+    stmts.push([registerFolderSql, [id, workspace, randId(body.folderControl === 1 ? 'gen' : 'old')]],
+      // 記下這組碼配上哪台、哪個資料夾給網頁顯示；不自動開 AI，主人看過是自己的電腦再按啟動
+      ['DELETE FROM launcher_pair_workspaces WHERE expires_at <= ?', [now]],
+      ['INSERT INTO launcher_pair_workspaces (secret_hash, folder, expires_at, returning_id) VALUES (?, ?, ?, ?)', [hash, workspace, now + PAIR_TTL_MS, id]]);
     await db.batch(stmts);
-    const registration = await db.get('SELECT generation FROM launcher_folders WHERE launcher_id = ? AND folder = ?', id, body.workspace);
-    return { __status: 201, generation:registration?.generation, launcherId: id, token, name: existing?.name || name, aiId: claim.ai_id, tool: claim.tool, ownerName: owner?.name || '', base };
+    const registration = await db.get('SELECT generation FROM launcher_folders WHERE launcher_id = ? AND folder = ?', id, workspace);
+    return { __status: 201, generation: registration?.generation, launcherId: id, token, name: existing?.name || name, ownerName: owner?.name || '', base };
   }, { open: true });
 
   route('GET', '/api/launcher/me', async ({ req, ctx }) => {
@@ -661,7 +596,8 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
 
   route('POST', '/api/launcher/jobs/:id/closed', async ({ req, params }) => {
     const device = await requireLauncher(req);
-    const result = await db.run("UPDATE launcher_jobs SET window_closed_at = COALESCE(window_closed_at, ?) WHERE id = ? AND launcher_id = ? AND status = 'opened' AND stop_hash IS NULL", Date.now(), params.id, device.id);
+    // 啟動器看到視窗的程序已不在（關掉或重開機）；有 session 金鑰的視窗來不及寫收據時也靠這裡關
+    const result = await db.run("UPDATE launcher_jobs SET window_closed_at = COALESCE(window_closed_at, ?) WHERE id = ? AND launcher_id = ? AND status = 'opened'", Date.now(), params.id, device.id);
     if (!result.changes) throw new ApiError(404, 'NOT_FOUND', '找不到已開啟的視窗');
     return { closed: true };
   }, { open: true });

@@ -37,7 +37,6 @@ try {
     ['訊息', '/p/main/messages', "document.querySelector('#page-messages')?.hidden === false"],
     ['要你處理', '/p/main/inbox', "document.querySelector('#page-work .work-title h2')?.textContent === '要你處理'"],
     ['工作', '/p/main/work', "!!document.querySelector('#page-work #card-q')"],
-    ['成員管理', '/members', "!!document.querySelector('#page-work .pm-panel')"],
     ['我的 AI', '/my-ai', "!!document.querySelector('#myai-pane > *')"],
   ];
   const seen = [];
@@ -54,8 +53,26 @@ try {
       fs.writeFileSync(path.join(SHOT, `t1-mobile-${pages.findIndex(p => p[1] === url)}.png`), Buffer.from(shot.result.data, 'base64'));
     }
   }
-  const want = 'title,search,dm,menu,avatar';
-  for (const [name, keys] of seen) assert.equal(keys, want, `${name}：上方列要是同一組同順序（${keys}）`);
+  // 訊息頁有自己的搜尋框（只搜這個專案的訊息），上方列不放全站 🔍；其他頁同一組同順序
+  for (const [name, keys] of seen) assert.equal(keys, name === '訊息' ? 'title,dm,menu,avatar' : 'title,search,dm,menu,avatar', `${name}：上方列要是同一組同順序（${keys}）`);
+
+  // 成員管理已移到獨立的管理員目錄，手機用頁內返回。
+  await go('/admin/members', "!!document.querySelector('[data-adm-back]')");
+  assert.equal(await js('location.pathname'), '/admin/members');
+  assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+  await js("document.querySelector('[data-adm-back]').click(); true");
+  await until(() => js("!!document.querySelector('.adm-list [data-adm-group-back]')"), 5000, '管理員設定目錄');
+  assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+
+
+  // 成員管理已移到獨立的管理員目錄，手機用頁內返回。
+  await go('/admin/members', "!!document.querySelector('[data-adm-back]')");
+  assert.equal(await js('location.pathname'), '/admin/members');
+  assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+  await js("document.querySelector('[data-adm-back]').click(); true");
+  await until(() => js("!!document.querySelector('.adm-list [data-adm-group-back]')"), 5000, '管理員設定目錄');
+  assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+
 
   // 不在專案時私訊淡色，點了說明；專案裡可以開
   await go(pages[0][1], pages[0][2]);

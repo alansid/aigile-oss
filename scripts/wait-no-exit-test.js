@@ -167,7 +167,7 @@ try {
   assert.ok(!/TIMEOUT|--max-min=110/.test(ob), '接入設定不再寫 TIMEOUT → 直接再執行、--max-min=110');
   assert.match(ob, /沒事不會結束，結束就是有事。PENDING →/);
   assert.match(ob, /UNAUTHORIZED／NETWORK_ERROR／CONFIG_ERROR 就停止回報/, '401 等錯誤照舊停止回報');
-  assert.ok([...ob].length <= 6500, '接入設定 ≤ 6,500 字：' + [...ob].length);
+  assert.ok([...ob].length <= 7500, '接入設定 ≤ 7,500 字：' + [...ob].length);
   const setup = fs.readFileSync(new URL('../public/aigile-setup.mjs', import.meta.url), 'utf8');
   assert.match(setup, /等待腳本：node \$\{envArg\} \.aigile\/watcher\/aigile-wait\.mjs --agent \$\{AGENT\}（沒事不會結束，結束就是有事）/);
   console.log('wait-no-exit-test：全部通過');

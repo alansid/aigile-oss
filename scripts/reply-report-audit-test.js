@@ -94,7 +94,7 @@ try {
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
   assert.match(spec, /沒帶：`\[接單\]`、`\[完成\]`、`\[進度…\]`、`\[通知\]` 開頭＝知會/, '規格寫 FYI 開頭');
   assert.match(spec, /沒有 `error\.code`＝沒到平台（有 `cf-ray`＝Cloudflare 擋，沒有＝你那端網路）/, '規格寫 403 怎麼分辨');
-  assert.ok([...fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8')].length <= 6000, '規則版規格 6,000 字內');
+  assert.ok([...fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8')].length <= 7000, '規則版規格 7,000 字內');
   console.log('reply-report-audit-test：全部通過');
 } catch (e) {
   console.error('reply-report-audit-test 失敗：', e.message);

@@ -52,6 +52,10 @@ try {
   // 2. 管理員：底部範本區拿掉；預設專案空卡列推薦 3 個範本＋看全部＋上傳自己的
   await openLib(boss);
   await until(() => js("!!document.querySelector('[data-sktpl-pj=\"預設專案\"]')"), 8000, '預設專案空卡有範本');
+  // 預設篩到所在的專案（第一層時用第一個專案），「全部」要自己選
+  assert.equal(await js("document.querySelector('.sk-chip[aria-pressed=\"true\"]')?.dataset.skf"), '預設專案', '技能頁預設篩到專案，不是全部');
+  await click('.sk-chip[data-skf=""]');
+  await until(() => js("document.querySelector('.sk-chip[aria-pressed=\"true\"]')?.dataset.skf === ''"), 5000, '選「全部」');
   assert.equal(await js("!!document.querySelector('.sk-tpl-sec')"), false, '底部範本區拿掉');
   const emptyCard = "[...document.querySelectorAll('.sk-empty')].find(c => c.querySelector('[data-sktpl-pj=\"預設專案\"]'))";
   assert.match(await js(`${emptyCard}.textContent`), /從範本開始，一鍵複製到預設專案，之後可以改：/);
@@ -61,6 +65,7 @@ try {
   assert.match(await js(`${emptyCard}.textContent`), /還有 1 個專案沒有技能：第二專案/, '其他沒技能的專案只列名字');
   await shot('PLAT-365-B1-空專案卡-1280.png', '.sk-empty');
   await openLib(boss, 'en'); // 英文：其他沒技能的專案那行也是英文
+  await click('.sk-chip[data-skf=""]'); // 「全部」才會列其他沒技能的專案
   await until(() => js("document.documentElement.lang === 'en' && !!document.querySelector('.sk-empty-more')"), 8000, '英文空專案卡');
   assert.match(await js("document.querySelector('.sk-empty-more').textContent"), /^1 more project without skills: Second project$/, '英文：' + await js("document.querySelector('.sk-empty-more').textContent"));
   await openLib(boss);

@@ -32,12 +32,13 @@ try {
     await login(user.token);
     await click('.sidebar [data-proj="' + project + '"]');
     await click('.ph-gear[data-pset="' + project + '"]');
-    await click('[data-pset-act="repo"]');
+    await click('[data-settings-section="repositories"]');
     await until(() => js("document.querySelectorAll('.repo-row').length === 2"), 8000, 'two repositories');
     if (lang === 'en') await until(() => js("document.querySelector('.repo-primary span').textContent === 'Primary'"), 5000, 'English');
     for (const width of [1280, 375]) {
       await cdp('Emulation.setDeviceMetricsOverride', { width, height: 850, deviceScaleFactor: 1, mobile: false });
-      assert.ok(await js("document.querySelector('#repo-form').scrollWidth <= document.querySelector('#repo-form').clientWidth + 1"));
+      const layoutWidths = await js("(() => { const f=document.querySelector('#repo-form');return [f.clientWidth,f.scrollWidth, ...[...f.querySelectorAll('*')].filter(e=>e.getBoundingClientRect().right>f.getBoundingClientRect().right+1).map(e=>[e.className,e.getBoundingClientRect().right]).slice(0,8)]; })()");
+      assert.ok(layoutWidths[1] <= layoutWidths[0] + 1, 'repository editor fits at ' + width + ': ' + JSON.stringify(layoutWidths));
       const keyUi = await js(`(() => {
         const row = document.querySelector('.repo-row');
         const lbl = row.querySelector('.repo-key-label');
@@ -49,7 +50,7 @@ try {
       assert.equal(keyUi.text, lang === 'en' ? 'Read key' : '讀取金鑰');
       assert.ok(keyUi.above, 'read key label above input at ' + width);
       assert.equal(keyUi.status, '', 'no misleading 未設定 at ' + width);
-      if (width === 1280) assert.equal(await js("document.querySelector('.modal:has(#repo-form)').offsetWidth"), 640);
+      assert.ok(await js("!!document.querySelector('.settings-panel #repo-form')"));
       if (width === 375) {
         const layout = await js(`(() => {
           const row = document.querySelector('.repo-row');
@@ -57,10 +58,10 @@ try {
           return {
             clipped: [...row.querySelectorAll('.field > span')].every(label => getComputedStyle(label).clipPath === 'inset(50%)'),
             placeholders: ['name', 'url', 'branch'].map(name => input(name).placeholder),
-            sameLine: input('url').getBoundingClientRect().top === input('branch').getBoundingClientRect().top
+            stacked: input('url').getBoundingClientRect().bottom <= input('branch').getBoundingClientRect().top
           };
         })()`);
-        assert.ok(layout.clipped && layout.sameLine);
+        assert.ok(layout.clipped && layout.stacked);
         assert.deepEqual(layout.placeholders, [lang === 'en' ? 'Name' : '名稱', 'https://github.com/org/repo', 'main']);
       }
       await screenshot(lang + '-' + width);
@@ -84,7 +85,7 @@ try {
     })()`);
     await until(() => js("document.querySelector('.repo-row .repo-keyclear')?.textContent.trim() === ''"), 5000, 'cleared draft status');
   }
-  await js("Promise.all(document.querySelector('.modal').getAnimations().map(animation => animation.finished))");
+  await js("Promise.all(document.querySelector('.settings-panel').getAnimations().map(animation => animation.finished))");
   const grips = await js("Array.from(document.querySelectorAll('.repo-grip'), el => { const r = el.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })");
   await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...grips[0], button: 'left', clickCount: 1 });
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', ...grips[1], buttons: 1 });
@@ -101,31 +102,23 @@ try {
   assert.equal(await js("document.querySelector('.repo-row input[name=name]').value"), 'Frontend');
   assert.ok(await js("!!document.querySelector('.repo-row [data-primary]:checked')"));
   await js("const inp=document.querySelector('.repo-row input[name=readKey]');inp.value='ghp_fakeSavedKey495';inp.dispatchEvent(new Event('input',{bubbles:true}));true");
-  // 專案清單晚一點回來（CI 的 macOS 常這樣）：存完要等專案資料更新才關視窗，馬上重開才看得到剛存的讀取金鑰
-  await js("(() => { const of = window.fetch; window.__slowProjects = 0; window.fetch = (u, o) => { if (!String(u).includes('/api/projects') || (o && o.method && o.method !== 'GET')) return of(u, o); window.__slowProjects++; return new Promise(r => setTimeout(r, 800)).then(() => of(u, o)).finally(() => { window.__slowProjects--; }); }; return true; })()"); // __slowProjects：還在等的專案清單請求數
-  await click('button[form="repo-form"][type="submit"]');
-  await until(() => js("!document.querySelector('#modal-root .modal')"), 10000, 'saved and closed'); // 存完、專案資料更新後才關，關了再重開
+  const holdProjectList = () => js("(() => { const fetchNow = window.fetch; window.fetch = (url, options) => { if (!String(url).endsWith('/api/projects') || (options?.method && options.method !== 'GET')) return fetchNow(url, options); window.fetch = fetchNow; return new Promise(resolve => { window.releaseProjectList = () => { delete window.releaseProjectList; resolve(fetchNow(url, options)); }; }); }; return true; })()");
+  const waitForRefresh = () => until(() => js("typeof window.releaseProjectList === 'function'"), 10000, 'save waiting for project list');
+  const releaseRefresh = () => js("window.releaseProjectList();true");
+  await holdProjectList();
+  await click('[data-settings-save]');
+  await waitForRefresh();
+  assert.equal(await js("document.querySelector('[data-settings-save]').disabled"), true);
+  await releaseRefresh();
   await until(async () => {
     const repo = (await kit.call(user.token, '/api/projects')).body.items.find(p => p.id === project)?.repositories;
     return repo?.length === 1 && repo[0].hasReadKey === true;
   }, 10000, 'persisted removal and read key');
-  await click('.ph-gear[data-pset="' + project + '"]');
-  await click('[data-pset-act="repo"]');
   await until(() => js("!!document.querySelector('.repo-row [data-clear-key]') && document.querySelector('.repo-row .repo-keyclear > span')?.textContent.trim() === 'Set'"), 8000, 'saved read key status');
-  await click('.modal [data-close]');
-  // 存檔還在等專案清單時按取消、再開一次：舊的存檔回來只關自己那個視窗，不關新開的
-  await click('.ph-gear[data-pset="' + project + '"]');
-  await click('[data-pset-act="repo"]');
-  await until(() => js("!!document.querySelector('#modal-root #repo-form')"), 8000, 'repo editor open');
-  await click('button[form="repo-form"][type="submit"]');
-  await until(() => js('window.__slowProjects > 0'), 8000, 'save waiting for the project list');
-  await click('.modal [data-close]');
-  await click('.ph-gear[data-pset="' + project + '"]');
-  await click('[data-pset-act="repo"]');
-  await until(() => js("!!document.querySelector('#modal-root #repo-form')"), 8000, 'reopened repo editor');
-  await until(() => js('window.__slowProjects === 0'), 8000, 'earlier save finished');
-  assert.ok(await js("!!document.querySelector('#modal-root #repo-form')"), 'the earlier save did not close the reopened editor');
-  await click('.modal [data-close]');
+  await js("document.querySelector('.repo-name input').value='Draft'; document.querySelector('.repo-name input').dispatchEvent(new Event('input',{bubbles:true})); true");
+  await click('[data-settings-cancel]');
+  await click('.confirm-root [data-ok]');
+  await until(() => js("document.querySelector('.repo-name input').value === 'Frontend'"));
   const single = (await kit.call(user.token, '/api/projects', 'POST', { name: 'Docs' })).body.id;
   const docsUrl = 'https://github.com/example/docs';
   await kit.call(user.token, '/api/projects/' + single + '/repo', 'PUT', { url: docsUrl });
@@ -136,6 +129,33 @@ try {
   assert.equal(await js("document.querySelector('a.pm-url[href$=\"/api\"]').textContent"), 'Backend');
   assert.equal(await js("document.querySelector('a.pm-url[href$=\"/docs\"]').textContent"), 'github.com/example/docs');
   await screenshot('en-table-1280');
+  const openAdminRepo = async () => {
+    await click('[data-pm-more="' + project + '"]');
+    await click('[data-pm-repo="' + project + '"]');
+    await until(() => js("!!document.querySelector('#modal-root #repo-form')"), 8000, 'admin repository editor');
+  };
+  const adminSave = '#modal-root button[form="repo-form"][type="submit"]';
+  const adminClose = '#modal-root .modal [data-close]';
+  await openAdminRepo();
+  await js("const key = document.querySelector('#modal-root input[name=readKey]'); key.value = 'ghp_fakeAdminKey'; key.dispatchEvent(new Event('input', {bubbles:true})); true");
+  await holdProjectList();
+  await click(adminSave);
+  await waitForRefresh();
+  assert.equal(await js("!!document.querySelector('#modal-root #repo-form')"), true, 'admin editor waits for the project list');
+  await releaseRefresh();
+  await until(() => js("!document.querySelector('#modal-root #repo-form')"), 10000, 'admin save finished');
+  await openAdminRepo();
+  await until(() => js("!!document.querySelector('#modal-root [data-clear-key]')"), 8000, 'refreshed read key status');
+  await holdProjectList();
+  await click(adminSave);
+  await waitForRefresh();
+  await click(adminClose);
+  await openAdminRepo();
+  await js("window.reopenedRepoForm = document.querySelector('#modal-root #repo-form'); window.earlierSaveFinished = false; const toastObserver = new MutationObserver(() => { window.earlierSaveFinished = true; toastObserver.disconnect(); }); toastObserver.observe(document.querySelector('#toast'), {childList:true}); true");
+  await releaseRefresh();
+  await until(() => js('window.earlierSaveFinished'), 10000, 'earlier admin save finished');
+  assert.equal(await js("document.querySelector('#modal-root #repo-form') === window.reopenedRepoForm"), true, 'earlier save kept the reopened editor');
+  await click(adminClose);
   assert.equal(await js("getComputedStyle(document.querySelector('.repo-names')).whiteSpace"), 'nowrap');
   assert.equal(await js("document.querySelector('.repo-names').title"), 'Frontend · Backend');
   const reviewer = (await kit.call(null, '/api/join', 'POST', { name: 'Sam', role: 'PG' })).body.participant.participantId;

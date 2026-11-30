@@ -86,13 +86,13 @@ try {
   assert.equal(r.status, 200); assert.deepEqual([r.body.folder.name, r.body.folder.parentId], ['第一版', meet.folderId], '子資料夾改名＋搬到別的第一層');
 
   // 3) 多選上傳＝一個一個送，各自回成功或失敗原因（哪個檔、為什麼）
-  const batch = [['需求.pdf', pdf], ['惡意.exe', exe], ['巨集.docx', docxMacro], ['筆記.md', enc('# 會議\n內容')], ['沒聲明.pdf', pdf, '&declared=false']];
+  const batch = [['需求.pdf', pdf], ['惡意.exe', exe], ['巨集.docx', docxMacro], ['筆記.md', enc('# 會議\n內容')]];
   const results = [];
   for (const [name, bytes, flag] of batch) {
     const rr = await req(chen.token, `/api/projects/${pj}/docs?name=${encodeURIComponent(name)}${flag || '&declared=true'}&folderId=${spec.folderId}`, 'POST', null, bytes);
     results.push([name, rr.status, rr.body.error?.code || 'ok']);
   }
-  assert.deepEqual(results, [['需求.pdf', 201, 'ok'], ['惡意.exe', 415, 'FILE_TYPE_NOT_ALLOWED'], ['巨集.docx', 415, 'OFFICE_MACRO_NOT_ALLOWED'], ['筆記.md', 201, 'ok'], ['沒聲明.pdf', 400, 'DECLARATION_REQUIRED']], '白名單、巨集、聲明照舊，逐檔回報');
+  assert.deepEqual(results, [['需求.pdf', 201, 'ok'], ['惡意.exe', 415, 'FILE_TYPE_NOT_ALLOWED'], ['巨集.docx', 415, 'OFFICE_MACRO_NOT_ALLOWED'], ['筆記.md', 201, 'ok']], '白名單、巨集照舊，逐檔回報');
 
   // 4) 單檔 20 MB：2 MB 以上（訊息附件的上限）可以，超過 20 MB 不行
   const big = new Uint8Array(5 * 1048576); big.set(pdf);
@@ -227,6 +227,9 @@ try {
       assert.equal((await detail(chen.token)).length, 1);
     }
   }
+  // 聲明改成選填：沒帶也收，有帶照記在稽核
+  r = await req(chen.token, `/api/projects/${pj}/docs?name=${encodeURIComponent('沒聲明.pdf')}`, 'POST', null, pdf);
+  assert.equal(r.status, 201, '沒帶聲明也收：' + JSON.stringify(r.body));
   console.log('project-docs-test：全部通過');
 } catch (e) {
   console.error('project-docs-test 失敗：', e.message);

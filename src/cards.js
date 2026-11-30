@@ -410,7 +410,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
       ...(c.type !== '決策' ? { notes: (await notesOf(c.seq)).map(l => noteView(people, l)) } : {}),
       ...(mergedFrom.length ? { mergedFrom } : {}),
       ...await reviewOf(c, ctx).then(rv => (rv ? { review: rv } : {})), // 審查欄
-      ...await workflowOf(c, ctx).then(wf => (wf ? { workflow: wf } : {})), // 流程進度與下一步
+      ...await workflowOf(c, ctx, me).then(wf => (wf ? { workflow: wf } : {})), // 流程進度與下一步
     };
   });
 

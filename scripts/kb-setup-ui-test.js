@@ -42,8 +42,8 @@ try {
     await login(lead.token, '/p/main/files');
     await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案 ⚙');
     await click('[data-pset]');
-    await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"kbai\"]')"), 5000, '⚙ 選單');
-    await click('#pset-menu [data-pset-act="kbai"]');
+    await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"knowledge\"]')"), 5000, '⚙ 選單');
+    await click('.settings-nav [data-settings-section="knowledge"]');
     await until(() => js("document.querySelectorAll('.kb-ai-opt').length === 3"), 5000, '設定視窗');
   };
 
@@ -64,13 +64,13 @@ try {
   await pick('不自動整理');
   assert.equal(await warn(), '', 'B 選回不自動整理：不顯示');
   await pick('另一隻');
-  await click('[data-kbs="1"]');
+  await click('[data-settings-save]');
   await until(async () => (await call(lead.token, `${KB}/settings`)).body.aiId === other.participantId, 5000, 'B 黃字不擋儲存');
   await openSetting();
   await pick('另一隻');
   await click('[data-kb-skill]');
-  await until(() => js("!document.querySelector('.kb-ai-opt') && /\\/members/.test(location.pathname)"), 8000, 'B 去裝技能：到成員與本專案角色');
-  await until(() => js("document.querySelector('[data-pm-tab=\"skills\"]')?.getAttribute('aria-selected') === 'true' || !!document.querySelector('.sk-bar')"), 8000, 'B 開在技能分頁');
+  await until(() => js("!document.querySelector('.kb-ai-opt') && /\\/admin\\/skills/.test(location.pathname)"), 8000, 'B 去裝技能：到成員與本專案角色');
+  await until(() => js("document.querySelector('[data-adm=\"skills\"]')?.getAttribute('aria-current') === 'page' || !!document.querySelector('.sk-bar')"), 8000, 'B 開在技能分頁');
   await call(kit.aiToken(kbAi.participantId), '/api/me/skills/installed', 'POST', { skillIds: [sk.body.skillId] });
   await openSetting();
   await pick('整理助手');

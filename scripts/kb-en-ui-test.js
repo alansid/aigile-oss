@@ -69,15 +69,15 @@ try {
       await shot(`en-${tag}-01-empty`);
       // 專案 ⚙ 選單、整理 AI 設定（沒裝技能的黃字）
       await click('[data-pset]');
-      await until(() => js("!!document.querySelector('#pset-menu [data-pset-act=\"kbai\"]')"), 5000, '⚙ 選單');
+      await until(() => js("!!document.querySelector('.settings-nav [data-settings-section=\"knowledge\"]')"), 5000, '⚙ 選單');
       await check('專案 ⚙ 選單');
-      await click('#pset-menu [data-pset-act="kbai"]');
+      await click('.settings-nav [data-settings-section="knowledge"]');
       await until(() => js("document.querySelectorAll('.kb-ai-opt').length === 3"), 5000, '整理 AI 設定');
       await js(`(() => { const r = document.querySelector('.kb-ai-opt input[value="${kbAi.participantId}"]'); r.click(); return true; })()`);
       assert.match(await js("document.querySelector('.kb-skill-warn').textContent"), /doesn't have the "Knowledge base curation" skill yet/, '黃字是英文');
       await check('整理 AI 設定');
       await shot(`en-${tag}-02-curator-setting`);
-      await click('[data-kbs="1"]');
+      await click('[data-settings-save]');
       await until(async () => (await call(lead.token, `${KB}/settings`)).body.aiId === kbAi.participantId, 5000, '存整理 AI');
       // 準備資料：leader 上傳到知識庫（自動整理卡）、成員上傳一般專案文件、含密鑰、PDF；整理 AI 寫頁、問 leader
       const hb = await up(lead.token, 'Employee handbook.md', '# Remote work\nUp to 2 days a week.\n# Leave\nAfter one year you get 7 days of paid leave.');

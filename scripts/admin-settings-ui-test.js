@@ -47,18 +47,13 @@ try {
   await until(() => js("/管理員設定2/.test(document.querySelector('#av-menu [data-av=\"admin\"]')?.textContent || '')"), 10000, '頭像選單的待處理數到 2（技能在有 leader 的預設專案，先給 leader，PLAT-381）');
   const av = await avItems();
   assert.match(av, /admin=⚙️管理員設定2/, 'A 管理員設定帶待處理 2：' + av);
-  assert.match(av, /pm-projects=📁專案管理新增、改名、封存/, 'A 有專案管理：' + av);
-  assert.match(av, /perm=👥成員管理成員、角色、技能/, 'A 有成員管理：' + av);
-  await shot('1-電腦-頭像選單');
-  await click('#av-menu [data-av="pm-projects"]');
-  await until(() => js("!!document.querySelector('.adm-nav') && location.pathname === '/admin/projects'"), 8000, '專案管理開管理員設定 › 專案');
-  await avItems();
+  assert.doesNotMatch(av, /(?:admin-projects|pm-projects|lead-projects|perm)=/, '頭像只留管理員設定入口');
   await click('#av-menu [data-av="admin"]');
-  await until(() => js("!!document.querySelector('.adm-nav') && location.pathname === '/admin'"), 8000, '管理員設定');
+  await until(() => js("!!document.querySelector('#admin-directory .adm-nav') && location.pathname === '/admin'"), 8000, '管理員設定');
+  assert.ok(await js("document.querySelector('#desktop-projects').getClientRects().length === 0 && document.querySelectorAll('.adm-nav').length === 1"), '用一條設定目錄取代一般側欄');
 
   // ---------- B 左側 7 區 ----------
-  const nav = await J("[...document.querySelectorAll('.adm-nav [data-adm]')].map(b => b.dataset.adm + ':' + b.querySelector('.adm-t b').textContent)");
-  assert.deepEqual(nav, ['todo:待處理', 'group:群組設定', 'models:模型設定（各專案）', 'projects:專案', 'invites:邀請', 'accounts:帳號與救援', 'audit:稽核與儲存', 'system:系統與備份'], 'B 八區照順序（含模型設定）');
+  assert.deepEqual(await J("[...document.querySelectorAll('.adm-nav [data-adm-group]')].map(g => [g.dataset.admGroup, [...g.querySelectorAll('[data-adm]')].map(b => b.dataset.adm)])"), [['group', ['todo', 'group', 'invites']], ['people', ['members', 'roles', 'skills', 'accounts']], ['projects', ['projects', 'models']], ['system', ['tools', 'audit', 'system']]], '單一目錄包含四組');
   assert.match(await js("document.querySelector('#topbar-title').textContent"), /管理員設定/, '頂欄頁名：管理員設定');
   assert.equal(await js("document.querySelector('.adm-nav [data-adm=\"todo\"] .adm-n')?.textContent"), '2', 'B 待處理 2');
   const todo = await J("[...document.querySelectorAll('.adm-todo .adm-row')].map(r => r.innerText.replace(/\\s+/g, ' '))");
@@ -87,6 +82,7 @@ try {
   await sec('group', '.pm-group-name input');
   await until(() => js("!!document.querySelector('.pm-join-set [data-pp=\"openjoin\"]') && !!document.querySelector('#pm-room-code')"), 8000, '群組設定有開放註冊、群組密碼');
   await shot('3-電腦-群組設定');
+  await sec('tools', '.pm-tools [data-pm-tool]');
   await sec('projects', '.pm-ptable');
   assert.ok(await js("!!document.querySelector('[data-pm-newproj]') && !!document.querySelector('[data-pm-more]')"), '專案：新增、⋯ 都在');
   assert.ok(await js("[...document.querySelectorAll('.pm-ptable .c-pname b')].every(b => b.getBoundingClientRect().height < 24)"), '專案名稱不換行');
@@ -119,8 +115,11 @@ try {
 
   // ---------- C 原處改連結 ----------
   await login(liu.token, '/members');
-  await until(() => js("!!document.querySelector('.pm-tabs')"), 10000, '成員管理');
-  assert.equal(await js("[...document.querySelectorAll('.pm-tabs [data-pm-tab]')].map(b => b.dataset.pmTab).join(',')"), 'members,roles,skills', 'C 成員管理只留成員、角色、技能');
+  await until(() => js("location.pathname === '/admin/members' && !!document.querySelector('.adm-main.adm-sec-members')"), 10000, '舊成員網址轉到新位置');
+  assert.equal(await js("[...document.querySelectorAll('.adm-group[data-adm-group=people] [data-adm]')].map(b => b.dataset.adm).join(',')"), 'members,roles,skills,accounts', '成員、角色、技能併進人');
+  await sec('roles', '.adm-main.adm-sec-roles');
+  await sec('skills', '.adm-main.adm-sec-skills');
+  await sec('members', '.adm-main.adm-sec-members');
   assert.ok(await js("!document.querySelector('[data-pm-invite]')"), 'C 成員管理裡沒有直接邀請');
   assert.ok(await js("!document.querySelector('.pm-disabled')"), 'C 已停用的成員不再放成員管理');
   await click('.pm-detail [data-adm="invites"]');
@@ -145,19 +144,25 @@ try {
   assert.equal((await call(wang.token, '/api/files/audit')).body.scope, 'mine', '一般人還是只有自己的');
 
   // ---------- 非管理員：看不到；後端照樣擋 ----------
-  await login(wang.token, '/admin/projects');
-  await until(() => js("!!document.querySelector('.pm-tabs')"), 10000, 'leader 打 /admin 落到成員管理');
-  assert.ok(await js("!document.querySelector('.adm-nav, [data-adm]')"), 'leader 看不到管理員設定');
+  await login(wang.token, '/admin/accounts');
+  await until(() => js("location.pathname === '/admin' && !!document.querySelector('.adm-sec-members')"), 10000, 'leader 直接開受限區塊時回可用目錄');
+  assert.equal(await js("[...document.querySelectorAll('.adm-nav [data-adm]')].map(b => b.dataset.adm).join(',')"), 'members,roles,skills,projects', 'leader 只看有權限的項目');
   const wav = await avItems();
-  assert.ok(!wav.includes('admin=') && !wav.includes('pm-projects=') && /perm=👥成員管理/.test(wav), 'leader 頭像只有成員管理：' + wav);
+  assert.match(wav, /admin=⚙️管理員設定/);
+  assert.doesNotMatch(wav, /(?:admin-projects|pm-projects|lead-projects|perm)=/);
+  await click('.adm-nav [data-adm="projects"]');
+  await until(() => js("location.pathname === '/admin/projects' && !!document.querySelector('.pm-ptable')"), 8000, 'leader 專案清單');
+  assert.equal(await js("document.querySelectorAll('.pm-ptable .pm-prow').length"), 1, 'leader 只列自己負責的專案');
   for (const [u, m, b] of [['/api/invites', 'GET'], ['/api/group', 'PUT', { name: 'x' }], ['/api/group/settings', 'GET'], ['/api/project-deletions', 'GET'], ['/api/participants/disabled', 'GET'], ['/api/admin/backup/status', 'GET']]) assert.equal((await call(wang.token, u, m, b)).status, 403, `非管理員打 ${m} ${u} 照樣擋`);
 
   // ---------- E 手機 375：一頁清單點進去 ----------
   await size(375, 812);
   await login(liu.token, '/admin');
   await until(() => js("!!document.querySelector('.adm-list')"), 10000, '手機清單');
-  const list = await J("[...document.querySelectorAll('.adm-list .adm-li')].map(b => ({ t: b.querySelector('.adm-t b').textContent, sub: getComputedStyle(b.querySelector('.adm-sub')).display !== 'none', go: getComputedStyle(b.querySelector('.adm-go')).display !== 'none' }))");
-  assert.equal(list.length, 8, '手機 8 項'); assert.ok(list.every(x => x.sub && x.go), '手機每項有說明和 ›');
+  const list = await J("[...document.querySelectorAll('.adm-list .adm-li')].map(b => getComputedStyle(b.querySelector('.adm-go')).display !== 'none')");
+  assert.equal(list.length, 12, '手機目錄 12 項');
+  assert.ok(list.every(Boolean), '手機各項有方向提示');
+  assert.equal(await js("document.querySelectorAll('.adm-list [data-adm-group]').length"), 4, '手機目錄維持四組');
   assert.ok(!(await js("!!document.querySelector('.adm-main')")), '手機清單頁還沒有內容');
   assert.ok(!(await hscroll()), '375 清單沒有橫向捲動');
   await shot('8-手機-清單');
@@ -179,6 +184,14 @@ try {
     await click('[data-adm-back]'); await sleep(150);
   }
 
+  await click('.adm-list [data-adm-group-back]');
+  await until(() => js("!document.querySelector('.adm-nav') && document.body.dataset.page !== 'perm'"), 8000, '手機回到群組');
+  await size(1280, 900);
+  await login(liu.token, '/admin');
+  await until(() => js("!!document.querySelector('#admin-directory [data-adm-group-back]')"), 8000, '桌面設定目錄');
+  await click('#admin-directory [data-adm-group-back]');
+  await until(() => js("!document.querySelector('.adm-nav') && document.querySelector('#desktop-projects').getClientRects().length > 0"), 8000, '桌面回群組並復原側欄');
+
   // ---------- 英文介面 ----------
   await size(1280, 900);
   await login(liu.token, '/admin/accounts');
@@ -187,15 +200,24 @@ try {
   await until(() => js("document.documentElement.lang === 'en' && !!document.querySelector('.adm-acc')"), 15000, '英文介面');
   assert.equal(await js("document.querySelector('#topbar-title')?.textContent"), 'Admin settings', '英文頂欄頁名');
   const en = await js("document.querySelector('#page-work').innerText");
-  assert.match(en, /To do[\s\S]*Group settings[\s\S]*Accounts & recovery[\s\S]*Audit & storage[\s\S]*System & backup/, '英文目錄');
+  const enNav = await js("document.querySelector('.adm-nav').innerText");
+  assert.match(enNav, /To do[\s\S]*Group settings[\s\S]*Accounts & recovery[\s\S]*Audit & storage[\s\S]*System & backup/, '英文目錄');
   assert.match(en, /Everyone's account[\s\S]*Account actions[\s\S]*Rescue command/, '英文帳號與救援');
-  assert.match(await js("document.querySelector('.adm-nav [data-adm=\"projects\"] .adm-t b').textContent"), /^Projects$/, '英文目錄寫複數 Projects');
+  assert.match(await js("document.querySelector('.adm-nav [data-adm=\"projects\"] .adm-t b').textContent"), /^Project list$/, '英文目錄寫複數 Projects');
   const restoreBtn = "document.querySelector('.adm-main .pm-disabled [data-pm-enable]')?.textContent";
   await until(async () => (await js(restoreBtn)) === 'Restore', 5000, '已停用成員清單畫好').catch(() => {});
   assert.equal(await js(restoreBtn), 'Restore','已停用成員的按鈕是 Restore（跟說明 After restoring 一致）');
   assert.ok(!/[㐀-鿿]/.test((await js("document.querySelector('.adm-nav').innerText")).replace(/林志明|王小明|陳大文/g, '')), '英文目錄沒有中文：' + await js("document.querySelector('.adm-nav').innerText"));
   await shot('12-電腦-英文-帳號與救援');
   await js("localStorage.removeItem('aigile-lang'); true");
+
+  await size(375, 812);
+  await until(() => js("!!document.querySelector('[data-adm-back]')"), 8000, 'mobile section back button');
+  await click('[data-adm-back]');
+  await until(() => js("document.documentElement.lang === 'en' && document.querySelector('.adm-list')?.innerText.includes('Back to workspace')"), 15000, '375 English settings');
+  assert.match(await js("document.querySelector('.adm-list').innerText"), /People[\s\S]*AI and system/, '375 English groups');
+  assert.ok(!(await hscroll()), '375 English has no horizontal scroll');
+  await shot('12-english-mobile');
   console.log('admin-settings-ui-test：全部通過');
 } catch (e) {
   console.error('admin-settings-ui-test 失敗：', e.message);
