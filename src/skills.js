@@ -429,14 +429,14 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // 同步範圍記在 app_settings 'syncscope:<aiId>'，值＝「範圍\n這次的編號\n佔住的時間」，範圍 * ＝全部；編號讓同一個範圍的兩次叫醒也分得出先後
   const scopeOfRaw = raw => { const s = raw == null ? null : String(raw).split('\n')[0]; return !s || s === '*' ? null : s; };
   const claimedAt = raw => (raw == null ? 0 : ms(String(raw).split('\n')[2]));
-  const scopeRows = ids => db.all("SELECT key, value FROM app_settings WHERE key IN (SELECT 'syncscope:' || value FROM json_each(?))", ids);
+  const scopeRows = ids => db.all('SELECT key, value FROM app_settings WHERE key IN (SELECT value FROM json_each(?))', JSON.stringify(ids.map(id => 'syncscope:' + id))); // 鍵先組好：SQL 裡接字串在 Postgres 會接到帶引號的 JSON 值，永遠對不上
   // 每隻 AI × 每個技能：latest ✓ 最新／new ● 有新版（已裝舊版或沒裝）／fix ⚠ 要處理（角色技能在共用區、同步工具太舊）
   async function syncView(ais) {
     if (!ais.length) return [];
     const ids = JSON.stringify(ais.map(a => a.id)), now = Date.now();
     const inst = await db.all('SELECT i.ai_id, i.skill_id, i.place, s.project, s.name, s.version FROM skill_installs i JOIN skills s ON s.id = i.skill_id WHERE i.ai_id IN (SELECT value FROM json_each(?))', ids);
     const syncs = new Map((await db.all('SELECT * FROM skill_syncs WHERE ai_id IN (SELECT value FROM json_each(?))', ids)).map(r => [r.ai_id, r]));
-    const raws = new Map((await scopeRows(ids)).map(r => [r.key.slice(10), r.value]));
+    const raws = new Map((await scopeRows(ais.map(a => a.id))).map(r => [r.key.slice(10), r.value]));
     const out = [];
     for (const ai of ais) {
       const s = syncs.get(ai.id) || null, mine = inst.filter(i => i.ai_id === ai.id);
@@ -479,7 +479,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // 2. 叫醒前先佔住範圍：讀到的值沒被改過才寫得進（同時兩個請求只有一個成功）；被別的請求搶先、範圍又不同 → 退回這次已佔的，409
   // before：佔好範圍之後、叫醒之前要做的事（記下允許）
   async function startSync(ctx, me, ais, base, scope, before = async () => {}) {
-    const raws = new Map((await scopeRows(JSON.stringify(ais.map(a => a.id)))).map(r => [r.key.slice(10), r.value]));
+    const raws = new Map((await scopeRows(ais.map(a => a.id))).map(r => [r.key.slice(10), r.value]));
     for (const v of await syncView(ais)) if (['waiting', 'running'].includes(v.sync.state) && v.sync.scope !== scope) throw busyError(v.name, v.sync.scope, scope);
     const got = [];
     for (const ai of ais) {

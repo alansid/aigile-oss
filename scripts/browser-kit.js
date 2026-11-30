@@ -56,7 +56,7 @@ export function openChrome(kids, profile, width, height) {
   const p = spawnLogged(kids, findBrowser(), [...(process.env.CI ? ['--no-sandbox'] : []), '--headless=new', '--lang=zh-TW', '--accept-lang=zh-TW', '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check', `--window-size=${width},${height}`, 'about:blank']);
   return untilStarted(p, async () => {
     const port = fs.readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0].trim();
-    return (await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t => t.type === 'page');
+    return (await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5000) })).json()).find(t => t.type === 'page');
   }, '瀏覽器');
 }
 // 本機伺服器（暫存資料夾）：回傳網址
@@ -134,7 +134,7 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
   async function browser(width = 1400, height = 700) {
     const target = await openChrome(kids, path.join(dir, 'chrome'), width, height);
     ws = new WebSocket(target.webSocketDebuggerUrl);
-    await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; });
+    await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; setTimeout(() => bad(new Error('等太久：連上瀏覽器')), START_MS).unref(); });
     let seq = 0; const wait = new Map();
     const listeners = new Set(); // on(fn)：收 CDP 事件（例如 Fetch.requestPaused 攔截外部腳本）
     // 診斷用：記下還沒回來的請求、頁面錯誤（只在等太久時印）
@@ -150,7 +150,12 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
       if (pageErrs.length > 20) pageErrs.splice(0, pageErrs.length - 20);
     };
     ws.onmessage = e => { const m = JSON.parse(e.data); if (m.id && wait.has(m.id)) { wait.get(m.id)(m); wait.delete(m.id); } else if (m.method) { track(m); for (const fn of listeners) fn(m); } };
-    const cdp = (method, params = {}) => new Promise(r => { const id = ++seq; wait.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+    // 瀏覽器沒回就報錯，不要讓整支測試卡到逾時才被砍（看不出卡在哪）
+    const cdp = (method, params = {}) => new Promise((ok, bad) => {
+      const id = ++seq, t = setTimeout(() => { wait.delete(id); bad(new Error(`瀏覽器 60 秒沒回應：${method}`)); }, 60_000);
+      wait.set(id, m => { clearTimeout(t); ok(m); });
+      ws.send(JSON.stringify({ id, method, params }));
+    });
     const js = async expr => { const r = await cdp('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }); if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'JS 錯誤'); return r.result?.result?.value; };
     await Promise.all(['Network.enable', 'Runtime.enable', 'Log.enable', 'Page.enable'].map(m => cdp(m)));
     const DIAG_JS = "JSON.stringify({ url: location.href.replace(location.origin, ''), ready: document.readyState, vis: document.visibilityState, text: (document.body?.innerText || '').replace(/\\s+/g, ' ').slice(0, 300) })";

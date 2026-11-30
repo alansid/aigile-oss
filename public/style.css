@@ -4188,7 +4188,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 @media (max-width: 600px) { .card-image-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 .modal:has(#repo-form) { width: min(720px, 100%); }
 #repo-form { container: repo-editor / inline-size; }
-.repo-row, .repo-head { display: grid; grid-template-columns: 32px minmax(70px, .55fr) minmax(0, 1fr) minmax(65px, .5fr) 76px 162px; gap: 8px; align-items: center; }
+.repo-row, .repo-head { display: grid; grid-template-columns: 32px minmax(70px, .55fr) minmax(0, 1fr) minmax(65px, .5fr) 76px 190px; gap: 8px; align-items: center; }
 .repo-head { padding-bottom: 6px; color: var(--muted); font-size: 12px; }
 .repo-head > :first-child { grid-column: 2; }
 .repo-row { border-top: 1px solid var(--border); padding: 10px 0; }
@@ -4206,7 +4206,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 .repo-keyclear { grid-column: 5 / -1; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; align-self: end; min-height: 38px; }
 .repo-keyclear-chk { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .repo-keyclear input { width: 16px; height: 16px; margin: 0; }
-.repo-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.repo-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
 .repo-test-result { grid-column: 2 / -1; overflow-wrap: anywhere; color: var(--muted); }
 .repo-test-result.connected { color: var(--ok-text); }
 .repo-test-result.error { color: var(--danger); }
