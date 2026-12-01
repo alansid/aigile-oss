@@ -190,7 +190,7 @@ export async function checkAigileCatalog(ui, { timeoutMs = 20000, pollMs = 500, 
   }
 }
 
-export async function launchForeground({ dir, bin, args, env, prompt, onReady, checkCatalog = false }) {
+export async function launchForeground({ dir, bin, args, env, prompt, onReady, onUi, checkCatalog = false }) {
   const key = randomBytes(32).toString('hex');
   const digest = createHash('sha256').update(key).digest('hex');
   const marker = '[Aigile ' + randomUUID() + ']';
@@ -254,6 +254,7 @@ export async function launchForeground({ dir, bin, args, env, prompt, onReady, c
     const ui = launch(bin, [...args, '--remote', url, '--remote-auth-token-env', 'AIGILE_UI_AUTH', marker + ' ' + prompt], {
       env: { ...env, AIGILE_UI_AUTH: key }, stdio: 'inherit',
     });
+    onUi?.(ui);
     return await new Promise((resolve, reject) => {
       ui.once('error', reject);
       ui.once('exit', code => resolve({ status: code }));

@@ -15,6 +15,27 @@ const CLI_ENTRY = fileURLToPath(new URL('../bin/aigile-launcher.mjs', import.met
 
 export const launcherHome = (env = process.env) => env.AIGILE_LAUNCHER_HOME || path.join(os.homedir(), '.aigile-launcher');
 
+// 這台電腦的識別：作業系統的機器編號＋這個作業系統帳號，跟站台網址一起雜湊；只送雜湊，原值不離開這台電腦，換一個站台就是另一個值
+// 同一台的不同帳號各有自己的啟動器，算不同筆（共用一筆會互相把對方踢掉）。讀不到就不送，照舊每次配對新增一筆
+function machineId(env) {
+  if (env.AIGILE_LAUNCHER_MACHINE_ID !== undefined) return env.AIGILE_LAUNCHER_MACHINE_ID; // 測試用
+  const run = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8', timeout: 5000, windowsHide: true }).stdout || '';
+  if (process.platform === 'win32') return /MachineGuid\s+REG_SZ\s+(\S+)/.exec(run('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64']))?.[1] || '';
+  if (process.platform === 'darwin') return /"IOPlatformUUID"\s*=\s*"([^"]+)"/.exec(run('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice']))?.[1] || '';
+  for (const f of ['/etc/machine-id', '/var/lib/dbus/machine-id']) { try { const v = fs.readFileSync(f, 'utf8').trim(); if (v) return v; } catch {} }
+  return '';
+}
+const machineHashes = new Map();
+export function machineHash(base, env = process.env) {
+  const origin = new URL(base).origin;
+  if (!machineHashes.has(origin)) {
+    let id = '', user = '';
+    try { id = machineId(env); user = os.userInfo().username; } catch {}
+    machineHashes.set(origin, id ? createHash('sha256').update(['aigile-launcher', origin, id, user].join('\n')).digest('hex') : '');
+  }
+  return machineHashes.get(origin);
+}
+
 export function expandHome(p) {
   const s = String(p || '').trim();
   if (s === '~') return os.homedir();
@@ -171,7 +192,7 @@ export function defaultSpawnTerminal(spec) {
   const escPs = s => `'${String(s).replace(/'/g, "''")}'`;
   if (process.platform === 'win32') {
     const argv = [spec.cmd, ...spec.args].map(escPs).join(' ');
-    const line = `& ${argv}`;
+    const line = `& ${argv}; if ($LASTEXITCODE -eq 75) { exit }`; // 75＝從網頁停的，視窗一起關
     const encoded = Buffer.from(line, 'utf16le').toString('base64');
     const child = spawn('cmd.exe', ['/d', '/c', 'start', 'powershell.exe', '-NoProfile', '-NoExit', '-EncodedCommand', encoded], {
       cwd: spec.cwd,
@@ -184,7 +205,7 @@ export function defaultSpawnTerminal(spec) {
     return { pid: child.pid || 0 };
   }
   if (process.platform === 'darwin') {
-    const script = 'on run argv\nset line to "cd " & quoted form of item 1 of argv & " && env " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv\nrepeat with arg in items 4 thru -1 of argv\nset line to line & " " & quoted form of (contents of arg)\nend repeat\ntell application "Terminal" to do script line\nend run';
+    const script = 'on run argv\nset line to "cd " & quoted form of item 1 of argv & " && env " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv\nrepeat with arg in items 4 thru -1 of argv\nset line to line & " " & quoted form of (contents of arg)\nend repeat\nset line to line & "; [ $? -eq 75 ] && exit"\ntell application "Terminal" to do script line\nend run';
     const child = spawn('osascript', ['-e', script, '--', spec.cwd, 'AIGILE_AGENT=' + spec.agent, 'AIGILE_LAUNCHER_HOME=' + env.AIGILE_LAUNCHER_HOME, spec.cmd, ...spec.args], {
       detached: true,
       stdio: 'ignore',
@@ -278,7 +299,7 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
     }
   }
   const r = await fetchFn(`${cfg.base.replace(/\/+$/, '')}/api/launcher/poll`, {
-    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher' },
+    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
     signal: AbortSignal.timeout(15_000),
   });
   if (r.status === 401) throw new Error('LAUNCHER_DISABLED: 啟動器已停用，請重新配對');
@@ -323,7 +344,8 @@ function stopDaemon(home) {
 
 function startDaemonBg(home) {
   const instance = readJsonFile(path.join(home, 'daemon-instance.json'), null);
-  if (instance?.pid && !readJsonFile(path.join(home, 'stop-request.json'), null)) {
+  // 版本不同就開新的接手（新的寫了 daemon-instance，舊的下一輪自己結束）：更新啟動器只要重跑 start
+  if (instance?.pid && instance.version === packageVersion && !readJsonFile(path.join(home, 'stop-request.json'), null)) {
     try { process.kill(instance.pid, 0); return instance.pid; } catch {}
   }
   const child = spawn(process.execPath, [CLI_ENTRY, 'run'], {
@@ -404,7 +426,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
         redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ otp, folderControl, ...(paired ? { deviceToken: paired.token } : {}), name, platform: process.platform, workspace: folder }),
+        body: JSON.stringify({ otp, folderControl, ...(paired ? { deviceToken: paired.token } : {}), name, platform: process.platform, workspace: folder, machine: machineHash(base, env) || undefined }),
       });
       registration = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(registration?.error?.code === 'INVALID_PAIR_CODE' ? '一次性碼不存在、已用過或已過期，請回網頁重新產生' : registration?.error?.message || `配對失敗（HTTP ${r.status}）`);
@@ -492,7 +514,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     const nonce = randomUUID();
     const instanceFile = path.join(home,'daemon-instance.json');
-    writePrivateJson(instanceFile, { pid:process.pid, nonce });
+    writePrivateJson(instanceFile, { pid:process.pid, nonce, version:packageVersion });
     const cleanup = () => {
       if (readJsonFile(instanceFile,null)?.nonce === nonce) fs.rmSync(instanceFile,{force:true});
       process.exit(0);

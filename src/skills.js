@@ -443,7 +443,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
       const old = !!setupSha && (mine.length > 0 || !!s?.finished_at) && s?.setup_sha !== setupSha; // 同步過、但工具不是平台這一版（舊腳本不回報＝太舊）
       const items = (await skillsFor(ai)).map(it => {
         const cur = mine.find(i => i.skill_id === it.skillId), prev = mine.find(i => i.project === it.project && i.name === it.name && i.skill_id !== it.skillId);
-        if (!cur) return { ...it, state: 'new', why: !it.install ? '含腳本，等你允許' : prev ? `已裝第 ${prev.version} 版，有第 ${it.version} 版` : '還沒裝' };
+        if (!cur) return { ...it, state: 'new', installedVersion: prev?.version || null, why: !it.install ? '含腳本，等你允許' : prev ? `已裝第 ${prev.version} 版，有第 ${it.version} 版` : '還沒裝' };
         if (it.own && cur.place === 'shared') return { ...it, state: 'fix', why: '指定發給的技能裝在共用區（同資料夾別的 AI 也會載入），按同步會修好' };
         if (old) return { ...it, state: 'fix', why: '同步工具太舊，按同步會先更新' };
         return { ...it, state: 'latest', why: '' };

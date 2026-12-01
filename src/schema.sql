@@ -582,6 +582,7 @@ CREATE TABLE IF NOT EXISTS launchers (
   token_hash TEXT NOT NULL UNIQUE,
   created_at INTEGER NOT NULL,
   last_seen_at INTEGER NOT NULL DEFAULT 0,
+  machine_hash TEXT,
   revoked_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_launchers_owner ON launchers (owner_id, revoked_at);
@@ -621,6 +622,11 @@ CREATE TABLE IF NOT EXISTS launcher_jobs (
   window_closed_at INTEGER,
   stop_hash TEXT,
   stop_requested_at INTEGER,
+  wrap_requested_at INTEGER,
+  wrap_started_at INTEGER,
+  wrap_until INTEGER,
+  wrap_done_at INTEGER,
+  wrap_saved INTEGER,
   setup_claimed_at INTEGER,
   finished_at INTEGER
 );

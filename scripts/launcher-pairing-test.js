@@ -31,8 +31,9 @@ try {
     'button[data-device=' + JSON.stringify(device.launcherId) + '][data-folder=' + JSON.stringify(target) + ']',
     'unregister folder ' + target
   );
-  const selector = '[data-act="local-launch"][data-id="'+first.participantId+'"]';
-  await clickWhenReady(selector, 'launcher row');
+  const selector = '[data-ma="'+first.participantId+'"] .ma-more';
+  const openLaunch = async row => { await clickWhenReady(row, 'AI menu'); await clickWhenReady('.ma-menu [data-act="local-change"]', 'change computer'); };
+  await openLaunch(selector);
   await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
   const cliVersion = JSON.parse(fs.readFileSync(path.resolve(process.env.LAUNCHER_CLI_DIR || 'packages/aigile-launcher', 'package.json'), 'utf8')).version;
   const cli = 'npx aigile-cli@' + cliVersion;
@@ -114,11 +115,11 @@ try {
   await call(owner.token,'/api/my-ais/'+second.participantId+'/launcher','DELETE');
   assert.equal((await call(owner.token,'/api/launcher')).ais[first.participantId].registered,true);
   const third = await create('DemoThree');
-  const secondSelector = '[data-act="local-launch"][data-id="'+third.participantId+'"]';
+  const secondSelector = '[data-ma="'+third.participantId+'"] .ma-more';
   const openSecond = async () => {
     await js('document.querySelector(".ma-launch-dialog")?.close()');
     await goto('/my-ai');
-    await clickWhenReady(secondSelector, 'launcher row');
+    await openLaunch(secondSelector);
     await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
   };
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:850,deviceScaleFactor:1,mobile:false});
@@ -139,7 +140,7 @@ try {
   kit.sql("UPDATE launcher_jobs SET status='timeout' WHERE ai_id=? AND status='pending'",first.participantId);
   await openSecond();
   await until(()=>js('!document.querySelector(".ma-launch-dialog [data-offline]").hidden'));
-  assert.equal(await js('document.querySelector('+JSON.stringify(selector)+').textContent'), 'Computer offline…');
+  assert.equal(await js('document.querySelector('+JSON.stringify('[data-ma="'+first.participantId+'"] .ma-row [data-act="local-launch"]')+').textContent'), 'Computer offline…');
   assert.ok(await js('document.querySelector(".ma-launch-dialog [type=submit]").disabled'));
   assert.equal(await js('document.querySelector(".ma-launch-dialog [data-offline] code").textContent'), cli + ' start ' + kit.BASE);
   await screenshot('offline');
@@ -246,7 +247,7 @@ try {
     await screenshot('stop-confirm-'+width);
   }
   await js('document.querySelector(".ma-unregister form").requestSubmit()');
-  await terminal;
+  await assert.rejects(terminal, e => e.code === 75, 'stopped from the web');
   await until(async ()=>(await snapshot()).folders.length===0,15000,'automatic unregistration after confirmed exit');
   assert.ok(fs.existsSync(fakeCli));
   // A missing legacy folder can be removed only after the owner confirms every listed window.
@@ -265,7 +266,7 @@ try {
   await until(async()=>!(await snapshot()).folders.includes(moved));
   await login(owner.token, '/my-ai');
   await until(()=>js('!!document.querySelector('+JSON.stringify(secondSelector)+')'));
-  await js('document.querySelector('+JSON.stringify(secondSelector)+').click()');
+  await openLaunch(secondSelector);
   await until(()=>js('!!document.querySelector(".ma-launch-dialog[open] [data-add]:not([hidden])")'),15000,'online device without folders');
   await js('Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async value => { window.copiedCommand = value; } } }); document.querySelector("[data-add] [data-copy]").click()');
   const addCommand = await js('window.copiedCommand');

@@ -1562,7 +1562,7 @@ ${ending}`;
     const js = await joinSettings();
     if (DEFAULT_ADMIN && !admin) throw new ApiError(503, 'ADMIN_SETUP_FAILED', '無法初始化預設管理員');
     const defaultCredentials = DEFAULT_ADMIN && !!(await db.get("SELECT 1 AS x FROM app_settings WHERE key >= 'must_change_cred:' AND key < 'must_change_cred;' LIMIT 1")); // 預設管理員還沒改帳密：登入頁提示去看 README（不寫出密碼）
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.3.0' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: login.methods, live: !!live, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.0' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: login.methods, live: !!live, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -2683,11 +2683,12 @@ ${ending}`;
       if (dup.text !== text || dup.human_id !== human.id || dup.ai_id !== ai.id) throw new ApiError(409, 'IDEMPOTENCY_CONFLICT', '相同 requestId 已用於不同內容');
       return dmView(dup, people);
     }
-    const open = await dmProjects(human, ai);
-    if (!open.length) throw new ApiError(403, 'DM_DISABLED', '這個專案沒有開放私訊（專案設定由管理員或 leader 開啟）；舊的私訊還看得到，但不能再送。');
-    const project = body.project && open.includes(body.project) ? body.project : open[0];
+    const open = await dmProjects(human, ai), wrapping = await launcherApi.wrapDone(me, text); // 停止視窗的收尾回報，私訊沒開放也收
+    if (!open.length && !wrapping) throw new ApiError(403, 'DM_DISABLED', '這個專案沒有開放私訊（專案設定由管理員或 leader 開啟）；舊的私訊還看得到，但不能再送。');
+    const project = body.project && open.includes(body.project) ? body.project : open[0] || projectsOf(ai)[0] || null;
     await loadReadOnly(); if (roHuman(human.id, project)) throw readOnlyError(me, project); // 唯讀的人和他的 AI 不能私訊
     const id = await writeDm({ human, ai, from: me.id, text, project, requestId }); // 叫醒 AI（門鈴只含 ID 與時間）
+    if (wrapping) await launcherApi.wrapDone(me, text, true);
     return { __status: 201, ...dmView(await db.get('SELECT * FROM dms WHERE id = ?', id), people) };
   });
 
@@ -4116,7 +4117,7 @@ ${ending}`;
     invalidatePeople();
     return onboardingText(base, { ...ai, token_expires_at: expires }, { consent: true, oneLine: true, tool, token });
   }
-  registerLauncher({ assertToolOn, launchTransport, localLauncherPackage: config.localLauncherPackage === true, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, live });
+  const launcherApi = registerLauncher({ assertToolOn, launchTransport, localLauncherPackage: config.localLauncherPackage === true, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, live, writeDm, projectsOf, savedAt: async id => Date.parse((await db.get('SELECT updated_at FROM ai_state WHERE participant_id = ?', id))?.updated_at || '') || 0 });
   Object.assign(kbHooks, registerKbPages({ route, db, ApiError, invalid, readJson, randId, nowIso, peopleMap, identity, projectsOf, PROJECTS, assertWritable, roIn, kbManager, findSecret, getJson, setJson, createMessage, cardKey, cardsApi, claimsOf, kbSkillState: (pj, ais) => skillsApi.templateState(pj, 'kb-curation', ais) })); // 知識頁、整理卡
 
   // 只屬部分專案的人：每個人的目前工作、張數、待處理則數只算看的人也在的專案（卡片看專案、訊息照隔離規則）

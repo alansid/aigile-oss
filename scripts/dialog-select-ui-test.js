@@ -46,7 +46,7 @@ try {
   const openDialog = async (w, h, who = ai) => {
     await size(w, h);
     await login(owner.token, '/my-ai');
-    await click(`document.querySelector('[data-act="local-launch"][data-id="${who.participantId}"]')`, '在電腦上跑');
+    await click(`document.querySelector('[data-ma="${who.participantId}"] .ma-more')`, '⋯'); await click("document.querySelector('.ma-menu [data-act=\"local-change\"]')", '換電腦或資料夾');
     await until(() => js(`!!document.querySelector('${D}[open]')`), 8000, '視窗');
     await sleep(200);
   };
@@ -119,7 +119,7 @@ try {
 
   // ---------- D 全站 showModal ----------
   const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.equal((src.match(/\.showModal\(\)/g) || []).length, 2, 'D showModal 只有兩處；新增時確認裡面的選單點得到');
+  assert.equal((src.match(/\.showModal\(\)/g) || []).length, 4, 'D showModal 只有四處；新增時確認裡面的選單點得到');
   assert.match(src, /trigger\.closest\('dialog\[open\]'\) \|\| document\.body/, 'D 選單放在觸發它的視窗裡');
   console.log('dialog-select-ui-test：全部通過');
 } catch (e) {

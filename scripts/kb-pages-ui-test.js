@@ -139,7 +139,7 @@ try {
   await shot('09-電腦1280-知識庫目錄-可能過時');
   await js(`[...document.querySelectorAll('[data-kb-page]')].find(b => b.dataset.kbPage === ${JSON.stringify(srcPage)}).click(); true`);
   await until(() => js("!!document.querySelector('[data-kb-refresh]')"), 8000, 'D 請 AI 更新按鈕');
-  assert.match(await text('.kb-stale'), /⚠ 來源已更新，內容可能過時。雲杉員工手冊\.md 換了新版（林小安 上傳）（\d\d\/\d\d \d\d:\d\d）/, 'D 寫哪份來源何時換版');
+  assert.match(await text('.kb-stale'), /⚠ 來源已更新，內容可能過時。雲杉員工手冊\.md 換了新版（林小安 上傳）（\d{1,2}\/\d{1,2} \d\d:\d\d）/, 'D 寫哪份來源何時換版');
   await shot('10-電腦1280-可能過時-請AI更新');
   await click('[data-kb-refresh]');
   await until(async () => /更新中，卡片/.test(await text('.kb-stale')), 8000, 'D 按了之後顯示更新中');
@@ -187,7 +187,7 @@ try {
   await until(() => js("[...document.querySelectorAll('[data-kb-page]')].some(b => /來源已移出/.test(b.textContent))"), 8000, 'E 目錄標來源已移出');
   await js("[...document.querySelectorAll('[data-kb-page]')].find(b => /差旅補充說明/.test(b.textContent)).click(); true");
   await until(() => js("!!document.querySelector('.kb-out')"), 8000, 'E 灰條');
-  assert.match(await text('.kb-out'), /^⚠ 來源已移出知識庫：差旅補充說明\.md（林小安 · \d\d\/\d\d \d\d:\d\d）。這頁不會再更新。 刪除這頁$/, 'E 灰條文字：' + await text('.kb-out'));
+  assert.match(await text('.kb-out'), /^⚠ 來源已移出知識庫：差旅補充說明\.md（林小安 · \d{1,2}\/\d{1,2} \d\d:\d\d）。這頁不會再更新。 刪除這頁$/, 'E 灰條文字：' + await text('.kb-out'));
   assert.equal(await js("!!document.querySelector('[data-kb-refresh]')"), false, 'E 移出的不能請 AI 更新');
   assert.deepEqual([await js("document.querySelectorAll('[data-kb-return]').length"), await js("document.querySelectorAll('[data-kb-del]').length")], [0, 1], 'E 頁首不放退回、刪除，只留灰條的刪除這頁');
   await shot('13-電腦1280-摘要頁-來源已移出');

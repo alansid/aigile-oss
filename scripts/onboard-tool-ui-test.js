@@ -63,11 +63,9 @@ async function runChecks() {
     await setLang(lang);
     await toMyAi();
     // 2. 列上主按鈕；沒選過工具：不複製，展開接入分頁、提示、焦點到工具
-    assert.equal(await js(`${row(A.participantId)}.querySelector('[data-act="local-launch"]').textContent`), L('在電腦上跑…', 'Run on a computer…'));
+    assert.equal(await js(`${row(A.participantId)}.querySelector('.ma-row .ma-right .btn').textContent`), L('在電腦上跑…', 'Run on a computer…'));
     await js(`${row(A.participantId)}.querySelector('[data-act="menu"]').click()`);
-    await js(`${row(A.participantId)}.querySelector('.ma-menu [data-tab="conn"]').click()`);
-    await until(() => js(`!!${row(A.participantId)}?.querySelector('.ma-btns [data-act="short"]')`));
-    await js(`${row(A.participantId)}.querySelector('.ma-btns [data-act="short"]').click()`);
+    await js(`${row(A.participantId)}.querySelector('.ma-menu [data-act="conn"]').click()`);
     await until(() => js(`!!${row(A.participantId)}?.querySelector('.ma-tool-ask')`), 5000, lang + '：沒選工具提示');
     let tab = await J(`(() => { const it = ${row(A.participantId)};
       return { open: it.classList.contains('open'), tab: it.querySelector('.ma-tabs [aria-selected="true"]')?.dataset.tab, ask: it.querySelector('.ma-tool-ask').textContent,
@@ -76,7 +74,7 @@ async function runChecks() {
         hint: it.querySelector('.ma-tool').closest('.ma-f').nextElementSibling.textContent }; })()`);
     assert.deepEqual(tab, { open: true, tab: 'conn', ask: L('第一次複製前先選工具：你的 AI 用哪一個？', 'Pick a tool before the first copy: which one does your AI use?'),
       tools: ['Claude Code:false', 'Codex:false', 'Antigravity CLI:false', 'Copilot CLI:false', L('其他', 'Other') + ':false'], focus: 'claude',
-      btns: [L('*複製接入文字', '*Copy onboarding text'), L('複製完整版', 'Copy full version')], token: false,
+      btns: [], token: false, // 沒選工具：只有第 1 步
       hint: L('選了會記住，下次不用再選。opencode 等其他工具選「其他」；Codex 版會多幾行「怎麼開網路」。', 'Your choice is remembered, so you only pick once. For opencode and other tools, pick "Other". The Codex version adds a few lines on turning on network access.') }, lang + '：接入分頁');
     assert.equal(await js('window.__clip'), null, lang + '：沒選工具不複製');
     assert.equal(await js(`!!${row(A.participantId)}.querySelector('.ma-menu')`), false);
@@ -89,7 +87,7 @@ async function runChecks() {
       await js(`${row(A.participantId)}.querySelector('[data-tool="${v}"]').click(); true`);
       await until(() => js(`${row(A.participantId)}.querySelector('[data-tool="${v}"]').getAttribute('aria-pressed') === 'true'`), 3000, lang + '：選 ' + v);
       assert.equal(await js(`!!${row(A.participantId)}.querySelector('.ma-tool-ask')`), false, '選了提示就收起來');
-      await js(`${row(A.participantId)}.querySelector('.ma-btns .btn.primary').click(); true`);
+      await js(`${row(A.participantId)}.querySelector('.ma-btns [data-act="short"]').click(); true`);
       return copied(lang + ' ' + v, name ? L(`已複製 ${name} 版接入文字（連結 15 分鐘內有效、只能讀一次）`, `Copied the ${name} onboarding text (link valid for 15 minutes, can be read once)`)
         : L('已複製接入文字（連結 15 分鐘內有效、只能讀一次）', 'Copied the onboarding text (link valid for 15 minutes, can be read once)'));
     };
@@ -113,8 +111,8 @@ async function runChecks() {
     await toMyAi();
     await js(`${row(A.participantId)}.querySelector('.ma-row').click(); true`);
     await until(() => js(`${row(A.participantId)}?.querySelector('[data-tool="other"]')?.getAttribute('aria-pressed') === 'true'`), 5000, lang + '：重新整理還記得');
-    await js(`${row(A.participantId)}.querySelector('.ma-row [data-act="short"]').click(); true`);
-    assert.doesNotMatch(await copied(lang + '：列上直接複製', L('已複製接入文字（連結 15 分鐘內有效、只能讀一次）', 'Copied the onboarding text (link valid for 15 minutes, can be read once)')), CODEX);
+    await js(`${row(A.participantId)}.querySelector('.ma-panel [data-act="short"]').click(); true`);
+    assert.doesNotMatch(await copied(lang + '：接入分頁複製', L('已複製接入文字（連結 15 分鐘內有效、只能讀一次）', 'Copied the onboarding text (link valid for 15 minutes, can be read once)')), CODEX);
 
     // 4. 重發 Token 後的視窗：B 沒選過工具 → 在視窗裡選，選之前複製鈕停用
     const reissue = async id => {

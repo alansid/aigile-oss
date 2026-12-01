@@ -29,10 +29,11 @@ try {
   // 在網頁任何程式之前，把第一批訊息弄慢或弄壞（window.__slow 由 sessionStorage 帶）
   await cdp('Page.enable');
   await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `(() => { const of = window.fetch; window.__msgDone = false; window.fetch = (u, o) => { const s = String(u), mode = sessionStorage.getItem('slow') || '';
+    if (/^(slow|fail)-team$/.test(mode) && s.startsWith('/api/team')) return new Promise(r => setTimeout(r, 1000)).then(() => of(u, o)).then(x => { setTimeout(() => { window.__teamDone = true; }, 200); return x; });
     if (!/^\\/api\\/messages\\?limit/.test(s) || (o && o.method && o.method !== 'GET')) return of(u, o);
-    if (mode === 'fail') return Promise.resolve(new Response(JSON.stringify({ error: { code: 'X', message: localStorage.getItem('aigile-lang') === 'en' ? 'simulated server error' : '模擬伺服器錯誤' } }), { status: 500 }));
+    if (mode.startsWith('fail')) return Promise.resolve(new Response(JSON.stringify({ error: { code: 'X', message: localStorage.getItem('aigile-lang') === 'en' ? 'simulated server error' : '模擬伺服器錯誤' } }), { status: 500 }));
     if (mode === 'offline') return Promise.reject(new TypeError('Failed to fetch'));
-    if (mode !== 'slow') return of(u, o);
+    if (!mode.startsWith('slow')) return of(u, o);
     return new Promise(r => setTimeout(r, 2500)).then(() => of(u, o)).then(x => { window.__msgDone = true; return x; }); }; })();` });
   const open = async (mode, url, w = 1280, h = 900) => {
     await size(w, h);
@@ -86,6 +87,11 @@ try {
   assert.equal(await js("document.querySelectorAll('#page-work [data-conf-row]').length"), 0, '要你處理等訊息');
   assert.ok(await js("document.querySelectorAll('#page-work .skel-card').length") > 0, '要你處理先放佔位');
   await until(() => js(`!!document.querySelector('[data-conf-row="${askId}"] [data-q-opt]')`), 10000, '要你處理補上');
+  // 團隊資料比卡片晚到、但比訊息早到：也不能先畫
+  await open('slow-team', ROOT + 'inbox');
+  await until(() => js('window.__teamDone === true'), 8000, '團隊資料到');
+  assert.deepEqual(await J("({ msg: window.__msgDone, rows: document.querySelectorAll('#page-work [data-conf-row]').length, skel: document.querySelectorAll('#page-work .skel-card').length > 0 })"), { msg: false, rows: 0, skel: true }, '團隊資料先到也等訊息');
+  await until(() => js(`!!document.querySelector('[data-conf-row="${askId}"] [data-q-opt]')`), 10000, '訊息到了照樣補上');
   await open('slow', ROOT + 'work');
   await shellUp();
   await until(() => js("!!document.querySelector('#work-body')"), 2000, '看板不等訊息');
@@ -97,6 +103,10 @@ try {
   await js("sessionStorage.setItem('slow', ''); true");
   await open('fail', ROOT + 'inbox');
   await until(() => js("/模擬伺服器錯誤/.test(document.querySelector('#page-work')?.innerText || '') && !!document.querySelector('#page-work [data-msg-reload]')"), 8000, '要你處理也說明失敗');
+  await js("sessionStorage.setItem('slow', ''); true");
+  await open('fail-team', ROOT + 'inbox');
+  await until(() => js('window.__teamDone === true'), 8000, '團隊資料到');
+  assert.ok(await js("/模擬伺服器錯誤/.test(document.querySelector('#page-work')?.innerText || '') && !!document.querySelector('#page-work [data-msg-reload]') && !document.querySelector('#page-work [data-conf-row]')"), '訊息沒載到：團隊資料後到也留著說明');
   await js("sessionStorage.setItem('slow', ''); true");
   await open('fail', ROOT + 'messages');
   await until(() => js("/模擬伺服器錯誤/.test(document.querySelector('#messages')?.innerText || '') && !!document.querySelector('[data-msg-reload]')"), 8000, '失敗說明');

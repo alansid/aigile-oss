@@ -31,8 +31,8 @@ try {
   assert.equal(await js(`${row(ex.id)}.querySelector('.ma-st').classList.contains('bad')`), true, '紅色');
   assert.equal(await js(`!!${row(ex.id)}.querySelector('[data-act="reissue"]')`), true, '旁邊有重發 Token');
   assert.match(await js(`${row(ok.id)}.querySelector('.ma-st').textContent`), /在線/, '正常的照舊在線');
-  // 手機也看得到啟動按鈕與 Token 到期日（修正前只剩「⋯」）
-  assert.equal(await js(`(() => { const b = ${row(ok.id)}.querySelector('[data-act="local-launch"]'); return !!b && b.offsetParent !== null && b.getBoundingClientRect().right <= innerWidth; })()`), true, '375 看得到啟動按鈕');
+  // 手機也看得到 Token 到期日（自己在線的不出啟動按鈕，只有「⋯」）
+  assert.equal(await js(`!!${row(ok.id)}.querySelector('[data-act="conn"], [data-act="local-launch"]')`), false, '自己在線的不出啟動按鈕');
   assert.match(await js(`${row(ok.id)}.querySelector('.ma-meta').innerText`), /Token 到 \d/, '375 看得到 Token 到期日');
   assert.equal(await js(`(() => { const t = ${row(ok.id)}.querySelector('.ma-mtok'), m = ${row(ok.id)}.querySelector('.ma-main').getBoundingClientRect(), r = t.getBoundingClientRect(); return t.getClientRects().length === 1 && r.right <= m.right + 1 && !/^·/.test(t.textContent.trim()); })()`), true, '375「Token 到 MM/DD」自己一行、不被擠斷、不超出');
   // 2. 摘要分開寫，過期的不算在線
@@ -61,10 +61,14 @@ try {
   await until(() => js("/AI 0 在做事、1 待命、1 還沒接入/.test(document.querySelector('.sb-presence-text')?.textContent || '')"), 10000, '側欄 AI 人數：' + await js("document.querySelector('.sb-presence-text')?.textContent"));
   // 有新的過期才再出現：快到期二號也過期了
   kit.sql('UPDATE participants SET token_expires_at = ? WHERE id = ?', Date.now() - 1000, soon.id);
-  await mk('觸發重讀'); // 新增 AI 會讓平台重讀成員表
+  const fresh = await mk('觸發重讀'); // 新增 AI 會讓平台重讀成員表
   await js('window.__staleReload = 1; location.reload(); true');
   await until(() => js('!window.__staleReload'), 20000, '重新整理後換成新頁面');
   await until(async () => /快到期二號 的 Token 已過期/.test(await bar()), 15000, '新的過期再出現：' + await bar());
+  // 還沒在線的：手機看得到啟動按鈕，沒有超出畫面
+  await login(boss.token, '/my-ai');
+  await until(() => js(`!!${row(fresh.id)}`), 10000, '還沒接上的那隻');
+  assert.equal(await js(`(() => { const b = [...${row(fresh.id)}.querySelectorAll('[data-act="conn"], [data-act="local-launch"]')]; return b.length > 0 && b.every(x => x.offsetParent !== null && x.getBoundingClientRect().right <= innerWidth); })()`), true, '375 看得到啟動按鈕');
   console.log('token-expired-ui-test：全部通過');
 } catch (e) {
   console.error('token-expired-ui-test 失敗：', e.message);

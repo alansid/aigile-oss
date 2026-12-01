@@ -282,9 +282,32 @@ try {
   } else {
     prompt = '先核對這個對話可用的 Aigile MCP 工具。If no Aigile MCP tools are visible, stop and report the empty tool list to your administrator; do not switch transports. ' + prompt;
   }
-  // Control only the live child we started directly. Shell wrappers keep the manual-close path.
-  async function runInteractive(bin, list, options) {
-    if (!launcherJob || options.shell) return spawnSync(bin, list, options);
+  // 網頁「停止」只關這一個視窗：這次啟動用自己的金鑰跟平台對，收到停止就結束自己開的程序、背景 watcher 與等待腳本
+  const STOPPED = 75; // 啟動器看到這個結束碼就把終端機視窗也關掉
+  let stopped = false;
+  function killTree(pid) {
+    if (!pid) return;
+    if (process.platform === 'win32') { spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }); return; }
+    const kids = spawnSync('pgrep', ['-P', String(pid)], { encoding: 'utf8' }).stdout || '';
+    for (const k of kids.split(/\s+/).filter(Boolean)) killTree(Number(k));
+    try { process.kill(pid, 'SIGTERM'); } catch {}
+  }
+  const cmdline = pid => {
+    try {
+      if (process.platform === 'win32') return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout || '';
+      return spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000 }).stdout || '';
+    } catch { return ''; }
+  };
+  // pid 可能被別的程式重用：命令列對得上才停
+  function stopBackground() {
+    for (const [file, name] of [['wait.pid', 'aigile-wait.mjs'], ['watcher.pid', 'watcher.mjs']]) {
+      let pid = 0; try { pid = Number(fs.readFileSync(path.join(DIR, file), 'utf8').trim()); } catch {}
+      if (pid > 0 && pid !== process.pid && alive(pid) && cmdline(pid).includes(name)) { try { process.kill(pid); } catch {} try { fs.rmSync(path.join(DIR, file), { force: true }); } catch {} }
+    }
+  }
+  // 回 { child(程序), end() }；不是啟動器開的視窗不跟平台對
+  function control() {
+    if (!launcherJob) return { child: () => {}, end: async () => {} };
     const deviceHome = process.env.AIGILE_LAUNCHER_HOME || path.join(os.homedir(), '.aigile-launcher');
     const device = JSON.parse(fs.readFileSync(path.join(deviceHome, 'config.json'), 'utf8'));
     if (device.base !== BASE) throw new Error('Launcher origin changed');
@@ -298,35 +321,43 @@ try {
       if (!response.ok) throw new Error('Session HTTP ' + response.status);
       return (await response.json()).stop === true;
     };
-    const child = spawn(bin, list, options);
-    let stopped = false, finished = false, checking = false;
+    let live = null, finished = false, checking = false;
     const poll = async () => {
-      if (checking || finished) return;
+      if (checking || finished || !live) return;
       checking = true;
       try {
-        if (await session(false) && !finished && child.exitCode === null && child.signalCode === null) {
-          stopped = child.kill('SIGTERM');
-        }
+        if (await session(false) && !finished && live.exitCode === null && live.signalCode === null) { stopped = true; killTree(live.pid); }
       } catch {} finally { checking = false; }
     };
-    child.once('spawn', poll);
     const timer = setInterval(poll, 2000);
-    try {
-      return await new Promise(resolve => {
-        child.once('error', error => { finished = true; resolve({error,status:null}); });
-        child.once('exit', status => { finished = true; resolve({status: stopped && status === null ? 0 : status}); });
-      });
-    } finally {
-      clearInterval(timer);
-      if (child.pid) {
+    return {
+      child: p => { live = p; p.once('spawn', poll); },
+      end: async () => {
+        finished = true; clearInterval(timer);
+        if (stopped) stopBackground();
+        if (!live?.pid) return;
         const receipts = path.join(deviceHome,'closed-sessions');
         fs.mkdirSync(receipts,{recursive:true,mode:0o700});
         const receipt = path.join(receipts,launcherJob);
         fs.writeFileSync(receipt+'.tmp',key,{mode:0o600});
         fs.renameSync(receipt+'.tmp',receipt);
         try { await session(true); fs.rmSync(receipt,{force:true}); } catch {}
-      }
-    }
+      },
+    };
+  }
+  async function runInteractive(bin, list, options) {
+    if (!launcherJob) return spawnSync(bin, list, options);
+    const ctl = control();
+    const child = list ? spawn(bin, list, options) : spawn(bin, options);
+    ctl.child(child);
+    const ignore = () => {}; // Ctrl+C 交給 AI 的視窗自己處理
+    process.on('SIGINT', ignore);
+    try {
+      return await new Promise(resolve => {
+        child.once('error', error => resolve({error,status:null}));
+        child.once('exit', status => resolve({status: stopped ? STOPPED : status}));
+      });
+    } finally { process.off('SIGINT', ignore); await ctl.end(); }
   }
   const say = prompt.replace(/"/g, "'");
   if (NO_LAUNCH) { out(`✓ 待命提示：${prompt}`); out(`完成（--no-launch：沒有開 ${{ codex: 'Codex', antigravity: 'Antigravity CLI', copilot: 'Copilot CLI' }[TOOL] || 'Claude Code'}）。`); }
@@ -340,7 +371,7 @@ try {
     const r = /\.m?js$/i.test(bin) && binIsPath
       ? await runInteractive(process.execPath, [bin, ...list], { stdio: 'inherit', env })
       : /\.(?:cmd|bat)$/i.test(bin) || (!binIsPath && /\s/.test(bin))
-        ? spawnSync(`${binIsPath ? `"${bin}"` : bin} -i "${say}"`, { stdio: 'inherit', env, shell: true })
+        ? await runInteractive(`${binIsPath ? `"${bin}"` : bin} -i "${say}"`, null, { stdio: 'inherit', env, shell: true })
         : await runInteractive(bin, list, { stdio: 'inherit', env });
     unlock();
     if (r.error || r.status === null) fail('Antigravity CLI', `開不起來（${r.error?.message || '找不到 agy 指令'}）`, '確認已安裝 Antigravity CLI（agy 指令）並登入過，再貼一次');
@@ -358,7 +389,10 @@ try {
     if (cfg.files?.['aigile-codex-ui.mjs'] && fs.existsSync(helper)) {
       try {
         const { launchForeground } = await import(pathToFileURL(helper).href);
-        r = await launchForeground({ dir: DIR, bin, args: sb, env, prompt, checkCatalog: !args.includes('--no-mcp'), onReady: startWatcher });
+        const ctl = control();
+        try { r = await launchForeground({ dir: DIR, bin, args: sb, env, prompt, checkCatalog: !args.includes('--no-mcp'), onReady: startWatcher, onUi: ctl.child }); }
+        finally { await ctl.end(); }
+        if (r && stopped) r = { status: STOPPED };
       } catch (error) {
         out(`同視窗啟動失敗：${error.message}`);
       }
@@ -369,7 +403,7 @@ try {
       prompt += ' 收完訊息後在這個前景視窗執行等待腳本：' + wait;
       r = /\.m?js$/i.test(bin) && fs.existsSync(bin) ? await runInteractive(process.execPath, [bin, ...sb, prompt], { stdio: 'inherit', env })
         : process.platform === 'win32' || (!binIsPath && /\s/.test(bin))
-          ? spawnSync(`${binIsPath ? `"${bin}"` : bin} ${sb.join(' ')} "${prompt.replace(/"/g, "'")}"`, { stdio: 'inherit', env, shell: true })
+          ? await runInteractive(`${binIsPath ? `"${bin}"` : bin} ${sb.join(' ')} "${prompt.replace(/"/g, "'")}"`, null, { stdio: 'inherit', env, shell: true })
           : await runInteractive(bin, [...sb, prompt], { stdio: 'inherit', env });
     }
     unlock();
@@ -390,7 +424,7 @@ try {
     const list = args.includes('--no-mcp') ? ['-i', prompt] : ['--additional-mcp-config', mcpArg, '-i', prompt];
     const r = /\.m?js$/i.test(bin) && fs.existsSync(bin) ? await runInteractive(process.execPath, [bin, ...list], { stdio: 'inherit', env })
       : process.platform === 'win32'
-        ? spawnSync(`${fs.existsSync(bin) ? `"${bin}"` : bin} ${args.includes('--no-mcp') ? '' : '--additional-mcp-config "' + mcpArg + '"'} -i "${say}"`, { stdio: 'inherit', env, shell: true })
+        ? await runInteractive(`${fs.existsSync(bin) ? `"${bin}"` : bin} ${args.includes('--no-mcp') ? '' : '--additional-mcp-config "' + mcpArg + '"'} -i "${say}"`, null, { stdio: 'inherit', env, shell: true })
         : await runInteractive(bin, list, { stdio: 'inherit', env });
     if (r.error || r.status === null) fail('Copilot CLI', `開不起來（${r.error?.message || '找不到 copilot 指令'}）`, '確認已安裝 GitHub Copilot CLI（copilot 指令）並登入過，再貼一次');
     process.exitCode = r.status;
@@ -399,7 +433,7 @@ try {
     const bin = process.env.AIGILE_CLAUDE_BIN || 'claude';
     const env = { ...process.env, AIGILE_AGENT: AGENT };
     const r = /\.m?js$/i.test(bin) && fs.existsSync(bin) ? await runInteractive(process.execPath, [bin, prompt], { stdio: 'inherit', env })
-      : spawnSync(`${bin} "${say}"`, { stdio: 'inherit', env, shell: true });
+      : await runInteractive(`${bin} "${say}"`, null, { stdio: 'inherit', env, shell: true });
     if (r.error || r.status === null) fail('Claude Code', `開不起來（${r.error?.message || '找不到 claude 指令'}）`, '確認已安裝 Claude Code（claude 指令），再貼一次');
     process.exitCode = r.status;
   }

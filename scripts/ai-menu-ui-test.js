@@ -66,7 +66,7 @@ try {
 
   // 1. 本機 AI
   await openMenu(A);
-  assert.deepEqual(await layout(), ['編輯名稱、角色、專案', '技能+2 等你允許', '換電腦或資料夾…', '|', '#進階', '重發 Token', '只複製 Token', '手動接入', '從這台電腦移除', '|', '停用', '刪除這隻 AI'], '本機 AI 三組');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能+2 等你允許', '換電腦或資料夾…', '|', '#進階', '重發 Token', '只複製 Token', '手動接入', '從這台電腦移除', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '本機 AI 三組');
   const la = await look();
   assert.equal(la.details, false, '沒有 <details>');
   assert.equal(la.emoji, false, '沒有 emoji');
@@ -74,25 +74,25 @@ try {
   assert.equal(la.lefts, 1, '文字左緣全部對齊');
   assert.deepEqual(la.red, ['delete'], '只有刪除是紅色');
   assert.ok(la.redIcon && la.grayIcons, '刪除的圖示跟著紅、其他圖示灰色');
-  assert.deepEqual(la.grp, [['DIV', null, -1, true, 11.5]], '「進階」是灰色小字標題、不是按鈕、不能聚焦');
+  assert.deepEqual(la.grp, Array(3).fill(['DIV', null, -1, true, 11.5]), '分組標題是灰色小字標題、不是按鈕、不能聚焦');
   assert.equal(await js(`document.activeElement.dataset.act`), 'edit', '打開選單游標在第一項');
   await shot('1-本機AI-1280');
 
   // 2. 其他工具＋Token 過期
   await openMenu(B);
-  assert.deepEqual(await layout(), ['編輯名稱、角色、專案', '技能', '|', '#進階', '重發 Token', '手動接入', '|', '停用', '刪除這隻 AI'], '其他工具、過期：沒有換電腦、移除、只複製 Token，有手動接入');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能', '|', '#進階', '重發 Token', '手動接入', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '其他工具、過期：沒有換電腦、移除、只複製 Token，有手動接入');
   await shot('2-其他工具過期-1280');
-  await js(`document.querySelector('${M} [data-tab="conn"]').click(); true`);
+  await js(`document.querySelector('${M} [data-act="conn"]').click(); true`);
   await until(() => js(`document.querySelector('${P(B)} .ma-tabs [data-tab="conn"]')?.getAttribute('aria-selected') === 'true'`), 5000, '其他工具：手動接入開接入分頁');
   await js(`document.querySelector('${P(B)} .ma-row').click(); true`); // 收起來
 
   // 3. 雲端、已停用
   await openMenu(C);
-  assert.deepEqual(await layout(), ['編輯名稱、角色、專案', '每輪上限', '|', '停用', '刪除這隻 AI'], '雲端 AI');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '每輪上限', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '雲端 AI');
   assert.deepEqual([...new Set((await look()).icons)], ['16x16']);
   await shot('3-雲端AI-1280');
   await openMenu(D);
-  assert.deepEqual(await layout(), ['編輯名稱、角色、專案', '|', '重新啟用', '刪除這隻 AI'], '已停用');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '|', '#停用與刪除', '重新啟用', '刪除這隻 AI'], '已停用');
   assert.deepEqual((await look()).red, ['delete']);
   assert.equal(await js(`(() => { let o = 1; for (let e = document.querySelector('${M}'); e; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o; })()`), 1, '已停用：選單不跟著那列變淡');
   assert.equal(await js(`Number(getComputedStyle(document.querySelector('${P(D)} .ma-main')).opacity)`), 0.7, '已停用：那列本身維持淡色');
@@ -100,7 +100,7 @@ try {
 
   // 5. 行為照舊
   await openMenu(A);
-  await js(`document.querySelector('${M} [data-tab="conn"]').click(); true`);
+  await js(`document.querySelector('${M} [data-act="conn"]').click(); true`);
   await until(() => js(`document.querySelector('${P(A)} .ma-tabs [data-tab="conn"]')?.getAttribute('aria-selected') === 'true'`), 5000, '手動接入開接入分頁');
   assert.equal(await js(`!!document.querySelector('${M}')`), false, '點了選單就關');
   await openMenu(A);
@@ -119,7 +119,7 @@ try {
   await shot('5-本機AI-375');
 
   // 7. 英文
-  const EN = ['Edit name, role, projects', 'Skills+2 waiting', 'Change computer or folder…', '|', '#Advanced', 'Reissue token', 'Copy token only', 'Manual setup', 'Remove from this computer', '|', 'Disable', 'Delete this AI'];
+  const EN = ['#Common', 'Edit name, role, projects', 'Skills+2 waiting', 'Change computer or folder…', '|', '#Advanced', 'Reissue token', 'Copy token only', 'Manual setup', 'Remove from this computer', '|', '#Disable and delete', 'Disable this AI', 'Delete this AI'];
   const cjk = () => js(`(document.querySelector('${M}').innerText.match(/[\u3400-\u9fff]+/g) || [])`);
   await cdp('Emulation.clearDeviceMetricsOverride', {});
   await goto('/', '首頁');
@@ -132,9 +132,9 @@ try {
   assert.equal((await look()).lefts, 1, '英文文字左緣對齊');
   await shot('en-1-本機AI-1280');
   await openMenu(C);
-  assert.deepEqual(await layout(), ['Edit name, role, projects', 'Per-turn limit', '|', 'Disable', 'Delete this AI'], '英文雲端 AI');
+  assert.deepEqual(await layout(), ['#Common', 'Edit name, role, projects', 'Per-turn limit', '|', '#Disable and delete', 'Disable this AI', 'Delete this AI'], '英文雲端 AI');
   await openMenu(D);
-  assert.deepEqual(await layout(), ['Edit name, role, projects', '|', 'Re-enable', 'Delete this AI'], '英文已停用');
+  assert.deepEqual(await layout(), ['#Common', 'Edit name, role, projects', '|', '#Disable and delete', 'Re-enable', 'Delete this AI'], '英文已停用');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 2, mobile: true });
   await sleep(400);
   await openMenu(A);

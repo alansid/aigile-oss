@@ -121,7 +121,7 @@ try {
 
     await login(token, '/my-ai');
     await until(() => visible('.ma-more'), 8000, 'My AI menu');
-    assert.equal(await query('[data-act=local-launch]', 'return el.classList.contains("primary");'), false);
+    assert.equal(await query('.ma-row [data-act=conn]', 'return el.classList.contains("primary");'), false);
     await click('.ma-more');
     await click('.ma-menu [data-act="edit"]');
     await until(() => visible('#ai-form'), 8000, 'edit AI form');

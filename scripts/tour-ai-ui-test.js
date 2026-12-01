@@ -127,11 +127,10 @@ try {
   assert.equal(await js(`document.querySelectorAll('#ai-list [data-ma="${N}"] .ma-tool [aria-pressed="true"]').length`), 0, '導覽不替人選工具');
   await key('ArrowRight');
   p = await stepIs(4, '第 4 步');
-  assert.equal(p.title, '複製接入文字，貼給你的 AI');
-  assert.equal(await js(`document.querySelector('#ai-list [data-ma="${N}"] .ma-btns .btn.primary').textContent`), '複製接入文字', '主要按鈕是「複製接入文字」');
+  assert.equal(p.title, '選一種接法接上');
   assert.equal(p.tip, '複製要你自己按；導覽不會碰你的 Token。');
   assert.deepEqual(p.btns, ['上一步', '完成']);
-  assert.ok(await covers(p.hole, `document.querySelector('#ai-list [data-ma="${N}"] .ma-btns').closest('.ma-f')`), '框「複製」那一列');
+  assert.ok(await covers(p.hole, `document.querySelector('#ai-list [data-ma="${N}"] .ma-tool').closest('.ma-f')`), '還沒選工具：框第 1 步');
   await js("document.querySelector('.tour-pop [data-tour=\"next\"]').click(); true");
   await until(noTour, 5000, '完成不留遮罩');
   await until(() => js("document.querySelector('.help-ch')?.dataset.helpCh === '1'"), 5000, '完成回到說明第 1 章');
@@ -198,10 +197,10 @@ try {
   await mouse('.tour-skipline [data-tour="skip"]');
   p = await stepIs(3, '英文第 3 步');
   assert.equal(p.title, 'First pick the tool your AI uses');
-  assert.match(p.text, /For opencode and other tools, pick "Other"/);
+  assert.match(p.text, /For opencode and other tools, pick Other/);
   await key('ArrowRight');
   p = await stepIs(4, '英文第 4 步');
-  assert.deepEqual([p.title, p.tip, p.btns], ['Copy the onboarding text and paste it to your AI', 'You do the copying yourself; the tour never touches your token.', ['Back', 'Done']], '英文第 4 步');
+  assert.deepEqual([p.title, p.tip, p.btns], ['Pick a way to connect', 'You do the copying yourself; the tour never touches your token.', ['Back', 'Done']], '英文第 4 步');
   assert.ok(!/[㐀-鿿]/.test(p.meta + p.title + p.text + p.tip), '英文說明框沒有中文');
   await esc(); await until(noTour, 5000, '英文結束');
   assert.equal(await js("document.querySelector('#toast').textContent"), 'Tour finished. To see it again, go to Help chapter 1 and click "Show me on screen"');

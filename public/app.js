@@ -2334,8 +2334,9 @@
   function positionUiSelMenu(menu, trigger) {
     const rect = trigger.getBoundingClientRect();
     if (window.innerWidth > 640) {
-      menu.style.minWidth = `${Math.max(174, Math.min(280, Math.round(rect.width)))}px`;
-      menu.style.maxWidth = '280px';
+      const cap = Number(trigger.closest('.ui-sel')?.querySelector('select')?.dataset.uiMenuMax) || 280; // 個別下拉可放寬
+      menu.style.minWidth = `${Math.max(174, Math.min(cap, Math.round(rect.width)))}px`;
+      menu.style.maxWidth = cap + 'px';
       const mr = menu.getBoundingClientRect();
       menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - mr.width - 8))}px`;
       const below = rect.bottom + 4;
@@ -3227,6 +3228,7 @@
   }
   // 訊息沒載到：外框留著，說明原因、可以重試（不登出）
   function msgLoadFailed(err) {
+    state.msgErr = err;
     const offline = err.code === 'NETWORK' || !navigator.onLine;
     const why = offline ? uiTxt('網路斷了，連上後按重新載入', "You're offline. Reconnect, then reload.") : uiTxt('訊息沒載到：', "Couldn't load messages: ") + err.message;
     $('#messages').removeAttribute('aria-busy');
@@ -5072,6 +5074,10 @@
     // 收件匣、總覽重畫時留在原本的捲動位置
     const keepTop = html => { const top = box.scrollTop; box.innerHTML = html; if (box.scrollTop !== top) box.scrollTop = top; };
     if (state.page === 'inbox') {
+      if (state.msgLoading) { // 訊息還沒到：別的資料先到也不畫（會畫出已回覆的按鈕）；載入失敗就留著說明
+        if (state.msgErr) { if (!box.querySelector('[data-msg-reload]')) msgLoadFailed(state.msgErr); } else if (!box.querySelector('.skel-card')) box.innerHTML = SKELETON;
+        return;
+      }
       const focused = document.activeElement;
       const control = box.contains(focused) && ['data-ask-all', 'data-conf-all', 'data-ask-check', 'data-conf-check']
         .find(attr => focused.hasAttribute(attr));
@@ -8949,7 +8955,8 @@
   // 章節正文是長文，不走畫面字典：help.json 的 zh、en 各存一份，英文介面直接畫英文那份；頁面上的固定字（章號、上一章…）照舊進字典
   const HELP_MODE_KEY = 'aigile-help-mode';
   const SKILL_INTRO_KEY = 'aigile-skill-intro-dismissed';
-  const skillIntroHtml = () => (store.get(SKILL_INTRO_KEY) === '1' ? ''
+  const skillIntroHtml = short => (store.get(SKILL_INTRO_KEY) === '1' ? ''
+    : short ? '<div class="sk-intro one" role="note"><span class="sk-intro-ic" aria-hidden="true">🧩</span><span class="sk-intro-tx">技能是給 AI 的做事說明書，掛在角色上。<a href="/help/7" class="sk-intro-link">看說明 ›</a></span><button type="button" class="btn icon sk-intro-x" data-sk-intro-x aria-label="關閉說明" title="關閉說明">✕</button></div>'
     : '<div class="sk-intro" role="note"><span class="sk-intro-ic" aria-hidden="true">🧩</span><span class="sk-intro-tx"><b>技能是給 AI 的做事說明書。</b>掛在角色上，那個角色的 AI 按「同步」後就會照著做。含腳本的要管理員核准、AI 主人允許。<a href="/help/7" class="sk-intro-link">看說明 ›</a></span><button type="button" class="btn icon sk-intro-x" data-sk-intro-x aria-label="關閉說明" title="關閉說明">✕</button></div>');
   const HELP_WALK_CH = 2; // 「跟著走一遍」在第幾章
   const help = { data: null, ch: 0, back: null, jump: '', walkSent: false, obs: null };
@@ -9260,13 +9267,10 @@
       const it = item();
       if (!it) return;
       if (!it.classList.contains('open')) it.querySelector('.ma-row')?.click();
-      if (!item()?.querySelector('.ma-tabs [data-tab="conn"]')) {
-        if (!item()?.querySelector('.ma-menu')) item()?.querySelector('[data-act="menu"]')?.click();
-        const manual = item()?.querySelector('.ma-menu [data-tab="conn"]');
-        if (manual) manual.click();
-      }
       const tab = item()?.querySelector('.ma-tabs [data-tab="conn"]');
       if (tab && tab.getAttribute('aria-selected') !== 'true') tab.click();
+      const fold = item()?.querySelector('.ma-fold[data-ma-adv^="line:"]'); // 已接好的：接法收在裡面，導覽打開它
+      if (fold) fold.open = true;
     };
     const expired = () => !!item()?.querySelector('.ma-row .ma-st.bad'); // 「Token 已過期」
     return [
@@ -9288,11 +9292,11 @@
         tip: '按「＋ 新增 AI」開始；已經有 AI 的話按下面的連結跳過。', pauseTip: '表單關掉後就能繼續。' }, // 其他彈窗（暫停）時灰底只寫這句
       { at: atMyAi, go: goMyAi, prep: openConn,
         find: () => item()?.querySelector('.ma-tool')?.closest('.ma-f'),
-        title: '先選你的 AI 用哪個工具', text: '選了會記住，下次不用再選。opencode 等其他工具選「其他」。下面的「對話接續」「自動待命」不確定就照預設。' },
+        title: '先選你的 AI 用哪個工具', text: '選了會記住，下次不用再選。opencode 等其他工具選「其他」。' },
       { at: atMyAi, go: goMyAi, prep: openConn,
-        find: () => item()?.querySelector('.ma-btns')?.closest('.ma-f'),
+        find: () => item()?.querySelector('.ma-btns')?.closest('.ma-f') || item()?.querySelector('.ma-tool')?.closest('.ma-f'),
         altIf: expired,
-        title: '複製接入文字，貼給你的 AI', text: '按「複製接入文字」，整段貼到你開 AI 的那個視窗。AI 簽到後，這一列會顯示「在線」。',
+        title: '選一種接法接上', text: '建議按「在電腦上跑…」，之後在網頁按一下就能開；不想裝啟動器就用「自己貼一行」。接好後，這一列會顯示「在線」。',
         tip: '複製要你自己按；導覽不會碰你的 Token。',
         alt: { find: () => item()?.querySelector('.ma-row [data-act="reissue"]'), title: '先重發 Token', // Token 過期：改框「重發 Token」
           text: '這隻 AI 的 Token 過期了，先按「重發 Token」，再複製接入文字貼給它。', tip: '重發要你自己按；導覽不會碰你的 Token。' } },
@@ -9416,11 +9420,18 @@
   // 我的 AI（UX 稿 v75）：一列一個 AI、只露一顆主按鈕、其他收進 ⋯；點一列展開「接入／技能／設定」
   // 自動待命、對話接續改成每個 AI 自己的選項（只影響這個 AI 接下來複製的設定；複製內容不變）
   const maWarn = ai => ai.status === 'active' && ['expired', '2h', '24h'].includes(tokenLevel(ai.expiresAt));
+  const maConnected = ai => !!(ai.lastSeenAt || ai.launcher?.running || ai.launcher?.window); // 接上過＝平台收過它的連線，或啟動器開的視窗還在
+  // 從網頁停好了、之後沒有再連上來（自己再開或按啟動就不算）
+  const maStopped = ai => !!ai.launcher?.stopped && Date.parse(ai.launcher.stopped.at) + 5000 >= Date.parse(ai.lastSeenAt || 0);
+  const maCanRun = ai => !ai.cloud && !['copilot', 'other'].includes(maTool(ai)); // Copilot、其他工具沒有「在電腦上跑」
   const maNeedsYou = ai => maWarn(ai) || (ai.status === 'active' && ai.skillsWaiting > 0);
   const maState = ai => ai.cloud ? (ai.status !== 'active' ? ['off', '已停用'] : ai.cloud.state === 'error' ? ['bad', '叫不醒'] : ai.cloud.state === 'retry' ? ['idle', '等重試'] : ['on', '隨時可叫醒'])
     : ai.status !== 'active' ? ['off', '已停用']
     : tokenLevel(ai.expiresAt) === 'expired' ? ['bad', 'Token 已過期'] // 過期的連不上，不能顯示在線
+    : maStopped(ai) ? ['', '已停止']
+    : ai.launcher?.window ? (ai.launcher.window.online ? ['on', '在線'] : ['', '離線']) // 平台開的視窗：連著＝在線、啟動器斷了＝離線
     : ai.isOnline ? ['on', '在線'] : ai.standby ? ['standby', '待命中']
+    : !maConnected(ai) ? ['', '還沒接上']
     : ai.lastSeenAt && Date.now() - Date.parse(ai.lastSeenAt) < 24 * 3600_000 ? ['idle', '閒置'] : ['', '離線'];
   const maWhen = t => { const d = new Date(t), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); return (d.toDateString() === new Date().toDateString() ? '今天 ' : mmdd(t) + ' ') + hm; };
   const maAvatar = ai => ai.avatar || ai.imgUrl || ai.avatarImg ? avatar(ai)
@@ -9478,6 +9489,13 @@
       });
     });
   }
+  // 同名同系統的電腦有好幾筆：不在線、又有別筆在線或比較晚上線的，算「舊的電腦」（同一台重新配對留下的）。名稱只用來分組顯示，不拿來認電腦
+  function oldComputers(list) {
+    const at = c => Date.parse(c.lastSeenAt || '') || 0;
+    return new Set(list.filter(c => !c.online && list.some(x => x !== c && x.name === c.name && x.platform === c.platform && (x.online || at(x) > at(c)))).map(c => c.id));
+  }
+  const seenText = c => c.online ? uiTxt('在線', 'Online') : c.lastSeenAt ? uiTxt('離線 · 最後在線 ', 'Offline · last seen ') + maWhen(c.lastSeenAt) : uiTxt('離線', 'Offline');
+  const MA_CLI = 'npx aigile-cli@1.4.0'; // 跟 packages/aigile-launcher 同版
   async function launchDialog(ai, data, finish) {
     const dialog = document.createElement('dialog');
     dialog.className = 'ma-launch-dialog';
@@ -9486,19 +9504,27 @@
     let computers = data.launchers;
     const tools = maToolsOn().filter(([v]) => ['claude','codex','antigravity'].includes(v));
     dialog.innerHTML = `<form><div class="ma-launch-body"><h2>在電腦上跑 · ${esc(ai.name)}</h2>
-      <label>哪台電腦<select data-ui-sel name="device">${computers.map(c => `<option value="${esc(c.id)}">${esc(c.name)} · ${esc(platformName(c.platform))} · ${c.online ? '在線' : '離線'}</option>`).join('')}<option value="">＋ 新電腦…</option></select></label>
+      <label>哪台電腦<select data-ui-sel data-ui-menu-max="520" name="device"></select></label>
       <div data-offline hidden><p>那台電腦沒開，或啟動器沒在跑。打開那台電腦，開終端機執行這一行；這裡變「在線」後按啟動。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
-      <label data-existing>哪個資料夾<select data-ui-sel name="folder"></select><small data-folder-path></small><small data-folder-warning hidden></small></label>
+      <label data-existing>哪個資料夾<select data-ui-sel data-ui-menu-max="520" name="folder"></select><small data-folder-path></small><small data-folder-warning hidden></small></label>
       <div data-add hidden><p>在所選電腦上，於要登記為 AI 工作資料夾的目錄開啟終端機，執行這一行。完成後重新開啟此視窗。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
       <div data-pair><p>在新電腦上，到這隻 AI 的工作資料夾開終端機，執行這一行。跑完就配好，不用再回來輸入。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div>
         <p class="muted small" data-otp-note aria-live="polite"></p></div>
       <p data-paired role="status" hidden></p>
       <label>用什麼工具<select data-ui-sel name="tool"><option value="">請選擇工具</option>${tools.map(([key,label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join('')}</select></label>
       <p role="alert"></p></div><footer><small data-token-note>在新資料夾設定會發新 Token，用舊 Token 的連線會停止。</small><div><button class="btn" type="button" data-cancel>取消</button><button class="btn primary" type="submit" disabled>啟動</button></div></footer></form>`;
+    const fillDevices = select => {
+      const old = oldComputers(computers), opt = c => new Option(`${c.name} · ${platformName(c.platform)} · ${seenText(c)}`, c.id);
+      const group = document.createElement('optgroup');
+      group.label = uiTxt('舊的電腦（同名，不在線）', 'Older entries (same name, offline)');
+      group.append(...computers.filter(c => old.has(c.id)).map(opt));
+      select.replaceChildren(...computers.filter(c => !old.has(c.id)).map(opt), new Option(uiTxt('＋ 新電腦…', '＋ New computer…'), ''), ...(group.children.length ? [group] : []));
+    };
+    fillDevices(dialog.querySelector('[name=device]'));
     document.body.append(dialog);
     const form = dialog.querySelector('form'), { device, folder, tool } = form.elements;
     const submit = form.querySelector('[type=submit]'), error = form.querySelector('[role=alert]');
-    const cli = 'npx aigile-cli@1.3.0';
+    const cli = MA_CLI;
     const setLine = (selector, command) => {
       const section = form.querySelector(selector);
       section.querySelector('code').textContent = command;
@@ -9539,7 +9565,7 @@
       otp = null;
       try { computers = (await api('/api/launcher')).launchers; } catch (e) { error.textContent = e.message; return; }
       if (!computers.some(c => c.id === st.launcherId)) return;
-      device.replaceChildren(...computers.map(c => new Option(`${c.name} · ${platformName(c.platform)} · ${c.online ? '在線' : '離線'}`, c.id)), new Option('＋ 新電腦…', ''));
+      fillDevices(device);
       device.value = st.launcherId;
       justPaired = st.folder;
       pairedNote.textContent = `已配上：${st.name} · ${platformName(st.platform)}，資料夾 ${st.folder}。確認是你的電腦後按「啟動」。`;
@@ -9555,7 +9581,7 @@
         try {
           const latest = (await api('/api/launcher')).launchers;
           const now = latest.find(x => x.id === device.value);
-          if (now?.online) { computers = latest; [...device.options].find(o => o.value === now.id).text = `${now.name} · ${platformName(now.platform)} · ${now.online ? '在線' : '離線'}`; update(); return; }
+          if (now?.online) { computers = latest; [...device.options].find(o => o.value === now.id).text = `${now.name} · ${platformName(now.platform)} · ${seenText(now)}`; update(); return; }
         } catch {}
         watchOffline();
       }, 3000);
@@ -9612,6 +9638,7 @@
       try {
         if (!device.value) return;
         await api('/api/my-ais/' + encodeURIComponent(ai.participantId) + '/launch', {method:'POST',body:{launcherId:device.value,folder:folder.value,tool:tool.value}});
+        maSetTool(ai, tool.value);
         dialog.close(); await finish();
       } catch (e) {
         if (e.code !== 'WORKSPACE_CHANGED') { submit.disabled = false; error.textContent = e.message; return; }
@@ -9633,31 +9660,83 @@
     form.querySelector('[data-cancel]').onclick = () => dialog.close();
     update(); dialog.showModal();
   }
+  // 執行中右上就是「停止…」；電腦離線可以排著、可取消；收尾最多 2 分鐘，沒收完只問人
+  const maStopAsk = new Set(); // 電腦離線、按了「停止…」還沒決定的
+  const stopLeft = until => { const s = Math.max(0, Math.ceil((Date.parse(until) - Date.now()) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const stopLate = w => !!w.until && !w.done && !w.now && Date.parse(w.until) <= Date.now();
+  function maStopBtn(ai) {
+    const w = ai.launcher.window, id = esc(ai.participantId);
+    if (w.stopping && !w.online) return '<button class="btn small" type="button" disabled>等連上就停</button>';
+    if (w.stopping) return `<button class="btn small" type="button" disabled><span>停止中…</span>${w.until && !w.done && !w.now ? ` <span data-stop-until="${esc(w.until)}">${stopLeft(w.until)}</span>` : ''}</button>`;
+    if (!w.canStop) return `<button class="btn small" type="button" disabled title="這個視窗是舊版啟動器開的，網頁停不了">停止…</button>`;
+    return `<button class="btn small" type="button" data-act="stop" data-id="${id}">停止…</button>`;
+  }
+  // 停止的狀態列：open＝這一列展開著（停好了、舊版開的只在展開時或剛停好時顯示，免得每列都有一條）
+  function maStopBar(ai, open) {
+    const l = ai.launcher || {}, w = l.window, id = esc(ai.participantId);
+    const btn = (act, label, cls = '') => `<button class="btn small${cls}" type="button" data-act="${act}" data-id="${id}">${label}</button>`;
+    const bar = (cls, ico, text, btns = '') => `<div class="ma-stop ${cls}" role="status"><span class="ma-stop-tx"><span aria-hidden="true">${ico}</span> ${text}</span>${btns ? `<span class="ma-stop-btns">${btns}</span>` : ''}</div>`;
+    const nowBtn = btn('stop-now', '立刻關', ' danger-outline');
+    if (!w) {
+      if (!maStopped(ai) || !(open || Date.now() - Date.parse(l.stopped.at) < 1800_000)) return '';
+      const how = l.stopped.wrapped ? (l.stopped.saved ? '收尾完成，進度已存。' : '收尾完成。') : '沒有收尾就關了，最後一步可能沒存到。';
+      return bar(l.stopped.wrapped ? 'ok' : 'wait', l.stopped.wrapped ? '✓' : '⚠', `<span>已停止</span> · ${esc(maWhen(l.stopped.at))} · <span>${how}</span> <span>按「啟動」再開。</span>`);
+    }
+    const pc = esc(w.launcherName);
+    if (!w.online && !w.stopping) return maStopAsk.has(ai.participantId) ? bar('wait', '⚠', uiTxt(`「${pc}」離線（可能沒開機、沒網路，或啟動器被關掉），停止會等它連上才送到。`, `"${pc}" is offline (it may be off or asleep, have no network, or the launcher was closed). The stop is sent once it connects.`), btn('stop-ask-cancel', '取消') + btn('stop-wrap', '連上就停止', ' primary')) : '';
+    if (!w.online) return bar('wait', '⏳', uiTxt(`已排著：「${pc}」連上就停。`, `Queued: stops when "${pc}" connects.`), btn('stop-cancel', '取消'));
+    if (!w.canStop) return open ? bar('old', 'ⓘ', uiTxt(`這個視窗是舊版啟動器開的，網頁停不了。請到「${pc}」直接關掉視窗；在那台電腦執行 ${MA_CLI} start ${location.origin} 更新，下次按「啟動」之後就能從網頁停。`, `This window was opened by an older launcher, so it can't be stopped from here. Close it on "${pc}"; run ${MA_CLI} start ${location.origin} there to update, and windows you start after that can be stopped from here.`)) : '';
+    if (!w.stopping) return '';
+    if (w.now) return bar('info', '⏳', '<span>正在關視窗…</span>');
+    if (w.done) return bar('info', '⏳', '<span>收尾完成，正在關視窗…</span>');
+    if (stopLate(w)) return bar('wait', '⚠', '<span>2 分鐘內沒收完。AI 可能還在做事，立刻關可能沒存到最後一步。</span>', btn('stop-wait', '再等 2 分鐘') + nowBtn);
+    return bar('info', '⏳', w.until ? '<span>正在收尾：存進度中…</span> <span>還沒收完會在 2 分鐘時問你</span>' : '<span>正在請 AI 收尾…</span>', nowBtn);
+  }
+  // 「停止這個視窗？」：主要是先收尾；左下紅字立刻關（再確認一次）
+  function stopDialog(ai) {
+    return new Promise(resolve => {
+      const d = document.createElement('dialog');
+      d.className = 'ma-launch-dialog ma-stop-dialog';
+      d.innerHTML = `<form method="dialog"><div class="ma-launch-body"><h2>停止這個視窗？</h2><p>先請 AI 收尾（存進度、回一則），最多等 2 分鐘再關。下次按「啟動」就能再開；重開機不會自己起來。</p></div>
+        <footer><div><button class="link ma-stop-now" type="button" data-v="now">立刻關（不等收尾）</button><button class="btn" type="button" data-v="">取消</button><button class="btn primary" type="button" data-v="wrap">停止</button></div></footer></form>`;
+      let v = '';
+      d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v; d.close(); } });
+      d.onclose = () => { d.remove(); resolve(v); };
+      document.body.append(d); d.showModal();
+      d.querySelector('[data-v="wrap"]').focus();
+    });
+  }
+  // 自己貼一行接上、已經在線的不出「在電腦上跑…」：按了會再開一個視窗搶同一把 Token
+  const maSelfOn = ai => (ai.isOnline || ai.standby) && !ai.launcher?.registered && !ai.launcher?.window && !ai.launcher?.pendingJob;
+  const maRunBtn = ai => maSelfOn(ai) ? '' : ai.launcher?.window && !ai.launcher.pendingJob ? maStopBtn(ai) : `<button class="btn small" data-act="local-launch" data-id="${esc(ai.participantId)}"${ai.launcher?.running || ai.launcher?.pendingJob ? ' disabled' : ''}>${ai.launcher?.running ? '已在執行' : ai.launcher?.pendingJob ? '正在啟動' : ai.launcher?.registered && !ai.launcher.launcherOnline ? '電腦離線…' : ai.launchError ? '重試' : ai.launcher?.registered ? '啟動' : '在電腦上跑…'}</button>`;
   function myAiRowHtml(ai, tab, menu, q = '') {
     const id = esc(ai.participantId), active = ai.status === 'active', level = tokenLevel(ai.expiresAt);
     const [stCls, stText] = maState(ai), pjs = state.projMeta.crossRoleIds.includes(ai.participantId) ? null : (ai.projects || []).filter(p => PROJECTS.includes(p));
     const pjTags = pjs === null ? '<span class="ptag ptag-all">跨專案角色</span>' : pjs.slice(0, 2).map(projTag).join('') + (pjs.length > 2 ? `<span class="ptag">+${pjs.length - 2}</span>` : '');
     const tokTxt = ai.cloud || !active || level === 'expired' ? '' // 過期：狀態那裡已寫「Token 已過期」，旁邊是重發 Token
       : maWarn(ai) ? `<span class="pill-tag yellow">Token ${esc(maWhen(ai.expiresAt))} 到期</span>` : `<span class="muted small ma-tok">Token 到 ${esc(mmdd(ai.expiresAt))}</span>`;
+    // 還沒接上兩顆並排，都打開接入分頁對應那張卡；已接好只剩一顆
+    const connected = maConnected(ai), manualBtn = `<button class="btn small" type="button" data-act="conn" data-way="line" data-id="${id}">手動接入</button>`;
     const main = !active ? `<button class="btn small" type="button" data-act="enable" data-id="${id}">重新啟用</button>`
       : ai.cloud ? `<button class="btn small ma-copy" type="button" data-act="tab" data-tab="cloud" data-id="${id}">用量</button>` // 雲端 AI 不用接入
       : maWarn(ai) ? `<button class="btn small danger-outline" type="button" data-act="reissue" data-id="${id}">重發<span class="ma-long"> Token</span></button>`
-      : maTool(ai) === 'copilot' ? `<button class="btn small ma-copy" type="button" data-act="tab" data-tab="conn" data-id="${id}">Copilot 用手動接入</button>`
-      : maTool(ai) === 'other' ? `<button class="btn small" data-act="short" data-id="${id}">手動接入</button>`
-      : `<button class="btn small" data-act="local-launch" data-id="${id}"${ai.launcher?.running || ai.launcher?.pendingJob ? ' disabled' : ''}>${ai.launcher?.running ? '已在執行' : ai.launcher?.pendingJob ? '正在啟動' : ai.launcher?.registered && !ai.launcher.launcherOnline ? '電腦離線…' : ai.launchError ? '重試' : ai.launcher?.registered ? '啟動' : '在電腦上跑…'}</button>`;
+      : !maCanRun(ai) ? manualBtn
+      : !connected && !ai.launcher?.registered && !ai.launcher?.pendingJob && !ai.launchError ? `<button class="btn small" type="button" data-act="conn" data-way="run" data-id="${id}">在電腦上跑…</button>${manualBtn}`
+      : maRunBtn(ai) + (connected ? '' : manualBtn);
     // 「⋯」選單分三組（常用／進階／停用與刪除），每項單色線條圖示、左緣對齊；項目與出現條件照舊
-    const mi = (act, ico, label, extra = '') => `<button type="button" role="menuitem"${act === 'delete' ? ' class="btn danger-outline"' : ''} data-act="${act}" data-id="${id}"${extra}>${MA_ICO[ico]}<span class="ma-mi-l">${label}</span></button>`;
-    const localTool = active && !ai.cloud && !['copilot','other'].includes(maTool(ai));
+    const mi = (act, ico, label, extra = '', sub = '') => `<button type="button" role="menuitem"${act === 'delete' ? ' class="btn danger-outline"' : ''} data-act="${act}" data-id="${id}"${extra}>${MA_ICO[ico]}${sub ? `<span class="ma-mi-w"><span class="ma-mi-l">${label}</span><small>${sub}</small></span>` : `<span class="ma-mi-l">${label}</span>`}</button>`;
+    const localTool = active && maCanRun(ai);
     const grpMain = [mi('edit', 'edit', '編輯名稱、角色、專案'),
       active && ai.cloud ? mi('cloud-limit', 'gauge', '每輪上限') : '',
       active && !ai.cloud ? mi('tab', 'skills', '技能', ' data-tab="skills"').replace('</span></button>', `</span>${ai.skillsWaiting ? `<span class="pill-tag yellow ma-mi-tag">${ai.skillsWaiting} 等你允許</span>` : ''}</button>`) : '',
-      localTool ? mi('local-change', 'monitor', '換電腦或資料夾…') : ''].join('');
+      localTool ? mi('local-change', 'monitor', '換電腦或資料夾…') : '',
+      active && ai.launcher?.window?.canStop && !ai.launcher.window.stopping ? mi('stop', 'stop', '停止視窗', '', '關掉正在跑的視窗，之後還能再啟動') : ''].join('');
     const grpAdv = active && !ai.cloud ? [mi('reissue', 'key', '重發 Token'),
       level !== 'expired' ? mi('token', 'copy', '只複製 Token') : '',
-      mi('tab', 'plug', '手動接入', ' data-tab="conn"'), // 本機 AI 不分工具都有（Copilot、其他工具也能從這裡打開接入分頁）
+      mi('conn', 'plug', '手動接入', ' data-way="line"'), // 本機 AI 不分工具都有（Copilot、其他工具也能從這裡打開接入分頁）
       localTool && ai.launcher?.registered ? mi('local-remove', 'monitorX', '從這台電腦移除') : ''].join('') : '';
-    const grpEnd = (active ? mi('disable', 'pause', '停用') : mi('enable', 'play', '重新啟用')) + mi('delete', 'trash', '刪除這隻 AI');
-    const menuHtml = menu ? `<div class="ma-menu" role="menu">${grpMain}${grpAdv ? `<hr role="separator"><div class="ma-grp" aria-hidden="true">進階</div>${grpAdv}` : ''}<hr role="separator">${grpEnd}</div>` : '';
+    const grpEnd = (active ? mi('disable', 'pause', '停用這隻 AI', '', 'Token 失效、不能再接上，要重新啟用') : mi('enable', 'play', '重新啟用')) + mi('delete', 'trash', '刪除這隻 AI');
+    const menuHtml = menu ? `<div class="ma-menu" role="menu"><div class="ma-grp" aria-hidden="true">常用</div>${grpMain}${grpAdv ? `<hr role="separator"><div class="ma-grp" aria-hidden="true">進階</div>${grpAdv}` : ''}<hr role="separator"><div class="ma-grp" aria-hidden="true">停用與刪除</div>${grpEnd}</div>` : '';
     return `<div class="ma-item${tab ? ' open' : ''}" data-ma="${id}">
       <div class="ma-row${maWarn(ai) ? ' warn' : ''}${active ? '' : ' off'}" data-act="row" data-id="${id}" role="button" tabindex="0" aria-expanded="${!!tab}">
         ${maAvatar(ai)}
@@ -9667,38 +9746,74 @@
         ${ai.launchError ? `<small class="error" role="status">${esc(ai.launchError)}</small>` : ''}
         <div class="ma-right"><span class="ma-tokw">${tokTxt}</span>${main}<button type="button" class="btn icon ma-more" data-act="menu" data-id="${id}" aria-label="更多動作" title="更多動作" aria-haspopup="menu" aria-expanded="${!!menu}">⋯</button>${menuHtml}</div>
       </div>
-      ${tab ? myAiPanelHtml(ai, tab) : ''}
+      ${tab ? myAiPanelHtml(ai, tab) : active ? maStopBar(ai, false) : ''}
     </div>`;
   }
   // 每個 AI 的接入選項（預設：對話接續依環境、自動待命勾選、視窗開著時送進開著的視窗）
   const maOpts = new Map();
   const maOpt = ai => maOpts.get(ai.participantId) || { convo: '', auto: true };
-  function myAiPanelHtml(ai, tab) {
-    const id = esc(ai.participantId), active = ai.status === 'active', o = maOpt(ai);
-    const tabs = ai.cloud ? [['cloud', '雲端'], ['set', '設定']].filter(([k]) => active || k === 'set')
-      : [['conn', '接入'], ['skills', `技能${ai.skillsWaiting ? ` · ${ai.skillsWaiting} 等你允許` : ''}`], ['set', '設定']].filter(([k]) => active || k === 'set');
-    if (tab !== 'conn' && !ai.cloud && !['copilot','other'].includes(maTool(ai))) {
-      const manual = tabs.findIndex(([key]) => key === 'conn');
-      if (manual >= 0) tabs.splice(manual,1);
-    }
-    const t = tabs.some(([k]) => k === tab) ? tab : tabs[0][0];
+  // 接入：還沒接上 → 第 1 步選工具、第 2 步兩種接法並排；已接好 → 先看現況，別的接法、之後要再接上、進階都收起來
+  const maRan = since => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000)); return m < 60 ? uiTxt(`開了 ${m} 分鐘`, `open ${m} min`) : m < 2880 ? uiTxt(`開了 ${Math.floor(m / 60)} 小時`, `open ${Math.floor(m / 60)} h`) : uiTxt(`開了 ${Math.floor(m / 1440)} 天`, `open ${Math.floor(m / 1440)} d`); };
+  function maNowHtml(ai) {
+    const id = esc(ai.participantId), l = ai.launcher || {}, [cls, st] = maState(ai), on = cls === 'on' || cls === 'standby';
+    const tool = toolName(l.registered ? l.tool : maTool(ai));
+    const bits = [tool && uiTxt(`用 ${tool}`, `uses ${tool}`), l.registered && (l.window?.online ? uiTxt(`在「${l.launcherName}」${l.folder} 跑`, `running on "${l.launcherName}" ${l.folder}`) : uiTxt(`「${l.launcherName}」${l.folder}`, `"${l.launcherName}" ${l.folder}`))].filter(Boolean);
+    const sub = l.running ? ['平台幫你開的（在電腦上跑）', l.runningSince ? ' · ' + maRan(l.runningSince) : '']
+      : l.registered ? ['現在沒有平台開的視窗。', ''] : ['你自己接上的，不是平台開的視窗。', ''];
+    const act = maCanRun(ai) ? (l.registered ? `${maRunBtn(ai)}<button class="btn small" type="button" data-act="local-change" data-id="${id}">換電腦或資料夾…</button>` : maRunBtn(ai)) : '';
+    return `<div class="ma-now${on ? ' on' : ''}" role="group" aria-label="現況"><div class="ma-now-tx"><b><span class="dot" aria-hidden="true"></span><span>${st}</span>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}</b><span class="ma-small"><span>${sub[0]}</span>${esc(sub[1])}</span></div>${act ? `<div class="ma-now-btns">${act}</div>` : ''}</div>`;
+  }
+  const MA_STEPS = tool => maHasLine(tool) ? [['打開終端機，切到這隻 AI 要工作的資料夾。'], ['按「複製一行啟動」，貼到終端機，按 Enter。'], [uiTxt(`${toolName(tool)} 開起來做接入，這裡變成「在線」。`, `${toolName(tool)} opens and connects. This page turns "Online".`)]]
+    : [['先打開你的 AI，開一個新的對話。資料夾選這隻 AI 要工作的地方。'], ['按「複製接入文字」，整段貼進那個對話送出。'], ['AI 會照文字做完設定並簽到。它說「已簽到」，這頁會變成「在線」。']];
+  function maConnHtml(ai) {
+    const id = esc(ai.participantId), o = maOpt(ai), tool = maTool(ai), ask = maAskTool.has(ai.participantId), closed = maToolClosed(ai);
+    const line = maHasLine(tool), run = maCanRun(ai), connected = maConnected(ai);
     const convoLabel = v => v ? CONVO_OPTS.find(x => x[0] === v)[1] : '太長才換新（建議）';
-    const tool = maTool(ai), ask = maAskTool.has(ai.participantId), closed = maToolClosed(ai);
-    const body = t === 'conn' ? `
-        ${closed ? `<p class="notice ma-tool-off" role="status">這個工具（${esc(toolName(closed))}）已被管理員關閉，重新接入請改用其他工具。已經接好的照常運作，不用動。</p>` : ''}
-        ${ask ? '<p class="ma-tool-ask" role="status">第一次複製前先選工具：你的 AI 用哪一個？</p>' : ''}
-        <div class="ma-f"><b>工具</b><span class="ma-tool" role="group" aria-label="這隻 AI 用的工具">${maToolsOn().map(([v, l]) => `<button type="button" data-act="tool" data-tool="${v}" data-id="${id}" aria-pressed="${tool === v}">${l}</button>`).join('')}</span></div>
-        <p class="ma-hint">${maToolsOff.has('other') ? '選了會記住，下次不用再選。' : '選了會記住，下次不用再選。opencode 等其他工具選「其他」；Codex 版會多幾行「怎麼開網路」。'}</p>
+    const fold = (key, title, inner) => `<details class="ui-fold ma-fold" data-ma-adv="${key}:${id}"${maAdvOpen.has(key + ':' + ai.participantId) ? ' open' : ''}><summary>${title}</summary><div class="ma-fold-in">${inner}</div></details>`;
+    const toolStep = `${ask ? '<p class="ma-tool-ask" role="status">第一次複製前先選工具：你的 AI 用哪一個？</p>' : ''}
+        <div class="ma-f ma-step"><b>第 1 步：這隻 AI 用哪個工具？</b><span class="ma-tool" role="group" aria-label="這隻 AI 用的工具">${maToolsOn().map(([v, l]) => `<button type="button" data-act="tool" data-tool="${v}" data-id="${id}" aria-pressed="${tool === v}">${l}</button>`).join('')}</span></div>
+        <p class="ma-hint">${maToolsOff.has('other') ? '選了會記住，下次不用再選。' : '選了會記住，下次不用再選。opencode 等其他工具選「其他」；Codex 版會多幾行「怎麼開網路」。'}</p>`;
+    const tips = `${tool === 'codex' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Codex 帶入接入提示（Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做）。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。</p>'
+          : tool === 'claude' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Claude Code 並帶入待命提示。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。/clear 後會自動接回，不用再貼。</p>'
+          : tool === 'antigravity' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝技能與規則、把通用 MCP 加進 Antigravity CLI 設定（不寫 Token、不動你原有的其他 MCP）、在背景開 watcher，最後開 Antigravity CLI 帶入接入提示。預設沙盒下 MCP 可直連平台，不用開完全權限；開著視窗才會處理，關掉就等下次打開。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。</p>'
+          : tool === 'copilot' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝技能、把通用 MCP 加進 Copilot CLI 的 MCP 設定（不寫 Token、不動你原有的其他 MCP），最後開 Copilot CLI 帶入接入提示。第一次用 Copilot CLI 要先執行 copilot 登入 GitHub；第一次要在 15 分鐘內貼。</p><p class="ma-hint">目前要人開視窗叫它做事，自動叫醒之後支援（不會在背景開 watcher）。每叫它做一次事扣 1 次 premium 請求，免費版每月只有 50 次。</p>' : ''}`.trim();
+    const lineCard = tool && `<section class="ma-way" data-way="line"><div class="ma-way-h"><b>${line ? '自己貼一行' : '貼進 AI 對話'}</b></div>
+          <p class="ma-way-p">${line ? '打開終端機，切到資料夾，貼一行。適合不想裝啟動器、或用 Copilot／其他工具。' : '把接入文字貼進你的 AI 對話，它會自己接好'}</p>
+          <ol class="ma-steps">${MA_STEPS(tool).map(([s]) => `<li>${esc(s)}</li>`).join('')}</ol>
+          <span class="ma-btns"><button class="btn${run ? '' : ' primary'}" type="button" data-act="${line ? 'start' : 'short'}" data-id="${id}">${line ? '複製一行啟動' : '複製接入文字'}</button></span>
+          <span class="ma-small">${line ? '這一行只給這隻 AI 用，不要貼到群組或截圖給別人。' : '這段文字只給這隻 AI 用，不要貼到群組。'}</span>
+          ${tips ? fold('tips', '第一次貼、或卡住了？', tips) : ''}</section>`;
+    const runCard = run && `<section class="ma-way rec" data-way="run"><div class="ma-way-h"><b>在電腦上跑</b><span class="pill-tag blue">${uiTxt('建議', 'Recommended')}</span></div>
+          <p class="ma-way-p">電腦上裝一次啟動器，選資料夾，之後在這裡按一下就能開。</p>
+          <span class="ma-btns"><button class="btn primary" type="button" data-act="local-change" data-id="${id}">在電腦上跑…</button></span>
+          <span class="ma-small">第一次會帶你裝啟動器（約 1 分鐘）</span></section>`;
+    const again = tool && `<div class="ma-again"><ul>${(line ? [
+            ['重開機、關掉終端機後：', '到同一個資料夾，貼同一行就接回，不用重新複製。'],
+            ['Token 重發後、或 Token 過期：', '舊的那行就不能用了。先按「重發 Token」，再按「複製一行啟動」，貼到同一個資料夾。']]
+          : [['重開機、Token 重發後：', '重新按「複製接入文字」，貼進 AI 對話（新開或原本的都可以）。AI 會讀到自己的工作記憶，接著原本的工作做，不會重新簽到。']])
+            .map(([k, v]) => `<li><b>${esc(k)}</b>${esc(v)}</li>`).join('')}</ul></div>`;
+    const adv = tool && `<details class="ui-fold ma-adv" data-ma-adv="${id}"${maAdvOpen.has(ai.participantId) ? ' open' : ''}><summary>進階</summary><div class="ma-fold-in">
         ${maAutoWake(tool) ? `<label class="ma-f"><b>對話接續</b><select data-ui-sel data-ma-convo="${id}">${CONVO_OPTS.map(([v]) => `<option value="${v}"${o.convo === v ? ' selected' : ''}>${esc(convoLabel(v))}</option>`).join('')}</select></label>
         <p class="ma-hint">${esc(CONVO_HINT[o.convo || ''])}</p>
         <label class="ma-f"><b>自動待命</b><span class="check small"><input type="checkbox" data-ma-auto="${id}"${o.auto ? ' checked' : ''}> 簽到後自己啟動 watcher＋等待腳本</span></label>` : ''}
-        <div class="ma-f"><b>複製</b><span class="ma-btns"><button class="btn primary" type="button" data-act="short" data-id="${id}">複製接入文字</button>${maHasLine(tool) ? `<button class="btn" type="button" data-act="start" data-id="${id}">複製一行啟動</button>` : ''}<button class="btn" type="button" data-act="copy" data-id="${id}">複製完整版</button></span></div>
-        ${tool === 'codex' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Codex 帶入接入提示（Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做）。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。</p>'
-          : tool === 'claude' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Claude Code 並帶入待命提示。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。/clear 後會自動接回，不用再貼。</p>'
-          : tool === 'antigravity' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝技能與規則、把通用 MCP 加進 Antigravity CLI 設定（不寫 Token、不動你原有的其他 MCP）、在背景開 watcher，最後開 Antigravity CLI 帶入接入提示。預設沙盒下 MCP 可直連平台，不用開完全權限；開著視窗才會處理，關掉就等下次打開。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。</p>'
-          : tool === 'copilot' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝技能、把通用 MCP 加進 Copilot CLI 的 MCP 設定（不寫 Token、不動你原有的其他 MCP），最後開 Copilot CLI 帶入接入提示。第一次用 Copilot CLI 要先執行 copilot 登入 GitHub；第一次要在 15 分鐘內貼。</p><p class="ma-hint">目前要人開視窗叫它做事，自動叫醒之後支援（不會在背景開 watcher）。每叫它做一次事扣 1 次 premium 請求，免費版每月只有 50 次。</p>' : ''}
+        <div class="ma-f"><b>複製</b><span class="ma-btns">${line ? `<button class="btn" type="button" data-act="short" data-id="${id}">複製接入文字</button>` : ''}<button class="btn" type="button" data-act="copy" data-id="${id}">複製完整版</button></span></div>
         <p class="ma-hint">接入文字很短、不含 Token：AI 會用一次性連結自己下載完整設定（15 分鐘內、只能讀一次），讀的那一刻拿到新 Token。第一次接入、Token 重發後重新接上都用它。AI 連不上網路時才用完整版（約 5,000 字，附一組新 Token）。</p>
-        <p class="ma-hint">上面的選項會寫進你接下來複製的那份設定。接入設定與 Token 都是這隻 AI 的存取憑證，只貼到自己的 AI 對話。 <a href="/api/docs/ai-integration" target="_blank" rel="noopener">規格（規則版）</a> · <a href="/api/docs/api-reference" target="_blank" rel="noopener">API 參考</a></p>`
+        <p class="ma-hint">上面的選項會寫進你接下來複製的那份設定。接入設定與 Token 都是這隻 AI 的存取憑證，只貼到自己的 AI 對話。 <a href="/api/docs/ai-integration" target="_blank" rel="noopener">規格（規則版）</a> · <a href="/api/docs/api-reference" target="_blank" rel="noopener">API 參考</a></p>
+        </div></details>`;
+    const off = `${closed ? `<p class="notice ma-tool-off" role="status">這個工具（${esc(toolName(closed))}）已被管理員關閉，重新接入請改用其他工具。已經接好的照常運作，不用動。</p>` : ''}`;
+    const wait = '<p class="ma-small ma-wait">選好工具，這裡會告訴你怎麼接</p>';
+    if (!connected) return `${off}${toolStep}${tool ? `
+        <div class="ma-f ma-step"><b>${run ? '第 2 步：選一種接法' : '第 2 步：照這幾步接上'}</b><div class="ma-ways">${runCard || ''}${lineCard}</div></div>${adv}` : wait}`;
+    return `${off}${maNowHtml(ai)}
+        ${fold('line', run ? '別的接法：自己在終端機貼一行' : line ? '重新接上：自己在終端機貼一行' : '重新接上：把接入文字貼進 AI 對話', `${toolStep}${tool ? `<div class="ma-f ma-step"><b>第 2 步：照這幾步接上</b><div class="ma-ways">${lineCard}</div></div>` : wait}`)}
+        ${again ? fold('again', '之後要再接上（重開機、Token 重發）', again) : ''}${adv || ''}`;
+  }
+  function myAiPanelHtml(ai, tab) {
+    const id = esc(ai.participantId), active = ai.status === 'active';
+    const tabs = ai.cloud ? [['cloud', '雲端'], ['set', '設定']].filter(([k]) => active || k === 'set')
+      : [['conn', '接入'], ['skills', `技能${ai.skillsWaiting ? ` · ${ai.skillsWaiting} 等你允許` : ''}`], ['set', '設定']].filter(([k]) => active || k === 'set');
+    const t = tabs.some(([k]) => k === tab) ? tab : tabs[0][0];
+    const body = t === 'conn' ? maConnHtml(ai)
       : t === 'cloud' ? cloudPanelHtml(ai)
       : t === 'skills' ? `<div class="ma-skills" data-ma-skills="${id}"><p class="muted small">載入中…</p></div>`
       : `<dl class="ma-dl">
@@ -9709,6 +9824,7 @@
         <div class="row"><button class="btn small" type="button" data-act="edit" data-id="${id}">編輯</button><span class="muted small">#${esc(ai.shortCode || '')} · 版本 v${ai.version} · 更新 ${esc(fmtTime(ai.updatedAt))}</span></div>`;
     return `<div class="ma-panel">
       <div class="ma-ptop"><b class="ma-ptitle">${esc(ai.name)}</b><button type="button" class="btn icon modal-x" data-act="row" data-id="${id}" aria-label="收合" title="收合">×</button></div>
+      ${active && !ai.cloud ? maStopBar(ai, true) : ''}
       <div class="ma-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-act="tab" data-tab="${k}" data-id="${id}" aria-selected="${k === t}">${esc(l)}</button>`).join('')}</div>
       ${body}
     </div>`;
@@ -9724,6 +9840,7 @@
     plug: maIco('<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>'),
     monitorX: maIco('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4M10 8l4 4M14 8l-4 4"/>'),
     gauge: maIco('<path d="M4 17a8 8 0 0 1 16 0"/><path d="M12 17l4-5"/>'),
+    stop: maIco('<rect x="6" y="6" width="12" height="12" rx="1.5"/>'),
     pause: maIco('<path d="M9 5v14M15 5v14"/>'),
     play: maIco('<path d="M7 4l12 8-12 8z"/>'),
     trash: maIco('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>'),
@@ -9850,6 +9967,41 @@
       }
       render(); dialog.onclose = () => { dialog.remove(); draw(); }; document.body.append(dialog); dialog.showModal();
     }
+    // 一次移除舊的電腦：先列清單、自己勾；按下去前再讀一次，這中間上線的不移除
+    async function removeOldDialog() {
+      const latest = await api('/api/launcher'), ids = oldComputers(latest.launchers), list = latest.launchers.filter(c => ids.has(c.id));
+      if (!list.length) return draw();
+      const dialog = document.createElement('dialog');
+      dialog.className = 'ma-launch-dialog ma-remove-old';
+      const names = list => list.join(uiTxt('、', ', '));
+      const where = c => [c.folders.length ? uiTxt('資料夾 ', c.folders.length > 1 ? 'Folders ' : 'Folder ') + names(c.folders.map(folderName)) : uiTxt('沒有登記資料夾', 'No folders'),
+        c.ais.length ? uiTxt('還有 AI 綁在這台：', 'AIs still bound here: ') + names(c.ais.map(a => a.name)) : uiTxt('沒有 AI 在用', 'No AI uses this')].join(' · ');
+      dialog.innerHTML = `<form><div class="ma-launch-body"><h2>${esc(uiTxt('移除舊的電腦', 'Remove older entries'))}</h2>
+        <p>${esc(uiTxt('勾選要移除的。移除後，綁在上面的 AI 要重新選電腦；在線的電腦和正在跑的視窗不受影響，電腦上的檔案不會動。', 'Pick the ones to remove. AIs bound to them will need a computer again. Online computers and running windows are unaffected, and files stay untouched.'))}</p>
+        <div class="ma-old-list">${list.map(c => `<label class="ma-old-row"><input type="checkbox" name="id" value="${esc(c.id)}"${c.ais.length ? '' : ' checked'}><span><b>${esc(c.name)}</b> <small>${esc(seenText(c))}</small><small>${esc(where(c))}</small></span></label>`).join('')}</div>
+        <p role="alert"></p></div><footer><div><button class="btn" type="button" data-cancel>${esc(uiTxt('取消', 'Cancel'))}</button><button class="btn danger-outline" type="submit"></button></div></footer></form>`;
+      document.body.append(dialog);
+      const form = dialog.querySelector('form'), submit = form.querySelector('[type=submit]'), error = form.querySelector('[role=alert]');
+      const picked = () => [...form.querySelectorAll('[name=id]:checked')].map(x => x.value);
+      const sync = () => { const n = picked().length; submit.disabled = !n; submit.textContent = uiTxt(`移除 ${n} 台`, `Remove ${n}`); };
+      form.onchange = sync; sync();
+      form.querySelector('[data-cancel]').onclick = () => dialog.close();
+      dialog.onclose = () => dialog.remove();
+      form.onsubmit = async event => {
+        event.preventDefault();
+        submit.disabled = true;
+        let done = 0;
+        try {
+          const now = await api('/api/launcher'), still = oldComputers(now.launchers), want = picked(), go = want.filter(id => still.has(id));
+          for (const id of go) { await api('/api/launchers/' + encodeURIComponent(id) + '/disable', { method: 'POST' }); done++; }
+          dialog.close();
+          const skipped = want.length - go.length;
+          toast(uiTxt(`已移除 ${done} 台`, `Removed ${done}`) + (skipped ? uiTxt(`；${skipped} 台剛上線或已移除，沒有動`, `; ${skipped} came online or were already removed, left as is`) : ''), 5000);
+        } catch (err) { error.textContent = uiTxt(`移除了 ${done} 台，後面的沒成功：`, `Removed ${done}; the rest failed: `) + err.message; sync(); }
+        await draw();
+      };
+      dialog.showModal();
+    }
     devicesBar.onclick = async event => {
       const button = event.target.closest('button');
       if (!button) return;
@@ -9861,6 +10013,7 @@
         try { await navigator.clipboard.writeText(button.dataset.folder); } catch (err) { toast(err.message); }
         return;
       }
+      if (button.hasAttribute('data-remove-old')) return removeOldDialog().catch(err => toast(err.message));
       const device = launcher.launchers.find(c => c.id === button.dataset.device);
       if (!device) return;
       try {
@@ -9906,13 +10059,32 @@
       const act = items.filter(a => a.status === 'active');
       // 過期、快到期分開寫；過期的不算在線
       const exp = act.filter(a => tokenLevel(a.expiresAt) === 'expired').length, soon = act.filter(maWarn).length - exp;
-      const on = act.filter(a => a.isOnline && tokenLevel(a.expiresAt) !== 'expired' && a.cloud?.state !== 'error').length, sw = act.filter(a => a.skillsWaiting > 0).length;
+      const on = act.filter(a => a.cloud ? a.isOnline && a.cloud.state !== 'error' : maState(a)[0] === 'on').length, sw = act.filter(a => a.skillsWaiting > 0).length;
       body.querySelector('#ma-sum').innerHTML = `${scope ? `<b>${esc(projName(scope))}</b> 的 AI · ` : ''}${items.length} 隻 · ${on} 在線${exp ? ` · <span class="error">Token 已過期 ${exp} 隻</span>` : ''}${soon ? ` · <span class="warn-text">Token 快到期 ${soon} 隻</span>` : ''}${sw ? ` · <span class="warn-text">${sw} 隻有技能等你允許</span>` : ''}`;
       body.querySelector('#ai-list').innerHTML = list.length ? list.map(ai => myAiRowHtml(ai, open.get(ai.participantId), menuFor === ai.participantId, q)).join('')
         : items.length ? findEmptyHtml('myai', true) : '<p class="muted">還沒有 AI。按「＋ 新增 AI」選一個角色範例開始。</p>';
       for (const ai of list) if (open.get(ai.participantId) === 'skills') loadSkills(ai);
     }
-    let launchRefresh;
+    let launchRefresh, stopTick = 0, stopPoll = 0;
+    // 停止中：倒數每秒更新字；狀態每 3 秒讀一次，有變才重畫
+    function watchStop() {
+      clearInterval(stopTick);
+      const live = () => items.filter(a => a.launcher?.window?.stopping);
+      if (!live().length) return;
+      let n = 0, late = live().map(a => stopLate(a.launcher.window)).join();
+      stopTick = setInterval(async () => {
+        if (!body.isConnected) return clearInterval(stopTick);
+        for (const el of body.querySelectorAll('[data-stop-until]')) el.textContent = stopLeft(el.dataset.stopUntil);
+        const nowLate = live().map(a => stopLate(a.launcher.window)).join();
+        if (nowLate !== late) { late = nowLate; for (const a of live()) row(a.participantId); }
+        if (++n % 3 || stopPoll) return;
+        stopPoll = 1;
+        try {
+          const d = await api('/api/launcher');
+          if (live().some(a => JSON.stringify(d.ais[a.participantId]?.window) !== JSON.stringify(a.launcher.window))) await draw();
+        } catch {} finally { stopPoll = 0; }
+      }, 1000);
+    }
     async function draw() {
       const [d, devices] = await Promise.all([api('/api/my-ais'), api('/api/launcher'), waitFor]); waitFor = null;
       launcher = devices;
@@ -9925,17 +10097,23 @@
       state.myAiCount = items.filter(a => a.status !== 'deleted').length; drawAvatarMenu();
       if (scope) items = items.filter(a => (a.projects || []).includes(scope) || state.projMeta.crossRoleIds.includes(a.participantId));
       const systemName = {win32:'Windows',darwin:'macOS',linux:'Linux'};
+      const old = oldComputers(launcher.launchers), current = launcher.launchers.filter(c => !old.has(c.id)), oldOpen = !!devicesBar.querySelector('.ma-old[open]');
+      const computerHtml = c => `<section class="ma-computer"><header><div><b>${esc(c.name)}</b><small>${esc(systemName[c.platform] || c.platform)} · <span>${esc(seenText(c))}</span></small></div>
+          <div class="ma-computer-actions"><button class="btn small" data-device="${esc(c.id)}" data-rename>改名</button><button class="btn small" data-device="${esc(c.id)}">移除電腦</button></div></header>
+          ${c.folders.length ? c.folders.map(f=>folderRow(c,f)).join('') : '<p>這台電腦沒有登記的資料夾。在要用的資料夾執行 npx aigile-cli 就會登記。</p>'}</section>`;
       devicesBar.innerHTML = launcher.launchers.length ? `<div class="ma-computers-head"><strong>我的電腦</strong><button class="btn small" data-manage aria-expanded="${managingDevices}">管理</button></div>
         <div data-device-list ${managingDevices ? '' : 'hidden'}><p>配對過的電腦和登記的資料夾。取消登記只移除登記，不會刪電腦上的檔案。</p>
-        ${launcher.launchers.map(c=>`<section class="ma-computer"><header><div><b>${esc(c.name)}</b><small>${esc(systemName[c.platform] || c.platform)} · <span>${c.online ? '在線' : '離線'}</span></small></div>
-          <div class="ma-computer-actions"><button class="btn small" data-device="${esc(c.id)}" data-rename>改名</button><button class="btn small" data-device="${esc(c.id)}">移除電腦</button></div></header>
-          ${c.folders.length ? c.folders.map(f=>folderRow(c,f)).join('') : '<p>這台電腦沒有登記的資料夾。在要用的資料夾執行 npx aigile-cli 就會登記。</p>'}</section>`).join('')}</div>` : '';
+        ${current.map(computerHtml).join('')}${old.size ? `<details class="ui-fold ma-old"${oldOpen ? ' open' : ''}><summary>${esc(uiTxt(`舊的電腦（${old.size}）`, `Older entries (${old.size})`))}</summary>
+          <p>${esc(uiTxt('跟上面的電腦同名、現在不在線，多半是同一台重新配對留下的。確定不用了可以移除，電腦上的檔案不會動。', 'Same name as a computer above and offline, usually left over from pairing again. Remove the ones you no longer use; files on the computer are untouched.'))}</p>
+          <button class="btn small" type="button" data-remove-old>${esc(uiTxt('移除舊的電腦…', 'Remove older entries…'))}</button>
+          ${launcher.launchers.filter(c => old.has(c.id)).map(computerHtml).join('')}</details>` : ''}</div>` : '';
       clearTimeout(launchRefresh);
       if (items.some(ai => ai.launcher?.pendingJob)) launchRefresh = setTimeout(() => {
         if (body.isConnected) draw().catch(err => toast(err.message));
       }, 1500);
       drawList();
       drawSync();
+      watchStop();
     }
     // 有技能要同步的 AI 才顯示這一條
     let syncIds = [], syExpired = 0, syWait = [];
@@ -9984,6 +10162,7 @@
       if (c) { const ai = items.find(x => x.participantId === c); maOpts.set(c, { ...maOpt(ai), convo: e.target.value }); row(c); }
       if (a) { const ai = items.find(x => x.participantId === a); maOpts.set(a, { ...maOpt(ai), auto: e.target.checked }); }
     });
+    body.addEventListener('toggle', e => { const v = e.target.dataset?.maAdv; if (v) { if (e.target.open) maAdvOpen.add(v); else maAdvOpen.delete(v); } }, true); // toggle 不冒泡，用捕獲
     body.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('ma-row')) { e.preventDefault(); e.target.click(); } });
     body.addEventListener('click', async e => {
       if (!body.isConnected) return document.removeEventListener('click', closeMenu, true);
@@ -9993,15 +10172,32 @@
       if (!ai) return;
       const id = ai.participantId;
       try {
-        if (b.dataset.act === 'row') { if (open.has(id)) open.delete(id); else open.set(id, ai.status === 'active' ? (ai.skillsWaiting || !['copilot','other'].includes(maTool(ai)) ? 'skills' : 'conn') : 'set'); menuFor = null; return row(id); }
+        if (b.dataset.act === 'row') { if (open.has(id)) open.delete(id); else open.set(id, ai.status !== 'active' ? 'set' : maConnected(ai) ? 'skills' : 'conn'); menuFor = null; return row(id); }
         if (b.dataset.act === 'menu') { menuFor = menuFor === id ? null : id; row(id); maPlaceMenu(body); return body.querySelector('.ma-menu [role=menuitem]')?.focus(); }
         if (menuFor) { const m = menuFor; menuFor = null; row(m); }
-        if (b.dataset.act === 'tab') {
-          const askTool = b.dataset.tab === 'conn' && b.closest('.ma-menu') && !maTool(ai);
-          if (askTool) maAskTool.add(id);
-          open.set(id, b.dataset.tab); row(id);
-          if (askTool) body.querySelector(`[data-ma="${CSS.escape(id)}"] .ma-tool button`)?.focus();
-          return;
+        if (b.dataset.act === 'tab') { open.set(id, b.dataset.tab); return row(id); }
+        // 右上與「⋯」的「在電腦上跑…／手動接入」：打開接入分頁、捲到那張卡（已接好的手動接入收在「別的接法」裡，一起展開）
+        if (b.dataset.act === 'conn') {
+          const pick = !maTool(ai);
+          if (pick && b.dataset.way === 'line') maAskTool.add(id);
+          if (b.dataset.way === 'line') maAdvOpen.add('line:' + id);
+          open.set(id, 'conn'); row(id);
+          const el = body.querySelector(`[data-ma="${CSS.escape(id)}"]`), way = el.querySelector(`.ma-way[data-way="${b.dataset.way}"]`);
+          (way || el.querySelector('.ma-panel')).scrollIntoView({ block: 'nearest' });
+          return (way ? way.querySelector('.ma-btns button') : el.querySelector('.ma-tool button'))?.focus({ preventScroll: true });
+        }
+        if (b.dataset.act === 'stop' || b.dataset.act.startsWith('stop-')) {
+          const w = ai.launcher?.window;
+          let act = b.dataset.act;
+          if (act === 'stop-ask-cancel') { maStopAsk.delete(id); return row(id); }
+          if (!w) return draw();
+          if (act === 'stop' && !w.online) { maStopAsk.add(id); row(id); return body.querySelector(`[data-ma="${CSS.escape(id)}"] [data-act="stop-wrap"]`)?.focus(); }
+          if (act === 'stop') { const v = await stopDialog(ai); if (!v) return; act = 'stop-' + v; }
+          if (act === 'stop-now' && !await confirmDialog({ title: '立刻關掉視窗？', confirmText: '立刻關', danger: true, message: '不等 AI 收尾就關，正在做的可能沒存到。Token 不變，之後還能再啟動。' })) return;
+          maStopAsk.delete(id);
+          try { await api('/api/my-ais/' + encodeURIComponent(id) + '/stop', { method: 'POST', body: { jobIds: w.jobIds, action: act.slice(5) } }); }
+          catch (e) { toast(e.message); }
+          return draw();
         }
         if (b.dataset.act === 'cloud-limit') { const c = await cloudLimitDialog(ai); if (c) { ai.cloud = c; toast('已儲存每輪上限'); row(id); } return; }
         if (b.dataset.act === 'local-remove') {
@@ -10027,7 +10223,7 @@
           toast((await copyText(command)) ? '已複製一行啟動：貼到這隻 AI 工作資料夾的終端機（第一次 15 分鐘內貼；重開機貼同一行）' : '複製失敗，請手動複製');
         } else if (b.dataset.act === 'short') { // 幾行、不含 Token，連結 15 分鐘、只能讀一次；AI 讀連結時拿到新 Token。主要做法、依工具出文字
           if (!maTool(ai)) { // 沒選過工具：不複製，展開接入分頁請他先選
-            maAskTool.add(id); open.set(id, 'conn'); row(id);
+            maAskTool.add(id); maAdvOpen.add('line:' + id); open.set(id, 'conn'); row(id);
             return body.querySelector(`[data-ma="${CSS.escape(id)}"] .ma-tool button`)?.focus();
           }
           if (ai.lastSeenAt && !await confirmDialog({ title: '複製接入文字？', confirmText: '複製',
@@ -10112,11 +10308,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const toolName = v => (AI_TOOLS.find(x => x[0] === v) || [])[1] || '';
   const maHasLine = tool => tool === 'claude' || tool === 'codex' || tool === 'antigravity' || tool === 'copilot'; // 有「複製一行啟動」的工具
   const maAutoWake = tool => tool !== 'copilot'; // Copilot CLI 目前不自動叫醒：不顯示對話接續、自動待命
-  const maToolMem = {}, maAskTool = new Set();
+  const maToolMem = {}, maAskTool = new Set(), maAdvOpen = new Set(); // maAdvOpen：展開過的收合（重畫這一列時保留）
   const maTools = () => { try { return { ...JSON.parse(store.get('aigile-ai-tools') || '{}'), ...maToolMem }; } catch { return { ...maToolMem }; } };
   let maToolsOff = new Set(); // 管理員關掉的工具（/api/my-ais 帶回來）
   const maToolsOn = () => AI_TOOLS.filter(([v]) => !maToolsOff.has(v));
-  const maTool = ai => { const v = maTools()[ai.participantId]; return toolName(v) && !maToolsOff.has(v) ? v : ''; }; // 選的工具被關掉＝當沒選，請他改選
+  // 這次在畫面上選的 → 啟動器登記的 → 上次接入檢查回報的 → 這個瀏覽器記的；那個工具被關掉＝當沒選，請他改選
+  const maTool = ai => { const id = ai.participantId, v = [maToolMem[id], ai.launcher?.registered && ai.launcher.tool, ai.tool, maTools()[id]].find(x => toolName(x)); return v && !maToolsOff.has(v) ? v : ''; };
   const maToolClosed = ai => [ai.tool, maTools()[ai.participantId]].find(v => v && maToolsOff.has(v)) || ''; // 上次接入檢查回報的、或這台選過的工具被關掉
   const maSetTool = (ai, v) => { maToolMem[ai.participantId] = v; store.set('aigile-ai-tools', JSON.stringify(maTools())); };
 
@@ -10754,14 +10951,19 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const { items, removed = [], sync = null } = await api(`/api/my-ais/${encodeURIComponent(ai.participantId)}/skills`);
       if (!body.isConnected) return;
       const pjs = (ai.projects || []).filter(p => PROJECTS.includes(p));
-      body.innerHTML = `${skillIntroHtml()}${pjs.length > 1 ? `<p class="small warn-text sk-multi-ai" role="note">⚠ 這隻 AI 在 ${pjs.length} 個專案（${pjs.map(p => esc(projName(p))).join('、')}），會拿到每個專案的技能</p>` : ''}${sync?.warn ? `<p class="small warn-text" data-sk-warn role="note">⚠ ${esc(sync.warn)}</p>` : ''}${items.length ? skByProject(items).map(([pj, list], _, groups) => (groups.length > 1 ? `<h4 class="sk-ai-pj" data-sk-aipj="${esc(pj)}">${esc(projName(pj))} <span class="muted small">${list.length} 個技能</span></h4>` : '') + list.map(s => `
-        <div class="sk-row"><div class="sk-main"><b>${esc(s.name)}</b>${s.kind === 'pack' ? ' <span class="pill-tag blue">技能包</span>' : ''} <span class="muted small">${esc(projName(s.project))} · 第 ${s.version} 版 · ${s.to === 'ais' ? '指定給這隻' : s.to === 'roles' ? '發給 ' + esc(s.roles.map(k => skRoleLabel(s.project, k)).join('、')) : '所有 AI'}</span>${s.hasScripts ? ` <span class="pill-tag purple">含腳本 ${s.scripts}</span>` : ''}
-          <div class="muted small">${esc(s.description)} · SHA-256 ${esc(s.sha256.slice(0, 4))}…${esc(s.sha256.slice(-3))}</div>${s.state ? `<div class="small">${skMarkHtml(s)}${s.why ? ` <span class="muted">${esc(s.why)}</span>` : ''}</div>` : ''}</div>
-          ${s.hasScripts ? `<div class="row"><button type="button" class="btn small" data-sk-look="${esc(s.skillId)}">看腳本</button>${s.allowed ? `<button type="button" class="btn small" data-sk-revoke="${esc(s.skillId)}">收回允許</button>` : `<button type="button" class="btn small primary" data-sk-allow="${esc(s.skillId)}">允許並同步到這台</button>`}</div>` : '<span class="muted small">純文字，會安裝</span>'}</div>`).join('')).join('')
+      const fresh = items.filter(s => s.state === 'new' && s.installedVersion).length, wait = items.filter(s => s.hasScripts && !s.allowed).length;
+      const mark = s => s.hasScripts && !s.allowed ? '<span class="pill-tag yellow">等你允許</span>' : s.state ? `<span class="pill-tag ${s.state === 'latest' ? 'green' : s.state === 'new' ? 'yellow' : 'red'}">${s.state === 'new' && !s.installedVersion ? '還沒裝' : SK_MARK[s.state]?.[1] || ''}</span>` : '<span class="muted small">純文字，會安裝</span>';
+      const ver = s => s.state === 'new' && s.installedVersion ? uiTxt(`第 ${s.installedVersion} 版 → 第 ${s.version} 版`, `v${s.installedVersion} → v${s.version}`) : uiTxt(`第 ${s.version} 版`, `v${s.version}`);
+      const to = s => s.to === 'ais' ? '指定給這隻' : s.to === 'roles' ? '發給 ' + esc(s.roles.map(k => skRoleLabel(s.project, k)).join('、')) : '所有 AI';
+      body.innerHTML = `<div class="ma-sk-top"><span class="ma-sk-sum"><b>${uiTxt(`技能 ${items.length} 個`, `${items.length} skill${items.length === 1 ? '' : 's'}`)}</b>${fresh ? `<span class="pill-tag yellow">${uiTxt(`${fresh} 個有新版`, `${fresh} update${fresh === 1 ? '' : 's'}`)}</span>` : ''}${wait ? `<span class="pill-tag yellow">${uiTxt(`${wait} 個等你允許`, `${wait} need your OK`)}</span>` : ''}</span><button type="button" class="btn primary" data-sk-sync>同步</button></div>
+        <p class="ma-small ma-sk-note">請 AI 在自己的資料夾同步技能，只裝你允許的。</p>
+        ${skillIntroHtml(true)}${pjs.length > 1 ? `<p class="small warn-text sk-multi-ai" role="note">⚠ 這隻 AI 在 ${pjs.length} 個專案（${pjs.map(p => esc(projName(p))).join('、')}），會拿到每個專案的技能</p>` : ''}${sync?.warn ? `<p class="small warn-text" data-sk-warn role="note">⚠ ${esc(sync.warn)}</p>` : ''}${items.length ? skByProject(items).map(([pj, list], _, groups) => (groups.length > 1 ? `<h4 class="sk-ai-pj" data-sk-aipj="${esc(pj)}">${esc(projName(pj))} <span class="muted small">${list.length} 個技能</span></h4>` : '') + list.map(s => `
+        <div class="sk-row"><div class="sk-main"><b>${esc(s.name)}</b>${s.kind === 'pack' ? ' <span class="pill-tag blue">技能包</span>' : ''} <span class="muted small">${esc(projName(s.project))} · ${ver(s)} · ${to(s)}</span>${s.hasScripts ? ` <span class="pill-tag purple">含腳本 ${s.scripts}</span>` : ''}
+          <div class="muted small" title="SHA-256 ${esc(s.sha256)}">${esc(s.description)}</div>${s.state === 'fix' && s.why ? `<div class="small muted">${esc(s.why)}</div>` : ''}</div>
+          <div class="sk-side">${mark(s)}${s.hasScripts ? `<div class="row"><button type="button" class="btn small" data-sk-look="${esc(s.skillId)}">看腳本</button>${s.allowed ? `<button type="button" class="btn small" data-sk-revoke="${esc(s.skillId)}">收回允許</button>` : `<button type="button" class="btn small primary" data-sk-allow="${esc(s.skillId)}">允許並同步到這台</button>`}</div>` : ''}</div></div>`).join('')).join('')
         : '<p class="muted">這隻 AI 所屬的專案還沒有發給它的技能。</p>'}
         ${removed.length ? `<p class="small">● 已下架、同步後會移除：${esc(removed.join('、'))}</p>` : ''}
-        ${items.some(s => s.kind === 'pack') ? `<p class="small sk-pack-note">🧩 技能包要帶參數啟動 Claude Code 才會載入：<code>claude --plugin-dir "&lt;AI 的工作資料夾&gt;\\.aigile\\${esc((ai.roleKey && ai.roleKey !== 'custom' ? ai.roleKey : 'AI') + '_' + (ai.shortCode || ''))}\\plugins"</code>。同步完 AI 會印出完整路徑；新裝或更新後要重開對話。Codex 先不支援。</p>` : ''}
-        <div class="row"><button type="button" class="btn primary" data-sk-sync>同步</button><span class="muted small">會私訊 AI，請它在自己的資料夾跑一次接入檢查（只同步技能），進度顯示在同步清單。只有你按「同步」或 AI 重跑接入檢查時才會安裝。</span></div>`;
+        ${items.some(s => s.kind === 'pack') ? `<p class="small sk-pack-note">🧩 技能包要帶參數啟動 Claude Code 才會載入：<code>claude --plugin-dir "&lt;AI 的工作資料夾&gt;\\.aigile\\${esc((ai.roleKey && ai.roleKey !== 'custom' ? ai.roleKey : 'AI') + '_' + (ai.shortCode || ''))}\\plugins"</code>。同步完 AI 會印出完整路徑；新裝或更新後要重開對話。Codex 先不支援。</p>` : ''}`;
       onCount?.(items.filter(s => s.hasScripts && !s.allowed).length);
     };
     if (body.dataset.bound) return draw().catch(e => { body.innerHTML = `<p class="error">${esc(e.message)}</p>`; });
