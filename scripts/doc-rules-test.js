@@ -116,6 +116,10 @@ try {
     assert.ok(/（初次接入）/.test(first[t]) && /（重新接上）/.test(again[t]), `${t}：標題寫出是初次還是重接`);
     assert.match(spec, waitForReplyRule, '規格須說明等待他人時如何請對方回覆');
     assert.match(first[t], waitForReplyRule, t + ' 初次接入須說明等待規則');
+    for (const text of [first[t], again[t]]) {
+      assert.ok(text.includes("輪到你的流程步驟（交件、標完成、指定給你選的決策點）直接做；受保護事項照既有核准流程。"));
+      assert.ok(text.includes("其他事項可採用平台核對為本人的所屬人類在網頁或群組的同意，不用回本機再問。"));
+    }
     const all = first[t] + '\n' + again[t] + '\n' + spec;
     const missing = RULES.filter(([n, re]) => !(t !== 'claude' && n.startsWith('等待腳本 ')) && !re.test(all)).map(([n]) => n);
     assert.deepEqual(missing, [], `${t}：規則不見了：` + missing.join('、'));
