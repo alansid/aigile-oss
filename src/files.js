@@ -72,7 +72,7 @@ export function inspectFile(name, bytes, maxBytes = MAX_FILE_BYTES) {
       break;
     }
     case 'text': {
-      // 純文字沒有檔頭可比對：只擋掉明顯的二進位內容；是否含程式碼靠聲明與稽核把關
+      // 純文字沒有檔頭可比對：只擋掉明顯的二進位內容；是否含客戶個資靠聲明與稽核把關
       if (bytes.includes(0)) throw mismatch();
       try { new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
       catch { throw new FileRejected(415, 'FILE_SIGNATURE_MISMATCH', `.${ext} 檔需為 UTF-8 純文字`); }

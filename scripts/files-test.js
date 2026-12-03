@@ -110,7 +110,7 @@ const docxMacro = zip([['[Content_Types].xml', '<Types/>'], ['word/document.xml'
     const aiUp = await upload(ai.token, 'AI報告.pdf', pdf);
     assert.equal(aiUp.status, 201, 'AI 可上傳');
     assert.equal(aiUp.body.file.declared, true);
-    assert.match(aiUp.body.message.text, /已聲明不含程式碼與客戶個資/);
+    assert.match(aiUp.body.message.text, /已聲明不含客戶個資/);
     const aiNoDecl = await upload(ai.token, 'AI報告2.pdf', pdf, { declared: false });
     assert.equal(aiNoDecl.status, 201, '沒帶聲明也收：' + JSON.stringify(aiNoDecl.body));
     assert.equal(aiNoDecl.body.file.declared, false);

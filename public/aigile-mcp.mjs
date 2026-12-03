@@ -108,7 +108,7 @@ async function reportModel(agent, model) {
 }
 
 async function uploadDoc(agent, a) {
-  if (a.declared !== true) throw new Error('declared 要是 true（確認不含程式碼與客戶個資）');
+  if (a.declared !== true) throw new Error('declared 要是 true（確認不含客戶個資）');
   if (!a.project || !a.name) throw new Error('要帶 project 與 name');
   const file = path.resolve(WORK || process.cwd(), String(a.path));
   let bytes; try { bytes = fs.readFileSync(file); } catch (e) { throw new Error(`讀不到 ${file}（${e.code || e.message}）`); }

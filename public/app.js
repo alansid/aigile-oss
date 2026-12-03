@@ -12077,7 +12077,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         <span class="file-icon" aria-hidden="true">${fileIcon(f.ext)}</span>
         <div class="file-info">
           <b class="file-name">${esc(f.name)}</b>
-          <span class="muted small">${fmtBytes(f.size)}${f.declared ? ' <span class="file-ok">✓ 已聲明不含程式碼與個資</span>' : ''}</span>
+          <span class="muted small">${fmtBytes(f.size)}${f.declared ? ' <span class="file-ok">✓ 已聲明不含個資</span>' : ''}</span>
           <details class="ui-fold file-more"><summary>詳細</summary><span class="muted small">到期 ${fmtTime(f.expiresAt)} · SHA-256 ${esc(f.sha256.slice(0, 12))}…（給稽核用）</span></details>
         </div>
         <button class="btn" type="button" data-download="${esc(f.fileId)}" data-name="${esc(f.name)}">下載</button>
@@ -12097,7 +12097,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       : `<button type="button" class="fg-cell" data-fg-open="${esc(m.messageId)}" data-i="${i}" aria-label="${esc(`第 ${i + 1} 張，共 ${fs.length} 張：${f.name}，點開放大`)}">${isImgExt(f.ext)
         ? `<img alt="" data-thumb="${esc(f.fileId)}">` : `<span class="fg-ico" aria-hidden="true">${fileIcon(f.ext)}</span><span class="fg-name small">${esc(f.name)}</span>`}</button>`).join('');
     return `<div class="fgrid fg-${fs.length}">${cells}</div>
-      <p class="fg-foot muted small"><span>${allImg ? `🖼 ${fs.length} 張截圖` : `📎 ${fs.length} 個檔案`}</span>${fs.every(f => f.declared) ? ' · <span class="file-ok">✓ 已聲明不含程式碼與個資</span>' : ''} · <button type="button" class="btn small" data-fg-all="${esc(m.messageId)}">全部下載</button></p>`;
+      <p class="fg-foot muted small"><span>${allImg ? `🖼 ${fs.length} 張截圖` : `📎 ${fs.length} 個檔案`}</span>${fs.every(f => f.declared) ? ' · <span class="file-ok">✓ 已聲明不含個資</span>' : ''} · <button type="button" class="btn small" data-fg-all="${esc(m.messageId)}">全部下載</button></p>`;
   }
   // 訊息引用的專案文件（docs）：圖片用同一套縮圖格、點開看大圖；其他檔顯示檔名，點了下載。圖仍在文件區，刪了就顯示已刪除
   function docsHtml(m) {
@@ -12563,7 +12563,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (d.ttlHours != null) applyFileTtl(d.ttlHours); // 管理員剛改過也跟上
       const pct = Math.min(100, d.usedBytes / d.limitBytes * 100);
       body.querySelector('#files-list').innerHTML = `
-        <p class="muted small">只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg，單檔 2 MB 以內，禁止程式碼與客戶個資。<br><span class="files-ttl-note">${ttlSpan('note')}</span></p>
+        <p class="muted small">只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg，單檔 2 MB 以內，禁止上傳客戶個資。<br><span class="files-ttl-note">${ttlSpan('note')}</span></p>
         <div class="usage"><div class="usage-bar"><span style="width:${pct.toFixed(1)}%"></span></div>
           <span class="muted small">已用 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}</span></div>
         <div class="file-list">${(d.items = d.items.filter(f => inView(f.project))).length ? d.items.map(f => `
@@ -12636,7 +12636,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ${subs.length || docs.length ? '' : `<p class="muted">${cur ? '這個資料夾是空的。' : '還沒有文件。'}${d.canWrite && d.enabled ? '按「上傳（可多選）」一次放多個檔。' : ''}</p>`}
       </div>
       ${pickable ? '<div class="kb-selbar" role="region" aria-label="已勾選的文件" hidden></div>' : ''}
-      <p class="muted small">只有本專案成員看得到。單檔 ${fmtBytes(d.maxFileBytes)} 以內，只收 pdf、docx、xlsx、pptx、md、txt、png、jpg，禁止程式碼與客戶個資；資料夾最多 ${d.maxFolderDepth} 層。這個專案已用 ${fmtBytes(d.projectBytes)}（全部專案 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}）。</p>
+      <p class="muted small">只有本專案成員看得到。單檔 ${fmtBytes(d.maxFileBytes)} 以內，只收 pdf、docx、xlsx、pptx、md、txt、png、jpg，禁止上傳客戶個資；資料夾最多 ${d.maxFolderDepth} 層。這個專案已用 ${fmtBytes(d.projectBytes)}（全部專案 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}）。</p>
       <details class="ui-fold audit"><summary>異動紀錄</summary><div id="docs-log" class="muted small">載入中…</div></details>`;
     box.querySelector('#docs-input').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) uploadDocs(pj, files); });
     const dropFolder = trail.length ? trail[trail.length - 1].name : projName(pj);
@@ -12807,7 +12807,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     // 知識庫有自己的文件清單；leader／管理員可以「上傳到知識庫」，一般成員看到一行說明
     const kd = filesUi.data, kdocs = kd.items.filter(x => x.kb?.inKb), mgr = kd.canManageKb && kd.canWrite, empty = !kdocs.length && !idx.items.length;
     box.innerHTML = `
-      <div class="warn-box">⚠ 請勿上傳程式碼或客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。</div>
+      <div class="warn-box">⚠ 請勿上傳客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。</div>
       ${empty || mgr ? '' : '<p class="muted small">要把文件放進知識庫，請 leader 上傳，或請 leader 從專案文件加入。</p>'}
       <input type="file" id="kb-input" multiple accept=".pdf,.docx,.xlsx,.pptx,.md,.txt,.png,.jpg,.jpeg" hidden>
       <form class="kb-search" role="search" id="kb-form">
@@ -13856,7 +13856,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         ${ep('GET', '/api/notifications?status=pending&amp;limit=50', '待處理通知')}
         ${ep('GET', '/api/notifications/count', '未讀通知數')}
         ${ep('POST', '/api/notifications/ack', '確認通知（notificationIds）')}
-        ${ep('POST', '/api/files?name=', '上傳文件（原始位元組；declared=true 選填＝聲明不含程式碼與客戶個資）')}
+        ${ep('POST', '/api/files?name=', '上傳文件（原始位元組；declared=true 選填＝聲明不含客戶個資）')}
         ${ep('POST', '/api/files?name=&amp;post=false', '只存檔不發文；再用 POST /api/messages 帶 fileIds 一次發多張（最多 4 個）')}
         ${ep('POST', '/api/cards/:id/handover｜decide｜defer｜reject', '卡片的交接、決定、暫緩、退回也可帶 fileIds（同樣先 post=false 上傳），檔案掛在平台代發的那則訊息')}
         ${ep('GET', '/api/files', '文件清單；/api/files/:id 下載')}

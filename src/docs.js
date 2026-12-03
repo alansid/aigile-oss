@@ -1,7 +1,7 @@
 // 專案文件區：每個專案一個長期保存的文件區（不自動過期），有資料夾（最多兩層）。
 // 本體存 R2（docStorage；本機用資料夾、測試用記憶體），目錄與中繼資料存 D1 的 docs／doc_folders。
 // 權限：只有該專案成員看得到（別專案的人一律 404，API 也一樣）；唯讀成員只能看、下載。
-// 上傳沿用訊息附件的規則：類型白名單、檔頭比對、Office 巨集檢查、必須聲明不含程式碼與客戶個資；單檔上限 20 MB。
+// 上傳沿用訊息附件的規則：類型白名單、檔頭比對、Office 巨集檢查、必須聲明不含客戶個資；單檔上限 20 MB。
 // 每次上傳、下載、刪除、改名、搬移都記在 file_audit；放檔、改名、搬移、刪除、建資料夾也寫進專案異動紀錄。
 import { inspectFile, cleanFileName, FileRejected, formatBytes } from './files.js';
 import { KB_TEXT_EXTS, KB_MAX_CHARS_PER_DOC, KB_MAX_TOTAL_CHARS, KB_MAX_PROJECT_CHUNKS, extractChunks, kbTerms, likeArg, rankChunks, snippet } from './kb.js'; // 知識庫底層

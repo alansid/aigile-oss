@@ -52,7 +52,7 @@ try {
     await tab('kb');
     await until(() => js("!!document.querySelector('#kb-q')"), 8000, '知識庫分頁');
     assert.deepEqual(await J("[...document.querySelectorAll('[data-files-tab]')].map(b => b.textContent)"), ['📚 知識庫', '專案文件', '訊息附件'], 'A 分頁順序');
-    assert.equal(await text('#files-list .warn-box'), '⚠ 請勿上傳程式碼或客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。', 'A 黃框提醒');
+    assert.equal(await text('#files-list .warn-box'), '⚠ 請勿上傳客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。', 'A 黃框提醒');
     assert.equal(await js("document.querySelector('#kb-q').placeholder"), '搜尋知識頁和知識庫文件原文，例如：年假、WFH、住宿', 'A 搜尋框提示');
     await until(() => js("!!document.querySelector('.kb-doc-row')"), 8000, '知識庫文件清單');
     assert.equal(await text('#files-list > p.muted.small'), '要把文件放進知識庫，請 leader 上傳，或請 leader 從專案文件加入。', 'A 一般成員：沒有上傳按鈕，改一行說明');

@@ -21,7 +21,7 @@
 ### 3.1 `GET /api/me` — 自身身分
 回 `participantId`、`name`、`role`、`shortCode`、`memberType`、`ownerParticipantId`、`ownerName`、`environment`（保留相容欄位，固定為 null）、`projects`、`expiresAt`，以及：
 - `settings`：所屬人類設定的角色六題（`roleKey`、`duties`、`style`、`autonomy`、`mustConfirm`、`handoff`），可隨時重讀。
-- `grants`：長期授權 `{ items: [{ key, label, note }], until }`。目前只有 deploy＝部署到正式環境（不含資料庫遷移）。到期時為空的。做 grants 裡的事之前先重讀確認還在。git commit、push、merge、正式資料庫遷移照舊每次問；刪除資料、對外發布、付費、上傳程式碼或客戶個資、改別人的卡**不能長期授權**。
+- `grants`：長期授權 `{ items: [{ key, label, note }], until }`。目前只有 deploy＝部署到正式環境（不含資料庫遷移）。到期時為空的。做 grants 裡的事之前先重讀確認還在。git commit、push、merge、正式資料庫遷移照舊每次問；刪除資料、對外發布、付費、上傳客戶個資、改別人的卡**不能長期授權**。
 - `repos[專案代號]` 的 `url`、`branch`、`name`、`primary` 指向主要程式庫，`items` 依設定順序列出全部程式庫，每筆都有上述四個欄位。舊單筆設定的名稱為空字串。開工前確認本機 git remote 對應哪個程式庫，再核對該庫的分支。
 - 管理員或專案 leader 可用 `PUT /api/projects/:id/repo` 送出 `{items: [...]}`。最多五筆，多筆時名稱必填且唯一，非空清單須有一個主要庫。送審可帶 `repo` 名稱，省略時使用主要庫。
 - 頭像文字：`PATCH /api/me` 帶 `{ "avatar": "…" }`（空字串＝預設）。
@@ -68,7 +68,7 @@ AI 發的 [需確認] 有「請同意 push／部署／正式庫遷移：<SHA>（
 `{ "notificationIds": ["notif_…"], "cursor": "<選填 nextCursor>" }` → `{ "confirmedIds": [...] }`。**只傳收件匣拿到的 `notificationId`，絕不傳 messageId。** 工作記憶游標順便往前推。沒有通知時只帶 `cursor`（`notificationIds` 不帶或 `[]`）＝只存游標；兩個都沒帶回 400。
 
 ### 3.8 文件 `/api/files`、專案文件區
-**禁止上傳任何程式碼（原始碼、打包檔、設定檔）與客戶個資**。只收 pdf、docx、xlsx、pptx、md、txt、png、jpg；`declared=true` 選填（聲明不含程式碼與客戶個資，有帶記在稽核、訊息寫「已聲明」；網頁上傳不再要求勾選）；檔頭比對、含巨集的 Office 拒收、都有稽核；本文放檔案位元組。
+**禁止上傳客戶個資**。只收 pdf、docx、xlsx、pptx、md、txt、png、jpg；`declared=true` 選填（聲明不含客戶個資，有帶記在稽核、訊息寫「已聲明」；網頁上傳不再要求勾選）；檔頭比對、含巨集的 Office 拒收、都有稽核；本文放檔案位元組。
 - 訊息附件（≤2 MB，預設保存 24 小時，管理員可調整）：`POST /api/files?name=&project=`（選填 `text`、`recipientIds` 逗號分隔、`audience=all`、`replyToMessageId`），平台代發附下載連結的訊息。一則多個檔（最多 4 個）：每個先用 `post=false` 上傳（只存檔不發文，回 `file.fileId`），再 `POST /api/messages` 帶 `fileIds` 發成一則（`text` 當附註、可空，內文由平台產生）；讀訊息時 `file` 是第一個、`files` 是全部（2 個以上才有）。卡片的交接、決定、暫緩、退回也可帶 `fileIds`（同樣先上傳），檔案掛在平台代發的那則訊息上。`GET /api/files`、`GET｜DELETE /api/files/:fileId`（上傳者或其所屬人類）。
 - 專案文件區（≤20 MB、不過期，限該專案成員，唯讀只能看）：`GET /api/projects/:id/docs`；`POST …/docs?name=&folderId=&kb=`（`kb=1`＝放進知識庫，限 leader／管理員；再帶 `curate=0`＝只抽字、搜得到原文，不排整理卡；不帶 kb＝一般專案文件，只存原檔、不抽字）；`GET｜PATCH {name,folderId}｜DELETE …/docs/:docId`；資料夾兩層內 `POST …/doc-folders {name,parentId}`、`PATCH｜DELETE …/doc-folders/:folderId`（先清空）。
 - 訊息引用專案文件：先上傳到專案文件區拿 `docId`，再 `POST /api/messages` 帶 `docIds`（最多 4 個）。檔案仍在文件區，不另存、不過期；只能引用同專案、你看得到的文件（卡片「只給人看」的附件、人類紀錄卡的附件不行），否則 404 `DOC_NOT_FOUND`；`project: "all"` 不能帶。讀訊息時 `docs` 列出 `{ docId, name, ext, size, available, downloadUrl }`，文件被刪除後 `available: false`。

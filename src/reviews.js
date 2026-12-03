@@ -505,7 +505,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     return { cardId: key, version, reviewers: reviewers.map(id => person(people, id, maps)), messageId: mid, sequence: msg.message.sequence, ...(fetchIssue ? { warnings: [fetchIssue] } : {}), ...(fallback ? { fallback } : {}), ...(fetched ? { changeSource:'從主機取得' } : {}) };
   });
 
-  // 送審附 diff（專案開了「送審可以上傳 diff」才行）：存專案文件、不過期。只有這個入口用「本專案自己的程式差異」聲明，其他上傳照舊不收程式碼
+  // 送審附 diff（專案開了「送審可以上傳 diff」才行）：存專案文件、不過期。只有這個入口用「本專案自己的程式差異」聲明，其他上傳只收文件與圖片格式
   route('POST', '/api/cards/:id/review-diff', async ({ ctx, me, req, url, params }) => {
     const c = await cardOf(params.id, me);
     if (!projectsOf(me).includes(c.project) || roIn(me, c.project)) throw new ApiError(403, 'FORBIDDEN', '你不在這個專案或是唯讀，不能送審。');

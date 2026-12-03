@@ -65,7 +65,7 @@ try {
   const old = await up(wang.token, '舊截圖.png', 1);
   assert.equal(old.status, 201, '舊檔上傳');
   near(await ttlOf(old.body.file.fileId), 24, 'B 預設 24 小時');
-  assert.match(old.body.message.text, /已聲明不含程式碼與客戶個資；24 小時後自動刪除。/, 'B 內文寫 24 小時：' + old.body.message.text);
+  assert.match(old.body.message.text, /已聲明不含客戶個資；24 小時後自動刪除。/, 'B 內文寫 24 小時：' + old.body.message.text);
   const oldExp = Number((await db.get('SELECT expires_at FROM files WHERE id = ?', old.body.file.fileId)).expires_at);
 
   // ---------- A 只有管理員能改 ----------
@@ -113,7 +113,7 @@ try {
   near(await ttlOf(a.body.file.fileId), 72, 'C 3 天');
   r = await req(wang.token, '/api/messages', 'POST', { project: PJ, requestId: 'ttl_multi', text: '兩張', fileIds: [a.body.file.fileId, b.body.file.fileId] });
   assert.equal(r.status, 201, '多檔發文');
-  assert.match(r.body.text, /\[文件\] 2 個檔案（已聲明不含程式碼與客戶個資；3 天後自動刪除）/, 'C 多檔內文寫 3 天：' + r.body.text);
+  assert.match(r.body.text, /\[文件\] 2 個檔案（已聲明不含客戶個資；3 天後自動刪除）/, 'C 多檔內文寫 3 天：' + r.body.text);
   // 兩個檔保存時間不同：不寫單一時間
   const e = await up(wang.token, 'e.png', 7, { post: 'false' });
   await req(wang.token, '/api/file-ttl', 'PUT', { hours: 168 });

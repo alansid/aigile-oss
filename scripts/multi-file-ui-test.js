@@ -255,7 +255,7 @@ try {
   await js("while (document.querySelector('.composer [data-up-rm]')) document.querySelector('.composer [data-up-rm]').click(); true");
   await until(() => js("[...document.querySelectorAll('#messages .fgrid img')].filter(i => i.naturalWidth > 0).length >= 8"), 15000, '英文縮圖');
   m = await lastMsg('.fgrid.fg-4');
-  assert.equal(m.foot, '🖼 4 screenshots · ✓ Declared free of code and personal data · Download all', 'H 英文訊息下方一行：' + m.foot);
+  assert.equal(m.foot, '🖼 4 screenshots · ✓ Declared free of personal data · Download all', 'H 英文訊息下方一行：' + m.foot);
   await js(`document.querySelector('#msg-${m.id} .fgrid').scrollIntoView({ block: 'center' }); true`);
   await shot('12-英文-電腦1280-訊息4張2x2');
   await js(`document.querySelector('#msg-${m.id} [data-fg-open][data-i="1"]').click(); true`);
