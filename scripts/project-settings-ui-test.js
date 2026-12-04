@@ -76,7 +76,7 @@ try {
   assert.equal(await js('document.querySelector("#project-settings-save").hidden'), true);
   await shot('desktop-workflow-editor');
   await click('#modal-root [data-workflow-save]');
-  await until(() => js('!document.querySelector("#modal-root .workflow-form") && document.querySelectorAll(".settings-workflow-steps li").length === 5'));
+  await until(() => js('!document.querySelector("#modal-root .workflow-form") && document.querySelectorAll(".settings-workflow-steps li").length === 4'));
   assert.equal(await path(), root + '/workflow');
   await shot('desktop-workflow');
   await go('repositories');

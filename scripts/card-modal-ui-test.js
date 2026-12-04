@@ -17,9 +17,9 @@ try {
   const human = (await kit.call(null, '/api/join', 'POST', { name: '林小安', role: 'PO' })).body;
   const call = async (url, body, token = human.token, method = 'POST') => { const r = await kit.call(token, url, method, body); assert.ok(r.status < 300, url + ' ' + JSON.stringify(r.body)); return r.body; };
   const pg = await call('/api/my-ais', { projects: [project], roleKey: 'PG', role: '程式開發', name: '示範開發', duties: 't', style: 't', autonomy: 't', mustConfirm: 't', handoff: 't' });
-  // 專案套流程（開發 → 審查），卡片右欄要看得到「流程」
+  // 專案套流程（開發 → 審查），卡片有獨立的流程區。
   const step = { dependsOn: [], skipWhen: 'never', approval: { required: false, count: 1, allowAuthor: false, eligibleIds: [] }, assignee: { kind: 'role', id: 'PG' } };
-  await call(`/api/projects/${encodeURIComponent(project)}/workflow`, { mode: 'configured', baseRevision: 0, repositories: [], flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps: [{ ...step, id: 'dev', name: '開發', action: 'develop', completion: 'manual' }, { ...step, id: 'check', name: '審查', action: 'review', completion: 'reviewPassed', dependsOn: ['dev'] }] }] }, human.token, 'PUT');
+  await call(`/api/projects/${encodeURIComponent(project)}/workflow`, { mode: 'configured', baseRevision: 0, repositories: [], flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps: [{ ...step, id: 'dev', name: '開發', action: 'develop', completion: 'manual' }, { ...step, id: 'check', name: '審查', action: 'custom', completion: 'reviewPassed', dependsOn: ['dev'] }] }] }, human.token, 'PUT');
   const SHA = '3f9c2a7' + 'b'.repeat(33), SHA2 = 'c0ffee1' + 'd'.repeat(33), LONG = 'docs/' + 'very-long-path-without-spaces-'.repeat(8) + 'end.md';
   const card = await call('/api/cards', { project, title: '示範：登入頁在手機上按鈕被擋住', reason: `長路徑 ${LONG} 也要換行`, criteria: '手機 375 登入鈕整顆看得到\n電腦 1280 不變', ownerId: pg.participantId, requestId: 'card-modal' }, pg.token);
   await call(`/api/cards/${card.cardId}/review-request`, { version: SHA2, note: '請審', tests: [{ name: 'ui', passed: true }], reviewerId: human.participant.participantId }, pg.token);
@@ -58,7 +58,7 @@ try {
   assert.deepEqual(await js("Array.from(document.querySelectorAll('.drawer .btn.primary')).map(b => b.dataset.act)"), ['ver-ok'], '驗收是卡片視窗唯一主要按鈕');
   assert.match(sideText, /林小安/, '交接後負責人是驗收的人'); assert.match(sideText, /c0ffee1/);
   assert.ok(!sideText.includes(SHA2), '資訊欄的版本只顯示 7 碼');
-  assert.match(sideText, /流程\s*開發 → 審查/, '有流程的卡，資訊欄有「流程」：' + sideText);
+  assert.match(await js("document.querySelector('#card-drawer [data-flow]')?.textContent || ''"), /開發[\s\S]*審查/, '獨立流程區列出兩步');
   // 狀態、負責只在標題膠囊與右欄：主欄那列只留「改狀態 ▾」和「⋯」
   assert.equal(await js("document.querySelectorAll('#card-drawer .drawer-status .cst-pill').length"), 0, '主欄那列沒有狀態膠囊');
   assert.doesNotMatch(await js("document.querySelector('#card-drawer .drawer-status').innerText"), /負責/, '主欄那列沒有「負責：…」');

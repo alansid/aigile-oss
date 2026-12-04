@@ -1,7 +1,7 @@
 // 畫面測試：驗收可以勾選、全選，一次通過
 // A. 「要你處理」的「等你驗收」：每列勾選框；上方全選、已選 N 張、驗收通過（N）（沒勾不能按）；按下先確認，通過後那幾張變已完成、其他照舊
-// B. 工作頁「已完成」列表：每列直接有「驗收通過」；勾選、全選、驗收通過（N）；自己完成的卡不能勾、沒按鈕，寫「你完成的，要別人驗」
-// C. 看板「待驗證」：每張有「通過」小按鈕，按了只驗這張、不打開卡片；自己完成的沒有
+// B. 工作頁「等確認」列表：每列直接有「驗收通過」；勾選、全選、驗收通過（N）；自己完成的卡不能勾、沒按鈕，寫「你完成的，要別人驗」
+// C. 看板「等確認」：按「驗收通過」只驗這張、不打開卡片；自己完成的沒有按鈕
 // D. 遷移（補到的列 updated_at、version 跟著更新，舊游標的增量同步拿得到；重跑不再改）— 010：人自己完成、還沒驗收的舊卡補成已驗收；AI 完成的、決策卡不動
 // E. 1280、375 不橫向捲動
 // 本機暫存資料庫＋無頭 Chrome／Edge，不連正式站。設 VERIFY_BATCH_SHOTS=資料夾 會另外截圖。用法：node scripts/verify-batch-ui-test.js
@@ -38,6 +38,7 @@ import { startKit, findBrowser, until, sleep } from './browser-kit.js';
 }
 
 if (!findBrowser()) { console.log('verify-batch-ui-test：D 遷移通過；畫面部分略過（找不到 Chrome／Edge）'); process.exit(0); }
+process.env.AIGILE_BOARD_LIMIT = '250';
 const kit = await startKit('vb');
 try {
   const { call } = kit;
@@ -105,9 +106,9 @@ try {
     await login(liu.token, '/p/main/work');
     await until(() => js("!!document.querySelector('[data-view]')"), 15000, '工作頁');
     await click('[data-view="A"]');
-    await until(() => js("!!document.querySelector('[data-filter=\"已完成\"]')"), 5000, '篩選');
-    await click('[data-filter="已完成"]');
-    await until(() => js("!!document.querySelector('.crows-done')"), 5000, '已完成列表');
+    await until(() => js("!!document.querySelector('[data-filter=\"待確認\"]')"), 5000, '篩選');
+    await click('[data-filter="待確認"]');
+    await until(() => js("!!document.querySelector('.crows-done')"), 5000, '等確認列表');
   };
   const lineOf = c => `[...document.querySelectorAll('.crow-line')].find(l => l.querySelector('[data-card="${c.cardId}"]'))`;
   for (const [w, h, tag] of sizes) {
@@ -116,7 +117,7 @@ try {
     const byHua = await oldHumanDone(hua.token, H, `${tag} 小華完成的舊卡`);
     const mine = await oldHumanDone(liu.token, L, `${tag} 我自己完成的舊卡`);
     await openList();
-    assert.match(await text('.done-batch'), /^全選 已選 0 張 驗收通過（0）$/, `B ${tag} 批次列`);
+    assert.match(await text('.done-batch'), /^全選 已選 0 張(?: 另 \d+ 張要先回覆)? 驗收通過（0）$/, `B ${tag} 批次列`);
     for (const c of [a1, a2, byHua]) {
       assert.ok(await js(`!!${lineOf(c)}.querySelector('[data-done-check="${c.cardId}"]')`), `B ${tag} 別人完成的可以勾：${c.title}`);
       assert.equal(await js(`${lineOf(c)}.querySelector('[data-done-ok]').textContent`), '驗收通過', `B ${tag} 每列直接有驗收通過：${c.title}`);
@@ -133,7 +134,7 @@ try {
     assert.equal(await js("!!document.querySelector('#card-drawer .drawer')?.getClientRects().length"), false, `B ${tag} 按驗收通過不會打開卡片`);
     assert.equal((await get(byHua)).verified.by.name, '劉昱志', `B ${tag} 驗收人是我`);
     // 全選＋驗收通過（N）
-    await until(() => js(`!${lineOf(byHua)}.querySelector('[data-done-ok]')`), 5000, 'B 驗過的那列沒有按鈕了');
+    await until(() => js(`!${lineOf(byHua)}`), 5000, 'B 驗過的卡離開等確認列表');
     await click('[data-done-all]');
     const n = await until(async () => { const m = /已選 (\d+) 張/.exec(await text('.done-batch')); return m && Number(m[1]) > 0 ? Number(m[1]) : null; }, 5000, 'B 全選');
     assert.ok(await js("[...document.querySelectorAll('[data-done-check]')].every(x => x.checked)"), `B ${tag} 全選全部勾起來`);
@@ -147,9 +148,9 @@ try {
     const b1 = await aiDone(`${tag} AI 做完：看板上驗`);
     await openList(); // 重新載入，看得到剛做完的卡
     await click('[data-view="B"]');
-    if (w < 700) { await until(() => js("!!document.querySelector('[data-mcol=\"已完成\"]')"), 5000, '手機欄位切換'); await click('[data-mcol="已完成"]'); }
+    if (w < 700) { await until(() => js("!!document.querySelector('[data-mcol=\"待確認\"]')"), 5000, '手機欄位切換'); await click('[data-mcol="待確認"]'); }
     await until(() => js(`!!document.querySelector('.ctile[data-card="${b1.cardId}"] [data-done-ok]')`), 8000, 'C 待驗證有通過');
-    assert.equal(await js(`document.querySelector('.ctile[data-card="${b1.cardId}"] [data-done-ok]').textContent`), '通過', `C ${tag} 小按鈕寫「通過」`);
+    assert.equal(await js(`document.querySelector('.ctile[data-card="${b1.cardId}"] [data-done-ok]').textContent`), '驗收通過', `C ${tag} 小按鈕寫「驗收通過」`);
     assert.ok(await js(`!document.querySelector('.ctile[data-card="${mine.cardId}"] [data-done-ok]')`) && /你完成的，要別人驗/.test(await js(`document.querySelector('.ctile[data-card="${mine.cardId}"]').innerText`)), `C ${tag} 自己完成的沒有通過、寫原因`);
     assert.ok(!(await hscroll()), `E ${tag} 看板不橫向捲動`);
     await js(`document.querySelector('.ctile[data-card="${b1.cardId}"]').scrollIntoView({ block: 'center' }); true`);
@@ -169,7 +170,7 @@ try {
   kit.sql("UPDATE cards SET updated_at = '2026-11-20T00:00:00.000Z' WHERE title = 'G 舊卡 1'");
   await openList();
   const gSelf = () => js("[...document.querySelectorAll('.crow-line')].filter(l => /G 舊卡 \\d+/.test(l.innerText) && /你完成的，要別人驗/.test(l.innerText)).length");
-  const before = await js("[...document.querySelectorAll('.crow-line [data-card]')].map(b => b.dataset.card)"), gBefore = await gSelf();
+  const before = await js("[...document.querySelectorAll('.crow-line [data-card]')].filter(b => b.textContent.includes('G 舊卡')).map(b => b.dataset.card)"), gBefore = await gSelf();
   assert.ok(gBefore >= 150, 'G 畫面先載入很多張還沒驗收的舊卡：' + gBefore);
   const g1 = `[...document.querySelectorAll('.crow-line')].find(l => /G 舊卡 1(?!\\d)/.test(l.innerText))`;
   assert.match(await js(`${g1}?.innerText || ''`), /你完成的，要別人驗/, 'G 「G 舊卡 1」一開始就在畫面上、還沒驗收');
@@ -178,9 +179,13 @@ try {
   kit.sql(fs.readFileSync(new URL(mig010, import.meta.url), 'utf8'));
   await js("(() => { const real = Date.now; Date.now = () => real() + 60_000; return true; })()"); // 讓下一輪輪詢就做增量同步
   await until(async () => (await gSelf()) === 0, 30000, 'G 看得到的舊卡都更新成已驗收');
-  assert.ok(await js("[...document.querySelectorAll('.crow-line')].filter(l => /G 舊卡 \\d+/.test(l.innerText) && /已驗收/.test(l.innerText)).length") >= gBefore, 'G 原本待驗收的每一張都顯示已驗收（讀完所有頁，不漏；沒載入過的也會補進來）');
-  assert.match(await js(`${g1}?.innerText || ''`), /已驗收/, 'G 「G 舊卡 1」（只讀第一頁會漏的那張）也更新成已驗收');
-  const after = new Set(await js("[...document.querySelectorAll('.crow-line [data-card]')].map(b => b.dataset.card)"));
+  await click('[data-filter="已完成"]');
+  const doneRows = () => js("[...document.querySelectorAll('.crows .crow[data-card]')].map(b => b.dataset.card)");
+  const after = new Set(await until(async () => {
+    const ids = await doneRows();
+    return ids.filter(id => before.includes(id)).length >= gBefore ? ids : null;
+  }, 15000, 'G 原本待驗收的舊卡移入已完成，含分頁最後一張'));
+  assert.ok(await js("[...document.querySelectorAll('.crows .crow')].some(l => /G 舊卡 1(?!\\d)/.test(l.innerText))"), 'G 「G 舊卡 1」也移入已完成');
   assert.deepEqual(before.filter(id => !after.has(id)), [], 'G 原本看得到的卡一張都沒有不見');
 
   // ---------- F 英文介面 ----------
@@ -191,7 +196,7 @@ try {
   await openList();
   await until(() => js("document.documentElement.lang === 'en' && !document.documentElement.classList.contains('i18n-wait')"), 15000, 'F 英文介面');
   await sleep(400);
-  assert.match(await text('.done-batch'), /^Select all Selected 0 Verify \(0\)$/, 'F 批次列英文：' + await text('.done-batch'));
+  assert.match(await text('.done-batch'), /^Select all Selected 0(?: \d+ other cards? need(?:s)? a reply first)? Verify \(0\)$/, 'F 批次列英文：' + await text('.done-batch'));
   assert.equal(await js(`${lineOf(e1)}.querySelector('[data-done-ok]').textContent`), 'Verify', 'F 每列 Verify');
   assert.match(await js(`${lineOf(eMine)}.innerText`), /Needs someone else to verify/, 'F 自己完成的（英文）');
   assert.ok(await js(`${lineOf(eMine)}.querySelector('.crow-title').getBoundingClientRect().width > 150`), 'F 英文說明不擠標題（UX）');

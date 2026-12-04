@@ -252,7 +252,7 @@ export function registerCardTemplates({ route, ApiError, invalid, readJson, rand
   };
   const assertManager = async (ctx, me, pj) => {
     assertProject(me, pj);
-    if (!(await isManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', '只有管理員或這個專案的 leader 可以管理卡片範本');
+    if (!(await isManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', '只有管理員或這個專案的負責人可以管理卡片範本');
   };
 
   route('GET', '/api/projects/:id/card-templates', async ({ ctx, me, params }) => {

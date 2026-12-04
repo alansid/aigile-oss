@@ -1,12 +1,12 @@
-// PLAT-76 驗收測試（開源版，真的瀏覽器）：
+// 驗收測試（開源版，真的瀏覽器）：
 // 1. 卡片改成「受阻」時，自動展開編輯表單並聚焦「受阻原因」欄位
 // 2. 「我的專案」與專案內「要你處理」列出等你決定的決策卡，數字與清單跟左側欄同一套算法（含「要求補充」等別人時不計）
-// 用法：node scripts/plat76-ui-test.js（找不到 Chrome／Edge 就略過）
+// 用法：node scripts/blocked-card-ui-test.js（找不到 Chrome／Edge 就略過）
 import assert from 'node:assert';
 import { startKit, findBrowser, until, sleep } from './browser-kit.js';
 
-if (!findBrowser()) { console.log('plat76-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
-const kit = await startKit('plat76');
+if (!findBrowser()) { console.log('blocked-card-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
+const kit = await startKit('blocked-card');
 try {
   const boss = (await kit.call(null, '/api/join', 'POST', { name: '林志明', role: 'PO' })).body, L = boss.participant.participantId;
   const ai = (await kit.call(boss.token, '/api/my-ais', 'POST', { projects: ['預設專案', '第二專案'], roleKey: 'PG', role: 'PG', name: '程式助手', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;
@@ -56,11 +56,11 @@ try {
   await login(boss.token, '/p/main/work');
   await until(() => js(`!!document.querySelector('[data-card="${workCard.cardId}"]')`), 15000, '工作頁卡片載入');
   await js(`document.querySelector('[data-card="${workCard.cardId}"]').click(); true`);
-  await until(() => js("!!document.querySelector('.drawer-status .st-menu')"), 10000, '打開卡片抽屜'); // 改狀態移到標題下「改狀態 ▾」
+  await until(() => js("!!document.querySelector('#card-drawer .st-menu')"), 10000, '打開卡片抽屜');
   await js("document.querySelector('.st-list [data-act=set-st][data-st=受阻]').click(); true");
   await until(() => js("!!document.querySelector('#card-edit [name=blocker]') && document.activeElement === document.querySelector('#card-edit [name=blocker]')"), 10000, '改受阻後展開並聚焦受阻原因');
   const labelText = await js("document.querySelector('#card-edit [name=blocker]')?.closest('label')?.childNodes[0]?.textContent?.trim()");
-  assert.equal(labelText, '受阻原因', '欄位名稱為「受阻原因」');
+  assert.equal(labelText, '卡住原因', '欄位名稱為「卡住原因」');
 
   await js("const i = document.querySelector('#card-edit [name=blocker]'); i.value = '等外部金流開通'; document.querySelector('#card-edit').requestSubmit(); true");
   await until(() => js("!document.querySelector('#card-edit') && document.querySelector('#card-drawer')?.textContent.includes('等外部金流開通')"), 10000, '儲存受阻原因');
@@ -70,9 +70,9 @@ try {
   await until(() => js(`!!document.querySelector('[data-dcard="${decMain.cardId}"]')`), 15000, '手機版要你處理');
   assert.equal(await js('document.documentElement.scrollWidth > innerWidth + 1'), false, '手機版無橫向捲動');
 
-  console.log('plat76-ui-test：全部通過');
+  console.log('blocked-card-ui-test：全部通過');
 } catch (e) {
-  console.error('plat76-ui-test 失敗：', e.message);
+  console.error('blocked-card-ui-test 失敗：', e.message);
   process.exitCode = 1;
 } finally {
   await kit.stop();

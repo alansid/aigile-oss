@@ -7,6 +7,7 @@
 // 用法：node scripts/deploy-button-test.js
 import fs from 'node:fs';
 import assert from 'node:assert';
+import { DatabaseSync } from 'node:sqlite';
 
 const read = f => fs.readFileSync(new URL('../' + f, import.meta.url), 'utf8');
 try {
@@ -22,8 +23,15 @@ try {
   assert.match(pkg.scripts.deploy, /&& node scripts\/migrate\.js && npx wrangler@4 deploy$/, 'deploy 先建資料表／套升級再部署');
   assert.match(read('scripts/migrate.js'), /'d1', 'execute', 'DB', where/, '升級指令用綁定名稱 DB（一鍵部署建出來的資料庫名稱不固定）');
   const schema = read('src/schema.sql');
-  for (const stmt of schema.split(';').map(x => x.replace(/--.*$/gm, '').trim()).filter(Boolean)) {
-    assert.match(stmt, /^(CREATE (TABLE|INDEX|UNIQUE INDEX) IF NOT EXISTS|INSERT OR IGNORE)/, 'schema.sql 每一句都能重跑：' + stmt.slice(0, 60));
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(schema);
+    const objects = () => db.prepare('SELECT type, name FROM sqlite_schema ORDER BY type, name').all();
+    const first = objects();
+    assert.doesNotThrow(() => db.exec(schema), 'schema.sql 含觸發器可重跑');
+    assert.deepEqual(objects(), first, '重跑後保留同一批資料庫物件');
+  } finally {
+    db.close();
   }
   for (const b of ['DB', 'DOCS', 'ADMIN_PASSWORD', 'ROOM_CODE']) assert.ok(pkg.cloudflare?.bindings?.[b]?.description, `cloudflare.bindings.${b} 有說明`);
 

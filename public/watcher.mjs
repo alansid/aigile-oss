@@ -33,6 +33,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync, writeFileSync, renameSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
+const projectRules = import('./aigile-project-rules.mjs').then(m => m.syncProjectApprovalRules, () => null);
 import { createHash, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
@@ -163,13 +164,24 @@ function reloadToken() {
 }
 // 用自己的 Token 查未讀數（0 token）；同時就是待命心跳
 async function unread() {
-  let r = await fetch(`${BASE}/api/notifications/count`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Aigile-Source': 'watcher' } });
-  if (r.status === 401 && reloadToken()) r = await fetch(`${BASE}/api/notifications/count`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Aigile-Source': 'watcher' } });
-  if (!r.ok) {
-    const body = await r.text().catch(() => '');
-    throw new Error(`未讀數 HTTP ${r.status} ${body.slice(0, 120)}`);
+  const count = () => fetch(`${BASE}/api/notifications/count`, { headers: { Authorization: `Bearer ${TOKEN}`, 'X-Aigile-Source': 'watcher', 'X-Aigile-Approval-Rules': '1' } });
+  let data;
+  try {
+    let r = await count();
+    if (r.status === 401 && reloadToken()) r = await count();
+    if (!r.ok) {
+      const body = await r.text().catch(() => '');
+      throw new Error(`未讀數 HTTP ${r.status} ${body.slice(0, 120)}`);
+    }
+    data = await r.json();
+  } finally {
+    const syncRules = await projectRules, agentFile = env.AIGILE_TOKEN_FILE || PID_FILE || BELL_FILE;
+    if (syncRules && agentFile) {
+      try { await syncRules({ agentDir: path.dirname(agentFile), base: BASE, token: TOKEN, versions: data?.approvalRuleVersions }); }
+      catch { log('無法更新專案核准規則，受保護事項先在 AI 視窗問人'); }
+    }
   }
-  return (await r.json()).pending;
+  return data.pending;
 }
 
 async function pendingIds() {
@@ -457,7 +469,7 @@ if (!BELL_ONLY && !WATCH_ONLY) {
     if (j?.previous) log(`這個代號先前有別的 watcher 在待命（${j.previous.at}）：改由這個接手，舊的下次要叫醒時會自己停`);
   } catch {}
 }
-// ---------- PLAT-375：腳本或 watcher.env 更新時自動檢查語法並換新重開 ----------
+// ---------- 腳本或 watcher.env 更新時自動檢查語法並換新重開 ----------
 const SELF_FILE = fileURLToPath(import.meta.url);
 const rawEnvArg = process.execArgv.find(a => a.startsWith('--env-file='))?.slice('--env-file='.length)
   || (PID_FILE ? path.join(path.dirname(PID_FILE), 'watcher.env') : '');

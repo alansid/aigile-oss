@@ -1,4 +1,4 @@
-// 聚光燈導覽第 1 章：新增 AI 表單裡分 4 小步帶（平台 PLAT-316／317／319 搬過來；開源版沒有「所在環境」）
+// 聚光燈導覽第 1 章：新增 AI 表單裡分 4 小步帶（開源版沒有「所在環境」）
 // 表單一打開就進「第 1 章 · 第 2 步 › 表單 · N / 4」：角色範本 → 所屬專案 → 六題 → 取消＋建立 AI；小步 1 沒有上一步、小步 4「下一步」不能按；
 // 換小步先捲到欄位再框，欄位捲出表單就藏亮塊；寬 ≥1240 說明框放表單旁邊（寬 288），放不下放上下；
 // 取消／Esc 回主路線第 2 步；說明框 × 結束導覽、表單留著；縮到 1000 以下結束、表單留著；
@@ -38,7 +38,8 @@ try {
   const metaIs = async (m, label) => { await until(async () => { const p = await pop(); return p && !p.loading && p.meta === m; }, 8000, label); await sleep(350); return pop(); };
   const sub = (n, label) => metaIs(`第 1 章 · 第 2 步 › 表單 · ${n} / 4`, label);
   const step = (n, label) => metaIs(`第 1 章　讓你的 AI 加入 · ${n} / 4`, label);
-  const mouse = async sel => { const r = await J(`(() => { const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+  const newAiButton = '[data-tb-go="#ai-new"], #ai-new';
+  const mouse = async sel => { const r = await J(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.getClientRects().length).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 }); };
   const popInView = () => js("(() => { const r = document.querySelector('.tour-pop').getBoundingClientRect(), d = document.documentElement; return r.left >= 0 && r.top >= 0 && r.right <= d.clientWidth && r.bottom <= d.clientHeight; })()");
   const esc = async () => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }); };
@@ -58,7 +59,7 @@ try {
   // 1. 還沒有 AI：第 2 步自己按「＋ 新增 AI」→ 表單 1/4 → 一路到 4/4
   await toHelp(1);
   await startTo2();
-  await mouse('#ai-new');
+  await mouse(newAiButton);
   let p = await sub(1, '表單 1/4');
   assert.deepEqual([p.title, p.tip, p.btns, p.dots], ['先選角色範本', '「角色顯示名稱」和「頭像」可以先不改。', ['下一步'], 4], '表單 1/4');
   assert.ok(await covers(p.hole, `${F('select[name="roleKey"]')}.closest('label')`), '框「角色範本」');
@@ -87,14 +88,14 @@ try {
   assert.equal(await formOpen(), false, 'Esc 關的是表單');
   assert.equal((await myAis()).length, 0, '沒有建立');
   // 說明框 ×：導覽結束、表單留著
-  await mouse('#ai-new'); await sub(1, '再開表單');
+  await mouse(newAiButton); await sub(1, '再開表單');
   await mouse('.tour-pop .tour-x');
   await until(noTour, 5000, '× 結束');
   assert.ok(await formOpen(), '表單留著');
   await esc(); await until(async () => !(await formOpen()), 3000, '自己關表單');
 
   // 2. 被擋下：名稱重複、沒勾專案 → 捲到那一欄、游標放進去；導覽停在 4/4
-  await toHelp(1); await startTo2(); await mouse('#ai-new'); await sub(1, '擋下：表單 1/4'); await nextTo(4);
+  await toHelp(1); await startTo2(); await mouse(newAiButton); await sub(1, '擋下：表單 1/4'); await nextTo(4);
   await js(`${F('input[name="name"]')}.value = '林的助手'; true`);
   await mouse('#modal-root .modal-foot button[type="submit"]');
   await until(async () => !!(await err()), 5000, '名稱重複：欄位錯誤');
@@ -115,8 +116,8 @@ try {
   assert.equal((await call(chen.token, `/api/my-ais/${decoy}`, 'PATCH', { duties: 'y' })).status, 200, '讓平台重讀成員表');
   await toHelp(1);
   p = await startTo2();
-  assert.deepEqual(p.btns, ['上一步', '下一步(停用)'], '有 AI：下一步也停用（平台 PLAT-319）');
-  await mouse('#ai-new'); await sub(1, '建立：表單 1/4'); await nextTo(4);
+  assert.deepEqual(p.btns, ['上一步', '下一步(停用)'], '有 AI：下一步也停用');
+  await mouse(newAiButton); await sub(1, '建立：表單 1/4'); await nextTo(4);
   const beforeIds = (await myAis()).map(a => a.participantId);
   await mouse('#modal-root .modal-foot button[type="submit"]');
   await until(() => js("!!document.querySelector('#modal-root .modal[data-tour-created]')"), 8000, '跳出「已建立 AI」視窗');
@@ -138,7 +139,7 @@ try {
   // 4. 縮到 1000 以下：結束、表單留著
   await toHelp(1); await startTo2(); await mouse('.tour-skipline [data-tour="skip"]'); await step(3, '跳過連結到第 3 步');
   await mouse('.tour-foot [data-tour="prev"]'); await step(2, '回第 2 步');
-  await mouse('#ai-new'); await sub(1, '縮窄前');
+  await mouse(newAiButton); await sub(1, '縮窄前');
   await size(999); await until(noTour, 5000, '縮窄結束');
   assert.ok(await formOpen(), '縮窄：表單留著');
   await esc(); await size(1280);
@@ -151,7 +152,7 @@ try {
   await js("document.querySelector('[data-tour-start=\"1\"]').click(); true");
   await metaIs('Chapter 1: Bring your AI on board · 1 / 4', '英文第 1 步'); await mouse('.tour-foot [data-tour="next"]');
   await metaIs('Chapter 1: Bring your AI on board · 2 / 4', '英文第 2 步');
-  await mouse('#ai-new');
+  await mouse(newAiButton);
   p = await metaIs('Chapter 1 · Step 2 › Form · 1 / 4', '英文表單 1/4');
   assert.ok(['top', 'bottom'].includes(p.side), '寬 1100：說明框放上下：' + p.side);
   assert.equal(p.title, 'Pick a role template first');

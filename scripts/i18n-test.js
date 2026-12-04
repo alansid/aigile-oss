@@ -42,7 +42,7 @@ try {
 
   // 4. 問候用全名（「林新人」不會被截成「新人」，「管理員」不會變「理員」）；名字不給畫面翻譯碰
   const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("${esc(greeting())}，<span data-nt>${esc(shownName(state.me?.name || ''))}</span>"), '問候用全名');
+  assert.ok(app.includes("${esc(greeting())}，<span data-nt=\"name\">${esc(state.me?.name || '')}</span>"), '問候用全名');
   assert.ok(!/const shortName = /.test(app), '不再去掉姓');
   console.log(`i18n-test：全部通過（${keys.length} 段中文都有英文）`);
 } catch (e) {

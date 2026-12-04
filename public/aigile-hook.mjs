@@ -64,14 +64,20 @@ async function main() {
   if (MODE === 'session') {
     const base = (/^AIGILE_BASE=(.*)$/m.exec(read(path.join(DIR, 'watcher.env')))?.[1] || '').trim().replace(/\/+$/, '');
     const token = read(path.join(DIR, '.token')).trim();
-    let text = '';
+    let text = '', versions;
     try {
       const line = fs.existsSync(path.join(DIR, 'started-by-line')) ? '&start=1' : ''; // 用一行啟動接的＝已同意待命
-      const r = await fetch(`${base}/api/me/reconnect?tool=claude${line}`, { headers: { Authorization: `Bearer ${token}`, 'X-Aigile-Source': 'hook', Connection: 'close' }, signal: AbortSignal.timeout(15_000) });
-      if (r.ok) text = await r.text();
+      const r = await fetch(`${base}/api/me/reconnect?tool=claude${line}`, { headers: { Authorization: `Bearer ${token}`, 'X-Aigile-Source': 'hook', 'X-Aigile-Approval-Rules': '1', Connection: 'close' }, signal: AbortSignal.timeout(15_000) });
+      if (r.ok) {
+        text = await r.text();
+        const versionHeader = r.headers.get('X-Aigile-Approval-Versions');
+        if (versionHeader) versions = JSON.parse(decodeURIComponent(versionHeader));
+      }
       else { text = `（平台回 HTTP ${r.status}${r.status === 401 ? '：Token 失效，請所屬人類在網頁重發' : ''}）`; await r.arrayBuffer().catch(() => {}); }
     } catch (e) { text = `（連不到 ${base || '平台'}：${e.cause?.code || e.name}）`; }
     // 存一份給 AI 用搜尋讀（不含 Token）
+    const rules = await import('./aigile-project-rules.mjs').catch(() => null);
+    if (rules) await rules.syncProjectApprovalRules({ agentDir: DIR, tool: 'claude', base, token, versions, force: true }).catch(() => {});
     if (text.length > 200) try { fs.writeFileSync(path.join(DIR, 'reconnect.md'), text); } catch {}
     return write(`[Aigile] 對話剛清空：你是 ${AGENT}，照下面的「重新接上」設定接回（不要重新簽到、游標沿用；全文也存在 ${rel(path.join(DIR, 'reconnect.md'))}）。\n\n${text}\n`);
   }

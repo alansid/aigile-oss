@@ -218,8 +218,16 @@ async function syncSkills() {
 if (SKILLS_ONLY) { await syncSkills(); out('完成：技能已同步。'); } else {
 fs.mkdirSync(path.join('.aigile', 'watcher'), { recursive: true });
 let changed = false;
-const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs"];
+const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs", "aigile-project-rules.mjs"];
 if (bundled && Object.keys(cfg.files || {}).some(name => !bundleFiles.includes(name))) fail('版本', '站台要求未隨 CLI 發行的檔案', '請更新 Aigile CLI');
+// 寫入前核對站台的雜湊；站台專用版不同時停止，開源通用版不同時明確提醒。
+if (bundled) {
+  let edition = null; try { edition = JSON.parse(fs.readFileSync(new URL('./edition.json', import.meta.url), 'utf8')); } catch {}
+  const want = { ...cfg.files, ...cfg.extras, ...(cfg.setup ? { 'aigile-setup.mjs': cfg.setup } : {}), ...(cfg.poll ? { 'poll.mjs': cfg.poll } : {}) };
+  const differ = Object.keys(want).filter(name => { try { return sha(fs.readFileSync(new URL('./' + name, import.meta.url))) !== want[name]; } catch { return true; } });
+  if (differ.length && edition?.base) fail('版本', `CLI 內建的接入腳本跟站台不同（${differ.join('、')}），沒有改動這個資料夾的腳本`, '請更新 Aigile CLI 再試');
+  if (differ.length) out(`! CLI 內建的接入腳本跟站台的版本不同（${differ.join('、')}），照用 CLI 內建的`);
+}
 const files = bundled ? Object.fromEntries(bundleFiles.filter(name => name !== 'poll.mjs').map(name => [name,true])) : { ...cfg.files };
 if (restMode) {
   if (!fileTok || !cfg.poll) fail('REST', '缺少本機身分檔或輪詢工具雜湊。', 'Check the agent token file and platform version.');
@@ -412,6 +420,12 @@ if (TOOL === 'claude') {
   }
 }
 if (TOOL === 'antigravity') antigravityWorkspace();
+if (['claude', 'codex', 'antigravity'].includes(TOOL) && files['aigile-project-rules.mjs']) {
+  try {
+    const { syncProjectApprovalRules } = await import(pathToFileURL(path.resolve('.aigile', 'watcher', 'aigile-project-rules.mjs')).href);
+    await syncProjectApprovalRules({ agentDir: DIR, tool: TOOL, base: BASE, token: TOKEN, versions: cfg.approvalRuleVersions, force: true });
+  } catch { out('! 專案核准規則無法寫入，受保護事項先在 AI 視窗問所屬人類'); }
+}
 fs.writeFileSync(path.join(DIR, 'transport.txt'), restMode ? 'rest' : 'mcp');
 
 function antigravityMcp(mcpPath) {

@@ -18,7 +18,7 @@ try {
   const look = () => J(`(() => { const b = [...document.querySelectorAll('${pv}')].find(e => e.textContent.includes('END-MARK')), t = b.querySelector('.ask-pv-t'), row = b.closest('.sugg-row'), lh = parseFloat(getComputedStyle(t).lineHeight);
     const pos = s => { const r = row.querySelector(s).getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; };
     return { open: b.getAttribute('aria-expanded') === 'true', text: t.textContent, h: t.getBoundingClientRect().height, lh, clamped: t.scrollHeight > t.clientHeight + 1,
-      goto: pos('[data-note-goto]'), ack: pos('[data-note-ack]'), hscroll: document.documentElement.scrollWidth > innerWidth + 1 }; })()`);
+      goto: pos('[data-note-goto], [data-card-goto]'), ack: pos('[data-note-ack]'), hscroll: document.documentElement.scrollWidth > innerWidth + 1 }; })()`);
 
   for (const w of [1280, 375]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: w < 600 ? 812 : 900, deviceScaleFactor: 1, mobile: w < 600 });

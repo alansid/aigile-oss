@@ -49,7 +49,7 @@ try {
     ({ id, name, action, assignee, completion, dependsOn, skipWhen: 'never', approval });
   const flows = [
     { id: 'release', name: 'Release', emergency: false, isDefault: true, cardTypes: [], steps: [
-      step('dev', 'Develop', 'develop'), step('review', 'Review', 'review', 'reviewPassed', ['dev']), step('ux', 'UX', 'ux', 'acceptancePassed', ['dev']),
+      step('dev', 'Develop', 'develop'), step('review', 'Review', 'custom', 'reviewPassed', ['dev']), step('ux', 'UX', 'ux', 'acceptancePassed', ['dev']),
     ] },
     { id: 'urgent', name: 'Urgent', emergency: true, isDefault: true, cardTypes: [], steps: [step('triage', 'Triage', 'develop')] },
   ];
@@ -103,7 +103,7 @@ try {
   if (findBrowser()) {
     const { login, js, cdp } = await kit.browser(1280, 900);
     async function shot(name) {
-      const dir = process.env.PLAT498_SHOTS;
+      const dir = process.env.RELEASE_BATCH_SHOTS;
       if (!dir) return;
       mkdirSync(dir, { recursive: true });
       const capture = await cdp('Page.captureScreenshot', { format: 'png' });

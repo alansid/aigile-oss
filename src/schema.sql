@@ -777,3 +777,151 @@ CREATE TABLE IF NOT EXISTS card_exceptions (
   at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_card_exceptions_card ON card_exceptions (card_seq, seq);
+
+-- 新版流程每張卡的快照、步驟事件與大小紀錄。
+-- 每張卡鎖的流程版本與快照（開關打開、流程有新版步驟時才寫）
+CREATE TABLE IF NOT EXISTS card_flows (
+  card_seq INTEGER PRIMARY KEY,
+  flow_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  snapshot TEXT NOT NULL,
+  from_step TEXT,
+  set_by TEXT NOT NULL,
+  at TEXT NOT NULL,
+  state TEXT -- 流程算好的欄與那一句話（JSON），看板讀這個，不逐張現算
+);
+-- 條件的回報、點頭、退件、退回、升級、放行、換版；退回計次、作廢重簽都從這張算
+CREATE TABLE IF NOT EXISTS card_step_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_seq INTEGER NOT NULL,
+  step_id TEXT NOT NULL,
+  condition_id TEXT,
+  ev TEXT NOT NULL,
+  round INTEGER,
+  value TEXT,
+  reason TEXT,
+  by_id TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_card_step_events_card ON card_step_events (card_seq, seq);
+-- 卡片大小（沒設＝大改、沒動資料庫）；不改 cards 表，每次改都留一列
+CREATE TABLE IF NOT EXISTS card_sizes (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  card_seq INTEGER NOT NULL,
+  size TEXT NOT NULL,
+  touches_db INTEGER NOT NULL,
+  reason TEXT,
+  by_id TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_card_sizes_card ON card_sizes (card_seq, seq);
+
+-- 流程的通知、呼叫 API、跑腳本的執行紀錄與重試。只加一張新表，舊表不動
+CREATE TABLE IF NOT EXISTS flow_runs (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  card_seq INTEGER NOT NULL,
+  step_id TEXT NOT NULL,
+  kind TEXT NOT NULL,              -- notify | api | script
+  ev TEXT NOT NULL,                -- start | done | back | stuck | run
+  ref TEXT NOT NULL,               -- 通知對象（JSON）、連線 id、腳本 id
+  dedupe TEXT NOT NULL UNIQUE,     -- 同一件事只排一次
+  state TEXT NOT NULL,             -- queued | sending | waiting | ok | failed | off
+  tries INTEGER NOT NULL DEFAULT 0,
+  max_tries INTEGER NOT NULL DEFAULT 1,
+  next_at INTEGER,                 -- 排程下次要看的時間（重送、逾時）
+  launcher_id TEXT,
+  claim_hash TEXT,
+  result TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_flow_runs_card ON flow_runs (card_seq);
+CREATE INDEX IF NOT EXISTS idx_flow_runs_open ON flow_runs (next_at) WHERE state IN ('queued', 'sending', 'waiting');
+
+-- 對外投遞與收件紀錄；不改既有流程執行表。
+CREATE TABLE IF NOT EXISTS flow_deliveries (
+  id TEXT PRIMARY KEY,
+  project TEXT NOT NULL,
+  conn_id TEXT,
+  conn_name TEXT,
+  kind TEXT NOT NULL,
+  event TEXT NOT NULL,
+  card_seq INTEGER,
+  card_key TEXT,
+  input TEXT,
+  state TEXT NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0,
+  max_tries INTEGER NOT NULL DEFAULT 1,
+  next_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  target_hash TEXT,
+  request TEXT,
+  response TEXT,
+  status INTEGER,
+  ms INTEGER,
+  error TEXT,
+  replayable INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_flow_deliveries_history ON flow_deliveries (project, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_flow_deliveries_conn ON flow_deliveries (project, conn_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_flow_deliveries_due ON flow_deliveries (next_at) WHERE next_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_flow_deliveries_expiry ON flow_deliveries (created_at);
+
+-- BEGIN SQLITE DELIVERY TRIGGERS
+-- 跟著卡片、審查交易排入。直接 SQL、流程自動轉狀態、人工操作都走同一個出口。
+CREATE TRIGGER IF NOT EXISTS flow_deliver_card_created AFTER INSERT ON cards BEGIN
+  INSERT INTO flow_deliveries (id, project, conn_id, conn_name, kind, event, card_seq, input, state, max_tries, next_at, created_at, updated_at)
+  SELECT 'dlv_' || lower(hex(randomblob(16))), NEW.project, json_extract(j.value, '$.id'),
+    json_extract(j.value, '$.name'), 'event', e.name, NEW.seq,
+    json_object('title', NEW.title, 'status', NEW.status, 'ownerId', NEW.owner_id, 'endpoint', json_extract(j.value, '$.urlEnc'), 'at', NEW.created_at),
+    'queued', 1 + coalesce(json_extract(j.value, '$.retry'), 2), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  FROM app_settings a, json_each(a.value, '$.conns') j, (SELECT 'card.created' AS name) e
+  WHERE a.key = 'flowExt:' || NEW.project AND json_extract(a.value, '$.on') = 1
+    AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'restore_state')
+    AND coalesce(json_extract(j.value, '$.enabled'), 1) = 1
+    AND coalesce(json_extract(j.value, '$.kind'), 'notify') <> 'act'
+    AND e.name IN (SELECT value FROM json_each(j.value, '$.subscriptions'))
+    AND ((coalesce(json_array_length(j.value, '$.cardTypes'), 0) = 0 AND NEW.type <> '人類紀錄')
+      OR NEW.type IN (SELECT value FROM json_each(j.value, '$.cardTypes')));
+END;
+
+CREATE TRIGGER IF NOT EXISTS flow_deliver_card_updated AFTER UPDATE OF status, owner_id ON cards
+WHEN OLD.status IS NOT NEW.status OR OLD.owner_id IS NOT NEW.owner_id
+BEGIN
+  INSERT INTO flow_deliveries (id, project, conn_id, conn_name, kind, event, card_seq, input, state, max_tries, next_at, created_at, updated_at)
+  SELECT 'dlv_' || lower(hex(randomblob(16))), NEW.project, json_extract(j.value, '$.id'),
+    json_extract(j.value, '$.name'), 'event', e.name, NEW.seq,
+    json_object('title', NEW.title, 'status', NEW.status, 'ownerId', NEW.owner_id, 'endpoint', json_extract(j.value, '$.urlEnc'), 'at', NEW.updated_at),
+    'queued', 1 + coalesce(json_extract(j.value, '$.retry'), 2), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  FROM app_settings a, json_each(a.value, '$.conns') j, (SELECT 'card.status' AS name WHERE OLD.status IS NOT NEW.status
+    UNION ALL SELECT 'card.owner' WHERE OLD.owner_id IS NOT NEW.owner_id
+    UNION ALL SELECT 'card.closed' WHERE NEW.status = '已完成' AND OLD.status IS NOT NEW.status) e
+  WHERE a.key = 'flowExt:' || NEW.project AND json_extract(a.value, '$.on') = 1
+    AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'restore_state')
+    AND coalesce(json_extract(j.value, '$.enabled'), 1) = 1
+    AND coalesce(json_extract(j.value, '$.kind'), 'notify') <> 'act'
+    AND e.name IN (SELECT value FROM json_each(j.value, '$.subscriptions'))
+    AND ((coalesce(json_array_length(j.value, '$.cardTypes'), 0) = 0 AND NEW.type <> '人類紀錄')
+      OR NEW.type IN (SELECT value FROM json_each(j.value, '$.cardTypes')));
+END;
+
+CREATE TRIGGER IF NOT EXISTS flow_deliver_review AFTER INSERT ON card_reviews
+WHEN NEW.ev IN ('request', 'pass', 'changes')
+BEGIN
+  INSERT INTO flow_deliveries (id, project, conn_id, conn_name, kind, event, card_seq, input, state, max_tries, next_at, created_at, updated_at)
+  SELECT 'dlv_' || lower(hex(randomblob(16))), NEW.project, json_extract(j.value, '$.id'),
+    json_extract(j.value, '$.name'), 'event', e.name, c.seq,
+    json_object('title', c.title, 'status', c.status, 'ownerId', c.owner_id, 'endpoint', json_extract(j.value, '$.urlEnc'), 'at', NEW.at),
+    'queued', 1 + coalesce(json_extract(j.value, '$.retry'), 2), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER), CAST(unixepoch('subsec') * 1000 AS INTEGER)
+  FROM cards c, app_settings a, json_each(a.value, '$.conns') j, (SELECT 'review.' || NEW.ev AS name) e
+  WHERE c.seq = NEW.card_seq AND c.project = NEW.project AND a.key = 'flowExt:' || NEW.project AND json_extract(a.value, '$.on') = 1
+    AND NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'restore_state')
+    AND coalesce(json_extract(j.value, '$.enabled'), 1) = 1
+    AND coalesce(json_extract(j.value, '$.kind'), 'notify') <> 'act'
+    AND e.name IN (SELECT value FROM json_each(j.value, '$.subscriptions'))
+    AND ((coalesce(json_array_length(j.value, '$.cardTypes'), 0) = 0 AND c.type <> '人類紀錄')
+      OR c.type IN (SELECT value FROM json_each(j.value, '$.cardTypes')));
+END;
+-- END SQLITE DELIVERY TRIGGERS

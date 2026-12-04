@@ -95,10 +95,29 @@ try {
   assert.ok(/fileURLToPath\(import\.meta\.url\) === fs\.realpathSync\(process\.argv\[1\]\)/.test(src), '被 import 時不連 wrangler');
 
   // 8. 程式附的升級檔、openNodeDb
-  listMigrations(fileURLToPath(new URL('../migrations/', import.meta.url))); // 不合規則會丟錯
+  const builtinDir = fileURLToPath(new URL('../migrations/', import.meta.url));
+  const builtin = listMigrations(builtinDir);
   const odb = openNodeDb(path.join(tmp, 'open.db'), { legacyProjects: false });
   assert.ok(await odb.get("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"), 'openNodeDb 走升級機制');
   odb.close();
+  // 舊自架站有資料時，新增流程的三份升級依序套用，既有資料仍可讀。
+  const priorSchema = BASE.split('-- 新版流程每張卡的快照、步驟事件與大小紀錄。')[0];
+  assert.notEqual(priorSchema, BASE);
+  const previous = dirOf('previous-flow-schema', Object.fromEntries(builtin.filter(f => Number(f.name.slice(0, 3)) < 27).map(f => [f.name, f.sql])));
+  const legacy = new DatabaseSync(path.join(tmp, 'before-flow.db'));
+  try {
+    migrateNode(legacy, { schema: priorSchema, dir: previous });
+    legacy.exec("INSERT INTO projects (id, name, created_at) VALUES ('fixture', '原本的專案', '2026-01-01')");
+    assert.ok(!hasTable(legacy, 'card_flows'));
+    assert.deepEqual(migrateNode(legacy, { schema: BASE, dir: builtinDir }).applied,
+      ['027_flow_v2.sql', '028_flow_runs.sql', '029_flow_deliveries.sql']);
+    assert.ok(['card_flows', 'card_step_events', 'card_sizes', 'flow_runs', 'flow_deliveries'].every(t => hasTable(legacy, t)));
+    assert.equal(legacy.prepare("SELECT name FROM projects WHERE id = 'fixture'").get().name, '原本的專案');
+    assert.equal(legacy.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'flow_deliver_%'").get().n, 3);
+    assert.deepEqual(migrateNode(legacy, { schema: BASE, dir: builtinDir }).applied, []);
+  } finally {
+    legacy.close();
+  }
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(pkg.scripts['cf:db:migrate'], /scripts\/migrate\.js/);
   assert.match(pkg.scripts.deploy, /scripts\/migrate\.js/, 'deploy 先套升級');

@@ -37,14 +37,32 @@ function noRedirect(response) {
   return response;
 }
 
-// The origin is fixed. Never forward a project URL, user credentials, or a redirect.
-export async function fetchReviewChanges(repo, version, { fetchImpl = fetch, allowContent = false, token = '' } = {}) {
-  if (!/^[a-f0-9]{40}$/.test(version)) throw new Error('這是差異指紋，Git 主機需要完整的 commit SHA');
+function githubRepoApi(repo) {
   const match = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)\/?$/.exec(repo?.url || '');
   if (!match) throw new Error('這個程式庫尚未設定支援的唯讀 Git 連線');
   const slug = match[2].replace(/\.git$/, '');
   if (!slug || slug === '.' || slug === '..') throw new Error('程式庫網址無效');
-  const baseUrl = 'https://api.github.com/repos/' + match[1] + '/' + slug + '/commits/' + version;
+  return 'https://api.github.com/repos/' + match[1] + '/' + slug;
+}
+
+export async function includesCommit(repo, childSha, deploymentSha, { fetchImpl = fetch, token = '' } = {}) {
+  if (![childSha, deploymentSha].every(sha => /^[a-f0-9]{40}$/.test(sha))) throw new Error('需要完整的 commit SHA');
+  if (childSha === deploymentSha) return true;
+  const response = noRedirect(await fetchImpl(githubRepoApi(repo) + '/compare/' + childSha + '...' + deploymentSha + '?per_page=1', {
+    signal: AbortSignal.timeout(15000), redirect: MANUAL, headers: ghHeaders(token, { Accept: 'application/vnd.github+json' })
+  }));
+  if (!response.ok) throw new Error(ghError(response.status, token, '找不到要核對的提交'));
+  const result = await readPage(response);
+  if (result.base_commit?.sha !== childSha || !['ahead', 'identical', 'behind', 'diverged'].includes(result.status)) {
+    throw new Error('Git 主機回傳的比較版本不符');
+  }
+  return result.merge_base_commit?.sha === childSha && ['ahead', 'identical'].includes(result.status);
+}
+
+// The origin is fixed. Never forward a project URL, user credentials, or a redirect.
+export async function fetchReviewChanges(repo, version, { fetchImpl = fetch, allowContent = false, token = '' } = {}) {
+  if (!/^[a-f0-9]{40}$/.test(version)) throw new Error('這是差異指紋，Git 主機需要完整的 commit SHA');
+  const baseUrl = githubRepoApi(repo) + '/commits/' + version;
   const files = [], patches = [];
   const encoder = new TextEncoder();
   const signal = AbortSignal.timeout(15000);

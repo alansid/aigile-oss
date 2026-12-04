@@ -109,9 +109,16 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     await setKb(d.id, KB_TEXT_EXTS.includes(d.ext) ? 'pending' : 'original');
     background(KB_TEXT_EXTS.includes(d.ext) ? indexDoc(d, bytes, by) : kbHooks.afterIndex?.(d.id, by)); // 例如圖片，也可以整理（AI 讀原檔）
   }
-  const kbOnly = async (ctx, me, pj, what) => { if (!(await kbManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', `只有專案 leader 或群組管理員能${what}`); };
+  const kbOnly = async (ctx, me, pj, what) => { if (!(await kbManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', `只有專案負責人或群組管理員能${what}`); };
   const folderView = f => ({ folderId: f.id, name: f.name, parentId: f.parent_id || null, createdAt: f.created_at, createdBy: f.created_by });
 
+  // 讀取成本：總容量要掃整張 docs（12/1 一天讀取最多的一條），每份程式記 10 分鐘、自己上傳的加上去；快滿（超過九成）才每次都算準的
+  const USAGE_MS = 10 * 60_000;
+  let usage = null; // { bytes, at }
+  async function usedBytes(add = 0) {
+    if (!usage || Date.now() - usage.at > USAGE_MS || usage.bytes + add > maxTotalBytes * 0.9) usage = { bytes: (await db.get('SELECT COALESCE(SUM(size), 0) AS s FROM docs WHERE deleted_at IS NULL')).s, at: Date.now() };
+    return usage.bytes;
+  }
   // 清單：整個專案的資料夾與文件一次給（前端自己組樹）
   route('GET', '/api/projects/:id/docs', async ({ ctx, me, params }) => {
     const pj = params.id;
@@ -120,7 +127,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     const people = await peopleMap(ctx);
     const folders = await db.all('SELECT * FROM doc_folders WHERE project = ? AND deleted_at IS NULL ORDER BY name', pj);
     const docs = await db.all('SELECT * FROM docs WHERE project = ? AND deleted_at IS NULL' + visibleDocs(me) + ' ORDER BY name', pj);
-    const used = (await db.get('SELECT COALESCE(SUM(size), 0) AS s FROM docs WHERE deleted_at IS NULL')).s;
+    const used = await usedBytes();
     const marks = (await kbHooks.docMarks?.(pj, docs)) || new Map(); // 已整理／可能過時／排在整理卡
     return {
       project: pj, folders: folders.filter(f => me.kind === 'human' || !f.parent_id?.startsWith('card-files:') || docs.some(d => d.folder_id === f.id)).map(folderView), items: docs.map(d => { const v = docView(d, people), m = marks.get(d.id); if (m) Object.assign(v.kb, m); return v; }),
@@ -156,7 +163,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     requireStore();
     const q = url.searchParams;
     const toKb = ['true', '1', 'yes'].includes(String(q.get('kb')).toLowerCase());
-    if (toKb) await kbOnly(ctx, me, pj, '把文件放進知識庫（不帶 kb 會上傳成一般專案文件，再請 leader 加入）');
+    if (toKb) await kbOnly(ctx, me, pj, '把文件放進知識庫（不帶 kb 會上傳成一般專案文件，再請專案負責人加入）');
     const noCurate = toKb && ['false', '0', 'no'].includes(String(q.get('curate')).toLowerCase());
     let card = null, noteId = null;
     if (q.has('cardId')) {
@@ -176,7 +183,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     let folderId = readFolderId(q.get('folderId')) || null;
     if (folderId?.startsWith('card-files:')) throw invalid('附件由卡片指定保存位置');
     if (folderId) await folderOf(pj, folderId);
-    const used = (await db.get('SELECT COALESCE(SUM(size), 0) AS s FROM docs WHERE deleted_at IS NULL')).s;
+    const used = await usedBytes(bytes.length);
     if (used + bytes.length > maxTotalBytes) throw await reject(507, 'STORAGE_FULL', `文件區總容量已達 ${formatBytes(maxTotalBytes)} 上限（已用 ${formatBytes(used)}），請先刪掉不用的文件`);
     const id = randId('doc'), at = nowIso();
     const hash = await sha256(bytes);
@@ -194,6 +201,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     if (card) changes.push(['INSERT INTO card_attachments (doc_id, card_seq, note_id, human_only) VALUES (?,?,?,?)', [id, card.seq, noteId, card.type === '人類紀錄' ? 1 : 0]]);
     try { await db.batch(changes); }
     catch (error) { await docStorage.delete(`docs/${id}`).catch(() => {}); throw error; }
+    if (usage) usage.bytes += bytes.length;
     if (toKb) await startIndex({ id, project: pj, ext: info.ext, sha256: hash }, bytes, me); // 背景抽字，不擋上傳
     const d = await db.get('SELECT * FROM docs WHERE id = ?', id);
     await audit('upload', me, { ...d, declared: declared ? 1 : 0 }, {});
@@ -259,7 +267,8 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     const attachment = await attachmentOwner(me, d);
     await docStorage.delete(`docs/${d.id}`);
     await db.run('UPDATE docs SET deleted_at = ?, deleted_by = ? WHERE id = ?', nowIso(), me.id, d.id);
-    await db.run('DELETE FROM kb_chunks WHERE doc_id = ?', d.id); 
+    usage = null; // 刪了就重算，清單上的已用容量才對
+    await db.run('DELETE FROM kb_chunks WHERE doc_id = ?', d.id);
     await kbHooks.afterDelete?.(d, me); // 引用它的知識頁標可能過時
     await audit('delete', me, { ...d, declared: 1 });
     if (!attachment) await event(pj, me, `${me.name} 刪除文件「${d.name}」（${await pathOf(pj, d.folder_id)}）`);
@@ -357,8 +366,8 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
   // 分段讀抽出的文字：from（段落序號，預設 0）、limit（預設 5，最多 20）。沒抽字的回原因（只有原檔＝給下載網址，AI 自己讀原檔）
   const KB_NOTE = {
     pending: '還在抽字，請稍後再讀', original: '這份只有原檔（例如圖片）：請下載原檔用你自己的讀檔工具打開；讀不了就照實寫「無法讀取」',
-    secret: '含疑似密鑰，未建立索引：不提供文字', failed: '抽字失敗：請專案 leader／管理員按「補建索引」重試', full: '全站知識庫字數已滿，這份沒有抽字',
-    none: '舊文件還沒建索引：請專案 leader／管理員按「補建索引」',
+    secret: '含疑似密鑰，未建立索引：不提供文字', failed: '抽字失敗：請專案負責人／管理員按「補建索引」重試', full: '全站知識庫字數已滿，這份沒有抽字',
+    none: '舊文件還沒建索引：請專案負責人／管理員按「補建索引」',
     off: '這份是一般專案文件，不在知識庫、沒有抽字：本機轉接腳本會把原檔下載下來（localPath），請用你自己的讀檔工具讀全文；讀不了就照實寫「無法讀取」',
   };
   route('GET', '/api/projects/:id/docs/:docId/text', async ({ me, url, params }) => {

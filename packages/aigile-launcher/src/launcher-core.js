@@ -8,6 +8,7 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { handleScripts, scriptHeaders, scriptMain, stopScripts } from './scripts.js';
 
 export const ALLOWED_TOOLS = ['claude', 'codex', 'antigravity'];
 const FORBIDDEN_JOB_KEYS = ['command', 'cmd', 'script', 'eval', 'exec', 'url', 'download', 'shell', 'args', 'code'];
@@ -85,7 +86,7 @@ function folderControlVersion(folder, base, home) {
     const binding = readJsonFile(path.join(dir,'launcher-binding.json'),null);
     if (!binding?.jobId || !pathEqual(binding.folder,folder)) return 0;
     const watcher = path.join(agents,'watcher','watcher.mjs');
-    const bundled = path.join(path.dirname(bundledStarter),'watcher.mjs');
+    const bundled = path.join(bundledDir(base),'watcher.mjs');
     if (!fs.existsSync(watcher) || !fs.readFileSync(watcher).equals(fs.readFileSync(bundled))) return 0;
     if (!modern && fs.existsSync(path.join(dir,'watcher.pid'))) {
       const pid = Number(fs.readFileSync(path.join(dir,'watcher.pid'),'utf8'));
@@ -220,7 +221,12 @@ export function defaultSpawnTerminal(spec) {
   return { pid: child.pid || 0 };
 }
 
-const bundledStarter = fileURLToPath(new URL('../runtime/aigile-start.mjs', import.meta.url));
+// 有站台專用版時依網址選用，其餘站台用開源版。
+const runtimeRoot = fileURLToPath(new URL('../runtime/', import.meta.url));
+export function bundledDir(base, root = runtimeRoot) {
+  const site = readJsonFile(path.join(root, 'site', 'edition.json'), null);
+  return path.join(root, site?.base && site.base === String(base || '').replace(/\/+$/, '') ? 'site' : 'oss');
+}
 
 export async function executeLaunchJob(job, { home = launcherHome(), base = '', token = '', spawnTerminal = defaultSpawnTerminal, fetchFn = fetch } = {}) {
   const ack = async (status, detail = '') => {
@@ -250,6 +256,7 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
   if (!ALLOWED_TOOLS.includes(job.tool)) return ack('refused', 'tool not allowed');
   const entry = { folder: local.folder, agent: job.agent, tool: job.tool };
   try {
+    const bundledStarter = path.join(bundledDir(base), 'aigile-start.mjs');
     if (!base || !token || !fs.existsSync(bundledStarter)) return ack('refused', 'launcher_update_required');
     await checkLauncherVersion(base, fetchFn);
     const spec = buildLaunchSpec(entry, base);
@@ -299,7 +306,7 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
     }
   }
   const r = await fetchFn(`${cfg.base.replace(/\/+$/, '')}/api/launcher/poll`, {
-    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
+    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', ...scriptHeaders(home), ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
     signal: AbortSignal.timeout(15_000),
   });
   if (r.status === 401) throw new Error('LAUNCHER_DISABLED: 啟動器已停用，請重新配對');
@@ -319,7 +326,8 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
   for (const job of data.jobs || []) {
     results.push(await executeLaunchJob(job, { home, base: cfg.base, token: cfg.token, spawnTerminal, fetchFn }));
   }
-  return { ...data, results };
+  const script = await handleScripts(data, { home, cfg, fetchFn, log: entry => appendLocalLog(entry, home) }).catch(() => null);
+  return { ...data, results, script };
 }
 
 function parseOpts(argv) {
@@ -396,8 +404,9 @@ function siteProfiles(root) {
   return homes.map(home => ({ home, cfg: readConfig(home) })).filter(profile => profile.cfg?.base);
 }
 
-export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerminal = defaultSpawnTerminal } = {}) {
+export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerminal = defaultSpawnTerminal, askOwner = null } = {}) {
   let home = launcherHome(env);
+  if (argv[0] === 'script') return scriptMain(argv.slice(1), { profiles: siteProfiles(home), fetchFn, env, ...(askOwner ? { ask: askOwner } : {}) });
   const { pos, opts } = parseOpts(argv);
   const cmd = pos[0] || 'help';
 
@@ -516,6 +525,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
     const instanceFile = path.join(home,'daemon-instance.json');
     writePrivateJson(instanceFile, { pid:process.pid, nonce, version:packageVersion });
     const cleanup = () => {
+      stopScripts(home);
       if (readJsonFile(instanceFile,null)?.nonce === nonce) fs.rmSync(instanceFile,{force:true});
       process.exit(0);
     };
@@ -548,6 +558,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
   npx aigile-cli https://example.com --otp 網頁給的一次性碼
   npx aigile-cli start | status | stop [站台網址]
   npx aigile-cli add [站台網址]
+  npx aigile-cli script add | list | remove | log
   npx aigile-launcher list | status | logs | run | uninstall`);
   return 0;
 }

@@ -55,7 +55,7 @@ export const packMeta = r => { const s = r?.files ?? r?.pack_meta; if (typeof s 
 export function registerSkills({ route, db, ApiError, invalid, readJson, randId, nowIso, sha256, peopleMap, projectsOf, PROJECTS, nameOf,
   loadLeaders, adminOf, assertNoSecret, writeDm, myAi, requireHuman, loadReadOnly = async () => ({}), roIn = () => false, readOnlyError = null, setupSha = '', roleDefsMap = async () => ({}), storage = null }) {
   const bytes = s => new TextEncoder().encode(s).length;
-  const TPL_HINT = `CASE WHEN substr(files, 1, 1) = '[' AND instr(files, '\\n  ${TEMPLATE_MARK}:') > 0 THEN substr(files, instr(files, '\\n  ${TEMPLATE_MARK}:'), 100) END AS tpl`; // 範本標記那一小段（PLAT-365；JSON 裡 frontmatter 縮排那一行，其他檔隨口提到不算）
+  const TPL_HINT = `CASE WHEN substr(files, 1, 1) = '[' AND instr(files, '\\n  ${TEMPLATE_MARK}:') > 0 THEN substr(files, instr(files, '\\n  ${TEMPLATE_MARK}:'), 100) END AS tpl`; // 範本標記那一小段（JSON 裡 frontmatter 縮排那一行，其他檔隨口提到不算）
   // 這個技能發不發給這隻 AI——安裝、私訊主人、同名檢查、待允許數、安裝統計都用這一個判斷
   // 一定要：啟用中的 AI、在技能的專案裡；指定 AI 看名單，指定角色看 role_key（平台角色與專案自訂角色都是 role_key）
   const targets = (r, ai) => {
@@ -169,7 +169,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     if (!b) throw new ApiError(500, 'PACK_MISSING', `技能包「${r.name}」的檔案不見了，請重新上傳`);
     return JSON.parse(new TextDecoder().decode(b));
   }
-  // PLAT-365 來自哪個範本：SKILL.md 的 metadata 有 aigile-template: <名稱>@<版本>；latest＝程式裡範本現在的版本（範本拿掉了就 null）
+  // 來自哪個範本：SKILL.md 的 metadata 有 aigile-template: <名稱>@<版本>；latest＝程式裡範本現在的版本（範本拿掉了就 null）
   // 清單查詢只撈 files 欄裡那一小段（TPL_HINT），不整包讀；整列（SELECT *）就直接看 SKILL.md
   const tplView = r => {
     let src = r.tpl ?? null;
@@ -228,7 +228,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     }));
   }
 
-  // ---------- 範本技能（PLAT-365）：跟著程式走，所有專案共用；套用＝複製成本專案技能（前端帶內容走一般上傳） ----------
+  // ---------- 範本技能：跟著程式走，所有專案共用；套用＝複製成本專案技能（前端帶內容走一般上傳） ----------
   // lang=en 給英文版，其他給中文；AI 不用（技能是主人同步給 AI 的）
   route('GET', '/api/skill-templates', async ({ me, url }) => {
     requireHuman(me);
@@ -330,7 +330,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   route('POST', '/api/skills/:id/review', async ({ ctx, me, params, req, base }) => {
     const r = await db.get('SELECT * FROM skills WHERE id = ?', params.id);
     if (!r || !(await canSee(ctx, me, r.project))) throw new ApiError(404, 'NOT_FOUND', '找不到這個技能');
-    if (!(await canManage(ctx, me, r.project))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的 leader 或群組管理員能核准');
+    if (!(await canManage(ctx, me, r.project))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的負責人或群組管理員能核准');
     await assertWritable(me, r.project);
     if (r.uploaded_by === me.id) throw new ApiError(403, 'SELF_REVIEW', '不能核准自己上傳的技能');
     if (r.status !== 'pending') throw new ApiError(409, 'NOT_PENDING', '這個版本已經處理過了');
@@ -349,7 +349,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // 下架：目前上架的版本（含待核准的）全部收起，私訊主人
   route('POST', '/api/projects/:id/skills/:name/remove', async ({ ctx, me, params, base }) => {
     const pj = params.id; requireProject(pj);
-    if (!(await canManage(ctx, me, pj))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的 leader 或群組管理員能下架技能');
+    if (!(await canManage(ctx, me, pj))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的負責人或群組管理員能下架技能');
     await assertWritable(me, pj);
     const cur = await db.get("SELECT project, roles FROM skills WHERE project = ? AND name = ? AND status = 'published'", pj, params.name);
     const r = await db.run("UPDATE skills SET status = 'removed' WHERE project = ? AND name = ? AND status IN ('published', 'pending')", pj, params.name);
@@ -361,7 +361,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // 新加入的 AI 主人收到「有新技能」，被拿掉的收到「不再發給，同步後移除」
   route('PUT', '/api/projects/:id/skills/:name/target', async ({ ctx, me, params, req, base }) => {
     const pj = params.id; requireProject(pj);
-    if (!(await canManage(ctx, me, pj))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的 leader 或群組管理員能改發給誰');
+    if (!(await canManage(ctx, me, pj))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的負責人或群組管理員能改發給誰');
     await assertWritable(me, pj);
     const rows = await db.all("SELECT * FROM skills WHERE project = ? AND name = ? AND status IN ('published', 'pending') ORDER BY version DESC", pj, params.name);
     if (!rows.length) throw new ApiError(404, 'NOT_FOUND', '沒有上架中的這個技能');
@@ -387,12 +387,32 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   async function skillsFor(ai) {
     const pjs = projectsOf(ai).filter(x => PROJECTS.includes(x));
     if (!pjs.length) return [];
-    const rows = (await db.all("SELECT id, project, name, version, description, sha256, size, has_scripts, roles, CASE WHEN substr(files, 1, 1) = '{' THEN files END AS pack_meta FROM skills WHERE status = 'published' AND project IN (SELECT value FROM json_each(?)) ORDER BY name", JSON.stringify(pjs))).filter(r => targets(r, ai));
+    const key = (project, name) => JSON.stringify([project, name]);
+    const turns = await db.all(`SELECT c.project, cf.state FROM card_flows cf JOIN cards c ON c.seq = cf.card_seq
+      WHERE c.project IN (SELECT value FROM json_each(?)) AND c.status NOT IN ('已完成', '已封存')
+      AND cf.state LIKE ? ORDER BY c.seq`, JSON.stringify(pjs.filter(project => !roIn(ai, project))), `%"ai":"${ai.id}"%`);
+    const required = new Map();
+    for (const turn of turns) for (const entry of JSON.parse(turn.state).skillTurns || []) {
+      if (entry.ai !== ai.id) continue;
+      for (const ref of entry.refs) {
+        const k = key(turn.project, ref.name);
+        if (!required.has(k) || (required.get(k) === null && ref.version !== null)) required.set(k, ref.version);
+      }
+    }
+    const candidates = await db.all(`SELECT id, project, name, version, status, description, sha256, size, has_scripts, roles,
+      CASE WHEN substr(files, 1, 1) = '{' THEN files END AS pack_meta FROM skills
+      WHERE (status = 'published' OR (status = 'superseded' AND ? = 1)) AND project IN (SELECT value FROM json_each(?)) ORDER BY name, version DESC`, required.size > 0 ? 1 : 0, JSON.stringify(pjs));
+    const published = new Set(candidates.filter(r => r.status === 'published').map(r => key(r.project, r.name)));
+    const rows = candidates.filter(r => {
+      const k = key(r.project, r.name), version = required.get(k);
+      if (version === undefined) return r.status === 'published' && targets(r, ai);
+      return published.has(k) && (version === null ? r.status === 'published' : r.version === version);
+    });
     const allowed = new Set((await db.all('SELECT skill_id FROM skill_allows WHERE ai_id = ?', ai.id)).map(x => x.skill_id));
     const inst = new Set((await db.all('SELECT skill_id FROM skill_installs WHERE ai_id = ?', ai.id)).map(x => x.skill_id));
     // 249：有指定（角色或 AI）的裝到 AI 自己的代號資料夾（own）；所有 AI 的照 --tool 裝共用區
     // to：發給誰（all／roles／ais），我的 AI 顯示用；指定 AI 時不列別隻的 id
-    return rows.map(r => { const t = targetOf(r); return { skillId: r.id, project: r.project, name: r.name, version: r.version, description: r.description, kind: packMeta(r) ? 'pack' : 'skill', roles: t.roles, own: isTargeted(t) || !!packMeta(r), to: t.ais.length ? 'ais' : t.roles.length ? 'roles' : 'all', sha256: r.sha256, size: r.size,
+    return rows.map(r => { const t = targetOf(r); return { skillId: r.id, project: r.project, name: r.name, version: r.version, description: r.description, kind: packMeta(r) ? 'pack' : 'skill', roles: t.roles, own: required.has(key(r.project, r.name)) || isTargeted(t) || !!packMeta(r), to: t.ais.length ? 'ais' : t.roles.length ? 'roles' : 'all', sha256: r.sha256, size: r.size,
       hasScripts: !!r.has_scripts, scripts: r.has_scripts || 0, allowed: !r.has_scripts || allowed.has(r.id), install: !r.has_scripts || allowed.has(r.id), installed: inst.has(r.id) }; });
   }
   route('GET', '/api/me/skills', async ({ me }) => {

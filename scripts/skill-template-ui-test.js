@@ -1,4 +1,4 @@
-// 畫面測試（真的瀏覽器，PLAT-365）：「＋ 新增技能」視窗／空專案卡的範本 → 套用（改內容）→ 上架 → 卡片標「📚 來自範本 v1」
+// 畫面測試（真的瀏覽器）：「＋ 新增技能」視窗／空專案卡的範本 → 套用（改內容）→ 上架 → 卡片標「📚 來自範本 v1」
 // → 範本有新版時卡片標「範本有新版」、抽屜有「看範本新版」，打開會附目前的 SKILL.md 對照、發給誰沿用原本的
 // 範本 6 個起有搜尋、分類、推薦；一般成員不能套用；手機 375 不橫向捲動；英文介面給英文範本
 // 用法：node scripts/skill-template-ui-test.js（找不到 Chrome／Edge 就略過）
@@ -44,7 +44,7 @@ try {
   assert.equal(await js("!!document.querySelector('.sk-view [data-sktpl]')"), false, '一般成員的空專案卡沒有範本');
   await click('.sk-bar [data-sknew]');
   await until(() => js("!!document.querySelector('.sk-new-up')"), 8000, '新增視窗');
-  assert.match(await txt('#sk-new-list'), /只有預設專案的 leader 或管理員能套用範本/);
+  assert.match(await txt('#sk-new-list'), /只有預設專案的專案負責人或管理員能套用範本/);
   assert.equal(await js("!!document.querySelector('#sk-new-list [data-sktpl]')"), false);
   await click('[data-sknew-up]');
   await until(() => js("!!document.querySelector('#sk-pj')"), 8000, '選檔案接上傳視窗');
@@ -63,7 +63,7 @@ try {
   assert.match(await js(`${emptyCard}.textContent`), /看全部範本 ›[\s\S]*或 上傳自己的 SKILL\.md ›/);
   assert.equal(await js("document.querySelectorAll('.sk-empty').length"), 1, '「全部」只出一張空專案卡（UX #6576）');
   assert.match(await js(`${emptyCard}.textContent`), /還有 1 個專案沒有技能：第二專案/, '其他沒技能的專案只列名字');
-  await shot('PLAT-365-B1-空專案卡-1280.png', '.sk-empty');
+  await shot('skill-template-B1-空專案卡-1280.png', '.sk-empty');
   await openLib(boss, 'en'); // 英文：其他沒技能的專案那行也是英文
   await click('.sk-chip[data-skf=""]'); // 「全部」才會列其他沒技能的專案
   await until(() => js("document.documentElement.lang === 'en' && !!document.querySelector('.sk-empty-more')"), 8000, '英文空專案卡');
@@ -82,7 +82,7 @@ try {
   await click('[data-sknew-peek="commit-convention"]');
   assert.match(await txt('.sk-new-pre'), /name: commit-convention/, '預覽展開全文');
   await click('[data-sknew-peek="commit-convention"]');
-  await shot('PLAT-365-B2-新增視窗-推薦-1280.png');
+  await shot('skill-template-B2-新增視窗-推薦-1280.png');
   // 搜尋：列表變精簡、點一列在右邊看全文
   await js("(() => { const q = document.querySelector('#sk-new-q'); q.focus(); q.value = '測試'; q.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
   await until(() => js("document.querySelectorAll('.sk-new-item').length >= 1"), 5000, '搜尋結果');
@@ -90,7 +90,7 @@ try {
   assert.equal(await js("document.activeElement.id"), 'sk-new-q', '打字時焦點留在搜尋框');
   assert.match(await txt('.sk-new-pv'), /testing-rules · v1 · 內建範本/);
   assert.match(await txt('.sk-new-pv [data-sktpl]'), /^套用到預設專案$/);
-  await shot('PLAT-365-B3-搜尋與預覽-1280.png');
+  await shot('skill-template-B3-搜尋與預覽-1280.png');
   // 分類：安全只有 1 個；點列換預覽
   await js("(() => { const q = document.querySelector('#sk-new-q'); q.value = ''; q.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
   await click('[data-sknew-cat="security"]');
@@ -111,7 +111,7 @@ try {
   assert.equal(await js("document.querySelector('[data-sksend]').disabled"), false, '可以直接上架');
   // 先改內容：把 50 字改成 40 字
   await js("(() => { const t = document.querySelector('#sk-ap-text'); t.value = t.value.replace('第一行 50 字內', '第一行 40 字內'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
-  await shot('PLAT-365-2-套用編輯-1280.png');
+  await shot('skill-template-2-套用編輯-1280.png');
   // name 改壞 → 不能送
   await js("(() => { const t = document.querySelector('#sk-ap-text'); t.dataset.keep = t.value; t.value = t.value.replace('name: commit-convention', 'name: Bad Name'); t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
   assert.equal(await js("document.querySelector('[data-sksend]').disabled"), true, 'name 不合法不能送');
@@ -128,14 +128,14 @@ try {
   // 3. 回到技能庫：卡片標「📚 來自範本 v1」；新增視窗標「預設專案已套用 v1」、按鈕「再套一次」；「只看還沒套用的」藏起來
   await click('[data-sk-fin]');
   await until(() => js("[...document.querySelectorAll('.sk-card')].some(c => c.textContent.includes('📚 來自範本 v1'))"), 8000, '卡片標範本 v1');
-  await shot('PLAT-365-3-卡片範本標籤-1280.png', '.sk-card');
+  await shot('skill-template-3-卡片範本標籤-1280.png', '.sk-card');
   await js(`document.querySelector('.sk-bar [data-sknew]').dataset.sknew = '預設專案'; true`);
   await click('.sk-bar [data-sknew]');
   await until(() => js("!!document.querySelector('.sk-new-row [data-sktpl=\"commit-convention\"]')"), 8000, '新增視窗');
   assert.equal(await js("document.querySelector('#sk-new-pj').value"), '預設專案');
   assert.equal(await txt('.sk-new-row [data-sktpl="commit-convention"]'), '再套一次');
   assert.match(await js("document.querySelector('.sk-new-row [data-sktpl=\"commit-convention\"]').closest('.sk-new-row').textContent"), /預設專案已套用 v1/);
-  await shot('PLAT-365-B4-已套用再套一次-1280.png');
+  await shot('skill-template-B4-已套用再套一次-1280.png');
   await click('#sk-new-list [data-sknew-all]');
   await until(() => js("document.querySelectorAll('.sk-new-item').length === 7"), 5000, '看全部');
   await click('#sk-new-unused');
@@ -149,7 +149,7 @@ try {
   assert.equal(up.status, 201, JSON.stringify(up.body));
   await openLib(boss);
   await until(() => js("[...document.querySelectorAll('.sk-card')].some(c => c.textContent.includes('範本有新版'))"), 8000, '卡片標範本有新版');
-  await shot('PLAT-365-4a-卡片範本有新版-1280.png', '.sk-card');
+  await shot('skill-template-4a-卡片範本有新版-1280.png', '.sk-card');
   // 新增視窗的範本列：標「範本有新版」、按鈕變「更新」
   await js(`document.querySelector('.sk-bar [data-sknew]').dataset.sknew = '預設專案'; true`);
   await click('.sk-bar [data-sknew]');
@@ -162,7 +162,7 @@ try {
   await js(`document.querySelector('[data-skc="${up.body.skillId}"]').click(), true`);
   await until(() => js("!!document.querySelector('[data-sktplup]')"), 8000, '抽屜有看範本新版');
   assert.match(await txt('.sk-drawer'), /來自範本第 0 版，範本已經有第 1 版：commit-convention/);
-  await shot('PLAT-365-4b-抽屜看範本新版-1280.png', '[data-sktplup]', 'end');
+  await shot('skill-template-4b-抽屜看範本新版-1280.png', '[data-sktplup]', 'end');
   await click('[data-sktplup]');
   await until(() => js("!!document.querySelector('#sk-ap-cur .sk-alert')"), 8000, '附目前版本對照');
   assert.match(await txt('#sk-ap-cur .sk-alert'), /已經有「commit-convention」第 2 版.*上架後會成為第 3 版.*其他 1 個檔照留/);
@@ -174,7 +174,7 @@ try {
   assert.equal(await js("document.querySelector('#sk-ap-cur .sk-ap-old').open"), false, '目前版本預設收起');
   assert.ok(await js("(() => { const sum = document.querySelector('#sk-ap-cur .sk-ap-old summary'); const svg = sum?.querySelector(':scope > svg.ui-chev'); const r = svg?.getBoundingClientRect(); return getComputedStyle(sum, '::before').content === 'none' && !!r && r.width > 0 && r.height > 0; })()"), '目前版本摺疊改用 .ui-chev 可見箭頭（非 ::before）');
   assert.equal(await txt('#sk-ap-cur .sk-ap-new'), '新內容（範本第 1 版，可先改）');
-  await shot('PLAT-365-4c-更新時對照目前版本-1280.png');
+  await shot('skill-template-4c-更新時對照目前版本-1280.png');
   await click('[data-sksend]');
   await until(() => js("!!document.querySelector('.sk-ok')"), 8000, '更新成功');
   const v3 = (await kit.call(boss.token, '/api/skills')).body.items.find(x => x.name === 'commit-convention');
@@ -186,23 +186,23 @@ try {
   await openLib(boss);
   assert.equal(await js('innerWidth'), 375);
   assert.ok(!(await js('document.documentElement.scrollWidth > innerWidth + 1')), '手機技能庫不橫向捲動');
-  await shot('PLAT-365-B1-空專案卡-375.png', '.sk-empty');
+  await shot('skill-template-B1-空專案卡-375.png', '.sk-empty');
   await js(`document.querySelector('.sk-bar [data-sknew]').dataset.sknew = '預設專案'; true`);
   await click('.sk-bar [data-sknew]');
   await until(() => js("document.querySelectorAll('.sk-new-row').length === 3"), 8000, '手機新增視窗');
   assert.ok(!(await js('document.documentElement.scrollWidth > innerWidth + 1')), '手機新增視窗不橫向捲動');
   assert.ok(await js("[...document.querySelectorAll('.sk-new-row .btn')].every(b => b.getBoundingClientRect().right <= innerWidth)"), '按鈕在畫面內');
-  await shot('PLAT-365-B2-新增視窗-375.png');
+  await shot('skill-template-B2-新增視窗-375.png');
   await click('#sk-new-list [data-sknew-all]');
   await until(() => js("!!document.querySelector('.sk-new-pv')"), 5000, '手機看全部');
   assert.ok(await js("document.querySelector('.sk-new-pv').getBoundingClientRect().right <= innerWidth"), '預覽在畫面內');
   assert.match(await txt('.sk-new-rech'), /點一列在下方看全文/, '手機預覽在下方');
-  await shot('PLAT-365-B3-看全部-375.png');
+  await shot('skill-template-B3-看全部-375.png');
   await click('.sk-new-item [data-sktpl="testing-rules"]');
   await until(() => js("!!document.querySelector('#sk-ap-text')"), 8000, '手機套用彈窗');
   assert.ok(!(await js('document.documentElement.scrollWidth > innerWidth + 1')), '手機套用彈窗不橫向捲動');
   assert.ok(await js("document.querySelector('#sk-ap-text').getBoundingClientRect().right <= innerWidth"), '編輯框在畫面內');
-  await shot('PLAT-365-2-套用編輯-375.png');
+  await shot('skill-template-2-套用編輯-375.png');
   await cdp('Emulation.clearDeviceMetricsOverride');
 
   // 6. 英文介面：按鈕、卡片標籤、新增視窗都是英文；編輯框是英文範本
@@ -212,24 +212,24 @@ try {
   assert.match(await js("[...document.querySelectorAll('.sk-card')].map(c => c.textContent).join(' ')"), /📚 From template v1/);
   // 英文狀態標籤（Published）較長：卡名換行、不被截成「commit-convent…」
   assert.ok(await js("[...document.querySelectorAll('.sk-card .sk-nm')].every(e => e.scrollWidth <= e.clientWidth + 1)"), '英文卡名完整顯示');
-  await shot('PLAT-365-6-卡片-英文-1280.png', '.sk-card');
+  await shot('skill-template-6-卡片-英文-1280.png', '.sk-card');
   await js(`document.querySelector('.sk-bar [data-sknew]').dataset.sknew = '預設專案'; true`);
   await click('.sk-bar [data-sknew]');
   await until(() => js("document.querySelectorAll('.sk-new-row').length === 3"), 8000, '英文新增視窗');
   const enText = await js("document.querySelector('.modal').innerText");
   assert.match(enText, /Add skill[\s\S]*Recommended for[\s\S]*See all 7 templates[\s\S]*Upload your own SKILL\.md/);
-  const left = enText.replace(/預設專案|程式開發/g, '').match(/[一-鿿]+/g);
+  const left = enText.replace(/預設專案|第二專案|程式開發/g, '').match(/[一-鿿]+/g); // 專案名是人取的：英文介面照原文
   assert.ok(!left, '新增視窗沒有中文殘留：' + (left || []).join(' '));
-  await shot('PLAT-365-B2-新增視窗-英文-1280.png');
+  await shot('skill-template-B2-新增視窗-英文-1280.png');
   await click('[data-sknew-cat="security"]');
   await until(() => js("document.querySelectorAll('.sk-new-item').length === 1"), 5000, '英文安全分類');
   assert.match(await txt('.sk-new-pv'), /# Security basics/);
-  await shot('PLAT-365-B3-搜尋與預覽-英文-1280.png');
+  await shot('skill-template-B3-搜尋與預覽-英文-1280.png');
   await click('.sk-new-pv [data-sktpl]');
   await until(() => js("!!document.querySelector('#sk-ap-text')"), 8000, '英文套用彈窗');
   assert.match(await js("document.querySelector('#sk-ap-text').value"), /# Security basics/, '英文介面給英文範本');
   assert.match(await txt('.sk-up-sec .field-hint'), /Keep the first few lines/);
-  await shot('PLAT-365-5b-套用編輯-英文-1280.png');
+  await shot('skill-template-5b-套用編輯-英文-1280.png');
   console.log('skill-template-ui-test：全部通過');
 } catch (e) {
   console.error('skill-template-ui-test 失敗：', e.message);

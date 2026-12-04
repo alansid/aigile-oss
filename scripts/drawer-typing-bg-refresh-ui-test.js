@@ -44,6 +44,8 @@ try {
   await login(boss.token, '/p/main/work');
   await until(() => js(`!!document.querySelector('[data-card="${c1.cardId}"]')`), 15000, '看板看到 c1');
   await js(`document.querySelector('[data-card="${c1.cardId}"]').click(); true`);
+  await until(() => js("!!document.querySelector('#card-drawer .dcompose-open')"), 8000, '輸入區');
+  await js("document.querySelector('#card-drawer .dcompose-open').click(); true");
   const replySel = `#card-drawer [data-inl-text="k:${c1.cardId}"]`;
   await until(() => js(`!!document.querySelector(${JSON.stringify(replySel)}) && !!document.querySelector('#card-drawer [data-dmsg-toggle]')`), 10000, '抽屜打開且含長訊息');
 

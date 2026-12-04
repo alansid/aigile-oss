@@ -26,15 +26,15 @@ try {
   const row = id => `document.querySelector('[data-ma="${id}"]')`;
   await until(() => js(`!!${row(ex.id)}`), 10000, '我的 AI 列表');
   // 1. 狀態寫 Token 已過期，不是在線；旁邊有重發 Token
-  assert.equal(await js(`${row(ex.id)}.querySelector('.ma-st').textContent.trim()`), 'Token 已過期');
+  assert.equal(await js(`${row(ex.id)}.querySelector('.ma-st').textContent.trim()`), 'Token 已過期，連不上');
   assert.equal(await js(`${row(ex.id)}.querySelector('.ma-st').classList.contains('on')`), false, '不是綠色在線');
   assert.equal(await js(`${row(ex.id)}.querySelector('.ma-st').classList.contains('bad')`), true, '紅色');
   assert.equal(await js(`!!${row(ex.id)}.querySelector('[data-act="reissue"]')`), true, '旁邊有重發 Token');
   assert.match(await js(`${row(ok.id)}.querySelector('.ma-st').textContent`), /在線/, '正常的照舊在線');
-  // 手機也看得到 Token 到期日（自己在線的不出啟動按鈕，只有「⋯」）
+  // 手機可看到快到期標籤，自己開的視窗不出啟動按鈕
   assert.equal(await js(`!!${row(ok.id)}.querySelector('[data-act="conn"], [data-act="local-launch"]')`), false, '自己在線的不出啟動按鈕');
-  assert.match(await js(`${row(ok.id)}.querySelector('.ma-meta').innerText`), /Token 到 \d/, '375 看得到 Token 到期日');
-  assert.equal(await js(`(() => { const t = ${row(ok.id)}.querySelector('.ma-mtok'), m = ${row(ok.id)}.querySelector('.ma-main').getBoundingClientRect(), r = t.getBoundingClientRect(); return t.getClientRects().length === 1 && r.right <= m.right + 1 && !/^·/.test(t.textContent.trim()); })()`), true, '375「Token 到 MM/DD」自己一行、不被擠斷、不超出');
+  assert.match(await js(`${row(soon.id)}.querySelector('.ma-tag[data-act="reissue"]').innerText`), /Token .*到期/, '375 看得到快到期提示');
+  assert.equal(await js(`(() => { const t = ${row(soon.id)}.querySelector('.ma-tag[data-act="reissue"]'), m = ${row(soon.id)}.querySelector('.ma-main').getBoundingClientRect(), r = t.getBoundingClientRect(); return t.getClientRects().length === 1 && r.right <= m.right + 1; })()`), true, '375 快到期提示在列內');
   // 2. 摘要分開寫，過期的不算在線
   const sum = await js("document.querySelector('#ma-sum').textContent");
   assert.match(sum, /3 隻 · 1 在線/, '過期的不算在線：' + sum);

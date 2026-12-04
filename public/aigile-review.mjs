@@ -8,6 +8,8 @@
 //   兩版一起送：再加一個 --repo（依平台、開源順序）
 //   選填：--test "測試名稱=pass"（或 =fail，可多個）、--reviewer p_xxx、--model claude-opus-5-5、--branch 分支名
 //   --dry-run：只在本機算，印出版本與檔案清單，不送出
+//   --upload-only：只上傳比較、不送審：不挑審查者、不發訊息、不叫醒任何人，也不算送審或通過；--note 選填。
+//     流程沒有審查步驟時用這個，卡上看得到這版比較，流程「比較已上傳」收到對應 SHA 就打勾
 // 需要 AIGILE_BASE（沒設就讀 .aigile/<代號>/watcher.env）與 Token（AIGILE_TOKEN、AIGILE_TOKEN_FILE 或 .aigile/<代號>/.token）。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,13 +26,22 @@ const all = name => {
 const one = name => all(name).at(-1) ?? '';
 const die = msg => { console.error('aigile-review：' + msg); process.exit(1); };
 
+// 不認得的參數一律停下：舊版腳本看不懂新參數（例如 --upload-only）時，不能當成沒寫就真的送審
+const VALUES = new Set(['agent', 'card', 'note', 'repo', 'test', 'reviewer', 'model', 'branch']), FLAGS = new Set(['dry-run', 'upload-only']);
+for (let i = 0; i < argv.length; i++) {
+  const [, name, eq] = /^--([a-z-]+)(=)?/.exec(argv[i]) || [];
+  if (VALUES.has(name)) { if (!eq && ++i >= argv.length) die('--' + name + ' 後面要有值'); continue; }
+  if (!FLAGS.has(name) || argv[i] !== '--' + name) die('不認得的參數 ' + argv[i].slice(0, 60) + '；沒有送出任何東西。可用：' + [...VALUES, ...FLAGS].map(x => '--' + x).join('、'));
+}
+
 const AGENT = one('agent');
 if (!/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)?$/.test(AGENT)) die('請帶 --agent 你的代號，例如 --agent PG_XXXX');
 const card = one('card');
 if (!/^[A-Za-z][\w-]{1,19}$/.test(card)) die('請帶 --card 卡號，例如 --card MAIN-12');
 const note = one('note').trim();
-const dry = argv.includes('--dry-run');
-if (!note && !dry) die('請帶 --note（改了什麼、怎麼驗證）');
+const dry = argv.includes('--dry-run'), uploadOnly = argv.includes('--upload-only');
+if (!note && !dry && !uploadOnly) die('請帶 --note（改了什麼、怎麼驗證）');
+if (uploadOnly && ['reviewer', 'test'].some(k => all(k).length)) die('--upload-only 不送審，不能帶 --reviewer、--test');
 const repos = all('repo').map(spec => {
   const m = /^(.+)=(?:([^=]+?)\.\.)?([a-f0-9]{40})$/.exec(spec);
   if (!m) die('--repo 格式是 <工作樹>=[<基底>..]<40 碼 SHA>，例如 --repo plat=main..' + 'a'.repeat(40));
@@ -80,6 +91,23 @@ const call = async (p, body) => {
   return j;
 };
 
+// 只上傳：先問專案能附什麼（逐行或只有檔名與行數），照這個算好再送；兩段之間提交變了就不送。
+// 連過網路後不呼叫 process.exit（Windows 上 fetch 的連線還在收尾時結束程序會崩潰），失敗用 exitCode
+async function uploadOnlyMain() {
+  const path_ = `/api/cards/${encodeURIComponent(card)}/change-upload`, head = { version, origins: prepared.args.origins, ...(note ? { note } : {}) };
+  let out;
+  try {
+    const pre = await call(path_, head);
+    const packet = collectRangeReview(prepared.repos, pre.mode === 'content');
+    if (packet.version !== version) throw new Error('提交在上傳途中改變了，請重跑');
+    const res = await call(path_, { ...head, ...packet });
+    out = { cardId: res.cardId, version: res.version, uploaded: res.mode === 'content' ? '已附上差異（只上傳、沒有送審）' : '已附上檔名與行數（只上傳、沒有送審）', files: res.files, added: res.added, removed: res.removed, ...(res.warnings ? { warnings: res.warnings } : {}) };
+  } catch (e) { console.error('aigile-review：上傳比較失敗：' + e.message); process.exitCode = 1; return; }
+  console.log(JSON.stringify(out, null, 2));
+}
+
+if (uploadOnly) await uploadOnlyMain();
+else {
 const reviewerId = one('reviewer'), model = one('model'), branch = one('branch');
 let res;
 try {
@@ -98,3 +126,4 @@ if (res.fallback) {
   } catch (e) { out.warnings = ['送審成功，但附差異失敗：' + e.message]; }
 } else if (res.warnings) out.warnings = res.warnings;
 console.log(JSON.stringify(out, null, 2));
+}

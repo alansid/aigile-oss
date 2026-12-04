@@ -85,6 +85,8 @@ try {
   const openCardReply = async (cardId, key) => {
     await until(() => js(`!!document.querySelector('[data-card="${cardId}"]')`), 15000, '工作頁的卡');
     await js(`document.querySelector('[data-card="${cardId}"]').click(); true`);
+    await until(() => js("!!document.querySelector('#card-drawer .dcompose')"), 10000, '卡片輸入區');
+    await js("document.querySelector('#card-drawer .dcompose-open')?.click(); true");
     await until(() => js(`!!document.querySelector('[data-inl-open="${key}"], [data-inl-text="${key}"]')`), 10000, '卡片回覆');
     if (await js(`!!document.querySelector('[data-inl-open="${key}"]')`)) await js(`document.querySelector('[data-inl-open="${key}"]').click(); true`);
     await until(() => js(`!!document.querySelector('[data-inl-text="${key}"]')`), 5000, '卡片回覆框');
@@ -141,22 +143,22 @@ try {
   assert.deepEqual((await call(lin.token, `/api/cards/${kReply.cardId}`)).body.attachments.map(f => f.name), b.cells.map(c => c.replace(/^\d\. /, '')), 'A 卡片附件 2 張、照順序');
   await until(() => js(`!document.querySelector('[data-att-grid="${kk}"] .up-cell')`), 8000, 'A 送出後附件格清空');
 
-  // ---------- B 決策回覆：Enter 只換行 ----------
+  // ---------- B 決策回覆：Shift+Enter 換行，Enter 只留言 ----------
   const ck = 'c:' + dCard.cardId;
   await go('/p/main/inbox');
   await until(() => js(`!!document.querySelector('[data-inl-text="${ck}"]')`), 15000, '決策回覆框');
   // 收件匣會隨通知陸續回來重畫，等提示畫好再比（macOS CI 曾讀到別的值）
-  const hintB = 'Enter 換行 · Ctrl+Enter 只留言 · 可直接貼上截圖';
+  const hintB = 'Enter 只留言 · Shift+Enter 換行 · 可直接貼上截圖';
   await until(async () => (await box(ck)).hint === hintB, 5000, 'B 決策提示畫好').catch(() => {});
   const gotB = (await box(ck)).hint;
   assert.equal(gotB, hintB, 'B 決策提示：' + gotB);
   await js(`__type('[data-inl-text="${ck}"]', '照這張圖放')`);
   const nB = (await msgs()).length;
   await js(`document.querySelector('[data-inl-text="${ck}"]').focus(); true`);
-  await press();
-  assert.match(await js(`document.querySelector('[data-inl-text="${ck}"]').value`), /\n/, 'B Enter 換行');
+  await press(true);
+  assert.match(await js(`document.querySelector('[data-inl-text="${ck}"]').value`), /\n/, 'B Shift+Enter 換行');
   await sleep(500);
-  assert.equal((await msgs()).length, nB, 'B Enter 不送出');
+  assert.equal((await msgs()).length, nB, 'B Shift+Enter 不送出');
   await js(`__paste('[data-inl-text="${ck}"]', ['設定'])`);
   await cells(ck, 1);
   await js(`document.querySelector('[data-inl="${ck}"][data-inl-act=decide][data-result="放"]').click(); true`);

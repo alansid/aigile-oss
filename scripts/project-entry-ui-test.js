@@ -1,5 +1,5 @@
 // 專案設定入口好找：從專案頁就能改名、管成員、設程式庫
-// - 專案卡多一個 ⚙「專案設定」：管理員有改名、程式庫與分支、成員與本專案角色（封存只在管理員設定 › 專案）；該專案 leader 跟管理員一樣（PLAT-381）；原本只有成員與本專案角色；一般成員沒有
+// - 專案卡的 ⚙「專案設定」列出各設定（含要先問的事）。管理員與該專案負責人可編輯，成員可檢視。
 // - ⇅ 切換清單最下面「＋ 新增專案」「管理專案…」（只有管理員）
 // - 頭像選單：「⚙️ 管理員設定」「📁 專案管理」（只有管理員；專案管理＝管理員設定 › 專案）、「👥 成員管理」；兩頁頂端互相連過去，麵包屑跟著換名字
 // - 手機：總覽與選單有「＋ 新增專案」（只有管理員）
@@ -22,7 +22,9 @@ try {
   const click = sel => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
   const text = sel => js(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
   const crumbs = () => text('#topbar-title');
-  const menuItems = () => js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection).join(',')");
+  const menuItems = () => js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection)");
+  const settingsSections = ['basics', 'repositories', 'membership', 'roles', 'workflow', 'approval-rules', 'review', 'templates', 'models', 'knowledge'];
+  const settingsReadOnly = () => js("!!document.querySelector('.project-settings .settings-read-only')");
   const openGear = async () => {
     await until(() => js("!!document.querySelector('.proj-switch [data-pset]')"), 10000, '專案卡齒輪');
     await click('.proj-switch [data-pset]');
@@ -34,10 +36,11 @@ try {
     return js("[...document.querySelectorAll('#av-menu [data-av]')].map(b => b.dataset.av + '=' + b.textContent.trim()).join('|')");
   };
 
-  // 1. 管理員：專案卡 ⚙ 四項
+  // 1. 管理員：齒輪到可編輯的專案設定。
   await login(liu.token, '/p/main/messages');
   await openGear();
-  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', '管理員九項（封存只在專案管理頁；知識庫整理 AI、審查、卡片範本、模型設定）');
+  assert.deepEqual(await menuItems(), settingsSections, '管理員看見含「要先問的事」的設定入口');
+  assert.equal(await settingsReadOnly(), false, '管理員可編輯');
   assert.match(await text('.project-settings-header h1'), /專案設定/);
   // 成員與本專案角色 → 成員管理、選好預設專案
   await click('.settings-nav [data-settings-section="membership"]');
@@ -65,7 +68,7 @@ try {
   await click('.proj-switch [data-ps-act="manage"]');
   await until(() => js("!!document.querySelector('.pm-ptable')"), 8000, '管理專案… 開專案管理');
   await login(liu.token, '/p/main/messages');
-  await until(() => js("!!document.querySelector('.proj-switch [data-ps-act=\"newproj\"]')"), 8000, '管理員選項畫好'); // 登入後要等成員資料載入，管理員選項才會畫出來（平台 plat359 同修法）
+  await until(() => js("!!document.querySelector('.proj-switch [data-ps-act=\"newproj\"]')"), 8000, '管理員選項畫好'); // 登入後要等成員資料載入，管理員選項才會畫出來
   await click('.proj-switch .ps-btn'); await sleep(100);
   await click('.proj-switch [data-ps-act="newproj"]');
   await until(() => js("!!document.querySelector('#np-form')"), 5000, '新增專案視窗');
@@ -80,7 +83,7 @@ try {
   await click('.adm-nav [data-adm="members"]');
   await until(() => js("location.pathname === '/admin/members' && !!document.querySelector('.adm-sec-members')"), 8000, '設定 › 成員');
 
-  // 5. 封存不在齒輪選單；只在管理員設定 › 專案的「⋯」
+  // 5. 封存在專案基本資料的危險操作、也在管理員設定 › 專案的「⋯」。
   await login(liu.token, '/p/' + (arc.slug || arc.id) + '/messages');
   await openGear();
   assert.ok(await js("!!document.querySelector('[data-settings-archive]')"), '管理員可在專案設定封存');
@@ -93,7 +96,7 @@ try {
   // 6. 手機 375：總覽與選單的新增專案
   await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   await login(liu.token, '/');
-  await until(() => js("document.querySelector('.project-page [data-hub-newproj]')?.offsetParent != null"), 8000, '手機總覽看得到「＋ 新增專案」'); // 等排版完成再看（原本只等元素出現，偶發失敗；平台 plat359 同修法）
+  await until(() => js("document.querySelector('.project-page [data-hub-newproj]')?.offsetParent != null"), 8000, '手機總覽看得到「＋ 新增專案」'); // 等排版完成再看（原本只等元素出現，偶發失敗）
   assert.ok(!(await js("document.getElementById('m-newproj').hidden")), '手機選單有「＋ 新增專案」');
   await click('#m-newproj');
   await until(() => js("!!document.querySelector('#np-form')"), 5000, '手機選單 › 新增專案');
@@ -101,10 +104,11 @@ try {
   assert.ok(!(await js('document.documentElement.scrollWidth > innerWidth + 1')), '375 沒有橫向捲動');
   await cdp('Emulation.clearDeviceMetricsOverride');
 
-  // 7. leader：預設專案有 ⚙（只有成員與本專案角色）、第二專案沒有；清單沒有新增；頭像只有成員管理；管理頁沒有切換鈕
+  // 7. 負責人只可編輯自己管理的專案；一般成員只能檢視。
   await login(wang.token, '/p/main/messages');
   await openGear();
-  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', 'leader 跟管理員一樣：改名、程式庫、成員與本專案角色');
+  assert.deepEqual(await menuItems(), settingsSections, '專案負責人的設定入口與管理員相同');
+  assert.equal(await settingsReadOnly(), false, '負責人可編輯自己的專案設定');
   await click('.settings-nav [data-settings-section="membership"]');
   await until(() => js("!!document.querySelector('.settings-members')"), 8000, 'leader 成員名單');
   assert.ok(!(await js("!!document.querySelector('.work-title [data-adm]')")), 'leader 沒有管理員設定連結');
@@ -113,8 +117,9 @@ try {
   assert.match(av, /admin=⚙️管理員設定/);
   await login(wang.token, '/p/second/messages');
   await until(() => js("!!document.querySelector('.proj-switch .ph-card')"), 8000, '第二專案');
-  await openGear(); // 不是 leader 的專案也有齒輪，只有唯讀的模型設定
-  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', '不是 leader 的專案：齒輪可檢視流程與模型設定');
+  await openGear();
+  assert.deepEqual(await menuItems(), settingsSections, '其他專案也可檢視設定');
+  assert.equal(await settingsReadOnly(), true, '負責人在其他專案只能檢視');
   await js("document.body.click(); true");
   await click('.proj-switch .ps-btn'); await sleep(100);
   assert.ok(!(await js("!!document.querySelector('.proj-switch [data-ps-act]')")), 'leader 的清單沒有新增專案');
@@ -122,7 +127,8 @@ try {
   await login(chen.token, '/p/main/messages');
   await until(() => js("!!document.querySelector('.proj-switch .ph-card')"), 8000, '一般成員');
   await openGear();
-  assert.equal(await menuItems(), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', '一般成員：齒輪可檢視流程與模型設定');
+  assert.deepEqual(await menuItems(), settingsSections, '一般成員看見所有設定入口');
+  assert.equal(await settingsReadOnly(), true, '一般成員只能檢視設定');
   await js("document.body.click(); true");
   assert.ok(await js("document.getElementById('m-newproj').hidden"), '一般成員手機選單沒有新增專案');
   // 8. 英文介面：齒輪選單、頭像選單、管理頁切換鈕
@@ -132,7 +138,7 @@ try {
   await until(() => js("document.documentElement.lang === 'en' && !!document.querySelector('.proj-switch [data-pset]')"), 15000, '英文介面');
   await openGear();
   const enMenu = await text('.project-settings');
-  assert.match(enMenu, /Project settings[\s\S]*Basics[\s\S]*Repositories & branches[\s\S]*Membership[\s\S]*Members & roles/, '英文齒輪選單：' + enMenu);
+  assert.match(enMenu, /Project settings[\s\S]*Basics[\s\S]*Repositories & branches[\s\S]*Membership[\s\S]*Members & roles[\s\S]*Approval rules/, '英文齒輪選單：' + enMenu);
   await js("document.body.click(); true");
   av = await avItems();
   assert.match(av, /admin=⚙️Admin settings/, '英文頭像選單：' + av);

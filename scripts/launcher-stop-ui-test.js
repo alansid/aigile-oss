@@ -22,6 +22,7 @@ try {
     const job = 'ljob_u' + (++n), at = Date.now() - 2 * 3600_000 + n;
     sql("INSERT INTO launcher_jobs (id, owner_id, ai_id, launcher_id, agent, folder, tool, status, created_at, updated_at, setup_claimed_at) VALUES (?,(SELECT owner_id FROM participants WHERE id = ?),?,?,'PG_X','D:/shop','codex','opened',?,?,?)", job, id, id, pc.launcherId, at, at, at);
     if (k) await session(job);
+    sql('UPDATE participants SET last_seen_at = ? WHERE id = ?', Date.now(), id);
     return job;
   };
   const session = (job, closed = false) => call(pc.token, `/api/launcher/jobs/${job}/session`, 'POST', { key, closed });
@@ -41,7 +42,7 @@ try {
   };
   const row = `[data-ma="${id}"]`, q = sel => `document.querySelector('${row} ${sel}')`;
   const main = () => js(`${q('.ma-row .ma-right > .btn:not(.ma-more)')}.textContent.replace(/\\s+/g, ' ')`);
-  const bar = () => js(`${q('.ma-stop')}?.textContent.replace(/\\s+/g, ' ') || ''`);
+  const bar = () => js(`${q('.ma-st')}?.textContent.replace(/\\s+/g, ' ') || ''`);
   const go = async () => { await login(owner.token, '/my-ai'); await until(() => js(`!!${q('.ma-row')}`), 10000, '我的 AI'); };
   const fits = async label => assert.ok(!(await js('document.documentElement.scrollWidth > innerWidth + 1')), label + ' 不橫向捲動');
   const byText = (sel, t) => `[...document.querySelectorAll('${sel}')].find(b => b.textContent.trim() === '${t}')`;
@@ -52,43 +53,50 @@ try {
     // 1 執行中
     let job = await open();
     await go();
-    const status = async (st, n, label) => assert.deepEqual([await js(`${q('.ma-st')}.textContent`), (await js(`document.querySelector('#ma-sum').textContent`)).match(/([0-9]+) 在線/)[1]], [st, n], label);
-    assert.equal(await main(), '停止…', `1 ${w}`); assert.equal(await bar(), ''); await status('在線', '1', `1 ${w} 視窗連著＝在線`);
+    const status = async (st, n, label) => {
+      const read = async () => [await js(`${q('.ma-st-t')}?.textContent`), (await js("document.querySelector('#ma-sum').textContent")).match(/([0-9]+) 在線/)?.[1]];
+      await until(async () => (await read()).every((v, i) => v === [st, n][i]), 8000, label + '：' + (await read()).join('／'));
+    };
+    assert.equal(await main(), '停止', `1 ${w}`);
+    await status('待命中', '1', `1 ${w} 心跳在線`);
     await fits(`1 ${w}`); await shot(`${w}-1執行中`);
     // 8 ⋯ 選單
     await click(q('.ma-more'), '⋯');
     const menu = await J(`[...document.querySelector('.ma-menu').children].map(e => e.tagName === 'HR' ? '|' : e.textContent)`);
     const at = x => menu.findIndex(t => t.startsWith(x));
-    assert.ok(at('停止視窗') > at('常用') && at('停止視窗') < at('停用與刪除') && at('停用這隻 AI') > at('停用與刪除'), `8 ${w} ${menu}`);
-    assert.ok(menu[at('停止視窗')].includes('關掉正在跑的視窗') && menu[at('停用這隻 AI')].includes('Token 失效'));
+    assert.equal(at('停止視窗'), -1, '列上已有停止，不在選單重複');
+    assert.ok(at('停用這隻 AI') > at('停用與刪除') && menu[at('停用這隻 AI')].includes('Token 失效'));
     await fits(`8 ${w}`); await shot(`${w}-8選單`);
-    // 2 小框（從選單開也是同一個）
-    await click(byText('.ma-menu .ma-mi-l', '停止視窗'), '停止視窗');
+    // 2 停止確認視窗
+    await click("document.querySelector('#ma-sum')", '點選單外關閉');
+    await until(() => js("!document.querySelector('.ma-menu')"), 5000, '選單已收起');
+    await click(q('.ma-row [data-act="stop"]'), '停止');
     await until(() => js(`!!document.querySelector('.ma-stop-dialog[open]')`), 5000, '小框');
     const d = await js(`document.querySelector('.ma-stop-dialog').textContent`);
     for (const k of ['停止這個視窗？', '最多等 2 分鐘', '重開機不會自己起來', '立刻關（不等收尾）', '取消']) assert.ok(d.includes(k), `2 ${w} ${k}`);
     await shot(`${w}-2小框`);
     await click(byText('.ma-stop-dialog button', '取消'), '取消');
-    assert.equal(await main(), '停止…', `2 ${w} 取消不動`);
+    assert.equal(await main(), '停止', `2 ${w} 取消不動`);
     // 3 停止中（倒數）
     await click(q('.ma-row [data-act="stop"]'), '停止…');
     await click(byText('.ma-stop-dialog button', '停止'), '停止');
-    await until(async () => /^停止中…/.test(await main()), 8000, '停止中');
+    await until(async () => /^收尾中/.test(await bar()), 8000, '停止中');
     await session(job);
-    await until(async () => /^停止中… [01]:\d\d$/.test(await main()), 12000, '倒數');
-    await status('在線', '1', `3 ${w}`);
-    const t1 = await main(); await sleep(2100); assert.notEqual(await main(), t1, `3 ${w} 倒數在動`);
-    assert.match(await bar(), /正在收尾：存進度中… 還沒收完會在 2 分鐘時問你立刻關/);
+    const remaining = () => js(`${q('[data-stop-until]')}?.textContent`);
+    await until(async () => /^[012]:\d\d$/.test(await remaining()), 12000, '倒數');
+    await status('收尾中', '1', `3 ${w}`);
+    const t1 = await remaining(); await sleep(2100); assert.notEqual(await remaining(), t1, `3 ${w} 倒數在動`);
+    assert.match(await bar(), /存進度、交接中/);
     await fits(`3 ${w}`); await shot(`${w}-3停止中`);
     // 4 沒收完
     sql('UPDATE launcher_jobs SET wrap_until = ? WHERE id = ?', Date.now() + 1500, job);
-    await until(async () => /2 分鐘內沒收完/.test(await bar()), 12000, '沒收完');
+    await until(async () => /2 分鐘還沒收完/.test(await bar()), 12000, '沒收完');
     await fits(`4 ${w}`); await shot(`${w}-4沒收完`);
     assert.equal((await session(job)).body.stop, false, `4 ${w} 不自動強關`);
-    await click(byText(`${row} .ma-stop button`, '再等 2 分鐘'), '再等');
-    await until(async () => /正在收尾/.test(await bar()), 8000, '再等 2 分鐘');
+    await click(q('.ma-row [data-act="stop-wait"]'), '再等');
+    await until(async () => /^收尾中/.test(await bar()), 8000, '再等 2 分鐘');
     // 立刻關要再確認；取消不動
-    await click(byText(`${row} .ma-stop button`, '立刻關'), '立刻關');
+    await click(q('.ma-row [data-act="stop-now"]'), '立刻關');
     await until(() => js(`!!document.querySelector('[data-ok]')`), 5000, '確認');
     await shot(`${w}-3立刻關確認`);
     await click("[...document.querySelectorAll('button')].filter(b => b.textContent.trim() === '取消' && b.getClientRects().length).at(-1)", '取消');
@@ -98,30 +106,30 @@ try {
     await ok(ai.token, '/api/me/state', 'PATCH', { currentTask: { title: 'x' + w } });
     await ok(ai.token, '/api/dm', 'POST', { text: '[收尾完成] 好了', requestId: 'f' + w });
     assert.equal((await session(job)).body.stop, true); await session(job, true);
-    await until(async () => /已停止 · 今天 \d\d:\d\d · 收尾完成，進度已存。/.test(await bar()), 12000, '停好');
+    await until(async () => /已停止.*進度已存/.test(await bar()), 12000, '停好');
     assert.equal(await main(), '啟動', `7 ${w}`); await status('已停止', '0', `7 ${w} 停好不算在線`);
     await fits(`7 ${w}`); await shot(`${w}-7停好了`);
     // 5 離線：按停止… → 黃條 → 連上就停止 → 可取消
     job = await open(); offline(); await go();
-    assert.equal(await main(), '停止…', `5 ${w}`); await status('離線', '0', `5 ${w} 啟動器斷了＝離線`);
+    assert.equal(await main(), '停止', `5 ${w}`); await status('電腦斷線 · 視窗可能還開著', '1', `5 ${w} 電腦斷線和 AI 心跳分開顯示`);
     await click(q('.ma-row [data-act="stop"]'), '停止…');
-    assert.match(await bar(), /「小明的筆電」離線（可能沒開機、沒網路，或啟動器被關掉），停止會等它連上才送到。取消連上就停止/);
+    assert.match(await js("document.querySelector('.confirm-root').textContent"), /「小明的筆電」離線.*停止會等它連上才送到/);
     await fits(`5 ${w}`); await shot(`${w}-5離線`);
-    await click(byText(`${row} .ma-stop button`, '連上就停止'), '連上就停止');
-    await until(async () => /已排著/.test(await bar()), 8000, '排著');
-    assert.equal(await main(), '等連上就停'); await shot(`${w}-5離線-排著`);
-    await click(byText(`${row} .ma-stop button`, '取消'), '取消');
-    await until(async () => (await main()) === '停止…', 8000, '取消了'); assert.equal(await bar(), '');
+    await click("document.querySelector('.confirm-root [data-ok]')", '連上就停止');
+    await until(async () => /電腦離線，連上就停/.test(await bar()), 8000, '排著');
+    assert.equal(await main(), '取消停止'); await shot(`${w}-5離線-排著`);
+    await click(q('.ma-row [data-act="stop-cancel"]'), '取消');
+    await until(async () => (await main()) === '停止', 8000, '取消了');
     // 6 舊版啟動器開的
     sql('DELETE FROM launcher_jobs'); await online(); await open(null); await go();
-    assert.ok(await js(`${q('.ma-row .ma-right > .btn')}.disabled && ${q('.ma-row .ma-right > .btn')}.title.includes('舊版啟動器')`), `6 ${w}`);
-    await click(q('.ma-row .ma-nm b'), '展開');
-    assert.match(await bar(), /舊版啟動器開的，網頁停不了。請到「小明的筆電」直接關掉視窗/);
+    assert.equal(await main(), '怎麼停？', `6 ${w}`);
+    await click(q('.ma-row [data-act="how-stop"]'), '怎麼停');
+    assert.match(await js("document.querySelector('#modal-root').textContent"), /從這裡關不了/);
     await fits(`6 ${w}`); await shot(`${w}-6舊版`);
     // 接入分頁也有停止
     sql('DELETE FROM launcher_jobs'); await open(); await go();
     await click(q('.ma-row .ma-nm b'), '展開'); await click(q('.ma-tabs [data-tab="conn"]'), '接入');
-    assert.equal(await js(`${q('.ma-now [data-act="stop"]')}.textContent`), '停止…'); await fits(`接入 ${w}`); await shot(`${w}-接入分頁`);
+    assert.equal(await js(`${q('.ma-now [data-act="stop"]')}.textContent`), '停止'); await fits(`接入 ${w}`); await shot(`${w}-接入分頁`);
   }
   console.log('launcher-stop-ui-test：全部通過');
 } catch (e) {

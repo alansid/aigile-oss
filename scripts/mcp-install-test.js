@@ -27,7 +27,7 @@ const call = async (token, p, method = 'GET', body) => {
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 const server = http.createServer(async (req, res) => {
-  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review)\.mjs$/.exec(req.url);
+  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
   if (f) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(pub(f[0].slice(1)))); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const base = `http://${req.headers.host}`;
@@ -73,15 +73,21 @@ try {
   assert.match(fs.readFileSync(path.join(CODEX_HOME, 'config.toml'), 'utf8'), /\[mcp_servers\.aigile\]\ncommand = "node"\nargs = \[".*aigile-mcp\.mjs"\]\nenv_vars = \["AIGILE_AGENT"\]/, 'config.toml 有 [mcp_servers.aigile]');
   const target = path.join(CODEX_HOME, 'config.toml');
   const installed = fs.readFileSync(target, 'utf8');
-  const toolHeader = '[mcp_servers.aigile.tools.aigile_read]';
-  assert.ok(installed.includes(toolHeader));
-  const oldConfig = installed.replace(toolHeader + '\napproval_mode = "approve"\n', '')
-    .replace('[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "approve"', '[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "prompt"');
+  const toolsToBackfill = ['aigile_read', 'aigile_change_upload', 'aigile_flow_reply',
+    'aigile_step_report', 'aigile_step_ask', 'aigile_step_done', 'aigile_step_assign', 'aigile_step_decide'];
+  const blocks = toolsToBackfill.map(name => `[mcp_servers.aigile.tools.${name}]\napproval_mode = "approve"\n`);
+  for (const block of blocks) assert.ok(installed.includes(block), block);
+  const reviewDiffHeader = '[mcp_servers.aigile.tools.aigile_review_diff]';
+  const reviewDiffPolicy = reviewDiffHeader + '\napproval_mode = "prompt"\n';
+  assert.ok(!installed.includes(reviewDiffHeader));
+  const oldConfig = blocks.reduce((config, block) => config.replace(block, ''), installed)
+    .replace('[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "approve"', '[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "prompt"') + '\n' + reviewDiffPolicy;
   fs.writeFileSync(target, oldConfig);
   r = await setup('codex');
   assert.equal(r.code, 0, r.out);
   const upgraded = fs.readFileSync(target, 'utf8');
-  assert.ok(upgraded.includes(toolHeader));
+  for (const block of blocks) assert.ok(upgraded.includes(block), block);
+  assert.ok(upgraded.includes(reviewDiffPolicy));
   assert.ok(upgraded.includes('[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "prompt"'));
   assert.ok(fs.readdirSync(path.dirname(target)).filter(n => n.startsWith('config.toml.aigile-bak-'))
     .some(n => fs.readFileSync(path.join(path.dirname(target), n), 'utf8') === oldConfig));

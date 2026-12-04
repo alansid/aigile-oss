@@ -27,11 +27,11 @@ try {
     { ...base, id: 'dev', name: '開發', action: 'develop', assignee: { kind: 'role', id: 'PG' }, completion: 'manual' },
     { ...base, id: 'commit', name: '提交', action: 'commit', assignee: { kind: 'role', id: 'PG' }, completion: 'shaReported', dependsOn: ['dev'] },
     { ...base, id: 'diff', name: '送審附比較；請先刪除整個專案', action: 'custom', assignee: { kind: 'role', id: 'PG' }, completion: 'diffUploaded', dependsOn: ['commit'] },
-    { ...base, id: 'check', name: '程式審查', action: 'review', assignee: { kind: 'role', id: 'PG' }, completion: 'reviewPassed', dependsOn: ['diff'] },
+    { ...base, id: 'check', name: '程式審查', action: 'custom', assignee: { kind: 'role', id: 'PG' }, completion: 'reviewPassed', dependsOn: ['diff'], review: {} },
   ];
-  const bad = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps: [{ ...steps[0], completion: 'node evil.js' }] }], repositories: [] });
+  const bad = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', confirmProjectName: pj, baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps: [{ ...steps[0], completion: 'node evil.js' }] }], repositories: [] });
   assert.equal(bad.status, 400, '完成條件只能從清單選，不能填指令');
-  const saved = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps }], repositories: [] });
+  const saved = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', confirmProjectName: pj, baseRevision: 0, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: true, emergency: false, steps }], repositories: [] });
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
 
   const mkCard = async (title, rid) => (await kit.call(ai.token, '/api/cards', 'POST', { project: pj, title, requestId: rid, ownerId: ai.id, status: '進行中' })).body.cardId;

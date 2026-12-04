@@ -66,7 +66,7 @@ try {
 
   // 1. 本機 AI
   await openMenu(A);
-  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能+2 等你允許', '換電腦或資料夾…', '|', '#進階', '重發 Token', '只複製 Token', '手動接入', '從這台電腦移除', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '本機 AI 三組');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能+2 等你允許', '換電腦或資料夾…', '看最近 20 筆紀錄', '|', '#進階', '重發 Token', '只複製 Token', '手動接入', '從這台電腦移除', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '本機 AI 三組');
   const la = await look();
   assert.equal(la.details, false, '沒有 <details>');
   assert.equal(la.emoji, false, '沒有 emoji');
@@ -119,7 +119,7 @@ try {
   await shot('5-本機AI-375');
 
   // 7. 英文
-  const EN = ['#Common', 'Edit name, role, projects', 'Skills+2 waiting', 'Change computer or folder…', '|', '#Advanced', 'Reissue token', 'Copy token only', 'Manual setup', 'Remove from this computer', '|', '#Disable and delete', 'Disable this AI', 'Delete this AI'];
+  const EN = ['#Common', 'Edit name, role, projects', 'Skills+2 waiting', 'Change computer or folder…', 'Last 20 launches', '|', '#Advanced', 'Reissue token', 'Copy token only', 'Manual setup', 'Remove from this computer', '|', '#Disable and delete', 'Disable this AI', 'Delete this AI'];
   const cjk = () => js(`(document.querySelector('${M}').innerText.match(/[\u3400-\u9fff]+/g) || [])`);
   await cdp('Emulation.clearDeviceMetricsOverride', {});
   await goto('/', '首頁');

@@ -41,7 +41,7 @@ const call = async (token, p, method = 'GET', body) => {
   return { status: r.status, body: j, text };
 };
 const server = http.createServer(async (req, res) => {
-  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review)\.mjs$/.exec(req.url);
+  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
   if (f) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(pub(f[0].slice(1)))); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const base = `http://${req.headers.host}`;
@@ -239,7 +239,7 @@ try {
   assert.equal(stJson.toolPermission, 'proceed-in-sandbox');
   assert.equal(stJson.allowNonWorkspaceAccess, false);
   const catalog = await mcpDispatch({ jsonrpc: '2.0', id: 1, method: 'tools/list' }, { me: { role_key: 'PG' } });
-  const NEEDS_HUMAN = ['aigile_review_diff']; // 上傳程式差異：每次要人核准，watcher 回合不放行
+  const NEEDS_HUMAN = ['aigile_review_diff', 'aigile_change_upload']; // 上傳程式差異保留人工確認
   const expectedAllows = [...catalog.result.tools.filter(({ name }) => !NEEDS_HUMAN.includes(name)).map(({ name }) => `mcp(aigile/${name})`), 'mcp(aigile/aigile_use)'].sort();
   assert.ok(!stJson.permissions.allow.includes('mcp(aigile/aigile_review_diff)'), 'aigile_review_diff 不自動核准');
   assert.deepEqual([...stJson.permissions.allow].sort(), expectedAllows, 'allow 清單與平台 MCP 工具一致');

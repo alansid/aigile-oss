@@ -66,7 +66,9 @@ export function classifyHost(hostname) {
   const privateNet = h === 'localhost' || h.endsWith('.localhost') || (!h.includes('.') && !h.includes(':'))
     || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.lan') || h === '::1' || h === '::'
     || /^f[cd][0-9a-f]{0,2}:/.test(h) || /^fe[89ab][0-9a-f]?:/.test(h)
-    || (v4 && (v4[0] === 127 || v4[0] === 10 || (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) || (v4[0] === 192 && v4[1] === 168) || (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127)));
+    || (v4 && (v4[0] === 127 || v4[0] === 10 || (v4[0] === 172 && v4[1] >= 16 && v4[1] <= 31) || (v4[0] === 192 && v4[1] === 168) || (v4[0] === 100 && v4[1] >= 64 && v4[1] <= 127)
+      || (v4[0] === 198 && (v4[1] === 18 || v4[1] === 19)) || (v4[0] === 192 && v4[1] === 0 && v4[2] === 0) || v4[0] >= 224)) // 測試網段、保留、群播
+    || /^(ff[0-9a-f]{2}|64:ff9b|2002):/.test(h); // IPv6 群播、會轉成 IPv4 的位址
   return { host: h, meta: !!meta, privateNet: !!privateNet, ip: !!v4 || h.includes(':') };
 }
 // 實際要連的位址（DNS 查到的 IP）准不准：連線那一層用，擋「網址看起來是公網、其實指到內網或 metadata」
@@ -255,6 +257,13 @@ export function registerCloudAi(d) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await aesKey(master), enc.encode(plain)));
     return 'v1:' + b64(iv) + ':' + b64(ct);
+  }
+  // 給網址用的簽章（由主密鑰算，64 個十六進位字）
+  async function signSecret(message) {
+    const master = await masterKey(true);
+    if (!master) throw new ApiError(503, 'MASTER_KEY_MISSING', '伺服器沒有地方放主密鑰。');
+    const k = await crypto.subtle.importKey('raw', enc.encode('aigile-sign|' + master), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    return Array.from(new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(message))), b => b.toString(16).padStart(2, '0')).join('');
   }
   async function decryptKey(stored) {
     if (!stored) return '';
@@ -649,12 +658,12 @@ export function registerCloudAi(d) {
   });
 
   const dayStart = () => { const t = new Date(Date.now() + 8 * 3600_000); t.setUTCHours(0, 0, 0, 0); return t.getTime() - 8 * 3600_000; }; // 台北時間的今天
-  async function cloudInfo(aiId) {
-    const ag = await agentOf(aiId);
+  async function cloudInfo(aiId, ag = null) {
+    ag = ag || await agentOf(aiId);
     if (!ag) return null;
-    const c = await connOf(ag.connection_id);
-    const today = await db.get('SELECT COUNT(*) AS n, COALESCE(SUM(tokens), 0) AS t FROM cloud_runs WHERE ai_id = ? AND started_at >= ?', aiId, dayStart());
-    const runs = await db.all('SELECT * FROM cloud_runs WHERE ai_id = ? ORDER BY started_at DESC LIMIT 10', aiId);
+    const [c, today, runs] = await Promise.all([connOf(ag.connection_id),
+      db.get('SELECT COUNT(*) AS n, COALESCE(SUM(tokens), 0) AS t FROM cloud_runs WHERE ai_id = ? AND started_at >= ?', aiId, dayStart()),
+      db.all('SELECT * FROM cloud_runs WHERE ai_id = ? ORDER BY started_at DESC LIMIT 10', aiId)]);
     return {
       connectionId: ag.connection_id, connectionName: c?.name || null, kindLabel: c ? KIND_LABEL[c.kind] || c.kind : null, model: ag.model,
       official: c ? isOfficial(c.kind, c.url) : false, private: c ? privateOf(c) : false,
@@ -664,7 +673,9 @@ export function registerCloudAi(d) {
     };
   }
   async function decorate(items) {
-    for (const it of items) { const ci = await cloudInfo(it.participantId); if (ci) it.cloud = ci; }
+    if (!items.length) return items;
+    const ags = await db.all('SELECT * FROM cloud_agents WHERE ai_id IN (SELECT value FROM json_each(?))', JSON.stringify(items.map(x => x.participantId))); // 一次查完，不要每隻各問一次
+    await Promise.all(ags.map(async ag => { const it = items.find(x => x.participantId === ag.ai_id); it.cloud = await cloudInfo(ag.ai_id, ag); }));
     return items;
   }
 
@@ -852,6 +863,7 @@ export function registerCloudAi(d) {
     }
     const note = `模型設定「${c.name}」：${e.message}`;
     await db.run("UPDATE cloud_agents SET state = 'error', state_note = ? WHERE ai_id = ?", note, ag.ai_id);
+    invalidatePeople(); // 流程挑人要馬上知道它叫不醒
     const status = { key: 'key_error', quota: 'quota', unreachable: 'unreachable', model: 'model_error' }[e.kind] || 'error';
     await db.run('UPDATE model_connections SET status = ?, last_test = ?, last_test_at = ? WHERE id = ?', status, e.message, T(), c.id);
     await notifyAdmin(c, ag, note, base).catch(err => console.error('cloud admin notice failed:', err.message));
@@ -902,6 +914,7 @@ export function registerCloudAi(d) {
     const rows = await db.all("SELECT ai_id FROM cloud_agents WHERE connection_id = ? AND state IN ('error', 'retry')", connId);
     for (const r of rows) {
       await db.run("UPDATE cloud_agents SET state = 'ready', state_note = '' WHERE ai_id = ?", r.ai_id);
+      invalidatePeople();
       await startRun(r.ai_id, '');
     }
   }
@@ -919,5 +932,15 @@ export function registerCloudAi(d) {
     return { stepped: n };
   }, { open: true });
 
-  return { wake, decorate, createCloudAi, checkProjects, drain, cloudInfo, checkModelUrl: u => checkModelUrl(u, { hosted }), encryptSecret: encryptKey, decryptSecret: decryptKey }; // 程式庫讀取金鑰也用同一把主密鑰加密
+  // 平台功能直接用專案的模型設定問一次（不建 cloud_runs、不給平台工具）；只能用這個專案的設定、勾選過的模型
+  async function usableModels(pj) {
+    const rows = await db.all('SELECT * FROM model_connections WHERE project = ? ORDER BY created_at', pj);
+    return rows.filter(c => c.status !== 'key_error').flatMap(c => modelsOf(c).map(model => ({ connectionId: c.id, name: c.name, kindLabel: KIND_LABEL[c.kind] || c.kind, model })));
+  }
+  async function complete(pj, { connectionId, model, system, convo, tools, maxOut }) {
+    const c = await connOf(connectionId);
+    if (!c || c.project !== pj || !modelsOf(c).includes(model)) throw new ModelError('model', 0, '這個模型不在專案的模型設定裡');
+    return client.chat(c, await decryptKey(c.key_enc), model, system, convo, tools, maxOut);
+  }
+  return { usableModels, complete, wake, decorate, createCloudAi, checkProjects, drain, cloudInfo, checkModelUrl: u => checkModelUrl(u, { hosted }), signSecret, encryptSecret: encryptKey, decryptSecret: decryptKey }; // 程式庫讀取金鑰也用同一把主密鑰加密
 }

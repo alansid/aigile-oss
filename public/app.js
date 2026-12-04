@@ -11,6 +11,9 @@
   const THEME_KEY = 'aigile-switch-theme';
   const FILTER_KEY = 'aigile-switch-only-mine';
   const MSG_VIEW_KEY = 'aigile-switch-view'; // 訊息顯示「精簡／完整」，記在這台裝置
+  const MINE_RE = /@(我的所有 AI|All my AIs)(?![A-Za-z])/; // 跟 core.js 的 ALL_MINE_RE 一樣
+  const ROLE_TAG_RE = /@([^\s@（(]{1,30})(?:（角色）| \(role\))/g; // 「@UX（角色）」＝這個專案擔任 UX 的人（伺服器換成收件人）
+  const noTags = t => t.replace(MINE_RE, ' ').replace(ROLE_TAG_RE, ' ');
   const ALL = { participantId: '__all__', name: '所有人', role: '通知全體成員', memberType: 'all', isOnline: true };
 
   const store = {
@@ -44,11 +47,22 @@
 
   // ---------- 共用 ----------
   // 英文介面：平台依固定句型自動發的通知（訊息帶 auto: true）換成英文顯示；人名、卡號、標題照原文，存的內容不動
-  function autoEn(x, depth = 0) {
+  // 使用者打的字：交給翻譯程式記住，混在句子裡也照原文（i18n.js 的 keep）。reason 只認卡片上的（有 title），其他地方的 reason 是系統寫的
+  const USER_KEYS = new Set(['name', 'title', 'next', 'criteria', 'blocker', 'question', 'recommendation', 'impact', 'afterNext', 'role', 'responsibility', 'titlePrefix', 'fileName', 'folder', 'folderName', 'progress', 'nextStep', 'changes', 'caution', 'description', 'duties', 'shortName', 'ownerName', 'launcherName', 'projectName', 'byName']);
+  function autoEn(x, depth = 0, out = null) {
     if (!x || typeof x !== 'object' || depth > 6) return;
-    if (Array.isArray(x)) { for (const v of x) autoEn(v, depth + 1); return; }
+    const top = !out; out ||= [];
+    if (Array.isArray(x)) for (const v of x) autoEn(v, depth + 1, out);
+    else autoObj(x, depth, out);
+    if (top && out.length) window.aigileI18n.keep(out, out.own);
+  }
+  function autoObj(x, depth, out) {
+    const own = x.cardId || x.participantId || x.shortCode || x.slug; // 卡片、成員、專案：名字是人取的（範本、角色、技能有內建的，不算）
+    for (const k in x) if (own && typeof x[k] === 'string' && k !== 'role' && USER_KEYS.has(k) && x[k] !== '預設專案') (out.own ||= []).push(x[k]);
+    for (const k in x) if (typeof x[k] === 'string' && (USER_KEYS.has(k) || (k === 'reason' && x.title))) out.push(x[k]);
+    if (Array.isArray(x.options)) for (const v of x.options) if (typeof v === 'string') out.push(v);
     if (x.auto === true && typeof x.text === 'string') x.text = window.aigileI18n.autoMsg(x.text);
-    for (const k in x) if (x[k] && typeof x[k] === 'object') autoEn(x[k], depth + 1);
+    for (const k in x) if (x[k] && typeof x[k] === 'object') autoEn(x[k], depth + 1, out);
   }
   // 開頁時 early.js 先發出去的請求：同一個登入、還沒開完頁才接手用，每個只用一次（之後照常重發）
   const takeEarly = path => {
@@ -58,6 +72,7 @@
     delete e.reqs[path];
     return p;
   };
+  const WRITES_MSG = /^\/api\/(messages|cards|decisions|dm|suggestions)(\/|\?|$)|^\/api\/projects\/[^/]+\/(join-requests|kb\/organize|archive|unarchive)/; // 成功後伺服器可能發了訊息
   async function api(path, { method = 'GET', body, timeoutMs = 0 } = {}) {
     // 輪詢要設逾時，否則網路卡住時 fetch 可能永遠不回來，整個輪詢跟著停
     const ctl = timeoutMs ? new AbortController() : null;
@@ -88,6 +103,7 @@
       if (state.me && (err.code === 'INVALID_TOKEN' || err.code === 'TOKEN_EXPIRED')) logout(false);
       throw err;
     }
+    if (method !== 'GET' && WRITES_MSG.test(path)) pullSoon();
     if (method === 'POST' && path === '/api/messages' && data.warnings?.length) {
       toast(data.warnings.join('\n'), 8000);
     }
@@ -96,6 +112,8 @@
 
   // 中英不同組法的短句（名字＋的 → name's）；其他介面文字由 /i18n/i18n.js 依字典換
   const L = (zh, en) => (window.aigileI18n?.lang === 'en' ? en : zh);
+  const nt = s => `<span data-nt>${esc(s)}</span>`;
+  const ntP = name => (name === '預設專案' ? esc(name) : nt(name));
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const pad = n => String(n).padStart(2, '0');
   const fmtTime = iso => {
@@ -154,11 +172,12 @@
   // 文字頭像：AI 用角色代碼（PO、PG…），自訂角色取角色名前兩字；人類取名字第一個字
   // 顯示用名字：英文介面時系統預設的名字（管理員、預設專案…）照字典換，頭像與專案圖示取它的第一個字
   const shownName = n => (window.aigileI18n?.lang === 'en' ? window.aigileI18n.tr(n) ?? n : n);
-  const firstChar = (n, fb = '?') => [...(shownName(n) || '')][0] || fb;
+  const personName = n => (n === '管理員' ? shownName(n) : n); // 人名照原文，只有預設帳號「管理員」顯示 Admin
+  const firstChar = (n, fb = '?') => [...(n === '管理員' ? shownName(n) : n || '')][0] || fb;
   // 自訂頭像文字優先，否則用預設
   function avatarText(p) {
     if (p.avatar) return p.avatar;
-    if (p.memberType === 'ai') return p.roleKey && p.roleKey !== 'custom' ? p.roleKey : [...(shownName(p.role) || 'AI')].slice(0, 2).join('');
+    if (p.memberType === 'ai') return p.roleKey && p.roleKey !== 'custom' ? p.roleKey : [...(p.role || 'AI')].slice(0, 2).join('');
     if (p.memberType === 'system') return L('系', 'S');
     return firstChar(p.name, L('人', 'H'));
   }
@@ -174,14 +193,14 @@
     const shape = p.memberType === 'ai' ? 'ai' : 'human';
     const tip = personTitle(p, pj);
     const tAttr = tip ? ` title="${esc(tip)}"` : '';
-    if (p.imgUrl) return `<span class="avatar ${shape} img-on" style="background-image:url(&quot;${esc(p.imgUrl)}&quot;)"${tAttr} aria-hidden="true"></span>`;
+    if (p.imgUrl) return `<span class="avatar ${shape} img-on" style="background-image:url(&quot;${esc(p.imgUrl)}&quot;)" data-nt${tAttr} aria-hidden="true"></span>`;
     const img = p.avatarImg && p.participantId ? ` data-avimg="${esc(p.participantId)}" data-v="${esc(p.avatarImg)}"` : '';
-    return `<span class="avatar ${shape}"${img}${tAttr} aria-hidden="true">${esc(avatarText(p))}</span>`;
+    return `<span class="avatar ${shape}" data-nt${img}${tAttr} aria-hidden="true">${esc(avatarText(p))}</span>`;
   };
   const memberTag = p => p.memberType === 'ai'
     ? `<span class="tag ai">AI | 所屬: ${esc(p.ownerName || '?')}</span>`
     : p.memberType === 'system' ? '<span class="tag sys">[系統]</span>'
-    : '<span class="tag human">[人類]</span>';
+    : '<span class="tag human">[人]</span>';
   // 同畫面範圍內 >= 2 位同名才加灰底短代碼（不同名維持原樣）
   const nameKey = s => String(s || '').trim().toLowerCase();
   const activePeopleList = () => [...state.participants.values()].filter(p => p.status !== 'disabled');
@@ -459,7 +478,7 @@
     card.innerHTML = `<p class="inv-from"><b>${esc(d.inviterName || '')}</b> 邀請你加入</p>
       <h1 class="inv-group">${esc(d.groupName)}</h1>
       <dl class="inv-meta"><dt>專案</dt><dd>${d.projects.length ? d.projects.map(p => esc(p.name)).join('、') : '<span class="muted">還沒有（加入後由管理員指派）</span>'}</dd>
-        <dt>角色</dt><dd>${esc(d.role || '—')}</dd></dl>
+        <dt>角色</dt><dd data-nt>${esc(d.role || '—')}</dd></dl>
       <form id="inv-form" class="join-pane" novalidate>
         <label>你的名字<input name="name" value="${esc(d.name)}" maxlength="40" required autocomplete="nickname" ${reset ? 'readonly' : ''}></label>
         <p class="muted small">${reset ? '這是重設登入的連結：按「加入」後，這台裝置會以你原本的身分登入。' : '確認名字沒錯就按「加入」，這台裝置會記住你。'}</p>
@@ -626,7 +645,7 @@
     document.querySelectorAll('[data-file-ttl]').forEach(x => { const f = TTL_TEXT[x.dataset.fileTtl]; if (f) x.textContent = f(curTtl()); });
   }
   function drawMe() {
-    const meCard = `<button type="button" class="me-avatar-btn" data-open-profile title="個人資料" aria-label="個人資料（更換頭像）">${avatar(state.me)}</button><div class="me-info"><b>${esc(state.me.name)}</b><span class="muted small">${esc(roleNoPj(state.me) || '未設定角色')} · 本人</span></div>`;
+    const meCard = `<button type="button" class="me-avatar-btn" data-open-profile title="個人資料" aria-label="個人資料（更換頭像）">${avatar(state.me)}</button><div class="me-info"><b data-nt="name">${esc(state.me.name)}</b><span class="muted small">${roleNoPj(state.me) ? memberRoleHtml(state.me) : '未設定角色'} · 本人</span></div>`;
     $('#sheet-me').innerHTML = meCard;
   }
 
@@ -641,7 +660,7 @@
   const roOf = (id, pj) => { const p = state.participants?.get(id); const hid = p?.memberType === 'ai' ? p.ownerParticipantId : id; return !!pj && (state.projMeta.readOnly?.[pj] || []).includes(hid); };
   const meRO = (pj = projectView()) => (PROJECTS.includes(pj) ? roOf(meId(), pj) : pj === 'cross' && PROJECTS.some(x => roOf(meId(), x)));
   const myLeadProjects = () => (state.me ? PROJECTS.filter(pj => leadersOf(pj).includes(state.me.participantId)) : []);
-  // PLAT-381：我當 leader 的專案（含已封存的，leader 能還原）
+  // 我當 leader 的專案（含已封存的，leader 能還原）
   const myLeadRows = () => (state.me ? state.projectList.filter(p => (p.archived ? state.projMeta.archivedLeaders?.[p.id] || [] : leadersOf(p.id)).includes(state.me.participantId)) : []);
   // 加入申請、技能核准交給 leader；管理員只在「專案沒有別的 leader」或「leader 超過 1 天沒處理」時才算自己的待處理
   const LEAD_GRACE = 24 * 3600 * 1000;
@@ -649,12 +668,12 @@
   const dueForMe = (pj, at) => !state.me ? false : leadersOf(pj).includes(state.me.participantId) || (isAdmin() && (!otherLeads(pj).length || Date.now() - Date.parse(at || 0) > LEAD_GRACE));
   const leadLate = (pj, at) => !leadersOf(pj).includes(state.me?.participantId) && otherLeads(pj).length > 0 && Date.now() - Date.parse(at || 0) > LEAD_GRACE; // 管理員看到的：leader 超過 1 天沒處理
   const leadNames = pj => otherLeads(pj).map(id => state.participants.get(id)?.name).filter(Boolean).join('、');
-  const leaderTag = (id, pj) => (leadersOf(pj).includes(id) ? '<span class="lead-tag" title="專案 leader">★ leader</span>' : '');
+  const leaderTag = (id, pj) => (leadersOf(pj).includes(id) ? '<span class="lead-tag" title="專案負責人">★ 專案負責人</span>' : '');
   state.myAiCount = null;
   function drawAvatarMenu() {
     if (!state.me) return;
     document.querySelectorAll('.av-btn:not(.me-more)').forEach(b => { b.innerHTML = avatar(state.me); b.setAttribute('aria-label', `${state.me.name} 的個人選單`); });
-    $('#av-menu').innerHTML = `<button type="button" role="menuitem" class="av-head" data-av="profile" title="個人資料（更換頭像）">${avatar(state.me)}<span class="av-head-txt"><b>${esc(state.me.name)}</b><span class="muted small">${esc([roleIn(state.me, projectView()) || '未設定角色', isAdmin() ? '管理員' : '', '本人'].filter(Boolean).join(' · '))}</span></span><span class="av-head-go" aria-hidden="true">›</span></button>
+    $('#av-menu').innerHTML = `<button type="button" role="menuitem" class="av-head" data-av="profile" title="個人資料（更換頭像）">${avatar(state.me)}<span class="av-head-txt"><b data-nt="name">${esc(state.me.name)}</b><span class="muted small">${[roleIn(state.me, projectView()) ? memberRoleHtml(state.me, projectView()) : '未設定角色', isAdmin() ? '管理員' : '', '本人'].filter(Boolean).join(' · ')}</span></span><span class="av-head-go" aria-hidden="true">›</span></button>
       <button type="button" role="menuitem" data-av="settings"><span class="av-ico" aria-hidden="true">⚙️</span>個人設定<span class="muted small">裝置、登入碼</span></button>
       <button type="button" role="menuitem" data-av="myai"><span class="av-ico" aria-hidden="true">🤖</span>我的 AI${state.myAiCount != null ? `<span class="av-n">${state.myAiCount}</span>` : ''}</button>
       ${isAdmin() || myLeadProjects().length ? `<div class="av-sep" role="separator"></div><div class="av-group" aria-hidden="true">管理</div><button type="button" role="menuitem" data-av="admin"><span class="av-ico" aria-hidden="true">⚙️</span>管理員設定${admTodoN() ? `<span class="av-n av-n-warn" aria-label="${admTodoN()} 件待處理">${admTodoN()}</span>` : ''}</button>` : ''}
@@ -664,7 +683,7 @@
       <div class="av-sep" role="separator"></div>
       <button type="button" role="menuitem" class="av-out" data-av="logout">登出</button>`;
   }
-  const refreshMyAiCount = () => api('/api/my-ais').then(d => { state.myAiCount = d.items.filter(a => a.status !== 'deleted').length; drawAvatarMenu(); }).catch(() => {});
+  const refreshMyAiCount = () => api('/api/my-ais?count=1').then(d => { state.myAiCount = d.count; drawAvatarMenu(); }).catch(() => {});
   function avOpen(open, from) {
     const m = $('#av-menu');
     m.hidden = !open;
@@ -714,6 +733,7 @@
     bootMark('i18n');
     const initialDiff = /^#diff\/([A-Z]+-\d+)\/(msg_[\w-]+)$/.exec(location.hash);
     const initialCard = /^#card\/([\w%-]+)$/.exec(location.hash); // 網址帶卡號：重新整理還在
+    const initialAsk = /^\/ask\/(q_\d+)$/.exec(location.pathname); // 回答頁
     // 不先等 /api/me：開頁要的請求同時發（early.js 已先發的直接接手）。卡片第一頁先照上限 200 抓，看板上限比較小時，回來的 counts.boardLimit 會再切掉多的
     // Token 是 AI 的或失效時，這些請求白發一次、錯誤不處理（還沒有 state.me，不會觸發登出）
     const meP = api('/api/me'), winP = api(windowUrl()), teamPre = teamRequest(), projP = api('/api/projects'), partP = api('/api/participants');
@@ -770,6 +790,7 @@
     bootMark('shown');
     if (store.get('aigile-timing') === '1') setTimeout(() => window.aigileTiming(), 3000); // 等背景請求（卡片、團隊）也回來
     if (initialCard) { let id = initialCard[1]; try { id = decodeURIComponent(id); } catch {} openCard(id); }
+    if (initialAsk) openFlowQa(initialAsk[1]);
     if (initialDiff) openReviewChanges(initialDiff[1], '', initialDiff[2]).catch(err => toast(err.message));
     if (state.page === 'messages') scrollBottom();
     if (state.me.setupWizard) openSetupWizard(); // 預設管理員改完帳密後的第一次設定引導
@@ -1113,7 +1134,7 @@
     }
   }
 
-  // 輪詢：前景每 3 秒拉新訊息，背景分頁放慢到 15 秒；成員與通知數每 15 秒更新
+  // 輪詢：前景每 15 秒拉新訊息（12/1 起，原 5 秒；免費額度一天 10 萬次請求），背景分頁 60 秒；成員與通知數每 30 秒更新
   let pollTimer = null;
   let lastSlowPoll = 0;
   let lastTeamPoll = 0;
@@ -1169,6 +1190,12 @@
   // 舊頁佔著就會讓新頁的請求一直排隊（CI 上說明頁 help.json 卡在「載入中」）。回到這頁再接上
   addEventListener('pagehide', () => { liveConn.gen++; clearTimeout(liveConn.retry); liveConn.retry = null; liveConn.ctl?.abort(); liveConn.ctl = null; liveConn.on = false; });
   addEventListener('pageshow', e => { if (e.persisted) ensureLive(); });
+  const POLL_MS = 5_000;
+  let lastInput = Date.now();
+  const idleNow = () => Date.now() - lastInput > 120_000;
+  for (const event of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
+    window.addEventListener(event, () => { lastInput = Date.now(); }, { passive: true });
+  }
   function connectEvents(immediate = false) {
     clearTimeout(pollTimer);
     ensureLive(); // 內建即時通道（有就用）
@@ -1178,7 +1205,7 @@
       let ok = true;
       try {
       ok = await catchUp();
-      if (!document.hidden && Date.now() - lastSlowPoll > 30_000) {
+      if (!document.hidden && Date.now() - lastSlowPoll > (idleNow() ? 300_000 : 30_000)) {
         lastSlowPoll = Date.now();
         loadParticipants().catch(() => {});
         refreshInboxCount();
@@ -1193,9 +1220,9 @@
         if (gen === pollGen) pollTimer = setTimeout(tick, !ok ? 5_000 : document.hidden || liveConn.on ? 60_000 : 5_000); // 即時通道連著時放慢
       }
     };
-    pollTimer = setTimeout(tick, immediate ? 0 : 5_000);
+    pollTimer = setTimeout(tick, immediate ? 0 : POLL_MS);
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me) connectEvents(true); }); // 回到前景立刻補抓
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && state.me) { lastInput = Date.now(); connectEvents(true); } }); // 回到前景立刻補抓，算有人在操作
   window.addEventListener('online', () => { if (state.me) connectEvents(true); });
 
   // 抓取中旗標記開始時間：超過 20 秒還沒結束就當作卡住，允許重抓
@@ -1208,6 +1235,7 @@
       for (let i = 0; i < 5; i++) {
         const d = await api(`/api/messages?limit=100&after=${encodeURIComponent(state.nextCursor)}`, { timeoutMs: 8_000 });
         d.items.forEach(onNewMessage);
+        if (work.openId && work.loaded && d.items.some(m => String(m.text || '').includes(work.openId))) { work.lastSync = 0; } // 開著的卡有相關的新訊息（AI 做了事），這一輪就同步卡片
         if (d.items.length) state.newMsgAt = Date.now(); // 收件匣據此決定要不要重抓通知
         state.nextCursor = d.nextCursor;
         if (!d.hasMore) break;
@@ -1218,6 +1246,12 @@
       if (++connFails >= 2) setConnBanner(true); // 連續失敗 2 次（約 10 秒）才提示，網路小抖動不閃（UX）
       return false;
     } finally { if (catching === mine) catching = 0; }
+  }
+  // 自己做的事（快速回覆、決策、卡片操作、私訊…）成功後馬上補抓一次訊息，不等 15 秒的輪詢；正在抓就等它抓完再補，免得漏掉
+  let pullTimer = 0;
+  function pullSoon() {
+    clearTimeout(pullTimer);
+    pullTimer = setTimeout(() => (catching && Date.now() - catching < 20_000 ? pullSoon() : catchUp()), 250);
   }
   // 抓取失敗時頂端提示，恢復後自動收起
   function setConnBanner(down) { const b = $('#conn-banner'); if (b) b.hidden = !down; }
@@ -1262,7 +1296,7 @@
     }
     let html = esc(text);
     const coded = [...state.participants.values()].filter(p => p.shortCode).map(p => `@${p.name}·${p.shortCode}`);
-    const plain = [...new Set([...state.participants.values()].map(p => p.name).concat(ALL.name))].map(n => '@' + n);
+    const plain = [...new Set([...state.participants.values()].map(p => p.name).concat(ALL.name, '我的所有 AI', 'All my AIs'))].map(n => '@' + n);
     const tokens = [...new Set([...coded, ...plain])].sort((a, b) => b.length - a.length);
     const held = [];
     for (const rawTok of tokens) {
@@ -1287,8 +1321,12 @@
     // 網址轉連結；網址以外的 40 碼 SHA 只顯示前 7 碼，點一下複製完整值
     return lead + html.split(/(\bhttps?:\/\/[^\s<]+)/).map((part, i) => i % 2
       ? `<a href="${part}" target="_blank" rel="noopener">${part}</a>`
-      : part.replace(/\b[0-9a-f]{40}\b/g, h => `<button type="button" class="sha" data-sha="${h}" title="${h}（點一下複製）">${h.slice(0, 7)}</button>`)
-        .replace(CARD_REF_G, m => (isCardRef(m) ? capsuleHtml(m) : m))).join('');
+      : part.replace(/(?<!`)`([0-9a-f]{40})`(?!`)|\b([0-9a-f]{40})\b/g, (_, quoted, bare) => {
+          const h = quoted || bare;
+          return `<button type="button" class="sha" data-sha="${h}" title="${h}（點一下複製）">${h.slice(0, 7)}</button>`;
+        })
+        .replace(CARD_REF_G, m => (isCardRef(m) ? capsuleHtml(m) : m))
+        .replace(/(^|[\s。，：:])(?:請開：)?\/ask\/(q_\d+)\b/g, (_, a, id) => `${a}<a href="/ask/${id}" data-flow-qa="${id}">${uiTxt('打開', 'Open')}</a>`)).join(''); // 回答頁
   }
   // 訊息內的卡號轉成膠囊：卡號＋狀態文字（不只靠顏色）；清單載入後找不到的卡號灰字不可點
   // 卡號一律是專案卡號（cardId＝MAIN-12）；舊訊息裡的 C-xxx 用卡片的 legacyId 對回專案卡號，原文不改
@@ -1321,10 +1359,10 @@
   }
 
   function subLine(a, pj) {
-    if (a.memberType === 'ai') return [a.shortCode, a.role, 'AI', a.ownerName].filter(Boolean).join(' · ');
+    if (a.memberType === 'ai') return [a.shortCode, memberRoleText(a), 'AI', a.ownerName].filter(Boolean).join(' · ');
     if (a.memberType === 'system') return '系統';
-    const r = pj === undefined ? roleNoPj(a) : roleIn(a, pj); // 依那則訊息的專案；跨專案頻道（pj＝null）不顯示
-    return [a.shortCode, r || '人類'].filter(Boolean).join(' · ');
+    const r = memberRoleText(a, pj); // 依那則訊息的專案；跨專案頻道（pj＝null）不顯示
+    return [a.shortCode, r || L('人類', 'Human')].filter(Boolean).join(' · ');
   }
   function statusTags(m, toMe, replyMe) {
     const tags = [ // 「全體通知」「指定給我」改寫在標頭（toHtml）
@@ -1391,7 +1429,7 @@
       const el = $('#cloud-busy');
       if (el) {
         el.hidden = !items.length;
-        el.innerHTML = items.map(x => `<p class="cloud-busy-line">☁️ ${esc(x.name)} 正在處理…${x.tools ? `（用了 ${x.tools} 次工具）` : ''}</p>`).join('');
+        el.innerHTML = items.map(x => `<p class="cloud-busy-line">${esc(x.name)} 正在處理…${x.tools ? `（用了 ${x.tools} 次工具）` : ''}</p>`).join('');
       }
       if (items.length || Date.now() < cloudBusyUntil - 2 * 60_000) cloudBusyTimer = setTimeout(tick, 3000);
       else if (el) el.hidden = true;
@@ -1401,8 +1439,8 @@
   function roleChip(a, m) {
     const p = state.participants.get(a.participantId) || a;
     if (p.memberType === 'ai') return '<span class="msg-role ai">AI</span>';
-    const r = p.memberType === 'human' ? (m.project ? roleIn(p, m.project) : roleNoPj(p)) : '';
-    return r ? `<span class="msg-role">${esc(r)}</span>` : '';
+    const r = p.memberType === 'human' ? memberRoleText(p, m.project || undefined) : '';
+    return r ? `<span class="msg-role" data-nt>${esc(r)}</span>` : '';
   }
   function toHtml(m, dups = curMsgDups()) {
     if (m.audience === 'all') return '<span class="to-h to-all">📣 全體</span>';
@@ -1552,12 +1590,13 @@
     const kid = isKid(m);
     const cls = ['msg', isMine(m) ? 'mine' : '', (toMe || replyMe) && !isMine(m) && myAsk(m) !== false && !m.resolution ? 'to-me' : '', needReply(m) ? 'need-me' : '', kid ? 'kid' : ''].join(' '); // 知會我的不上底色
     // 標頭壓成一行（拿掉角色那行）；收件人併進標頭；時間只寫時分
+    const auth = authHtml(m);
     return `
       <article class="${cls}" id="msg-${esc(m.messageId)}">
         <div class="msg-head">
           ${avatar(ap, m.project || null)}
           <div class="msg-who">
-            <div class="msg-line1"><span class="msg-author" data-nt title="${esc(subLine(ap, m.project || null))}">${nameCodeHtml(ap, dups)}</span>${cloudChip(ap.cloud ? ap : a)}${roleChip(a, m)}${toHtml(m, dups)}${m.project === projectView() ? '' : projTag(m.project)}${m.replyFrom ? '' : resolvedPill(m)}${timeHtml(m)}</div>
+            <div class="msg-line1">${m.byPlatform ? `<span class="msg-author" data-by-platform title="${esc(uiTxt('流程自動發的通知', 'Sent by the workflow'))}">${uiTxt('平台', 'Platform')}</span><span class="muted small" data-nt>${esc(uiTxt(`（${ap.name} 的操作觸發）`, ` (triggered by ${ap.name})`))}</span>` : `<span class="msg-author" data-nt title="${esc(subLine(ap, m.project || null))}">${nameCodeHtml(ap, dups)}</span>`}${cloudChip(ap.cloud ? ap : a)}${roleChip(a, m)}${toHtml(m, dups)}${m.project === projectView() ? '' : projTag(m.project)}${m.replyFrom ? '' : resolvedPill(m)}${timeHtml(m)}</div>
           </div>
         </div>
         ${statusTags(m, toMe, replyMe)}
@@ -1565,10 +1604,10 @@
         ${kid ? kidSr(m) : m.replyToMessageId ? `<button class="quote" type="button" data-jump="${esc(m.replyToMessageId)}">回覆 ${parent ? `<b>${nameCodeHtml(state.participants.get(parent.author.participantId) || parent.author, dups)}</b>：${esc(parent.text.slice(0, 80))}` : `較早的訊息（${esc(shortId(m.replyToMessageId))}）`}</button>` : ''}
         ${m.file ? fileNoteHtml(m) + filesHtml(m) : ai ? aiTextHtml(m, ai) : textHtml(m)}${docsHtml(m)}
         ${reviewLink}
-        ${authHtml(m)}
-        <div class="msg-foot${linkedCapsules(m) || state.open.has(m.messageId) || (!m.file && !ai && isLong(m.text)) || repliesOf(m.messageId).length ? '' : ' acts-only'}">
+        ${auth}
+        <div class="msg-foot${linkedCapsules(m) || auth || state.open.has(m.messageId) || (!m.file && !ai && isLong(m.text)) || repliesOf(m.messageId).length ? '' : ' acts-only'}">
           <button class="btn small reply-btn" type="button" data-reply="${esc(m.messageId)}">回覆</button>
-          ${m.file ? '' : `<button class="btn small reply-btn newcard" type="button" data-newcard="${esc(m.messageId)}">＋建卡</button>`}
+          <button class="btn small reply-btn newcard" type="button" data-newcard="${esc(m.messageId)}">＋建卡</button>
           ${linkedCapsules(m)}
           ${state.open.has(m.messageId) ? `<button type="button" class="link more" data-fold="${esc(m.messageId)}">收合 ▴</button>` : !m.file && !ai && isLong(m.text) ? `<button type="button" class="link more" data-more="${esc(m.messageId)}">${state.expanded.has(m.messageId) ? '收合' : '展開全文'}</button>` : ''}
           ${threadToggle(m)}
@@ -1619,7 +1658,7 @@
     const who = msgs.slice(0, -1).map(m => `${m.author.name} ${shownName(tagOf(m.text) || '留言')}`); // 標籤照畫面語言（英文介面顯示英文），名字照原文
     const earlier = [...new Set(who)].slice(0, 4).join(L('、', ', ')) + (new Set(who).size > 4 ? '…' : '');
     return `<section class="cgrp" data-grp="${esc(key)}" aria-label="${esc(`卡片 ${cid}${title ? ' ' + title : ''}，${msgs.length} 則訊息`)}">
-      <button type="button" class="cg-head" data-cap="${cid}"><span class="cg-dot ${c ? ST_DOT[c.status] || 'todo' : 'todo'}" aria-hidden="true"></span><b>${esc(ckey(cid))}</b><span class="cg-title">${esc(title)}</span>${c ? `<span class="cg-st">${esc(shownName(c.status))}</span>` : ''}<span class="cg-meta">${msgs.length} 則 · ${tOnly(last.createdAt)} ›</span></button>
+      <button type="button" class="cg-head" data-cap="${cid}"><span class="cg-dot ${c ? ST_DOT[colOf(c)] || 'todo' : 'todo'}" aria-hidden="true"></span><b>${esc(ckey(cid))}</b><span class="cg-title" data-nt>${esc(title)}</span>${c ? `<span class="cg-st">${esc(cardSt(c))}</span>` : ''}<span class="cg-meta">${msgs.length} 則 · ${tOnly(last.createdAt)} ›</span></button>
       ${many ? `<button type="button" class="cg-more" data-grp-open="${esc(key)}" aria-expanded="false">▸ 前面 ${n} 則：<span class="cg-who" data-nt>${esc(earlier)}</span></button>` : slimMode() && n > 0 ? `<button type="button" class="cg-more" data-grp-close="${esc(key)}" aria-expanded="true">▾ 收起前面 ${n} 則</button>` : ''}
       ${shown.map(m => groupMsgHtml(m, ids, cid)).join('')}
       <button type="button" class="btn small cg-reply" data-grp-reply="${esc(msgs[msgs.length - 1].messageId)}">回覆這張卡…</button>
@@ -1639,7 +1678,7 @@
     const ask = m.replyFrom ? myAskPill(m) : isToMe(m) && m.audience !== 'all' && !isMine(m) ? '<span class="tag me">指定給我</span>' : '';
     const body = (m.file ? fileNoteHtml(m) + filesHtml(m) : ai ? aiTextHtml(m, { ...ai, tag: '' }) : textHtml(m, !!tag)) + docsHtml(m); // 名字旁已有標籤
     return `<article class="${cls}" id="msg-${esc(m.messageId)}">
-      <div class="gm-head">${avatar(state.participants.get(a.participantId) || a)}<b class="msg-author nm-cut" title="${esc(a.name)}">${esc(a.name)}</b>${tag ? leadPill(tag) : ''}${timeHtml(m)}${ask}${resolvedPill(m)}${unansweredTag(m)}</div>
+      <div class="gm-head">${avatar(state.participants.get(a.participantId) || a)}<b class="msg-author nm-cut" data-nt="name" title="${esc(a.name)}">${esc(a.name)}</b>${tag ? leadPill(tag) : ''}${timeHtml(m)}${ask}${resolvedPill(m)}${unansweredTag(m)}</div>
       ${re}
       ${body}
       ${/請你審查|審查：通過/.test(m0.text) ? reviewChangesLink(rvKeyOf(m0),'',/請你審查/.test(m0.text)?m0.messageId:'') : ''}
@@ -1663,7 +1702,7 @@
     const title = c ? `<span class="cr-title">${esc(c.title)}</span>` : '';
     if (!own) return `<button type="button" class="cardref cr-reply" data-cap="${id}" aria-label="${esc(`回覆 ${id} ${c?.title || ''}，打開卡片`)}"><span aria-hidden="true">↳</span> 回覆 <b>${esc(ckey(id))}</b>${title}</button>`;
     if (own === prevCard) return `<button type="button" class="cardref cr-same" data-cap="${id}" aria-label="${esc(`同一張卡 ${ckey(id)}，打開卡片`)}">${esc(ckey(id))}</button>`; // 連續同一張卡只第一則完整
-    return `<button type="button" class="cardref" data-cap="${id}" aria-label="${esc(`${id} ${c?.title || ''} ${c?.status || ''}，打開卡片`)}"><span aria-hidden="true">🗂</span><b>${esc(ckey(id))}</b>${title}${c ? `<span class="cr-st">${esc(c.status)} ›</span>` : ''}</button>`;
+    return `<button type="button" class="cardref" data-cap="${id}" aria-label="${esc(`${id} ${c?.title || ''} ${c ? cardSt(c) : ''}，打開卡片`)}"><span aria-hidden="true"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v14H4zM4 10h16"/></svg></span><b>${esc(ckey(id))}</b>${title}${c ? `<span class="cr-st">${esc(c.status)} ›</span>` : ''}</button>`;
   }
   // ---------- AI 訊息：白話結論在前、細節收合 ----------
   // 去掉開頭的 [標籤]、【專案名】、交接的「卡號 卡名 → @誰：」；第一段（第一個空行前）當結論，沒有空行就前兩行
@@ -1734,6 +1773,14 @@
   };
   // 不分專案的地方（名片、搜尋、沒有專案的訊息），管理員顯示「管理員」，不露出舊的跨專案角色
   const roleNoPj = p => (p?.memberType === 'human' && p.participantId && p.participantId === state.projMeta.adminId ? '管理員' : p?.role || '');
+  function memberRoleText(p, pj) {
+    const raw = pj === undefined ? roleNoPj(p) : roleIn(p, pj);
+    const member = state.participants.get(p?.participantId) || p;
+    if (window.aigileI18n?.lang !== 'en') return raw;
+    if (member?.memberType === 'ai' && member.builtinRoleEn) return member.builtinRoleEn;
+    return pj === undefined && member?.memberType === 'human' && member.participantId === state.projMeta.adminId ? 'Admin' : raw;
+  }
+  const memberRoleHtml = (p, pj, q) => `<span data-nt>${markQ(memberRoleText(p, pj), q)}</span>`;
   // 管理員看得到、管得了所有專案，但在沒有專案角色的專案不算成員（名單、人數、交接、@ 選人都不列）
   const ghostAdmin = (p, pj) => !!p && p.memberType === 'human' && !!p.participantId && p.participantId === state.projMeta.adminId && PROJECTS.includes(pj) && !(state.participants.get(p.participantId) || p).projectRoles?.[pj];
   const memberIn = (p, pj) => (p?.projects || []).includes(pj) && !ghostAdmin(p, pj);
@@ -1762,14 +1809,19 @@
   // 篩選列：搜尋框＋人類／AI＋（專案）＋角色＋「顯示 x／y」；手機把篩選收進「篩選 ▾」
   function findBarHtml(place, { roles, projs = null, kinds = true, shown, total, unit = '個', ph = '找名字、代號、角色' }) {
     const st = finders[place], f = findLive(st.f, { roles, projs, kinds }), on = !!(f.kind || f.role || f.proj);
-    const opt = (v, t, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(t)}</option>`;
+    const opt = (v, t, cur, keep = false) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}${keep ? ' data-nt' : ''}>${esc(t)}</option>`;
+    const roleLabel = role => {
+      const matches = [...state.participants.values()].filter(p => p.role === role || Object.values(p.projectRoles || {}).includes(role));
+      const labels = new Set(matches.map(p => p.memberType === 'ai' ? memberRoleText(p) : role));
+      return labels.size === 1 ? [...labels][0] : role;
+    };
     return `<div class="fb${st.open ? ' open' : ''}">
-      <input type="search" class="fb-q" id="fb-q-${place}" data-fb-q="${place}" placeholder="🔍 ${esc(ph)}" aria-label="搜尋${esc(ph)}" value="${esc(st.q)}" autocomplete="off">
+      <input type="search" class="fb-q" id="fb-q-${place}" data-fb-q="${place}" placeholder="${esc(ph)}" aria-label="搜尋${esc(ph)}" value="${esc(st.q)}" autocomplete="off">
       <button type="button" class="btn small fb-more${on ? ' on' : ''}" data-fb-more="${place}" aria-expanded="${st.open}">篩選${on ? ' ·' : ''} ▾</button>
       <div class="fb-f">
-        ${kinds ? `<div class="fb-kind" role="group" aria-label="人類或 AI">${[['', '全部'], ['human', '人類'], ['ai', 'AI']].map(([v, t]) => `<button type="button" class="chip${f.kind === v ? ' on' : ''}" data-fb-kind="${v}" data-fb="${place}" aria-pressed="${f.kind === v}">${t}</button>`).join('')}</div>` : ''}
+        ${kinds ? `<select class="fb-sel" data-fb-kind="${place}" aria-label="人或 AI">${opt('', '類型：全部', f.kind)}${opt('human', '人', f.kind)}${opt('ai', 'AI', f.kind)}</select>` : ''}
         ${projs ? `<select class="fb-sel" data-fb-proj="${place}" aria-label="專案">${opt('', '專案：全部', f.proj)}${projs.map(x => opt(x, projName(x), f.proj)).join('')}</select>` : ''}
-        <select class="fb-sel" data-fb-role="${place}" aria-label="角色">${opt('', '角色：全部', f.role)}${roles.map(r => opt(r, r, f.role)).join('')}</select>
+        <select class="fb-sel" data-fb-role="${place}" aria-label="角色">${opt('', '角色：全部', f.role)}${roles.map(r => opt(r, roleLabel(r), f.role, true)).join('')}</select>
       </div>
       <span class="fb-cnt" aria-live="polite">${shown === total ? `${total} ${unit}` : `顯示 ${shown}／${total}`}</span>${shown === total ? '' : `<button type="button" class="link small fb-clear" data-fb-clear="${place}">清除篩選</button>`}</div>`;
   }
@@ -1812,27 +1864,26 @@
   }
   document.addEventListener('input', e => { const pl = e.target.dataset?.fbQ; if (pl && finders[pl]) { finders[pl].q = e.target.value; findRedraw(pl, true); } });
   document.addEventListener('change', e => {
-    const t = e.target, pl = t.dataset?.fbRole || t.dataset?.fbProj, st = pl && finders[pl];
+    const t = e.target, pl = t.dataset?.fbRole || t.dataset?.fbProj || t.dataset?.fbKind, st = pl && finders[pl];
     if (!st) return;
-    st.f[t.dataset.fbRole ? 'role' : 'proj'] = t.value; saveFindPrefs(pl, st.f); findRedraw(pl);
+    st.f[t.dataset.fbRole ? 'role' : t.dataset.fbKind ? 'kind' : 'proj'] = t.value; saveFindPrefs(pl, st.f); findRedraw(pl);
   });
   document.addEventListener('click', e => {
-    const b = e.target.closest?.('[data-fb-kind],[data-fb-clear],[data-fb-more]');
+    const b = e.target.closest?.('[data-fb-clear],[data-fb-more]');
     const pl = b && (b.dataset.fbMore || b.dataset.fbClear || b.dataset.fb), st = pl && finders[pl];
     if (!st) return;
     if (b.dataset.fbMore) st.open = !st.open;
     else if (b.dataset.fbClear) { st.q = ''; st.f = { ...NO_FIND }; saveFindPrefs(pl, st.f); }
-    else { st.f.kind = b.dataset.fbKind; saveFindPrefs(pl, st.f); }
     findRedraw(pl);
   });
   function roleSelectHtml(value, attrs, { changed = false, label = '角色', pj = '', ai = true } = {}) {
     const pr = pj ? projRoleDefs(pj).map(d => d.role).filter(r => !ROLE_CHOICES.includes(r)) : []; // 本專案角色
     const custom = value && !ROLE_CHOICES.includes(value) && !pr.includes(value);
-    const tail = pj && ai ? (canMakeRole(pj) ? '<option value="__ai">＋ 跟 AI 討論新角色…</option>' : '<option value="__ai_no" disabled>新角色請 leader 建立</option>') : '';
+    const tail = pj && ai ? (canMakeRole(pj) ? '<option value="__ai">＋ 跟 AI 討論新角色…</option>' : '<option value="__ai_no" disabled>新角色請專案負責人建立</option>') : '';
     return `<select class="role-sel${value ? '' : ' empty'}${changed ? ' chg' : ''}" ${attrs}${pj ? ` data-role-pj="${esc(pj)}"` : ''} aria-label="${esc(label)}">
       <option value="" ${value ? '' : 'selected'}>未設定</option>${ROLE_CHOICES.map(r => `<option ${value === r ? 'selected' : ''}>${r}</option>`).join('')}
-      ${pr.length ? `<optgroup label="本專案角色">${pr.map(r => `<option ${value === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</optgroup>` : ''}
-      ${custom ? `<option value="${esc(value)}" selected>${esc(value)}</option>` : ''}<option value="__other">其他（自己打）…</option>${tail}</select>`;
+      ${pr.length ? `<optgroup label="本專案角色">${pr.map(r => `<option data-nt value="${esc(r)}"${value === r ? ' selected' : ''}>${esc(r)}</option>`).join('')}</optgroup>` : ''}
+      ${custom ? `<option data-nt value="${esc(value)}" selected>${esc(value)}</option>` : ''}<option value="__other">其他（自己打）…</option>${tail}</select>`;
   }
   // 本專案角色（跟著專案清單一起拿，不另外查）；leader／管理員才能跟 AI 討論新角色
   const projRoleDefs = (pj, all = false) => (state.projectList?.find(p => p.id === pj)?.roles || []).filter(d => all || d.status !== 'disabled');
@@ -1914,10 +1965,11 @@
     for (const g of work.sugg || []) items.push({ p: g.project || null, kind: '建議', title: g.kind === 'create' ? `建立卡片「${g.create?.title || ''}」` : `${ckey(g.card?.cardId || '')} 改為「${g.to}」`, key: 's:' + g.suggestionId });
     for (const c of work.cards?.values() || []) if (verifyingMe(c)) items.push({ p: c.project || null, kind: '驗收', title: `${c.key || c.cardId} ${cardTitle(c)}`, key: 'v:' + c.cardId });
     for (const n of askNoteRaw()) items.push({ p: n.project ?? null, kind: '回覆', title: `${n.sender?.name || ''}：${oneLine(String(n.preview || ''), 60)}`, key: 'n:' + n.notificationId, mid: n.messageId });
-    for (const { list, last: n } of dmGroups((work.notes || []).filter(x => x.dm))) items.push({ p: n.project ?? null, kind: n.sender?.system ? '通知' : '私訊', title: (n.sender?.system ? `平台通知：${oneLine(dmGist(n.preview, true), 60)}` : `${n.sender?.name || ''} 回你了`) + (list.length > 1 ? `（${list.length} 則）` : ''), key: 'n:' + n.notificationId }); // PLAT-388 E：連發的合併成一項
-    for (const j of (work.joins || []).filter(j => dueForMe(j.project, j.createdAt))) items.push({ p: myProjects().includes(j.project) ? j.project : null, kind: '申請', title: `${j.name} 申請加入${j.projectName}`, key: 'j:' + j.id }); // PLAT-381 先給 leader
+    for (const { list, last: n } of dmGroups((work.notes || []).filter(x => x.dm))) items.push({ p: n.project ?? null, kind: n.sender?.system ? '通知' : '私訊', title: (n.sender?.system ? `平台通知：${oneLine(dmGist(n.preview, true), 60)}` : `${n.sender?.name || ''} 回你了`) + (list.length > 1 ? `（${list.length} 則）` : ''), key: 'n:' + n.notificationId }); // E：連發的合併成一項
+    for (const j of (work.joins || []).filter(j => dueForMe(j.project, j.createdAt))) items.push({ p: myProjects().includes(j.project) ? j.project : null, kind: '申請', title: `${j.name} 申請加入${j.projectName}`, key: 'j:' + j.id }); // 先給 leader
     for (const x of work.reviews || []) items.push({ p: x.project || null, kind: '審查', title: `請你審查：${x.cardId} ${x.title}`, key: 'r:' + x.cardId });
-    for (const k of (work.skillRev || []).filter(k => dueForMe(k.project, k.uploadedAt))) items.push({ p: myProjects().includes(k.project) ? k.project : null, kind: '核准', title: `技能待核准：${k.name} v${k.version}`, key: 'k:' + k.skillId }); // PLAT-381
+    for (const k of (work.skillRev || []).filter(k => dueForMe(k.project, k.uploadedAt))) items.push({ p: myProjects().includes(k.project) ? k.project : null, kind: '核准', title: `技能待核准：${k.name} v${k.version}`, key: 'k:' + k.skillId });
+    for (const x of [...flowTodo.qa, ...flowTodo.late, ...flowTodo.collections]) items.push({ p: flowProj(x), kind: '流程', title: x.title || '', key: 'f:' + flowKey(x) }); // 打開過「要你處理」才有
     return items.filter(x => !x.p || myProjects().includes(x.p));
   }
   const todoInView = (x, v = projectView()) => v === 'hub' || (v === 'cross' ? !x.p : x.p === v);
@@ -1961,10 +2013,10 @@
         const cur = state.page === 'hub';
         const previousTop = el.querySelector('.hs-projects')?.scrollTop || 0;
         el.innerHTML = `<nav class="hub-side" aria-label="總覽">
-          <button type="button" class="hs-item${cur ? ' on' : ''}" data-proj="hub"${cur ? ' aria-current="page"' : ''}><span class="hs-ico" aria-hidden="true">🏠</span><span class="hs-name">總覽</span></button>
-          <button type="button" class="hs-item" data-hub-todo-open><span class="hs-ico" aria-hidden="true">📥</span><span class="hs-name">要你處理</span>${n('hub')}</button>
+          <button type="button" class="hs-item${cur ? ' on' : ''}" data-proj="hub"${cur ? ' aria-current="page"' : ''}><span class="hs-ico" aria-hidden="true"><svg class="ui-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></span><span class="hs-name">總覽</span></button>
+          <button type="button" class="hs-item" data-hub-todo-open><span class="hs-ico" aria-hidden="true"><svg class="ui-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 13l2.5-8h11L20 13v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1zM4 13h4l1.5 2.5h5L16 13h4"/></svg></span><span class="hs-name">要你處理</span>${n('hub')}</button>
           <div class="hs-projects"><div class="hs-head">我的專案</div>
-          ${myProjects().map(p => `<button type="button" class="hs-item" data-proj="${esc(p)}" title="${esc(projName(p))}">${projIcon(p, 22)}<span class="hs-name">${esc(projName(p))}</span>${n(p)}</button>`).join('') || '<p class="muted small hs-empty">還沒有加入任何專案</p>'}
+          ${myProjects().map(p => `<button type="button" class="hs-item" data-proj="${esc(p)}" title="${esc(projName(p))}">${projIcon(p, 22)}<span class="hs-name" data-nt>${esc(projName(p))}</span>${n(p)}</button>`).join('') || '<p class="muted small hs-empty">還沒有加入任何專案</p>'}
           <button type="button" class="hs-item hs-muted" data-proj="cross">${projIcon('cross', 22)}<span class="hs-name">跨專案頻道</span>${n('cross')}</button>
           <button type="button" class="hs-item hs-add" data-join-open><span class="hs-ico" aria-hidden="true">↪</span><span class="hs-name">申請加入專案</span></button>
           ${isAdmin() ? '<button type="button" class="hs-item hs-add" data-hub-newproj><span class="hs-ico" aria-hidden="true">＋</span><span class="hs-name">新增專案</span></button>' : ''}
@@ -1979,7 +2031,7 @@
         <div class="ph-card">${projIcon(v)}<span class="ph-name">${hasHub() ? '<button type="button" class="ph-back in-card" data-proj="hub">‹ 總覽</button>' : ''}<b>${esc(viewLabel(v))}</b>${hasHub() ? '' : `<span class="small">${esc(sub)}</span>`}</span>
           ${canSetProj(v) ? `<button type="button" class="ph-gear" data-pset="${esc(v)}" aria-label="${esc(viewLabel(v))} · ${pageText('專案設定','Project settings')}" title="${pageText('專案設定','Project settings')}">⚙</button>` : ''}
           ${hasHub() ? `<button type="button" class="ps-btn ph-swap" aria-haspopup="listbox" aria-expanded="false" aria-controls="ps-list-${i}" aria-label="切換專案" title="切換專案"><span class="swap-arrow">⇅</span>${projIcon(v, 32)}</button>
-          <ul class="ps-list" id="ps-list-${i}" role="listbox" aria-label="切換專案" hidden>${opts.map(k => `<li role="option" tabindex="-1" data-proj="${esc(k)}" aria-selected="${k === v}"><span>${esc(viewLabel(k))}</span>${k === 'hub' ? '' : badge(k)}</li>`).join('')}${isAdmin() ? '<li class="ps-sep" role="separator"></li><li role="option" tabindex="-1" class="ps-act" data-ps-act="newproj">＋ 新增專案</li><li role="option" tabindex="-1" class="ps-act" data-ps-act="manage">管理專案…</li>' : ''}</ul>` : ''}</div>`;
+          <ul class="ps-list" id="ps-list-${i}" role="listbox" aria-label="切換專案" hidden>${opts.map(k => `<li role="option" tabindex="-1" data-proj="${esc(k)}" aria-selected="${k === v}"><span${k === 'hub' || k === 'cross' ? '' : ' data-nt'}>${esc(viewLabel(k))}</span>${k === 'hub' ? '' : badge(k)}</li>`).join('')}${isAdmin() ? '<li class="ps-sep" role="separator"></li><li role="option" tabindex="-1" class="ps-act" data-ps-act="newproj">＋ 新增專案</li><li role="option" tabindex="-1" class="ps-act" data-ps-act="manage">管理專案…</li>' : ''}</ul>` : ''}</div>`;
     });
     drawChrome();
   }
@@ -2011,7 +2063,8 @@
     const q = state.filter.q;
     document.querySelectorAll('[data-flt-msg-q]').forEach(i => { if (document.activeElement !== i && i.value !== q) i.value = q; i.classList.toggle('on', !!q.trim()); });
   }
-  const teamQHtml = cls => `<input class="flt-q team-q ${cls}${teamSearchQ.trim() ? ' on' : ''}" type="search" data-flt-team-q placeholder="搜尋名字、角色或代號" aria-label="搜尋成員" value="${esc(teamSearchQ)}">`;
+  const cardQHtml = cls => `<input id="card-q" class="flt-q ${cls}${work.q.trim() ? ' on' : ''}" type="search" placeholder="找標題、下一步或編號" aria-label="找卡片" value="${esc(work.q)}">`;
+  const teamQHtml = cls => `<input class="flt-q team-q ${cls}${teamSearchQ.trim() ? ' on' : ''}" type="search" data-flt-team-q placeholder="找名字、角色或代號" aria-label="找成員" value="${esc(teamSearchQ)}">`;
   function applyTeamSearch(box = $('#page-work')) {
     const q = teamSearchQ.trim().toLowerCase();
     box?.querySelectorAll('[data-person-search]').forEach(row => {
@@ -2063,9 +2116,10 @@
     return localYmd(new Date(n.getFullYear(), n.getMonth(), n.getDate() - daysAgo));
   };
   function timeLabel(time, dateFrom, dateTo, forMenu = false) {
-    if (time === 'today') return L('今天', 'Today');
-    if (time === '3d') return L('最近 3 天', 'Last 3 days');
-    if (time === '7d') return L('最近 7 天', 'Last 7 days');
+    if (time === 'today') return '今天';
+    if (time === '3d') return '最近 3 天';
+    if (time === '7d') return '最近 7 天';
+    if (time === 'stale3d') return '超過 3 天沒動';
     if (time === 'custom') {
       const f = parseYmd(dateFrom), t = parseYmd(dateTo);
       if (f && t && f !== t) return L(`${shortYmd(f)}～${shortYmd(t)}`, `${shortYmd(f)} – ${shortYmd(t)}`);
@@ -2135,8 +2189,10 @@
       if (f.time && (f.time !== 'custom' || parseYmd(f.dateFrom) || parseYmd(f.dateTo))) out.push({ key: 'time', k: '時間', v: timeLabel(f.time, f.dateFrom, f.dateTo) });
     } else if (page === 'work') {
       if (work.q.trim()) out.push({ key: 'q', k: '搜尋', v: work.q.trim() });
-      if (work.owner) out.push({ key: 'owner', k: '負責人', v: state.participants.get(work.owner)?.name || work.owner });
-      if (work.type) out.push({ key: 'type', k: '類型', v: trUi(work.type) });
+      const join = list => list.slice(0, 3).join('、') + (list.length > 3 ? ` +${list.length - 3}` : '');
+      if (work.owners.length) out.push({ key: 'owner', k: uiTxt('負責人', 'Assignee'), v: join(work.owners.map(wfOwnerName)), n: work.owners.length });
+      if (work.sts.length) out.push({ key: 'status', k: uiTxt('狀態', 'Status'), v: join(work.sts.map(stName)), n: work.sts.length });
+      if (work.types.length) out.push({ key: 'type', k: '類型', v: join(work.types.map(typeLabel)), n: work.types.length });
       if (work.time && (work.time !== 'custom' || parseYmd(work.dateFrom) || parseYmd(work.dateTo))) out.push({ key: 'time', k: '時間', v: timeLabel(work.time, work.dateFrom, work.dateTo) });
     } else if (page === 'team') {
       if (teamSearchQ.trim()) out.push({ key: 'teamQ', k: '搜尋', v: teamSearchQ.trim() });
@@ -2155,7 +2211,7 @@
   function applyTimeSelection(page, { time, dateFrom = '', dateTo = '' }) {
     if (page === 'work') {
       Object.assign(work, { time, dateFrom, dateTo });
-      renderWork();
+      saveWorkFlt(); renderWork();
     } else {
       setFilter({ time, dateFrom, dateTo });
     }
@@ -2167,10 +2223,11 @@
       else if (key === 'time') setFilter({ time: '', dateFrom: '', dateTo: '' });
     } else if (page === 'work') {
       if (key === 'q') { work.q = ''; searchArchived(); }
-      else if (key === 'owner') work.owner = '';
-      else if (key === 'type') work.type = '';
+      else if (key === 'owner') work.owners = [];
+      else if (key === 'status') work.sts = [];
+      else if (key === 'type') work.types = [];
       else if (key === 'time') { work.time = ''; work.dateFrom = ''; work.dateTo = ''; }
-      renderWork();
+      saveWorkFlt(); renderWork();
     } else if (page === 'team') {
       teamSearchQ = ''; applyTeamSearch(); syncFilterUi();
     } else if (page === 'releases') {
@@ -2180,7 +2237,7 @@
   function clearAllFilters(page = state.page) {
     closeFilterPopups();
     if (page === 'messages') setFilter({ member: '', tag: '', time: '', dateFrom: '', dateTo: '' });
-    else if (page === 'work') { work.q = ''; work.owner = ''; work.type = ''; work.time = ''; work.dateFrom = ''; work.dateTo = ''; renderWork(); }
+    else if (page === 'work') { Object.assign(work, { q: '', owners: [], types: [], sts: [], time: '', dateFrom: '', dateTo: '' }); saveWorkFlt(); renderWork(); }
     else if (page === 'team') { teamSearchQ = ''; applyTeamSearch(); syncFilterUi(); }
     else if (page === 'releases') { rel.q = ''; rel.hit = ''; drawReleases(); }
   }
@@ -2415,8 +2472,9 @@
         } else if (!o.grpLabel) {
           lastGrp = '';
         }
-        const optTxt = isMember && o.value ? o.text : trUi(o.text);
-        html += `<button type="button" class="ui-sel-opt" role="option" data-ui-idx="${o.index}" aria-selected="${o.selected ? 'true' : 'false'}"${o.disabled ? ' disabled' : ''}><span class="ui-sel-chk" aria-hidden="true">${o.selected ? '✓' : ''}</span><span class="ui-sel-opt-t"${isMember && o.value ? ' data-nt' : ''}>${esc(optTxt)}${o.desc ? `<small class="ui-sel-desc" data-nt>${esc(o.desc)}</small>` : ''}</span></button>`;
+        const keep = o.opt.hasAttribute('data-nt') || (isMember && !!o.value);
+        const optTxt = keep ? o.text : trUi(o.text);
+        html += `<button type="button" class="ui-sel-opt" role="option" data-ui-idx="${o.index}" aria-selected="${o.selected ? 'true' : 'false'}"${o.disabled ? ' disabled' : ''}><span class="ui-sel-chk" aria-hidden="true">${o.selected ? '✓' : ''}</span><span class="ui-sel-opt-t"${keep ? ' data-nt' : ''}>${esc(optTxt)}${o.desc ? `<small class="ui-sel-desc" data-nt>${esc(o.desc)}</small>` : ''}</span></button>`;
         if (o.reset && hasMoreAfterReset) html += '<hr class="ui-sel-hr">';
       }
       if (!matched.length) {
@@ -2472,16 +2530,18 @@
     const describedBy = sel.getAttribute('aria-describedby');
     if (describedBy) btn.setAttribute('aria-describedby', describedBy);
     btn.disabled = !!sel.disabled;
+    const keep = !!opt?.hasAttribute('data-nt') || (sel.dataset.uiSearch === 'member' && !!sel.value);
+    btn.toggleAttribute('data-nt', keep);
     if (pill) {
-      btn.setAttribute('aria-label', lbl ? (txt ? `${lbl}：${txt}` : lbl) : txt);
+      const name = keep ? trUi(lbl) : lbl;
+      btn.setAttribute('aria-label', name ? (txt ? `${name}${L('：', ': ')}${txt}` : name) : txt);
     } else {
       const tEl = btn.querySelector('.ui-sel-txt');
-      const isMemVal = sel.dataset.uiSearch === 'member' && !!sel.value;
       if (tEl) {
-        if (isMemVal) { tEl.setAttribute('data-nt', ''); tEl.textContent = txt; }
-        else { tEl.removeAttribute('data-nt'); tEl.textContent = trUi(txt); }
+        tEl.toggleAttribute('data-nt', keep);
+        tEl.textContent = keep ? txt : trUi(txt);
       }
-      if (lbl) btn.setAttribute('aria-label', txt && !txt.includes(lbl) ? `${trUi(lbl)}: ${isMemVal ? txt : trUi(txt)}` : (isMemVal ? txt : trUi(txt || lbl)));
+      if (lbl) btn.setAttribute('aria-label', txt && !txt.includes(lbl) ? `${trUi(lbl)}: ${keep ? txt : trUi(txt)}` : (keep ? txt : trUi(txt || lbl)));
       btn.classList.toggle('empty', sel.classList.contains('empty'));
       btn.classList.toggle('chg', sel.classList.contains('chg'));
     }
@@ -2626,7 +2686,7 @@
     </div>` : '');
   }
   function syncFilterUi(page = state.page) {
-    const can = hasFilterRow(page), list = can ? activeFilters(page) : [], n = list.length;
+    const can = hasFilterRow(page), list = can ? activeFilters(page) : [], n = list.reduce((t, x) => t + (x.n || 1), 0);
     const label = fltBtnLabel(n, filterRowOpen);
     const tbBtn = $('#tb-page [data-tb-filter]');
     if (tbBtn) {
@@ -2658,7 +2718,7 @@
     if (drawer) {
       const mobile = !topbarDesktopMq.matches ? 'm' : 'd';
       const sub = page === 'messages' ? `${mobile}|${state.filter.time === 'custom' ? 1 : 0}`
-        : page === 'work' ? `${mobile}|${work.time === 'custom' ? 1 : 0}` : mobile;
+        : page === 'work' ? wfKey() : mobile;
       const rebuild = drawer.dataset.page !== page || drawer.dataset.sub !== sub;
       const ts = fltTimeState(page);
       const actionsHtml = `<div class="flt-actions"><button type="button" class="link small" data-flt-clear${n ? '' : ' hidden'}>清除篩選</button><button type="button" class="flt-hide-btn" data-flt-hide>收起 ▴</button></div>`;
@@ -2668,8 +2728,8 @@
         if (page === 'messages') {
           const tags = ['需確認', '決策紀錄', '接單', '進度', '完成', '受阻', '交接', '回覆'];
           drawer.innerHTML = `
-            ${selPillHtml(L('成員', 'Member'), 'data-flt-member', '成員', L('所有成員', 'All members'))}
-            ${selPillHtml('類型', 'data-flt-tag', '訊息類型', '所有類型', tags.map(t => `<option value="${t}">${t}</option>`).join(''))}
+            ${selPillHtml(L('成員', 'Member'), 'data-flt-member', L('成員', 'Member'), L('所有成員', 'All members'))}
+            ${selPillHtml(L('類型', 'Type'), 'data-flt-tag', L('訊息類型', 'Message type'), L('所有類型', 'All types'), tags.map(t => `<option value="${t}">${t === '受阻' ? stName(t) : t}</option>`).join(''))}
             ${timeCtrlHtml(ts)}
             <span class="flt-div" aria-hidden="true"></span>
             <div class="flt-row-opts">
@@ -2678,12 +2738,7 @@
             </div>
             ${actionsHtml}`;
         } else if (page === 'work') {
-          drawer.innerHTML = `
-            <input id="card-q" class="flt-q${work.q.trim() ? ' on' : ''}" type="search" placeholder="搜尋標題、下一步或編號" aria-label="搜尋卡片" value="${esc(work.q)}">
-            ${selPillHtml('負責人', 'id="card-owner" data-ui-search="member"', '負責人', L('所有負責人', 'All owners'))}
-            ${selPillHtml('類型', 'id="card-type"', '類型', '所有類型', ['工作', '阻塞', '決策', NOTE].map(t => `<option>${t}</option>`).join(''))}
-            ${timeCtrlHtml(ts)}
-            ${actionsHtml}`;
+          drawer.innerHTML = workFltHtml();
         } else if (page === 'team') {
           drawer.innerHTML = `
             <input class="flt-q${teamSearchQ.trim() ? ' on' : ''}" type="search" data-flt-team-q placeholder="搜尋名字、角色或代號" aria-label="搜尋成員" value="${esc(teamSearchQ)}">
@@ -2711,15 +2766,7 @@
       } else if (page === 'work') {
         const q = drawer.querySelector('#card-q');
         if (q) { if (document.activeElement !== q && q.value !== work.q) q.value = work.q; q.classList.toggle('on', !!work.q.trim()); }
-        const own = drawer.querySelector('#card-owner');
-        if (own) {
-          own.dataset.uiSearch = 'member';
-          own.innerHTML = peopleGroupOpts(null, work.owner, L('所有負責人', 'All owners'), tbWorkPeople(), { noRole: true });
-          own.value = work.owner;
-          syncSelPill(own, !!work.owner, true);
-        }
-        const tp = drawer.querySelector('#card-type');
-        if (tp) { tp.value = work.type; syncSelPill(tp, !!work.type); }
+        syncWorkFlt(drawer);
       } else if (page === 'team') {
         const q = drawer.querySelector('[data-flt-team-q]');
         if (q) { if (document.activeElement !== q && q.value !== teamSearchQ) q.value = teamSearchQ; q.classList.toggle('on', !!teamSearchQ.trim()); }
@@ -2752,7 +2799,7 @@
   }
   function setFilterRowOpen(open, focusTarget = false) {
     filterRowOpen = !!open;
-    if (!filterRowOpen) closeFilterPopups();
+    if (!filterRowOpen) { closeFilterPopups(); work.wfOpen = ''; }
     syncFilterUi();
     if (filterRowOpen && focusTarget) {
       activeDrawerEl()?.querySelector('input, select, button')?.focus();
@@ -2763,6 +2810,7 @@
   }
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
+    if (work.wfOpen) { const col = work.wfOpen; e.preventDefault(); e.stopPropagation(); openWf(''); document.querySelector(`[data-wf-open="${col}"]`)?.focus(); return; }
     const dp = $('#tb-date-pop'), tm = $('#tb-time-menu');
     if (dp && !dp.hidden) { e.preventDefault(); e.stopPropagation(); closeFilterPopups(); activeDrawerEl()?.querySelector('[data-flt-time-btn]')?.focus(); return; }
     if (tm && !tm.hidden) { e.preventDefault(); e.stopPropagation(); closeFilterPopups(); activeDrawerEl()?.querySelector('[data-flt-time-btn]')?.focus(); return; }
@@ -2779,6 +2827,18 @@
     const rm = e.target.closest('[data-flt-rm]');
     if (rm) return clearOneFilter(rm.dataset.fltRm);
     if (e.target.closest('[data-flt-clear]')) return clearAllFilters();
+    const add = e.target.closest('[data-wf-add]');
+    if (add) { work.sts = [...work.sts, add.dataset.wfAdd]; saveWorkFlt(); return renderWork(); }
+    // 看板的下拉：按按鈕開關、勾選不收；按外面只收下拉，那一列照舊
+    const dd = e.target.closest('[data-wf-open]');
+    if (dd) return openWf(work.wfOpen === dd.dataset.wfOpen ? '' : dd.dataset.wfOpen);
+    const pick = e.target.closest('[data-wf-all], [data-wf-none]');
+    if (pick) {
+      const col = pick.dataset.wfAll || pick.dataset.wfNone, key = WF_COL[col], seen = [...pick.closest('.wf-pop').querySelectorAll('.wf-opt')].filter(o => !o.hidden && !o.closest('[data-wf-grp]')?.hidden).map(o => o.querySelector('input').value);
+      work[key] = pick.dataset.wfAll ? [...new Set([...work[key], ...seen])] : [];
+      saveWorkFlt(); return renderWork();
+    }
+    if (work.wfOpen && !path.some(x => x.matches?.('.wf-dd'))) openWf('');
     if (e.target.closest('[data-flt-hide]')) return setFilterRowOpen(false, true);
     const mTog = e.target.closest('.m-flt-btn[data-flt-toggle]');
     if (mTog) return setFilterRowOpen(!filterRowOpen, filterRowOpen);
@@ -2908,12 +2968,12 @@
           ${filterBtn()}`;
       } else if (p === 'work') {
         host.innerHTML = `
+          ${topbarDesktopMq.matches ? cardQHtml('tb-card-q') : ''}
           <span class="tb-sub" data-tb-work-count></span>
           <div class="seg-scope" role="group" aria-label="檢視方式">
             <button type="button" data-view="A" aria-pressed="${work.view === 'A'}">工作總覽</button>
             <button type="button" data-view="B" aria-pressed="${work.view === 'B'}">看板</button>
           </div>
-          <button class="btn small primary tb-card-new" type="button" data-tb-card-new>＋ 新增卡片</button>
           ${filterBtn()}`;
       } else if (p === 'inbox') {
         host.innerHTML = '<span class="tb-sub" data-tb-inbox-count></span>';
@@ -2931,8 +2991,39 @@
         host.innerHTML = '';
       }
     }
+    drawTbAct(p);
     syncTbValues();
   }
+  // 每頁的主要按鈕固定在頁首最右邊、36px；去別頁的次要按鈕（加 ›）排左邊。頁面裡原本的按鈕手機照用，桌面藏起來（.in-tb），頁首的代按
+  const emptyHtml = (text, btn = '') => `<div class="empty-box"><p>${text}</p>${btn}</div>`;
+  const tbGo = (sel, text, primary = false) => `<button type="button" class="btn${primary ? ' primary' : ''}" data-tb-go="${esc(sel)}">${text}</button>`;
+  const TB_ACT = {
+    work: () => '<button class="btn primary tb-card-new" type="button" data-tb-card-new>＋ 新增卡片</button>',
+    myai: () => tbGo('#ma-all', '看全部 AI ›') + tbGo('#ma-skills', '技能庫 ›') + tbGo('#ai-new', '＋ 新增 AI', true),
+    files: () => tbGo('[data-doc-act="mkdir"]', '新資料夾') + tbGo('[data-doc-act="upload"]', '上傳', true) + '<button class="btn primary" type="button" data-tb-files-up>上傳</button>',
+  };
+  function drawTbAct(p) {
+    const host = $('#tb-act');
+    if (!host) return;
+    if (host._page !== p) { host._page = p; host.innerHTML = TB_ACT[p]?.() || ''; }
+    syncTbAct();
+  }
+  // 頁面裡有那顆才顯示（例如沒權限上傳就沒有）
+  function syncTbAct() {
+    const host = $('#tb-act');
+    host?.querySelectorAll('[data-tb-go]').forEach(b => { const el = document.querySelector('#page-work ' + b.dataset.tbGo); b.hidden = !el; if (el) b.disabled = !!el.disabled; });
+    const up = host?.querySelector('[data-tb-files-up]');
+    if (up) up.hidden = (PROJECTS.includes(projectView()) ? filesUi.tab : 'att') !== 'att';
+  }
+  let tbActRaf = 0;
+  if ($('#page-work')) new MutationObserver(() => { if (['myai', 'files'].includes(state.page) && !tbActRaf) tbActRaf = requestAnimationFrame(() => { tbActRaf = 0; syncTbAct(); }); }).observe($('#page-work'), { childList: true, subtree: true });
+  document.addEventListener('click', e => { const b = e.target.closest?.('[data-empty-go]'); if (b) document.querySelector('#page-work ' + b.dataset.emptyGo)?.click(); });
+  $('#tb-act')?.addEventListener('click', e => {
+    const go = e.target.closest('[data-tb-go]');
+    if (go) return document.querySelector('#page-work ' + go.dataset.tbGo)?.click();
+    if (e.target.closest('[data-tb-card-new]')) return openNewCard();
+    if (e.target.closest('[data-tb-files-up]')) return $('#file-input')?.click();
+  });
   function syncTbValues() {
     const host = $('#tb-page');
     if (!host) return;
@@ -2944,14 +3035,14 @@
     } else if (p === 'work') {
       const cnt = host.querySelector('[data-tb-work-count]');
       if (cnt && work.loaded) {
-        const shownOpen = visibleCards().filter(c => !closedSt(c.status)).length, pv = projectView();
-        const serverOpen = (pv === 'hub' || pv === 'cross' ? work.openCount : work.openByProject?.[pv]) ?? work.openCount;
-        cnt.textContent = !(work.q || work.owner || work.type || work.time) && work.openHidden > 0 && serverOpen > shownOpen
-          ? L(`顯示 ${shownOpen}／共 ${serverOpen} 張未完成`, `Showing ${shownOpen} of ${serverOpen} open cards`)
-          : L(`${shownOpen} 張未完成`, `${shownOpen} open cards`);
+        const shownOpen = visibleCards().filter(c => c.type !== NOTE && !closedCol(c)).length;
+        const serverOpen = openTotal(shownOpen);
+        cnt.textContent = !workFltOn() && work.openHidden > 0 && serverOpen > shownOpen ? `顯示 ${shownOpen}／共 ${serverOpen} 張未完成` : `${shownOpen} 張未完成`;
         cnt.title = cnt.textContent;
       }
       host.querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === work.view)));
+      const q = host.querySelector('#card-q');
+      if (q) { if (document.activeElement !== q && q.value !== work.q) q.value = work.q; q.classList.toggle('on', !!work.q.trim()); }
     } else if (p === 'inbox') {
       const cnt = host.querySelector('[data-tb-inbox-count]');
       if (cnt) { const n = todoByView()[projectView()] || 0; cnt.textContent = n ? L(`${n} 件`, `${n} items`) : L('目前沒有', 'Nothing right now'); cnt.title = cnt.textContent; }
@@ -2963,9 +3054,7 @@
     if (fbBtn) return setFilterRowOpen(!filterRowOpen, false);
     const sc = e.target.closest('[data-scope]'); if (sc) return setFilter({ scope: sc.dataset.scope });
     const wv = e.target.closest('[data-view]'); if (wv) { work.view = wv.dataset.view; store.set(VIEW_KEY, work.view); return renderWork(); }
-    if (e.target.closest('[data-tb-card-new]')) return openNewCard();
     const ft = e.target.closest('[data-tb-files-tab]'); if (ft) { filesUi.tab = ft.dataset.tbFilesTab; return openFiles(); }
-    if (e.target.closest('[data-tb-files-up]')) return $('#file-input')?.click();
   });
   topbarDesktopMq.addEventListener?.('change', () => { closeFilterPopups(); syncFilterUi(); });
 
@@ -3184,6 +3273,7 @@
     renderMessages(true);
     if (patch.time || patch.dateFrom || patch.dateTo) ensureMsgTimeWindow();
   }
+  $('#at-btn')?.addEventListener('click', () => { const t = $('#input'); t.focus(); const p = t.selectionStart, pre = p && !/\s/.test(t.value[p - 1]) ? ' @' : '@'; t.setRangeText(pre, p, t.selectionEnd, 'end'); t.dispatchEvent(new Event('input', { bubbles: true })); });
   $('#f-open').onclick = () => setFilterRowOpen(!filterRowOpen, false);
   document.querySelectorAll('[data-scope]').forEach(b => { b.onclick = () => setFilter({ scope: b.dataset.scope }); });
   document.querySelectorAll('[data-msg-view]').forEach(b => { b.onclick = () => setView(b.dataset.msgView); });
@@ -3577,12 +3667,14 @@
   const RECENT_AT = 'aigile-recent-at';
   const recentAt = () => { try { return JSON.parse(store.get(RECENT_AT) || '[]'); } catch { return []; } };
   const noteRecentAt = p => { if (p?.participantId && p.memberType !== 'all') store.set(RECENT_AT, JSON.stringify([p.participantId, ...recentAt().filter(x => x !== p.participantId)].slice(0, 10))); };
-  function mentionCandidates(raw) {
+  function mentionCandidates(raw, mineOk = false) {
     const q = findQ(raw), scope = mentionScope();
     const mine = myProjects();
     const near = p => (p.projects?.length ? p.projects : PROJECTS).some(x => mine.includes(x));
     const people = [...state.participants.values()]
       .filter(p => p.participantId !== meId() && p.status !== 'disabled' && inScope(p, scope) && !(scope && roOf(p.participantId, scope)) && findHit(p, q, scope || projectView())); // 唯讀的人不列；代號、角色代碼也算
+    const roleItems = mineOk ? rolesIn(scope).map(([r, n]) => ({ participantId: '__role__' + r, name: uiTxt(`${r}（角色）`, `${r} (role)`), role: uiTxt(`通知擔任 ${r} 的 ${n} 位`, `Notifies the ${n} member${n === 1 ? '' : 's'} with role ${r}`), memberType: 'all', isOnline: true })).filter(x => !q || x.name.toLowerCase().includes(q)).map(x => ({ ...x, _q: q })) : [];
+    const mineAis = mineOk ? myAisIn(scope) : [], mineItem = mineAis.length ? [{ participantId: '__mine__', name: uiTxt('我的所有 AI', 'All my AIs'), role: uiTxt(`發給你名下的 ${mineAis.length} 隻`, `Sends to your ${mineAis.length} AI${mineAis.length === 1 ? '' : 's'}`), memberType: 'all', isOnline: true }] : [];
     const all = scope ? { ...ALL, label: `${ALL.name}（${projName(scope)}）`, role: `通知${projName(scope)}的所有成員` } : ALL;
     const sorted = [...people.filter(near), ...people.filter(p => !near(p))];
     const g = (list, grp) => list.map(p => ({ ...p, _grp: grp, _q: q }));
@@ -3590,8 +3682,37 @@
     const recent = recentIds.map(id => sorted.find(p => p.participantId === id));
     const rest = sorted.filter(p => !recentIds.includes(p.participantId));
     const kind = k => rest.filter(p => p.memberType === k);
-    return [...(!q || ALL.name.includes(q) || all.role.includes(q) ? [{ ...all, _q: q }] : []), ...g(recent, '最近 @ 過'),
+    return [...(!q || ALL.name.includes(q) || all.role.includes(q) ? [{ ...all, _q: q }] : []), ...mineItem.filter(x => !q || x.name.toLowerCase().includes(q)).map(x => ({ ...x, _q: q })), ...roleItems, ...g(recent, '最近 @ 過'),
       ...(q ? [...g(kind('ai'), 'AI'), ...g(kind('human'), '人類')] : [...g(kind('human'), '人類'), ...g(kind('ai'), 'AI')])];
+  }
+  // @角色只在專案範圍：人類看專案角色、AI 看角色代碼（跟伺服器一樣）；唯讀、停用、自己不算
+  const roleKeyIn = (p, pj) => (p.memberType === 'human' ? p.projectRoles?.[pj] || '' : p.roleKey || '');
+  const roleMembersIn = (role, scope) => (!scope ? [] : [...state.participants.values()].filter(p => p.participantId !== meId() && p.status !== 'disabled' && p.status !== 'deleted' && inScope(p, scope) && !roOf(p.participantId, scope) && roleKeyIn(p, scope) === role));
+  const rolesIn = scope => { if (!scope) return []; const n = new Map(); for (const p of state.participants.values()) { const r = roleKeyIn(p, scope); if (r && !n.has(r)) n.set(r, roleMembersIn(r, scope).length); } return [...n].filter(([, k]) => k > 0).sort((a, b) => a[0].localeCompare(b[0])); };
+  const rolesInText = text => { const scope = mentionScope(); return scope ? [...new Set([...text.matchAll(ROLE_TAG_RE)].map(m => m[1]))].filter(r => roleMembersIn(r, scope).length) : []; };
+  // 我名下、在這個範圍能收訊息的 AI（停用、唯讀的不算）。只有人有這個選項
+  const myAisIn = scope => (state.me?.memberType !== 'human' ? [] : [...state.participants.values()].filter(p => isMyAi(p) && p.status !== 'disabled' && p.status !== 'deleted' && inScope(p, scope) && !(scope && roOf(p.participantId, scope))));
+  // 會不會醒：看團隊狀態（待命、今天醒過幾次）。真正的上限只在那台電腦，伺服器不知道，所以醒過很多次的不說會醒
+  function mineWakeOf(p) {
+    const mb = state.team?.members.find(m => m.participantId === p.participantId), n = mb?.wakesToday || 0;
+    if (p.expiresAt && Date.parse(p.expiresAt) <= Date.now()) return { kind: 'off', why: uiTxt('Token 過期', 'token expired') };
+    if (p.cloud) return { kind: 'on', why: uiTxt('雲端，會花金鑰的錢', 'cloud, uses its API key') };
+    if (!mb) return { kind: 'off' };
+    if (mb.aiState?.wakeMode === 'manual' || !mb.standby) return { kind: 'off' };
+    return n >= WAKE_HIGH ? { kind: 'maybe', why: uiTxt(`今天已醒 ${n} 次，可能到上限`, `woken ${n} times today, may be at its limit`) } : { kind: 'on' };
+  }
+  function drawMineRow() {
+    const row = $('#mine-row');
+    if (!row) return;
+    const text = input.value, all = text.includes('@' + ALL.name), roles = all ? [] : rolesInText(text);
+    const list = [...new Map([...(MINE_RE.test(text) && !all ? myAisIn(mentionScope()) : []), ...roles.flatMap(r => roleMembersIn(r, mentionScope()))].map(p => [p.participantId, p])).values()];
+    row.hidden = !list.length;
+    if (!list.length) { row.innerHTML = ''; return; }
+    if (!state.team) loadTeam().then(() => drawMineRow()).catch(() => {});
+    const dups = dupNameSet(list), groups = { human: [], on: [], maybe: [], off: [] };
+    for (const p of list) { const w = p.memberType === 'human' ? { kind: 'human' } : mineWakeOf(p); groups[w.kind].push(`<span data-nt>${esc(nameCodeText(p, dups))}</span>${w.why ? `（${esc(w.why)}）` : ''}`); }
+    const line = (k, zh, en) => (groups[k].length ? `<span><b>${uiTxt(zh.replace('N', groups[k].length), en.replace('N', groups[k].length))}</b>${groups[k].join(uiTxt('、', ', '))}</span>` : '');
+    row.innerHTML = line('human', '會通知 N 位人：', 'Notifies N people: ') + line('on', '會叫醒 N 隻：', 'Wakes N: ') + line('maybe', '不一定會醒 N 隻：', 'May not wake N: ') + line('off', '現在叫不醒 N 隻，上線再看：', 'Cannot wake now N, will see it later: ');
   }
   // 選單一列：分組標題（不能選）＋名字（標黃）＋同範圍同名者顯示短代碼＋角色／所屬
   function mentionItemsHtml(items, index, pj) {
@@ -3625,7 +3746,7 @@
         head = `<li class="mention-grp" role="presentation">${esc(grpLabel)}${p._q ? ` · 符合 ${ordered.filter(x => x._grp === grpLabel).length}` : ''}</li>`;
       }
       last = grpLabel || last;
-      const role = markQ(roleIn(p, pj), p._q) + (p._q && p.roleKey && p.roleKey !== roleIn(p, pj) && p.roleKey.toLowerCase().includes(p._q) ? ' (' + markQ(p.roleKey, p._q) + ')' : '');
+      const role = memberRoleHtml(p, pj, p._q) + (p._q && p.roleKey && p.roleKey !== roleIn(p, pj) && p.roleKey.toLowerCase().includes(p._q) ? ' (' + markQ(p.roleKey, p._q) + ')' : '');
       const meta = p.memberType === 'all' ? esc(p.role || '')
         : dup
           ? [p.memberType === 'ai' ? 'AI' : tr('人', 'Human'), role, p.memberType === 'ai' && p.ownerName ? tr(`${esc(p.ownerName)} 的 AI`, `${esc(p.ownerName)}'s AI`) : ''].filter(Boolean).join(' · ')
@@ -3673,7 +3794,7 @@
   }
 
   attachMention(input, mentionList, {
-    candidates: mentionCandidates,
+    candidates: q => mentionCandidates(q, true), // 我的所有 AI 只在群組輸入框
     project: () => mentionScope(),
     allProjects: () => sendTarget() === 'all',
     formatMention: (p, items) => {
@@ -3719,7 +3840,7 @@
   // 正文中的 @名字·短代碼 或明確 @名字 → 收件人（依出現順序）；@所有人 → audience: all
   function mentionedIds(text) {
     const scope = sendTarget(), list = scope === 'all' ? activePeopleList() : scopePeopleOf(scope);
-    return parseTextMentions(text, list, meId()).resolvedIds;
+    return parseTextMentions(noTags(text), list, meId()).resolvedIds;
   }
   const askPick = new Map(); // 使用者點過的「要回覆／知會」
   const askOfId = (id, i) => (askPick.has(id) ? askPick.get(id) : i === 0);
@@ -3729,10 +3850,14 @@
   function resolveRecipients(text) {
     if (text.includes('@' + ALL.name)) return { audience: 'all' };
     const ids = withReply(mentionedIds(text));
+    const mine = MINE_RE.test(text) ? myAisIn(mentionScope()).map(p => p.participantId) : [], roles = rolesInText(text);
+    if (roles.length && !mine.length) return { roles, ...(ids.length ? { recipientIds: ids } : {}) }; // 伺服器換成擔任的人
+    if (mine.length) return { recipientIds: [...new Set([...mine, ...ids])], replyFrom: [...new Set([...mine, ...ids.filter(askOfId)])], ...(roles.length ? { roles } : {}) }; // 每隻都要回覆＝每隻都叫醒
     if (!ids.length) return {};
     return ids.length > 1 ? { recipientIds: ids, replyFrom: ids.filter(askOfId) } : { recipientIds: ids };
   }
   function drawAskRow() {
+    drawMineRow();
     const row = $('#ask-row');
     if (!row) return;
     const text = input.value;
@@ -3754,7 +3879,7 @@
     box.innerHTML = `<span class="amb-title">${esc(L(`「@${amb.name}」有 ${n} 位，要叫誰？`, `${n} people match "@${amb.name}" — who should be notified?`))}</span>
       <div class="amb-acts">${amb.candidates.map(c => {
         const role = roleIn(c, scopeId);
-        const roleHtml = role ? `<span>${esc(role)}</span>` : '';
+        const roleHtml = role ? memberRoleHtml(c, scopeId) : '';
         const ownerHtml = c.ownerName ? L(`${esc(c.ownerName)} 的 AI`, `${esc(c.ownerName)}'s AI`) : '';
         const detailHtml = c.memberType === 'ai' ? ['AI', roleHtml, ownerHtml].filter(Boolean).join(' · ') : [L('人', 'Human'), roleHtml].filter(Boolean).join(' · ');
         return `<button type="button" class="btn small amb-pick" data-amb-pick="${esc(c.participantId)}"><span data-nt>${esc(c.name)}·${esc(c.shortCode)}</span>${L('（', ' (')}${detailHtml}${L('）', ')')}</button>`;
@@ -3818,7 +3943,7 @@
     if (bad) return showErr(bad);
     if (!text.includes('@' + ALL.name)) {
       const scope = sendTarget(), list = scope === 'all' ? activePeopleList() : scopePeopleOf(scope);
-      const pm = parseTextMentions(text, list, meId());
+      const pm = parseTextMentions(noTags(text), list, meId());
       if (pm.ambiguous.length) { drawAmbig(pm.ambiguous[0]); return; }
     }
     drawAmbig(null);
@@ -3878,12 +4003,12 @@
   let tourNewAiId = '', tourHold = false;
   // 點灰底不關彈窗，也不讓焦點跑出彈窗（否則之後按 Esc 收不到）
   const holdBackdrop = overlay => overlay.addEventListener('mousedown', e => { if (e.target === overlay) e.preventDefault(); });
-  function modalFrame({ title, sub = '', size = '', actions = '', foot = '', body = '' }) {
+  function modalFrame({ title, titleName = '', sub = '', size = '', actions = '', foot = '', body = '' }) {
     return `
       <div class="overlay">
         <div class="modal ${size}" role="dialog" aria-modal="true" aria-labelledby="modal-title">
           <div class="modal-head">
-            <div class="modal-titles"><h2 id="modal-title">${esc(title)}</h2>${sub ? `<p class="modal-sub">${sub}</p>` : ''}</div>
+            <div class="modal-titles"><h2 id="modal-title">${esc(title)}${titleName ? ' · ' + nt(titleName) : ''}</h2>${sub ? `<p class="modal-sub">${sub}</p>` : ''}</div>
             ${actions ? `<div class="modal-actions">${actions}</div>` : ''}
             <button class="btn icon modal-x" type="button" data-close aria-label="關閉" title="關閉">×</button>
           </div>
@@ -4024,7 +4149,7 @@
             <div class="av-small"><span class="av-prev s32 ${shape}"></span><span class="muted small">訊息</span></div>
             <div class="av-small"><span class="av-prev s24 ${shape}"></span><span class="muted small">清單</span></div>
           </div>
-          ${aiRow ? `<div class="av-ai-row">${aiRow.askLabel ? `<button type="button" class="btn small" data-av-ask>🖼 ${esc(aiRow.askLabel)}</button>` : ''}<button type="button" class="btn small" data-av-revert hidden>換回上一張</button></div>` : ''}
+          ${aiRow ? `<div class="av-ai-row">${aiRow.askLabel ? `<button type="button" class="btn small" data-av-ask>${esc(aiRow.askLabel)}</button>` : ''}<button type="button" class="btn small" data-av-revert hidden>換回上一張</button></div>` : ''}
           <div class="seg-scope full" role="group" aria-label="頭像類型">
             <button type="button" data-mode="img">上傳圖片</button>
             <button type="button" data-mode="text">文字／表情符號</button>
@@ -4179,40 +4304,45 @@
   }
 
   // ---------- 工作卡片（第一階段） ----------
-  const CARD_ST = ['待整理', '待處理', '進行中', '待確認', '受阻', '已完成', '已封存'];
   const PAGE_KEY = 'aigile-switch-page';
   const VIEW_KEY = 'aigile-switch-work-view';
   const work = {
     cards: new Map(), since: null, loaded: false, lastSync: 0,
-    view: store.get(VIEW_KEY) === 'B' ? 'B' : 'A', sel: new Set(), askSel: new Set(), confSel: new Set(), verSel: new Set(), doneSel: new Set(), q: '', owner: '', type: '', time: '', dateFrom: '', dateTo: '', filter: 'open', mCol: '進行中',
+    view: store.get(VIEW_KEY) === 'B' ? 'B' : 'A', sel: new Set(), askSel: new Set(), confSel: new Set(), verSel: new Set(), doneSel: new Set(), q: '', owners: [], types: [], sts: [], time: '', dateFrom: '', dateTo: '', filter: 'open', mCol: '進行中',
     showArchived: false, openId: null, detail: null, editing: false, dragId: null,
   };
   const isMeRef = r => r && r.participantId === meId();
   const closedSt = s => s === '已完成' || s === '已封存';
-  const stPill = s => `<span class="cst" data-st="${esc(s)}">${esc(s)}</span>`;
   const NOTE = '人類紀錄'; // 人類記內容，AI 不主動看到（給卡號才讀）
-  const typeTag = c => (c.type !== '工作' && c.type !== NOTE ? `<span class="ctype" data-ty="${esc(c.type)}">${esc(c.type)}</span>` : '');
-  const cidHtml = c => `<span class="cid">${c.type === NOTE ? '<span aria-label="人類紀錄">🔒</span> ' : ''}${esc(c.cardId)}</span>`; // ；只顯示專案卡號
+  // 畫面只有五欄，資料（7 種狀態、4 種類型）不變。待整理併進待處理；做完還沒驗收放等確認（決策卡決定了就算完成）
+  const batchStatusCards = new Set();
+  const COLS = ['待處理', '進行中', '受阻', '待確認', '已完成'];
+  const colOf = c => (c.status === '待整理' ? '待處理' : c.status === '已完成' && !c.verified && !c.flow && c.type !== '決策' && c.type !== NOTE ? '待確認' : c.status); // 開了新版流程的卡（c.flow）狀態由流程算，走完就是已完成
+  const ST_NAME = { 待整理: ['待處理', 'To do'], 待處理: ['待處理', 'To do'], 進行中: ['進行中', 'In progress'], 受阻: ['卡住', 'Blocked'], 待確認: ['等確認', 'In review'], 已完成: ['已完成', 'Done'], 已封存: ['已封存', 'Archived'] };
+  const stName = s => (ST_NAME[s] ? uiTxt(...ST_NAME[s]) : s);
+  const cardSt = c => (c.type === NOTE ? noteStText(c) : stName(colOf(c)));
+  const typeOf = c => (c.type === '阻塞' ? '工作' : c.type); // 舊的阻塞卡當一般工作卡
+  const closedCol = c => closedSt(colOf(c));
+  const stPill = c => `<span class="cst" data-st="${esc(colOf(c))}">${esc(cardSt(c))}</span>`;
+  const plainName = t => String(t || '').replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '') || t; // 範本名稱開頭的 emoji 不畫出來，資料照舊
+  const typeName = t => (t === NOTE ? '人的紀錄' : t);
+  const typeTag = c => (c.type === '決策' ? `<span class="ctype" data-ty="決策">${uiTxt('決策', 'Decision')}</span>` : '');
+  const cidHtml = c => `<span class="cid">${c.type === NOTE ? '<span aria-label="人的紀錄"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span> ' : ''}${esc(c.cardId)}</span>`; // 只顯示專案卡號
   const mergedHtml = c => (c.mergedInto ? `<button type="button" class="merged-into" data-card="${esc(c.mergedInto)}">已整理 · 已整理到 ${esc(c.mergedInto)}</button>` : '');
   // 人類紀錄只有「收集中」「已整理」兩種狀態
   const noteStText = c => (c.status === '已完成' ? '已整理' : c.status === '已封存' ? '已封存' : '收集中');
-  const noteStPill = c => `<span class="cst" data-st="${esc(c.status)}">${noteStText(c)}</span>`;
-  const waitText = c => (c.waitFor ? `${isMeRef(c.waitFor) ? '等你' : '等 ' + c.waitFor.name}${c.blocker ? '：' + c.blocker : ''}` : c.blocker || ''); // 「等你」不空格，人名前留空格
-  const staleTag = c => (c.staleHint ? `<span class="cmark stale" title="最後更新 ${esc(shortTime(c.staleHint.lastUpdatedAt))} · 最新相關訊息 ${esc(shortTime(c.staleHint.latestMessageAt))}">可能過時</span>` : '');
+  const waitText = c => (c.waitFor ? `等${isMeRef(c.waitFor) ? '你' : ' ' + c.waitFor.name}${c.blocker ? '：' + c.blocker : ''}` : c.blocker || '');
   const doneTitle = c => [c.done ? `完成：${c.done.by?.name || ''} ${shortTime(c.done.at)}` : '', c.verified ? `驗收：${c.verified.by?.name || ''} ${shortTime(c.verified.at)}` : ''].filter(Boolean).join(' · ');
   // 已完成・待驗收：人可以驗別人完成的（自己完成的伺服器擋 SELF_VERIFY）
-  const doneWaiting = c => c.status === '已完成' && !c.verified && !!c.done;
+  const doneWaiting = c => c.status === '已完成' && !c.verified && !c.flow && !!c.done;
   const canVerifyDone = c => doneWaiting(c) && state.me?.memberType === 'human' && c.done?.by?.participantId !== meId();
   const selfDoneNote = c => (doneWaiting(c) && state.me?.memberType === 'human' && c.done?.by?.participantId === meId() ? '<span class="muted small done-self">你完成的，要別人驗</span>' : '');
-  const markHtml = c => (c.verified ? `<span class="cmark ok" title="${esc(doneTitle(c))}">✓ 已驗收</span>` : c.done ? `<span class="cmark wait" title="${esc(doneTitle(c))}">待驗收</span>` : '') + staleTag(c);
   // 卡片瘦身：已完成＋已驗證滿 7 天由伺服器自動封存；未驗證不封存，超過 7 天標紅
   const ARCHIVE_DAYS = 7, DAY_MS = 86400_000;
   const archiveLeftMs = c => new Date(c.verified?.at || c.done?.at || c.updatedAt).getTime() + ARCHIVE_DAYS * DAY_MS - Date.now();
   const pendingDays = c => Math.floor((Date.now() - new Date(c.done?.at || c.updatedAt).getTime()) / DAY_MS);
   const mmdd = iso => { const d = new Date(iso); return `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`; };
-  const doneTag = c => (c.status !== '已完成' ? '' : !c.verified
-    ? (pendingDays(c) > ARCHIVE_DAYS ? `<span class="pill-tag red">待驗證 ${pendingDays(c)} 天</span>` : '<span class="pill-tag yellow">待驗證</span>')
-    : archiveLeftMs(c) < DAY_MS ? '<span class="pill-tag grey">明天收起</span>' : '');
+  const closeSoonTag = c => (archiveLeftMs(c) < DAY_MS ? '<span class="pill-tag grey">明天收起</span>' : '');
   const archTag = c => (c.status === '已封存' ? `<span class="pill-tag grey">已封存 ${mmdd(c.updatedAt)}</span>` : '');
   // 已封存的卡不預先載入：按「已封存」才分頁拿（每次 50 張）；數字來自伺服器 counts
   work.archived = { count: 0, loaded: 0, hasMore: false, fetched: false, loading: false };
@@ -4227,7 +4357,36 @@
       a.loaded = (more ? a.loaded : 0) + d.items.length; a.hasMore = d.hasMore; a.fetched = true;
     } finally { a.loading = false; }
   }
-  const refreshArchivedCount = () => api('/api/cards?limit=1&counts=1').then(d => { work.archived.count = d.counts?.archived ?? work.archived.count; }).catch(() => {});
+  const refreshArchivedCount = () => api('/api/cards?limit=1&counts=1').then(d => { work.archived.count = d.counts?.archived ?? work.archived.count; countHidden(d.counts); }).catch(() => {});
+  // 看板有載入上限：每個專案、每一欄還有幾張沒載進來（伺服器的張數－載進來的），張數照加。有搜尋或篩選時只算載進來的
+  function countHidden(counts) {
+    work.hidden = {};
+    work.counted = new Set(work.cards.keys()); // 這次張數裡算成「已載入」的卡
+    work.byColumn = counts?.byColumn || null;
+    for (const [pj, by] of Object.entries(counts?.byColumn || {})) for (const [st, n] of Object.entries(by)) {
+      const more = n - [...work.cards.values()].filter(c => c.project === pj && c.type !== NOTE && colOf(c) === st).length;
+      if (more > 0) (work.hidden[pj] ||= {})[st] = more;
+    }
+  }
+  const hiddenIn = st => (workFltOn() ? 0 : Object.entries(work.hidden || {}).reduce((s, [pj, by]) => s + (inView(pj) ? by[st] || 0 : 0), 0));
+  // 「等確認」沒載進來的卡補載：一次 200 張，從頭讀到要的張數（驗過的會離開這一欄，用 offset 往後接會漏）；讀完張數重算
+  const reviewHidden = () => Object.entries(work.hidden || {}).reduce((s, [pj, by]) => s + (cardInView({ project: pj }) ? by['待確認'] || 0 : 0), 0);
+  async function loadReview() {
+    if (work.reviewLoading) return;
+    work.reviewLoading = true;
+    renderWork();
+    const gen = cardsGen, v = projectView();
+    try {
+      const want = [...work.cards.values()].filter(c => cardInView(c) && c.type !== NOTE && colOf(c) === '待確認').length + 200;
+      const d = await loadCardPages(`column=${encodeURIComponent('待確認')}${v === 'hub' ? '' : `&project=${encodeURIComponent(v)}`}`, { cap: want });
+      if (gen !== cardsGen) return; // 途中整包重讀過，那邊會再補
+      for (const c of d.items) { const cur = work.cards.get(c.cardId); if (!(cur && cur.version > c.version)) putCard(c, { keepLinks: true }); }
+      await refreshArchivedCount();
+      work.reviewTried = `${gen} ${v}`;
+    } catch (err) { work.reviewTried = `${gen} ${v}`; toast(err.message); } // 失敗不自動重試，按「再載入」
+    finally { work.reviewLoading = false; renderWork(); }
+  }
+  const openTotal = shown => shown + COLS.reduce((n, st) => n + (closedSt(st) ? 0 : hiddenIn(st)), 0);
   // 搜尋有字時一併搜已封存（另一組、預設收合）
   function searchArchived() {
     const q = work.q.trim(), sa = work.archSearch;
@@ -4243,11 +4402,6 @@
     }, 300);
   }
   const shortTime = iso => fmtTime(iso).replace(/^\d{4}\//, '').replace(/(\d\d:\d\d):\d\d$/, '$1');
-  function ownerHtml(c) {
-    if (!c.owner) return '<span class="cowner none">未指派</span>';
-    const p = state.participants.get(c.owner.participantId) || c.owner;
-    return `<span class="cowner">${avatar(p)}<span>${esc(c.owner.name)}</span></span>`;
-  }
 
   const optionsOf = c => (c.decision?.options?.length ? c.decision.options : ['同意']);
   // 建議方案的文字剛好只對到一個選項，才算「建議」；對不到或對到多個回 -1，全部同一種樣式
@@ -4263,12 +4417,73 @@
   // 這張決策卡現在是在等「我」做決定
   const decidingMe = c => c.type === '決策' && c.status === '待確認' && !c.decision?.result && c.decision?.decider?.participantId === meId() && (!c.waitFor || isMeRef(c.waitFor));
   // 「待確認」分兩種——決策卡＝等決定（黃）；AI 交給人類的卡＝等驗收（綠）
-  const verifyingMe = c => c.status === '待確認' && c.type !== '決策' && c.type !== NOTE && state.me?.memberType === 'human' && (isMeRef(c.waitFor) || (!c.waitFor && c.owner?.participantId === meId()));
-  function confirmPill(c) {
-    if (c.status !== '待確認' || c.type === NOTE) return '';
-    const dec = c.type === '決策', who = dec ? (c.decision?.decider || c.waitFor) : (c.waitFor || c.owner);
-    const mine = who?.participantId === meId(), act = dec ? '決定' : '驗收';
-    return `<span class="cfm-pill ${dec ? 'dec' : 'ver'}">${mine ? `等你${act}` : L(`等${who?.name ? ' ' + esc(who.name) + ' ' : ''}${act}`, `Waiting on ${who?.name ? esc(who.name) + ' ' : ''}to ${dec ? 'decide' : 'verify'}`)}</span>`;
+  const verifyingMe = c => !c.flow && c.status === '待確認' && c.type !== '決策' && c.type !== NOTE && state.me?.memberType === 'human' && (isMeRef(c.waitFor) || (!c.waitFor && c.owner?.participantId === meId()));
+  // 一張卡只有一行「等誰」：輪到你藍字、卡住紅字、其他寫負責人或等誰
+  // 開了新版流程的卡，那一句由流程的欄位組：「步驟：等 @誰 做什麼」。輪到你藍字、卡住紅字
+  const FLOW_ITEM = { sha: ['版本（SHA）', 'Version (SHA)'], diff: ['程式比較', 'Code diff'], tests: ['測試報告＋受測版本', 'Test report and tested version'], req: ['確認過的需求', 'Confirmed request'], spec: ['規格文件', 'Spec document'], link: ['連結', 'Link'] };
+  const flowItem = i => i.label || (FLOW_ITEM[i.key] ? uiTxt(...FLOW_ITEM[i.key]) : String(i.key || ''));
+  function flowSay(c) {
+    const f = c.flow, en = uiTxt('', '1'), waits = f.waits || [], mine = waits.some(isMeRef);
+    const name = r => state.participants.get(r.participantId)?.name || r.name || '';
+    const at = r => '@' + name(r);
+    const who = mine ? uiTxt('你', 'you') : waits.length ? waits.slice(0, 2).map(at).join(uiTxt('、', ', ')) + (waits.length > 2 ? uiTxt(` 等 ${waits.length} 人`, ` +${waits.length - 2}`) : '') : f.role ? '@' + f.role : uiTxt('人', 'someone');
+    const quote = t => (t ? uiTxt(`「${t}」`, ` "${t}"`) : '');
+    const need = (zh, eng) => (en ? (mine ? `your turn to ${eng}` : `waiting for ${who} to ${eng}`) : mine ? `等你${zh}` : `等 ${who} ${zh}`);
+    const is = (zh, eng) => (en ? `${who} ${eng}` : (mine ? '你' : `${who} `) + zh); // 進行中：不是在等
+    const why = t => (t ? uiTxt('：', ': ') + t : '');
+    if (f.kind === 'done') {
+      const by = f.doneBy ? (isMeRef(f.doneBy) ? uiTxt('你', 'you') : at(f.doneBy)) : '';
+      return { p: f.doneBy, text: uiTxt('走完', 'Finished') + (by ? ` · ${by} ${f.act === 'agree' ? uiTxt('同意', 'signed off') : uiTxt('完成', 'completed')}${f.doneAt ? ' ' + mdOf(f.doneAt) : ''}` : '') };
+    }
+    const red = t => ({ p: c.owner, cls: 'bad', text: uiTxt('卡住：', 'Blocked: ') + t });
+    if (f.kind === 'manualWaiting') return { p: f.owner, text: uiTxt('等人工通知負責人', 'Waiting for someone to notify the assignee') };
+    if (f.kind === 'manualStatus') return { text: uiTxt('人工改狀態', 'Status set manually') };
+    const s = f.kind === 'paused' ? { p: c.owner, cls: 'paused', text: uiTxt('已暫停', 'Paused') }
+      : f.kind === 'stopped' ? { p: c.owner, cls: 'bad', text: uiTxt('已停掉', 'Stopped') + (f.reason ? uiTxt(`（${f.reason}）`, ` (${f.reason})`) : '') }
+      : f.kind === 'upstream' ? { me: mine, text: need(`決定上游 ${ckey(f.card)} 的改版`, `decide on the change in ${ckey(f.card)}`) }
+      : f.kind === 'stageWait' ? { text: uiTxt(`等下一段：${ckey(f.card)} 結案`, `Waiting for ${ckey(f.card)} to close`) }
+      : f.kind === 'collecting' ? { text: uiTxt('收集中', 'Collecting') }
+      : f.kind === 'choose' ? { me: mine, text: need('選' + quote(f.item), 'choose' + quote(f.item)) }
+      : f.kind === 'autoFailed' ? { me: mine, cls: mine ? '' : 'bad', text: uiTxt('自動執行失敗，', 'it failed; ') + need('決定', 'decide') }
+      : f.kind === 'autoOffline' ? red(uiTxt(`電腦「${f.launcher || ''}」離線，等它上線跑`, `waiting for the computer ${f.launcher || ''}`))
+      : f.kind === 'autoRunning' ? { text: uiTxt(f.act === 'script' ? '腳本在跑' : f.act === 'trigger' ? '等外面觸發' : '等 API 結果', f.act === 'script' ? 'script running' : f.act === 'trigger' ? 'waiting for an outside trigger' : 'waiting for the API') }
+      : f.kind === 'held' ? { p: c.owner, cls: 'bad', text: uiTxt('先擋著', 'On hold') + (f.reason ? uiTxt(`（${f.reason}）`, ` (${f.reason})`) : '') }
+      : f.kind === 'missing' ? red(uiTxt('少了', 'missing ') + (f.items || []).map(i => quote(flowItem(i)).trim()).join(uiTxt('、', ', ')))
+      : f.kind === 'external' ? red(uiTxt('等外部', 'waiting on something external') + why(f.reason))
+      : f.kind === 'overLimit' ? { me: mine, text: (f.act === 'ask' ? (f.max ? uiTxt(`問了 ${f.max} 輪已到上限，`, `asked ${f.max} rounds, limit reached; `) : '') : f.max ? uiTxt(`退回 ${f.max} 次已到上限，`, `sent back ${f.max} times, limit reached; `) : '') + need('決定', 'decide') }
+      : f.kind === 'tick' ? { me: mine, text: need((f.act === 'noJudge' ? '決定' : '勾') + quote(f.item), (f.act === 'noJudge' ? 'decide' : 'tick') + quote(f.item)) }
+      : f.kind === 'approve' ? { me: mine, text: need(...({ review: ['審查', 'review'], answer: ['回答', 'answer'], confirm: ['確認', 'confirm'] }[f.act] || ['同意', 'sign off'])) }
+      : f.kind === 'aiJudging' ? { text: uiTxt(`等 ${waits.map(name).join('、') || 'AI'} ${f.act === 'review' ? '審查' : '判'}${quote(f.item)}`, `waiting for ${waits.map(name).join(', ') || 'an AI'} to ${f.act === 'review' ? 'review' : 'judge'}${quote(f.item)}`) }
+      : f.kind === 'redo' ? { me: mine, text: is('重做', 'redoing') + uiTxt(`（退回第 ${f.round} 次${f.max ? `，最多 ${f.max} 次` : ''}）`, ` (sent back ${f.round}${f.max ? ` of ${f.max}` : ''})`) }
+      : f.kind === 'notStarted' ? { me: mine, text: need('開始', 'start') }
+      : f.act === 'selfCheck' ? { me: mine, text: need('自己確認' + quote(f.item), 'self-confirm' + quote(f.item)) }
+      : f.act === 'sendReview' ? { me: mine, text: need('送審', 'request the review') }
+      : f.act === 'askApproval' ? { me: mine, text: need('請人同意', 'ask for approval') }
+      : { text: waits.length ? is('在做', 'is on it') : need('接手', 'take it') };
+    return { p: s.p || (mine ? waits.find(isMeRef) : waits[0]) || c.owner, cls: s.cls || (s.me ? 'me' : ''), text: (f.kind === 'choose' ? uiTxt('決策點：', 'Decision: ') : f.stepName ? f.stepName + uiTxt('：', ': ') : '') + s.text + (f.more ? uiTxt(`（另有 ${f.more} 步）`, ` (+${f.more} more)`) : '') };
+  }
+  const mdOf = iso => { const t = new Date(iso); return `${t.getMonth() + 1}/${t.getDate()}`; };
+  function cardWho(c) {
+    if (c.flow && c.status !== '已封存') return flowSay(c);
+    const st = colOf(c), wait = c.waitFor, me = isMeRef(wait);
+    if (st === '受阻') return { p: c.owner, cls: 'bad', text: `${uiTxt('卡住：', 'Blocked: ')}${[wait ? (me ? uiTxt('等你', 'needs you') : uiTxt(`等 ${wait.name}`, `needs ${wait.name}`)) : '', c.blocker].filter(Boolean).join(uiTxt('，', ', ')) || uiTxt('沒寫原因', 'no reason given')}` };
+    if (st === '待確認' && c.type !== NOTE) {
+      const dec = c.type === '決策', who = dec ? wait || c.decision?.decider : wait || (c.status === '待確認' ? c.owner : null);
+      const act = !dec ? ['驗收', 'review'] : wait && wait.participantId !== c.decision?.decider?.participantId ? ['補充', 'details'] : ['決定', 'decision'];
+      if (!who) return { text: uiTxt('等人' + act[0], `Needs ${act[1]}`) };
+      return isMeRef(who) ? { p: who, cls: 'me', text: uiTxt(`等你${act[0]}`, `Your ${act[1]}`) } : { p: who, text: uiTxt(`等 ${who.name} ${act[0]}`, `${who.name}: ${act[1]}`) };
+    }
+    if (!closedSt(st)) {
+      if (wait) return me ? { p: wait, cls: 'me', text: uiTxt('等你回覆', 'Your reply') } : { p: wait, text: uiTxt(`等 ${wait.name}`, `Waiting on ${wait.name}`) };
+      const w = c.linkSum?.waiting || []; // 前置卡還沒做完
+      if (w.length) return { p: c.owner, text: w.length === 1 ? uiTxt(`等 ${w[0]} 做完`, `After ${w[0]}`) : uiTxt(`等 ${w.length} 張卡做完`, `After ${w.length} cards`), title: w.join('、') };
+    }
+    return c.owner ? { p: c.owner, text: c.owner.name } : { text: uiTxt('還沒有人接', 'Unassigned') };
+  }
+  function whoLine(c, row = false) {
+    const w = cardWho(c), p = w.p && (state.participants.get(w.p.participantId) || w.p);
+    const kind = row ? ' crow-wait small' : w.cls === 'me' || w.cls === 'bad' ? ' cwait' : '';
+    return `<span class="cwho${kind}${w.cls ? ' ' + w.cls : ''}${c.flow ? ' fl' : ''}" data-nt title="${esc(w.title || w.text)}">${p ? avatar(p) : ''}<span>${esc(w.text)}</span></span>`;
   }
   // 驗收通過＝標已完成（人類完成即驗收）；退回＝填原因，卡回到交過來的 AI
   // 收件匣裡驗收／退回：留在原位，該列原地淡出、下一列補上；數字（紅點、分頁標題）立刻更新
@@ -4349,7 +4564,7 @@
           attSetBusy(key, false);
           host.querySelectorAll('button, textarea').forEach(el => { el.disabled = false; });
           goBtn.textContent = goLabel();
-          busy = false; syncGo(key);
+          busy = false;
         }
       };
       holdBackdrop(host.firstElementChild);
@@ -4381,6 +4596,7 @@
     `<button type="button" class="btn small ${cls}" data-inl-act="${act}" data-inl="${esc(key)}" ${result ? `data-result="${esc(result)}"` : ''} data-need="${+need}" ${primary ? 'data-primary="1"' : ''} ${need && !inlFilled(key, +need) ? 'disabled' : ''}>${label}</button>`;
   const userText = (tpl, ...vals) => { const I = window.aigileI18n, t = (I?.lang === 'en' && I.tr(tpl)) || tpl; return `<span data-nt>${esc(t).replace(/\{(\d+)\}/g, (m, i) => esc(vals[i] ?? ''))}</span>`; }; // 固定的字照字典翻一次、使用者寫的照原文；整段不再給字典翻
   const decOptBtns = (key, c) => { const ri = recommendedIndex(c.decision?.recommendation, optionsOf(c)); return optionsOf(c).map((o, i) => inlBtn(key, 'decide', `${userText('決定「{0}」', o)}${i === ri ? REC_TAG : ''}`, { cls: i === ri ? 'primary rec' : '', result: o })).join(''); };
+  const INL_WHY = `<span class="inl-why">${uiTxt('灰色的要先寫說明', 'Write a note first')}</span>`; // 還沒寫字、有按鈕不能按時才出現（樣式控制）
   function inlineHtml(key, kind, c, emphasizeSend = true) {
     if (narrowInl() && work.openInl !== key) {
       if (kind !== 'decision') return `<button type="button" class="btn small inl-open" data-inl-open="${esc(key)}">決定或回覆…</button>`;
@@ -4391,30 +4607,30 @@
       const btns = inlBtn(key, 'sugg-note', '只留言', { need: 2, primary: true }) + inlBtn(key, 'sugg-skip', '略過並附原因', { need: 2 });
       return `<div class="inl" data-inl-root="${esc(key)}">
       <div class="inl-field"><textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-inl-text="${esc(key)}" placeholder="想說明或留言給提案的 AI（Ctrl+Enter 留言）" aria-label="輸入想法">${esc(work.drafts[key] || '')}</textarea></div>
-      <div class="inl-actions">${btns}</div>
+      <div class="inl-actions">${INL_WHY}${btns}</div>
       <p class="error small" data-inl-err="${esc(key)}" role="alert"></p></div>`;
     }
     // 附件格在上、文字框、底列 📎（＠）提示（送出）；電腦 Enter 送出、Shift+Enter 換行（決策只換行）
-    let bar = '', btns = '', placeholder = '想說什麼都可以寫在這裡', hint = attHint('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖');
+    let bar = '', btns = '', opts = '', placeholder = '想說什麼都可以寫在這裡', hint = attHint('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖');
     if (kind === 'confirm') bar = inlBtn(key, 'send', '送出', { cls: 'primary', need: 1, primary: true });
     else if (kind === 'card') { const n = cardRecipients(key, c).length; placeholder = '想說什麼都可以寫在這裡，打 @ 可以指定人'; bar = inlBtn(key, 'send', cardSendLabel(n), { cls: emphasizeSend ? 'primary' : '', need: 1, primary: true }); }
     else if (kind === 'decision') {
       placeholder = '說明可選填；不同意或要求補充一定要寫；先擱著可寫原因';
-      hint = attHint('Enter 換行 · Ctrl+Enter 只留言 · 可直接貼上截圖');
+      hint = attHint('Enter 只留言 · Shift+Enter 換行 · 可直接貼上截圖');
       btns = decOptBtns(key, c)
         + inlBtn(key, 'opinion', '只留言，不決定', { need: 1, primary: true })
         + inlBtn(key, 'decide', '不同意', { need: 2, result: '不同意' })
-        + inlBtn(key, 'decide', '要求補充', { need: 2, result: '要求補充' })
-        + inlBtn(key, 'defer', '先擱著（暫緩）');
+        + inlBtn(key, 'decide', '要求補充', { need: 2, result: '要求補充' });
     }
     return `<div class="inl" data-inl-root="${esc(key)}">
       <div class="att-box">${attGridHtml(key)}
-      <div class="inl-field"><textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-inl-text="${esc(key)}" data-att-key="${esc(key)}" data-enter="${kind === 'decision' ? 'newline' : 'send'}" placeholder="${placeholder}" aria-label="輸入想法">${esc(work.drafts[key] || '')}</textarea>
+      <div class="inl-field"><textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-inl-text="${esc(key)}" data-att-key="${esc(key)}" data-enter="send" placeholder="${placeholder}" aria-label="輸入想法">${esc(work.drafts[key] || '')}</textarea>
         ${kind === 'card' ? '<ul class="mention-list" role="listbox" aria-label="選擇成員" hidden></ul>' : ''}</div>
 
       <div class="att-bar">${attPickBtn(key)}${kind === 'card' ? `<button type="button" class="btn att-pick att-at" data-inl-at="${esc(key)}" aria-label="＠ 加人" title="＠ 加人">@</button>` : ''}${hint}${bar}</div></div>
       ${kind === 'card' ? cardToHtml(key, c) : ''}
-      ${btns ? `<div class="inl-actions">${btns}</div>` : ''}
+      ${btns ? `<div class="inl-actions">${INL_WHY}${btns}</div>` : ''}
+      ${opts ? `<div class="inl-actions inl-opts">${opts}</div>` : ''}
       ${kind === 'decision' ? '<p class="muted small inl-note">留言會通知提案人；先擱著會移出「要你處理」，之後可在工作頁恢復。</p>' : ''}
       <p class="error small" data-inl-err="${esc(key)}" role="alert"></p></div>`;
   }
@@ -4438,7 +4654,7 @@
   function cardToHtml(key, c) {
     const to = cardRecipients(key, c), dups = dupNameSet(cardMembers(c));
     return `<div class="inl-to" data-inl-to="${esc(key)}"><span class="muted small">會通知：</span>${to.length
-      ? to.map(r => `<span class="to-chip"><b>${nameCodeHtml(r, dups)}</b><span class="muted small">${esc(r.why)}</span><button type="button" class="to-x" data-inl-rm="${esc(r.id)}" data-inl="${esc(key)}" aria-label="不通知 ${esc(r.name)}">×</button></span>`).join('')
+      ? to.map(r => `<span class="to-chip"><b data-nt>${nameCodeHtml(r, dups)}</b><span class="muted small">${esc(r.why)}</span><button type="button" class="to-x" data-inl-rm="${esc(r.id)}" data-inl="${esc(key)}" aria-label="不通知 ${esc(r.name)}">×</button></span>`).join('')
       : `<span class="muted small">沒有人（${isMeRef(c.owner) ? '你是負責人' : c.owner ? '負責人已移除' : '沒有負責人'}，${c.waitFor ? '等誰已移除' : '也沒有等誰'}）</span>`}</div>`;
   }
   const cardSendLabel = n => (n ? `送出並通知 ${n} 人` : '送出（不通知人）');
@@ -4458,7 +4674,7 @@
     if (ta.dataset.inlText.startsWith('k:')) refreshCardTo(ta.dataset.inlText);
     return true;
   }
-  // 回覆框電腦 Enter 送出、Shift+Enter 換行，手機 Enter 換行用按鈕送；決策 Enter 只換行。Ctrl+Enter 照舊都能送
+  // 回覆框電腦 Enter 送出、Shift+Enter 換行，手機 Enter 換行用按鈕送；決策框也一樣（Enter＝只留言，不會替人決定）。Ctrl+Enter 照舊都能送
   const enterSends = e => e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented
     && ((e.ctrlKey || e.metaKey) || (!e.shiftKey && !e.altKey && e.target.dataset.enter === 'send' && isDesktop()));
   function inlineKey(e) {
@@ -4576,7 +4792,7 @@
   function decisionBox(c) {
     const d = c.decision;
     return `<div class="dbox"><span class="small muted strong">建議方案</span>${d.recommendation ? `<span data-nt>${esc(d.recommendation)}</span>` : '<span>未提供</span>'}</div>
-      <dl class="dfields compact"><dt>提案人</dt><dd>${esc(d.proposer?.name || '—')}</dd><dt>決策者</dt><dd>${esc(d.decider?.name || '—')}</dd>
+      <dl class="dfields compact"><dt>提案人</dt><dd data-nt="name">${esc(d.proposer?.name || '—')}</dd><dt>決策者</dt><dd data-nt="name">${esc(d.decider?.name || '—')}</dd>
         <dt>影響</dt><dd data-nt>${esc(d.impact || '—')}</dd><dt>決定後</dt><dd data-nt>${esc(d.afterNext || '—')}</dd></dl>`;
   }
   function decisionStatus(c) {
@@ -4640,9 +4856,9 @@
     work.cards = map;
     work.boardCap = cap;
     work.openCount = open.counts?.open ?? openList.length;
-    work.openByProject = open.counts?.openByProject ?? null;
     work.openHidden = Math.max(0, work.openCount - openList.length);
     work.doneSkipped = rem === 0;
+    countHidden(open.counts);
     work.archived = { count: open.counts?.archived ?? 0, loaded: 0, hasMore: false, fetched: false, loading: false };
     work.since = !open.nextSince || (done.nextSince && done.nextSince > open.nextSince) ? done.nextSince : open.nextSince;
     work.loaded = true;
@@ -4675,12 +4891,13 @@
     updateTodoBadge();
     if (!d.items.length && !suggChanged) return;
     const archMoved = d.items.some(c => c.status === '已封存' || work.cards.get(c.cardId)?.status === '已封存');
+    const hiddenMoved = Object.keys(work.hidden || {}).length > 0 && d.items.some(c => !work.counted?.has(c.cardId)); // 看板沒載到的卡被動到，張數才要重問（重問要數所有卡，D1 讀取量）
     for (const c of d.items) { const cur = work.cards.get(c.cardId); if (!(cur && cur.version > c.version)) putCard(c); } // 晚到的舊同步不蓋掉比較新的卡
     if (d.items.length) { if (!work.since || (d.nextSince && d.nextSince > work.since)) work.since = d.nextSince; drawAiNow(); }
-    if (archMoved) await refreshArchivedCount(); // 有卡被封存或重新打開，已封存數字跟著更新
+    if (archMoved || hiddenMoved) await refreshArchivedCount(); // 有卡被封存或重新打開，已封存數字跟著更新
     renderWork();
     if (state.page === 'messages' && d.items.length) { const box = $('#messages'), top = box.scrollTop; renderMessages(false); box.scrollTop = top; }
-    if (work.openId && d.items.some(c => c.cardId === work.openId) && !work.editing) openCard(work.openId, null, { bg: true });
+    if (work.openId && d.items.some(c => c.cardId === work.openId) && !work.editing && !(work.freshOpen?.id === work.openId && Date.now() - work.freshOpen.at < 3000)) openCard(work.openId, null, { bg: true }); // 剛按完已重抓過就不再抓
   }
 
   // AI 建議區塊
@@ -4709,7 +4926,7 @@
   async function suggAction(id, action, body) {
     try {
       const r = await api(`/api/suggestions/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: body || {} });
-      if (action === 'apply') { work.cards.set(r.cardId, r); toast(`已採用，${ckeyOf(r)} ${r.status}`); }
+      if (action === 'apply') { work.cards.set(r.cardId, r); toast(`已採用，${ckeyOf(r)} ${cardSt(r)}`); }
       else toast('已略過建議');
       await loadSuggestions();
       renderWork();
@@ -4843,7 +5060,7 @@
       ${
         ai
           ? teamAiDetails(m)
-          : (m.intro === undefined ? esc(role) : `<div data-team-intro>${esc(m.intro || pageText('還沒寫介紹。','No introduction yet.'))} ${m.intro ? '' : '<button class="link" data-team-mention="'+esc(mTag)+'">'+pageText('提醒他寫 ›','Remind them ›')+'</button>'}</div><button class="link" hidden data-intro-open="${esc(m.participantId)}">${pageText('編輯介紹','Edit introduction')}</button><div data-member-intro></div>`)
+          : (m.intro === undefined ? memberRoleHtml(m, project) : `<div data-team-intro>${esc(m.intro || pageText('還沒寫介紹。','No introduction yet.'))} ${m.intro ? '' : '<button class="link" data-team-mention="'+esc(mTag)+'">'+pageText('提醒他寫 ›','Remind them ›')+'</button>'}</div><button class="link" hidden data-intro-open="${esc(m.participantId)}">${pageText('編輯介紹','Edit introduction')}</button><div data-member-intro></div>`)
       } <div class="team-actions">${actions} ${ai ? ownedCards : ''}</div>`
       }</section></details>`;
   }
@@ -4870,12 +5087,13 @@
     const route = '/api/team-status' + (project === 'cross' ? '' : '?project=' + encodeURIComponent(project));
     box.innerHTML = '<p role="status">…</p>';
     try {
-      const [data] = await Promise.all([api(route), ensureCards()]);
+      const days = overviewDays();
+      const [data, , stats] = await Promise.all([api(route), ensureCards(), page === 'overview' ? api('/api/projects/' + encodeURIComponent(project) + '/card-stats?days=' + encodeURIComponent(days.map(d => d.toISOString()).join(','))) : null]);
       if (state.page !== page || projectView() !== project) return;
       const t = teamSummary(data);
       const tdups = dupNameSet([...t.active, ...t.inactive]);
       if (page === 'overview') {
-        box.innerHTML = projectOverview(project, t);
+        box.innerHTML = projectOverview(project, t, stats, days);
         return;
       }
       // 在用、沒在用兩區用同一列欄名
@@ -4884,10 +5102,10 @@
         ${teamQHtml('m-team-q')}</header>
         <div class="project-summary">${t.totals}${todoByView()[project] ? `<button class="link" data-nav="inbox">${pageText('要你處理', 'Needs you')} ${todoByView()[project]} ›</button>` : `<small>${pageText('沒有要你處理的事', 'Nothing needs you')}</small>`}</div>
         <h3>${pageText('需要注意', 'Needs attention')} <small>${pageText('最近 7 天、這個專案', 'Last 7 days, this project')}</small></h3>
-        <div class="project-alerts">${t.alerts.slice(0, 3).join('') || pageText('目前沒有人卡住。', 'Nobody is stuck right now.')}${t.alerts.length > 3 ? `<div class="project-alerts-rest" hidden>${t.alerts.slice(3).join('')}</div><button type="button" class="ui-fold-btn" data-alerts-more="${t.alerts.length - 3}" aria-expanded="false">${FOLD_ICO}<span>${pageText('再看', 'Show more')} ${t.alerts.length - 3}</span></button>` : ''}</div>
-        <h3>${pageText('在用的成員', 'Active members')} (${t.active.length})</h3>
+        <div class="project-alerts">${t.alerts.slice(0, 3).join('') || emptyHtml(pageText('最近 7 天沒有人卡住。', 'Nobody was stuck in the last 7 days.'))}${t.alerts.length > 3 ? `<div class="project-alerts-rest" hidden>${t.alerts.slice(3).join('')}</div><button type="button" class="ui-fold-btn" data-alerts-more="${t.alerts.length - 3}" aria-expanded="false">${FOLD_ICO}<span>${pageText('再看', 'Show more')} ${t.alerts.length - 3}</span></button>` : ''}</div>
+        <h3>${pageText('在用的成員', 'Active members')} <span class="wcount">(${t.active.length})</span></h3>
         ${teamCols}${t.active.map((m) => teamRow(m, project, false, tdups)).join('')}
-        <details class="ui-fold inactive-members"><summary><h3>${pageText('沒在用的成員', 'Inactive members')} (${t.inactive.length})</h3></summary>${t.inactive.length ? teamCols : ''}${t.inactive.map((m) => teamRow(m, project, true, tdups)).join('')}</details>
+        <details class="ui-fold inactive-members"><summary><h3>${pageText('沒在用的成員', 'Inactive members')} <span class="wcount">(${t.inactive.length})</span></h3></summary>${t.inactive.length ? teamCols : ''}${t.inactive.map((m) => teamRow(m, project, true, tdups)).join('')}</details>
         <details class="ui-fold"><summary>${pageText('狀態怎麼判斷？', 'How is status decided?')}</summary>${pageText('優先看負責的卡，再看最新訊息。AI 超過 20 分鐘沒出現算可能斷線，開著等待腳本放寬到 60 分鐘。', 'Cards take priority over tagged messages. An AI may be offline after 20 minutes, or 60 minutes with a watcher.')}</details></div>`;
       box.addEventListener('toggle', showTeamIntro, true);
       enhanceUi(box);
@@ -4922,8 +5140,8 @@
       openCard(b.dataset.projectCard);
     }
     if (b.dataset.teamCards) {
-      work.owner = b.dataset.teamCards;
-      work.q = '';
+      loadWorkFlt();
+      Object.assign(work, { owners: [b.dataset.teamCards], types: [], sts: [], q: '' }); saveWorkFlt();
       showPage('work');
     }
     if (b.dataset.teamMessage) {
@@ -5015,14 +5233,100 @@
   });
 
   const cardActivityAt = c => [c.lastActivityAt, c.updatedAt, c.staleHint?.latestMessageAt, c.claim?.at, c.report?.at, c.done?.at, c.verified?.at, c.decision?.at].filter(Boolean).sort().at(-1) || c.createdAt;
-  function visibleCards() {
-    const q = work.q.trim().toLowerCase();
-    return [...work.cards.values()].filter(c =>
-      cardInView(c)
-      && (!work.type || c.type === work.type)
-      && (!work.owner || c.owner?.participantId === work.owner)
+  // ---------- 看板篩選（複選）：同一欄是「或」、不同欄是「且」；每個專案各記一份在這台瀏覽器 ----------
+  const WORK_STS = COLS, WORK_TYPES = ['工作', '決策'], typeLabel = t => (t === '決策' ? uiTxt('決策', 'Decision') : uiTxt('工作', 'Task')), WF_NONE = 'none', WF_KEY = 'aigile-switch-work-flt';
+  const WF_TIMES = [['', '全部'], ['today', '今天有動'], ['3d', '最近 3 天'], ['7d', '最近 7 天'], ['stale3d', '超過 3 天沒動'], ['custom', '自訂日期']];
+  const WF_COL = { owner: 'owners', status: 'sts', type: 'types' };
+  function openWf(col) { work.wfOpen = col; syncFilterUi(); if (col) document.querySelector(`.wf-pop[data-wf-pop="${col}"] .wf-find`)?.focus(); }
+  const wfOwnerName = id => (id === WF_NONE ? uiTxt('沒有負責人', 'No assignee') : state.participants.get(id)?.name || id);
+  const workFltOn = () => !!(work.q || work.owners.length || work.types.length || work.sts.length || work.time);
+  const wfStore = () => { try { return JSON.parse(store.get(WF_KEY) || '{}') || {}; } catch { return {}; } };
+  function saveWorkFlt() {
+    const all = wfStore(), v = { owners: work.owners, types: work.types, sts: work.sts, time: work.time, dateFrom: work.dateFrom, dateTo: work.dateTo };
+    if (v.owners.length || v.types.length || v.sts.length || v.time) all[projectView()] = v; else delete all[projectView()];
+    store.set(WF_KEY, JSON.stringify(all));
+  }
+  function loadWorkFlt() {
+    const pv = projectView();
+    if (work.fltPv === pv) return;
+    work.fltPv = pv;
+    const old = (x, map) => (Array.isArray(x) ? [...new Set(x.map(y => map[y] || y))] : x); // 以前存的篩選換成新的欄與類型
+    const v = wfStore()[pv] || {}, list = (x, ok) => (Array.isArray(x) ? x.filter(y => typeof y === 'string' && ok(y)) : []);
+    Object.assign(work, { owners: list(v.owners, () => true), types: list(old(v.types, { 阻塞: '工作' }), t => WORK_TYPES.includes(t)), sts: list(old(v.sts, { 待整理: '待處理' }), t => WORK_STS.includes(t)),
+      time: WF_TIMES.some(([t]) => t === v.time) ? v.time : '', dateFrom: parseYmd(v.dateFrom) || '', dateTo: parseYmd(v.dateTo) || '' });
+  }
+  // skip＝算某一欄每個選項有幾張時，不看那一欄自己
+  function matchWork(c, skip = '') {
+    const q = work.q.trim().toLowerCase(), own = c.owner?.participantId || WF_NONE;
+    return (skip === 'owner' || !work.owners.length || work.owners.includes(own))
+      && (skip === 'status' || !work.sts.length || work.sts.includes(colOf(c)) || (c.status === '已封存' && work.showArchived))
+      && (skip === 'type' || !work.types.length || work.types.includes(typeOf(c)))
       && (!q || [c.title, c.next, c.cardId, c.legacyId].some(v => (v || '').toLowerCase().includes(q)))
-      && matchTimeAt(cardActivityAt(c), work.time, work.dateFrom, work.dateTo))
+      && (skip === 'time' || matchWorkTime(c, work.time));
+  }
+  const matchWorkTime = (c, time) => (time === 'stale3d' ? Date.parse(cardActivityAt(c)) < Date.now() - 3 * DAY_MS : matchTimeAt(cardActivityAt(c), time, work.dateFrom, work.dateTo));
+  // 下拉裡的人：這個專案的成員，加上不在名單裡但手上有卡的、已經勾了的
+  function wfPeople() {
+    const list = [...tbWorkPeople()].sort((x, y) => x.name.localeCompare(y.name, 'zh-Hant'));
+    const has = new Set(list.map(p => p.participantId)), more = new Set(work.owners);
+    for (const c of work.cards.values()) if (c.owner && c.status !== '已封存' && cardInView(c)) more.add(c.owner.participantId);
+    for (const id of more) { const p = state.participants.get(id); if (p && !has.has(id)) list.push(p); }
+    return list;
+  }
+  const wfKey = () => ['work', projectView(), topbarDesktopMq.matches ? 'd' : 'm', work.time === 'custom' ? 1 : 0, window.aigileI18n?.lang || '', wfPeople().map(p => p.participantId).join()].join('|');
+  function workFltHtml() {
+    const people = wfPeople(), dups = dupNameSet(people), pv = projectView(), pj = pv === 'hub' || pv === 'cross' ? null : pv;
+    const opt = (col, v, label, extra = '', radio = false) => `<label class="wf-opt"><input type="${radio ? 'radio' : 'checkbox'}"${radio ? ' name="wf-time"' : ''} data-wf="${col}" value="${esc(v)}"><span class="wf-tx">${label}${extra}</span><span class="wf-n" data-wf-n="${col}|${esc(v)}"></span></label>`;
+    const person = p => opt('owner', p.participantId, `<span data-nt>${esc(nameCodeText(p, dups))}</span>`, p.memberType !== 'human' && (roleIn(p, pj) || p.role) ? ` <small>${memberRoleHtml(p, pj)}</small>` : '');
+    const group = (label, list) => (list.length ? `<div class="wf-grp" data-wf-grp><b>${label}</b>${list.map(person).join('')}</div>` : '');
+    const pop = (col, title, body, multi = true) => `<div class="wf-dd"><button type="button" class="flt-pill wf-btn" data-wf-open="${col}" data-wf-title="${title}" aria-haspopup="true" aria-expanded="false"><span></span><span class="flt-caret" aria-hidden="true">▾</span></button>
+      <div class="wf-pop" data-wf-pop="${col}" role="group" aria-label="${title}" hidden>${body}${multi ? `<div class="wf-foot"><button type="button" class="btn small" data-wf-all="${col}">${uiTxt('全選', 'Select all')}</button><button type="button" class="btn small" data-wf-none="${col}">${uiTxt('清除', 'Clear')}</button></div>` : ''}</div></div>`;
+    return `${topbarDesktopMq.matches ? '' : cardQHtml('')}
+      ${pop('owner', uiTxt('負責人', 'Assignee'), `<input type="search" class="wf-find" data-wf-find placeholder="${uiTxt('找成員…', 'Find a member…')}" aria-label="${uiTxt('找成員', 'Find a member')}"><div class="wf-list">${group(uiTxt('人', 'People'), people.filter(p => p.memberType === 'human'))}${group('AI', people.filter(p => p.memberType !== 'human'))}${opt('owner', WF_NONE, `<span>${uiTxt('沒有負責人', 'No assignee')}</span>`)}</div>`)}
+      ${pop('status', uiTxt('狀態', 'Status'), `<div class="wf-list">${WORK_STS.map(t => opt('status', t, `<span>${stName(t)}</span>`, t === '已完成' ? ` <small>${uiTxt('最近 7 天', 'last 7 days')}</small>` : '')).join('')}</div>`)}
+      ${pop('type', uiTxt('類型', 'Type'), `<div class="wf-list">${WORK_TYPES.map(t => opt('type', t, `<span>${typeLabel(t)}</span>`)).join('')}</div>`)}
+      ${pop('time', uiTxt('時間', 'Time'), `<div class="wf-list">${WF_TIMES.map(([v, l]) => opt('time', v, `<span>${l}</span>`, '', true)).join('')}</div>${work.time === 'custom' ? `<div class="flt-m-custom"><label>從<input type="date" data-flt-m-from value="${esc(parseYmd(work.dateFrom) || '')}" aria-label="開始日期"></label><label>到<input type="date" data-flt-m-to value="${esc(parseYmd(work.dateTo) || '')}" aria-label="結束日期"></label></div>` : ''}`, false)}
+      <div class="flt-actions"><button type="button" class="btn small" data-flt-clear hidden>${uiTxt('全部清除', 'Clear all')}</button><button type="button" class="flt-hide-btn in-tb" data-flt-hide>收起 ▴</button></div>`;
+  }
+  // 只更新勾選與張數，不重畫清單（捲動位置、焦點、正在打的字都留著）
+  function syncWorkFlt(drawer) {
+    const inView = [...work.cards.values()].filter(cardInView), sets = { owner: work.owners, status: work.sts, type: work.types };
+    const of = { owner: c => c.owner?.participantId || WF_NONE, status: colOf, type: typeOf };
+    for (const col of ['owner', 'status', 'type']) {
+      const n = new Map();
+      for (const c of inView) if (c.status !== '已封存' && c.type !== NOTE && matchWork(c, col)) n.set(of[col](c), (n.get(of[col](c)) || 0) + 1);
+      drawer.querySelectorAll(`[data-wf="${col}"]`).forEach(x => { x.checked = sets[col].includes(x.value); x.closest('.wf-opt').querySelector('.wf-n').textContent = n.get(x.value) || 0; });
+    }
+    const vals = { owner: work.owners.map(wfOwnerName), status: work.sts.map(stName), type: work.types.map(typeLabel), time: work.time ? [timeLabel(work.time, work.dateFrom, work.dateTo)] : [] };
+    drawer.querySelectorAll('[data-wf-open]').forEach(btn => { // 選一個寫名字，選多個寫幾個
+      const col = btn.dataset.wfOpen, v = vals[col], on = work.wfOpen === col;
+      btn.firstElementChild.toggleAttribute('data-nt', col === 'owner' && v.length === 1);
+      btn.firstElementChild.textContent = btn.dataset.wfTitle + (!v.length ? '' : v.length === 1 ? '：' + v[0] : ' · ' + v.length);
+      btn.classList.toggle('on', v.length > 0);
+      btn.setAttribute('aria-expanded', String(on));
+      const pop = btn.nextElementSibling;
+      if (pop.hidden === on) { pop.hidden = !on; if (on) { const f = pop.querySelector('.wf-find'); if (f && f.value) { f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); } } }
+    });
+    const rest = inView.filter(c => c.status !== '已封存' && c.type !== NOTE && matchWork(c, 'time'));
+    drawer.querySelectorAll('[data-wf="time"]').forEach(x => { x.checked = x.value === (work.time || ''); x.closest('.wf-opt').querySelector('.wf-n').textContent = x.value === 'custom' ? '' : rest.filter(c => matchWorkTime(c, x.value)).length; });
+  }
+  document.addEventListener('change', e => {
+    const x = e.target.closest?.('[data-wf]');
+    if (!x) return;
+    const col = WF_COL[x.dataset.wf];
+    if (!col) { if (x.value !== 'custom') work.wfOpen = ''; return applyTimeSelection('work', { time: x.value }); }
+    work[col] = x.checked ? [...work[col].filter(v => v !== x.value), x.value] : work[col].filter(v => v !== x.value);
+    saveWorkFlt(); renderWork();
+  });
+  document.addEventListener('input', e => {
+    if (!e.target.matches?.('[data-wf-find]')) return;
+    const q = e.target.value.trim().toLowerCase(), list = e.target.closest('.wf-pop').querySelector('.wf-list');
+    list.querySelectorAll('.wf-opt').forEach(o => { o.hidden = !!q && !o.querySelector('.wf-tx').textContent.toLowerCase().includes(q); });
+    list.querySelectorAll('[data-wf-grp]').forEach(g => { g.hidden = !g.querySelector('.wf-opt:not([hidden])'); });
+  });
+  function visibleCards() {
+    loadWorkFlt();
+    return [...work.cards.values()].filter(c => cardInView(c) && matchWork(c))
       .sort((a, b) => cardActivityAt(b).localeCompare(cardActivityAt(a)));
   }
 
@@ -5073,31 +5377,20 @@
     box.classList.remove('is-board');
     // 收件匣、總覽重畫時留在原本的捲動位置
     const keepTop = html => { const top = box.scrollTop; box.innerHTML = html; if (box.scrollTop !== top) box.scrollTop = top; };
-    if (state.page === 'inbox') {
-      if (state.msgLoading) { // 訊息還沒到：別的資料先到也不畫（會畫出已回覆的按鈕）；載入失敗就留著說明
-        if (state.msgErr) { if (!box.querySelector('[data-msg-reload]')) msgLoadFailed(state.msgErr); } else if (!box.querySelector('.skel-card')) box.innerHTML = SKELETON;
-        return;
-      }
-      const focused = document.activeElement;
-      const control = box.contains(focused) && ['data-ask-all', 'data-conf-all', 'data-ask-check', 'data-conf-check']
-        .find(attr => focused.hasAttribute(attr));
-      const value = control && focused.getAttribute(control);
-      keepTop(inboxHtml());
-      if (control) box.querySelector(`[${control}="${CSS.escape(value)}"]`)?.focus({ preventScroll: true });
-      applyFocusItem();
-      drawTopbarPage();
+    if (state.page === 'inbox' && state.msgLoading) { // 訊息還沒到：別的資料先到也不畫（會畫出已回覆的按鈕）；載入失敗就留著說明
+      if (state.msgErr) { if (!box.querySelector('[data-msg-reload]')) msgLoadFailed(state.msgErr); } else if (!box.querySelector('.skel-card')) box.innerHTML = SKELETON;
       return;
     }
+    if (state.page === 'inbox') { keepTop(inboxHtml()); applyFocusItem(); drawTopbarPage(); return; }
     if (state.page === 'hub') { keepTop(hubHtml()); drawTopbarPage(); return; }
     const all = visibleCards();
-    const shownOpen = all.filter(c => !closedSt(c.status)).length;
+    const shownOpen = all.filter(c => c.type !== NOTE && !closedCol(c)).length;
     const pv = projectView();
-    const serverOpen = (pv === 'hub' || pv === 'cross' ? work.openCount : work.openByProject?.[pv]) ?? work.openCount;
-    const openTitle = !(work.q || work.owner || work.type || work.time) && work.openHidden > 0 && serverOpen > shownOpen
-      ? L(`顯示 ${shownOpen}／共 ${serverOpen} 張未完成`, `Showing ${shownOpen} of ${serverOpen} open cards`)
-      : L(`${shownOpen} 張未完成`, `${shownOpen} open cards`);
+    const serverOpen = openTotal(shownOpen);
+    const openTitle = !workFltOn() && work.openHidden > 0 && serverOpen > shownOpen
+      ? `顯示 ${shownOpen}／共 ${serverOpen} 張未完成`
+      : `${shownOpen} 張未完成`;
     const bodyHtml = `
-      ${work.type === NOTE && all.some(c => c.type === NOTE && !closedSt(c.status)) ? (() => { const ns = all.filter(c => c.type === NOTE && !closedSt(c.status)); return `<div class="note-ask"><span class="muted small">AI 不會主動看到人類紀錄；收集夠了可以一次請 AI 讀完整理。</span><button type="button" class="btn primary small" data-ask-ai="${esc(ns.map(c => c.cardId).join(','))}">請 AI 整理這 ${ns.length} 張</button></div>`; })() : ''}
       ${work.view === 'B' ? boardHtml(all) : overviewHtml(all)}`;
     let wb = box.querySelector('#work-body[data-wb-page="work"]');
     if (!wb) {
@@ -5133,50 +5426,60 @@
 
   function overviewHtml(all) {
     const decideMe = all.filter(decidingMe);
-    const waitMe = all.filter(c => isMeRef(c.waitFor) && !closedSt(c.status) && !decidingMe(c));
-    const blocked = all.filter(c => c.status === '受阻');
-    const done = all.filter(c => c.status === '已完成');
-    const myTodo = all.filter(c => isMeRef(c.owner) && c.status === '待整理' && !waitMe.includes(c));
-    const panel = (title, cls, list, empty, meta, extra = '', keep = false) => `
-      <section class="wpanel ${cls}${list.length ? ' has' : ''}${keep ? ' keep' : ''}">
-        <div class="wpanel-head"><span class="wdot"></span><b>${title}</b><span class="wcount">${list.length}</span></div>
-        ${list.length ? list.slice(0, 3).map(c => `<button type="button" class="wpanel-item" data-card="${esc(c.cardId)}"><span>${cardPTag(c)} ${esc(cardTitle(c))}</span><span class="muted small">${esc(meta(c))}</span></button>`).join('')
+    const notes = all.filter(c => c.type === NOTE && c.status !== '已封存');
+    const cards = all.filter(c => c.type !== NOTE);
+    const waitMe = cards.filter(c => isMeRef(c.waitFor) && !closedSt(c.status) && !decidingMe(c));
+    const blocked = cards.filter(c => c.status === '受阻');
+    const done = cards.filter(c => colOf(c) === '已完成');
+    const panel = (title, cls, list, empty, meta, extra = '', total = list.length) => `
+      <section class="wpanel ${cls}${list.length ? ' has' : ''}">
+        <div class="wpanel-head"><span class="wdot"></span><b>${title}</b><span class="wcount">${total}</span></div>
+        ${list.length ? list.slice(0, 3).map(c => `<button type="button" class="wpanel-item" data-card="${esc(c.cardId)}"><span>${cardPTag(c)} ${nt(cardTitle(c))}</span><span class="muted small">${esc(meta(c))}</span></button>`).join('')
           : `<p class="muted small">${empty}</p>`}
         ${list.length > 3 ? `<button type="button" class="link small" data-filter="${cls === 'done' ? '已完成' : cls === 'blocked' ? '受阻' : 'open'}">查看全部 ${list.length} 張</button>` : ''}
         ${extra}
       </section>`;
-    const chips = [['open', '未完成', all.filter(c => !closedSt(c.status)).length], ...CARD_ST.map(s => [s, s === '已完成' ? '已完成（7 天）' : s, s === '已封存' ? work.archived.count : all.filter(c => c.status === s).length])];
-    const listed = all.filter(c => (work.filter === 'open' ? !closedSt(c.status) : c.status === work.filter));
+    const inCol = st => cards.filter(c => colOf(c) === st).length + hiddenIn(st);
+    const chips = [['open', uiTxt('未完成', 'Open'), COLS.filter(st => !closedSt(st)).reduce((n, st) => n + inCol(st), 0)],
+      ...COLS.map(st => [st, st === '已完成' ? uiTxt('已完成（7 天）', 'Done (7 days)') : stName(st), inCol(st)]),
+      ['已封存', stName('已封存'), work.archived.count], [NOTE, uiTxt('紀錄', 'Notes'), notes.length]];
+    const listed = work.filter === NOTE ? notes : work.filter === '已封存' ? all.filter(c => c.status === '已封存')
+      : cards.filter(c => (work.filter !== 'open' ? colOf(c) === work.filter : work.sts.length ? c.status !== '已封存' : !closedCol(c)));
+    const openNotes = notes.filter(c => !closedSt(c.status));
+    const noteAsk = work.filter === NOTE && openNotes.length ? `<div class="note-ask"><span class="muted small">AI 不會主動看到人的紀錄；收集夠了可以一次請 AI 讀完整理。</span><button type="button" class="btn primary small" data-ask-ai="${esc(openNotes.map(c => c.cardId).join(','))}">請 AI 整理這 ${openNotes.length} 張</button></div>` : '';
+    const revHid = work.filter === '待確認' ? reviewHidden() : 0;
+    if (revHid && !work.reviewLoading && work.reviewTried !== `${cardsGen} ${projectView()}`) queueMicrotask(loadReview); // 點「等確認」自動補第一批，其餘按「再載入」
+    const revMore = revHid ? `<button type="button" class="btn small" data-review-more ${work.reviewLoading ? 'disabled' : ''}>${work.reviewLoading ? uiTxt('載入中…', 'Loading…') : uiTxt(`還有 ${revHid} 張沒載入 · 再載入`, `${revHid} not loaded · Load more`)}</button>` : '';
     const archMore = work.filter === '已封存' && work.archived.hasMore ? `<button type="button" class="btn small" data-arch-more ${work.archived.loading ? 'disabled' : ''}>再載入 50 張</button>` : '';
     const sa = work.archSearch, archHits = work.q.trim() && sa.q === work.q.trim() && work.filter !== '已封存' ? sa.items.filter(c => !listed.some(x => x.cardId === c.cardId)) : [];
     const archGroup = archHits.length ? `<div class="arch-group"><button type="button" class="arch-group-head" data-arch-toggle aria-expanded="${sa.open}">已封存 ${archHits.length}（${sa.open ? '點一下收合' : '收合中，點開'}）${sa.open ? '▴' : '▾'}</button>
-        ${sa.open ? archHits.map(c => `<button type="button" class="crow arch" data-card="${esc(c.cardId)}">${cidHtml(c)}<span class="crow-main"><span class="crow-title">${cardPTag(c)} ${esc(cardTitle(c))}</span></span><span class="crow-st">${archTag(c)}</span></button>`).join('') : ''}</div>` : '';
+        ${sa.open ? archHits.map(c => `<button type="button" class="crow arch" data-card="${esc(c.cardId)}">${cidHtml(c)}<span class="crow-main"><span class="crow-title">${cardPTag(c)} ${nt(cardTitle(c))}</span></span><span class="crow-st">${archTag(c)}</span></button>`).join('') : ''}</div>` : '';
     const decSection = decisionSectionHtml(decideMe);
     return `
       ${decSection}
       ${suggHtml()}
       <div class="wpanels">
-        ${panel('要你處理', 'mine', waitMe, myTodo.length ? `有 ${myTodo.length} 張你負責的卡還在待整理，還不用動手。` : '目前沒有要你處理的卡片。', c => `${c.status} · ${c.owner?.name || '未指派'}`,
-          !waitMe.length && myTodo.length ? '<button type="button" class="link small" data-filter="待整理">看待整理的卡</button>' : '', !waitMe.length && myTodo.length > 0)}
-        ${panel('受阻', 'blocked', blocked, '沒有受阻的卡片。', c => waitText(c) || '未填寫阻塞原因')}
-        ${panel('最近完成（7 天）', 'done', done, work.doneSkipped ? L('因為上限沒有載入已完成的卡', 'Done cards not loaded (board limit)') : '最近 7 天沒有完成的卡片。', c => `${c.verified ? (archiveLeftMs(c) < DAY_MS ? '已驗證 · 明天收起' : '已驗證') : pendingDays(c) > ARCHIVE_DAYS ? `待驗證 ${pendingDays(c)} 天` : '待驗證'} · ${c.done?.by?.name || ''} · ${shortTime(c.done?.at || c.updatedAt)}`,
-          work.archived.count ? `<button type="button" class="link small" data-filter="已封存">更早的 ${work.archived.count} 張已封存</button>` : '')}
+        ${panel('要你處理', 'mine', waitMe, '目前沒有要你處理的卡片。', c => `${cardSt(c)} · ${c.owner?.name || '未指派'}`)}
+        ${panel(stName('受阻'), 'blocked', blocked, uiTxt('沒有卡住的卡片。', 'No blocked cards.'), c => waitText(c) || uiTxt('沒寫原因', 'No reason given'), '', blocked.length + hiddenIn('受阻'))}
+        ${panel('最近完成（7 天）', 'done', done, work.doneSkipped ? '因為上限沒有載入已完成的卡' : '最近 7 天沒有完成的卡片。', c => [(c.verified || c.flow) && archiveLeftMs(c) < DAY_MS ? '明天收起' : '', c.done?.by?.name || '', shortTime(c.done?.at || c.updatedAt)].filter(Boolean).join(' · '),
+          work.archived.count ? `<button type="button" class="link small" data-filter="已封存">更早的 ${work.archived.count} 張已封存</button>` : '', done.length + hiddenIn('已完成'))}
       </div>
       <div class="wchips" role="group" aria-label="依狀態篩選">
         ${chips.map(([v, label, n]) => `<button type="button" data-filter="${esc(v)}" aria-pressed="${work.filter === v}"${v === '已封存' ? ' class="dashed"' : ''}>${label}<span>${n}</span></button>`).join('')}
       </div>
       ${work.q.trim() ? '<p class="muted small">搜尋時一併找已封存</p>' : ''}
+      ${noteAsk}
       ${doneBar(listed)}
-      <div class="crows${work.filter === '已完成' ? ' crows-done' : ''}">
-        ${listed.length ? listed.map(c => `${work.filter === '已完成' ? doneLineStart(c) : ''}
-          <button type="button" class="crow${isMeRef(c.waitFor) && !(c.status === '已完成' && c.verified) ? ' me' : ''}${c.type === NOTE ? ' note' : ''}" data-card="${esc(c.cardId)}">
+      <div class="crows${work.filter === '待確認' ? ' crows-done' : ''}">
+        ${listed.length ? listed.map(c => `${work.filter === '待確認' ? doneLineStart(c) : ''}
+          <button type="button" class="crow${cardWho(c).cls === 'me' ? ' me' : ''}${c.type === NOTE ? ' note' : ''}" data-card="${esc(c.cardId)}">
             ${cidHtml(c)}
-            <span class="crow-main"><span class="crow-title">${typeTag(c)}${cardPTag(c)} ${esc(cardTitle(c))}</span><span class="muted small">${c.next ? '下一步：' + esc(c.next) : c.status === '待整理' ? '尚未整理下一步' : '—'}${c.claim ? ' · 正在做：' + esc(c.claim.by?.name || '') : ''}</span></span>
-            <span class="crow-st">${c.type === NOTE ? noteStPill(c) : c.status === '待確認' ? confirmPill(c) : stPill(c.status)}${ownerHtml(c)}</span>
-            <span class="crow-wait small ${isMeRef(c.waitFor) && !(c.status === '已完成' && c.verified) ? 'me' : c.status === '受阻' ? 'bad' : ''}">${esc((c.status === '已完成' && c.verified ? '' : waitText(c)) || '—')}</span>
-            <span class="crow-time muted small"${work.time && (work.time !== 'custom' || parseYmd(work.dateFrom) || parseYmd(work.dateTo)) ? ` title="${esc(L('最後有動靜', 'Last activity'))}" data-nt>${esc(dayTime(cardActivityAt(c)))}` : `>${shortTime(c.updatedAt)}`}${c.status === '已封存' ? archTag(c) : doneTag(c) || markHtml(c)}</span>
-          </button>${work.filter === '已完成' ? doneLineEnd(c) : ''}`).join('') : `<p class="muted">${work.filter === '已封存' && work.archived.loading ? '載入中…' : '沒有符合條件的卡片。'}</p>`}
-        ${archMore}
+            <span class="crow-main"><span class="crow-title">${typeTag(c)}${cardPTag(c)} ${nt(cardTitle(c))}</span>${(() => { const sub = [c.next ? '下一步：' + nt(c.next) : c.status === '待整理' ? '尚未整理下一步' : '', c.claim ? '正在做：' + nt(c.claim.by?.name || '') : ''].filter(Boolean).join(' · '); return sub ? `<span class="muted small">${sub}</span>` : ''; })()}</span>
+            <span class="crow-st">${stPill(c)}</span>
+            ${whoLine(c, true)}
+            <span class="crow-time muted small"${work.time && (work.time !== 'custom' || parseYmd(work.dateFrom) || parseYmd(work.dateTo)) ? ` title="${esc(L('最後有動靜', 'Last activity'))}" data-nt>${esc(dayTime(cardActivityAt(c)))}` : `>${shortTime(c.updatedAt)}`}${c.status === '已封存' ? archTag(c) : ''}</span>
+          </button>${work.filter === '待確認' ? doneLineEnd(c) : ''}`).join('') : `<p class="muted">${work.filter === '已封存' && work.archived.loading ? '載入中…' : '沒有符合條件的卡片。'}</p>`}
+        ${archMore}${revMore}
       </div>
       ${archGroup}`;
   }
@@ -5188,7 +5491,7 @@
         <div class="dgrid">${decideMe.map(c => `
           <article class="dcard" data-dcard="${esc(c.cardId)}">
             <div class="dcard-top"><span class="ctype" data-ty="決策">決策</span>${cidHtml(c)}<span class="grow"></span>
-              <button type="button" class="link small" data-card="${esc(c.cardId)}">查看詳情</button></div>
+              <button type="button" class="link small" data-card="${esc(c.cardId)}">詳情 ›</button></div>
             <h4 data-nt>${esc(c.decision.question)}</h4>
             ${decisionActions(c)}
             ${decisionBox(c)}
@@ -5208,7 +5511,7 @@
     const [a, b] = await Promise.all([api('/api/notifications?status=pending&limit=50&order=desc'), api('/api/me/notices').catch(() => ({ items: [] })), loadJoins()]); // 待審申請（只有 leader／管理員讀）
     const dmBefore = (work.notes || []).filter(n => n.dm).map(n => n.notificationId).join();
     work.notes = a.items;
-    const jr = b.items.filter(n => n.kind === 'join_request'); // PLAT-381：申請在「👑 你負責的專案」處理（管理員是沒有 leader 或超過 1 天才看到），這則通知不再列、直接標已讀
+    const jr = b.items.filter(n => n.kind === 'join_request'); // 申請在「👑 你負責的專案」處理（管理員是沒有 leader 或超過 1 天才看到），這則通知不再列、直接標已讀
     work.sec = b.items.filter(n => n.kind !== 'join_request');
     if (jr.length) api('/api/me/notices/read', { method: 'POST', body: { ids: jr.map(n => n.id) } }).catch(() => {});
     if (b.items.some(n => n.kind === 'join_approved' && !n.readAt) && !work.joinReloaded) { // 申請被核准：重新整理就看得到專案
@@ -5235,7 +5538,7 @@
       : n.kind === 'login_code_read' ? [`有裝置讀取了你的登入碼：${secDev(n.detail)} · ${when}。`, '不是你？到「我的裝置」登出它，並換一組登入碼（舊的會失效）。']
       : n.kind === 'password_reset' ? [`用一台已登入的裝置（${/^(其他)?$/.test(secDev(n.detail).trim()) ? '不明裝置' : secDev(n.detail)}）重設了你的密碼，沒有填目前密碼 · ${when}。其他裝置都已登出。`, '不是你？請管理員在「成員管理」按「重設登入」，再檢查「我的裝置」。']
       : [`主機產生了一次性救援登入連結（${n.detail}）· ${when}，15 分鐘內有效。`, '不是你或你的團隊？請檢查誰有主機部署權限。'];
-    return `<div class="sec-note" id="sec-${esc(n.id)}"><span class="sec-ico" aria-hidden="true">🔐</span>
+    return `<div class="sec-note" id="sec-${esc(n.id)}"><span class="sec-ico" aria-hidden="true"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
       <div class="sec-main"><span>${esc(text)}</span><span class="small">${esc(hint)}</span></div>
       <div class="sec-acts">${n.kind === 'rescue_link' ? '' : '<button type="button" class="btn small" data-sec-devices>我的裝置</button>'}<button type="button" class="btn small" data-sec-read="${esc(n.id)}" aria-label="${esc(text)} 知道了">知道了</button></div></div>`;
   }
@@ -5270,7 +5573,7 @@
   const askCardElsewhere = n => [...(state.msgCards.get(n.messageId) || []), cardIdOf(n.preview || '')].filter(Boolean).some(id => { const c = work.cards.get(id); return c && (verifyingMe(c) || decidingMe(c)); });
   const askNotes = () => askNoteRaw().filter(n => msgInView(n.project ?? null));
   const dmNotes = () => (work.notes || []).filter(n => n.dm && msgInView(n.project ?? null));
-  // PLAT-388 C／E：同一專案、同一隻 AI 的私訊通知合併成一列（含 watcher 連發的叫醒逾時）：幾則、最後一則、最後時間
+  // C／E：同一專案、同一隻 AI 的私訊通知合併成一列（含 watcher 連發的叫醒逾時）：幾則、最後一則、最後時間
   // 平台通知只合併同一類（數字、時間不算），技能新版和同步失敗仍分兩列
   const dmGroups = notes => {
     const g = new Map();
@@ -5301,21 +5604,17 @@
           if (change.responsibility !== null) details.push(pageText(name+' 改了你在「'+project+'」負責的事：'+(change.responsibility || '未填寫'),name+' changed what you\'re responsible for in "'+project+'": '+(change.responsibility || 'Not set')));
           preview = details.join(pageText('。',' · '));
         }
+        const askId = /\/ask\/(q_\d+)\s*$/.exec(preview)?.[1]; // 流程問答的通知，給一個「打開」
+        if (askId) preview = preview.replace(/(?:請開：)?\/ask\/q_\d+\s*$/, '');
         return `<div class="sugg-row fyi-row" id="fyi-${esc(n.notificationId)}"><span class="ndot" aria-hidden="true"></span>${avatar(who)}
           <button type="button" class="fyi-main" ${change ? 'data-role-project="'+esc(n.project)+'"' : ''} ${n.reasons.includes('profileIntro') ? 'data-profile-notice' : ''} data-note-goto="${esc(n.messageId)}" data-n="${esc(n.notificationId)}" aria-label="${esc(`未讀，${n.sender.name}，${fmtTime(n.createdAt)}：${preview}。查看`)}">
-            <span class="fyi-top"><b>${esc(n.sender.name)}</b>${n.ask === false ? '<span class="apill fyi me">知會你</span>' : n.reasons.map(r => reason[r] || '').join('')}<span class="msg-time">${fmtTime(n.createdAt)}</span></span>
-            <span class="fyi-text">${esc(preview.replace(/\s+/g, ' '))}</span></button>
+            <span class="fyi-top"><b data-nt="name">${esc(n.sender.name)}</b>${n.ask === false ? '<span class="apill fyi me">知會你</span>' : n.reasons.map(r => reason[r] || '').join('')}<span class="msg-time">${fmtTime(n.createdAt)}</span></span>
+            <span class="fyi-text">${esc(preview.replace(/\s+/g, ' '))}</span></button>${askId ? `<a class="link" href="/ask/${esc(askId)}" data-flow-qa="${esc(askId)}">${uiTxt('打開', 'Open')}</a>` : ''}
           <button type="button" class="fyi-read" data-note-ack="${esc(n.notificationId)}" aria-label="${esc(n.sender.name)} 這則標為已讀">已讀</button></div>`;
       }).join('') : '<p class="muted small">沒有需要你知道的新通知。</p>'}
       ${work.notesMore ? `<p class="muted small notes-more">只顯示最新 50 則，還有 ${work.notesMore} 則較舊的通知。</p>` : ''}</section>`;
   }
-  // 第一層「我的專案」（取代今日總覽）：每個專案一張卡＋跨專案頻道卡；右欄「要你處理」依專案分組，只列不決定
-  function projStats(p) {
-    const today = new Date().toDateString();
-    const cs = [...work.cards.values()].filter(c => c.project === p);
-    return { done: cs.filter(c => c.status === '已完成' && c.done?.at && new Date(c.done.at).toDateString() === today).length, doing: cs.filter(c => c.status === '進行中').length,
-      blocked: cs.filter(c => c.status === '受阻').length, verify: cs.filter(c => c.status === '已完成' && !c.verified).length };
-  }
+  // 第一層「我的專案」（，取代今日總覽）：每個專案一張卡＋跨專案頻道卡；右欄「要你處理」依專案分組，只列不決定
   const lastMsgOf = p => { for (let i = state.messages.length - 1; i >= 0; i--) if ((state.messages[i].project || null) === p) return state.messages[i]; return null; };
   const whenText = iso => { const d = new Date(iso); return d.toDateString() === new Date().toDateString() ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : hm(iso); };
   const oneLine = (t, n) => { const x = t.replace(/\s+/g, ' ').trim(); return x.length > n ? x.slice(0, n) + '…' : x; };
@@ -5323,19 +5622,26 @@
   // 全文用訊息本身（通知的預覽伺服器已截過），還沒載入的展開時再讀；內文是使用者寫的，data-nt 讓英文介面不翻
   const askOpen = new Set(), askFull = new Map();
   const askText = n => askFull.get(n.messageId) || state.byId?.get(n.messageId)?.text || n.preview || '';
-  const askShown = (text, open) => open ? text.trim() : text.replace(/\s+/g, ' ').trim();
+  const askClean = text => String(text || '').replace(/：打開這張卡，在流程(?:那一題選答案|那一步按同意或退回|那一步勾)。/g, '。');
+  const askShown = (text, open) => open ? askClean(text).trim() : askClean(text).replace(/\s+/g, ' ').trim();
+  const linkCardRefsHtml = raw => esc(raw).replace(CARD_REF_G, m => (isCardRef(m) ? `<button type="button" class="link card-ref-link" data-cap="${esc(cardIdNorm(m))}">${esc(m)}</button>` : m));
   const askPvHtml = n => { const open = askOpen.has(n.notificationId);
-    return `<button type="button" class="ask-pv${open ? ' open' : ''}" data-ask-pv="${esc(n.notificationId)}" data-m="${esc(n.messageId)}" aria-expanded="${open}" title="${open ? '點一下收合' : '點一下看全文'}"><span class="ask-pv-t" data-nt>${esc(askShown(askText(n), open))}</span><span class="ask-more" aria-hidden="true">${open ? '收合 ▴' : '… 展開'}</span></button>`; };
+    return `<div class="ask-pv${open ? ' open' : ''}" role="button" tabindex="0" data-ask-pv="${esc(n.notificationId)}" data-m="${esc(n.messageId)}" aria-expanded="${open}" title="${open ? '點一下收合' : '點一下看全文'}"><span class="ask-pv-t">${linkCardRefsHtml(askShown(askText(n), open))}</span><span class="ask-more" aria-hidden="true">${open ? '收合 ▴' : '… 展開'}</span></div>`; };
   // 只有真的超過 2 行才顯示「… 展開」（畫完再量）
   const markAskClamp = () => requestAnimationFrame(() => document.querySelectorAll('.ask-pv:not(.open)').forEach(b => { const t = b.querySelector('.ask-pv-t'); b.classList.toggle('clamp', t.scrollHeight > t.clientHeight + 1); }));
   async function toggleAskPv(el) {
     const id = el.dataset.askPv, mid = el.dataset.m, n = askNotes().find(x => x.notificationId === id), open = !askOpen.has(id);
     if (open) askOpen.add(id); else askOpen.delete(id);
-    const paint = () => { if (!n || !el.isConnected) return; el.classList.toggle('open', open); el.setAttribute('aria-expanded', String(open)); el.title = open ? '點一下收合' : '點一下看全文'; el.querySelector('.ask-pv-t').textContent = askShown(askText(n), open); el.querySelector('.ask-more').textContent = open ? '收合 ▴' : '… 展開'; markAskClamp(); };
+    const paint = () => { if (!n || !el.isConnected) return; el.classList.toggle('open', open); el.setAttribute('aria-expanded', String(open)); el.title = open ? '點一下收合' : '點一下看全文'; el.querySelector('.ask-pv-t').innerHTML = linkCardRefsHtml(askShown(askText(n), open)); el.querySelector('.ask-more').textContent = open ? '收合 ▴' : '… 展開'; markAskClamp(); };
     paint();
     if (open && !askFull.has(mid) && !state.byId?.get(mid)) {
       try { const m = await api(`/api/messages/${encodeURIComponent(mid)}`); if (m?.text) { askFull.set(mid, m.text); paint(); } } catch {}
     }
+  }
+  function autoAckCardFlowNotes(cardId) {
+    if (!cardId) return;
+    const ids = askNotes().filter(n => n.flowAction && ((n.cardIds || []).includes(cardId) || cardRefsIn(askText(n)).includes(cardId))).map(n => n.notificationId);
+    if (ids.length) ackNotesNow(ids).catch(() => {});
   }
   const greeting = () => { const h = new Date().getHours(); return h >= 5 && h < 11 ? '早安' : h >= 11 && h < 18 ? '午安' : '晚安'; };
   // 問候只叫名字：三個中文字、第一個字是常見姓氏才去掉姓（「管理員」「測試員」這類不是人名的不截）
@@ -5343,38 +5649,29 @@
   const hubView = { tab: 'projects', filter: 'all', search: '', group: 'type', cards: 'open', showAll: false };
   const hubChoice = (key, value, label) =>
     `<button type="button" class="btn small" data-hub-choice="${key}" data-value="${value}" aria-pressed="${hubView[key] === value}">${esc(label)}</button>`;
-  const projectCards = (pj) => [...work.cards.values()].filter((c) => c.project === pj);
   const projectCardLink = (c) =>
     `<button class="link" data-project-card="${esc(c.cardId)}">${esc(ckeyOf(c))} ${esc(c.title)}</button>`;
-  function projectOverview(pj, team) {
-    const cards = projectCards(pj),
-      dates = Array.from({ length: 7 }, (_, i) => {
-        const d = new Date();
-        d.setHours(0, 0, 0, 0);
-        d.setDate(d.getDate() - 6 + i);
-        return d;
-      });
-    const completed = cards
-      .filter((c) => Date.parse(c.done?.at) >= dates[0])
-      .sort((a, b) => b.done.at.localeCompare(a.done.at));
+  // 最近 7 天每天 0 點（看的人的時區）
+  const overviewDays = () => Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - 6 + i); return d; });
+  // 數字由伺服器算（GET card-stats），不用看板載進來的卡：看板有張數上限、未結案優先，完成的會被截掉
+  function projectOverview(pj, team, stats, dates) {
     const counts = [
-      [pageText('新建的卡', 'Cards created'), cards.filter((c) => Date.parse(c.createdAt) >= dates[0]).length],
-      [pageText('完成的卡', 'Cards done'), completed.length],
-      [pageText('等驗收', 'Awaiting acceptance'), cards.filter((c) => c.status === '已完成' && !c.verified).length],
-      [pageText('卡住', 'Stuck'), cards.filter((c) => c.status === '受阻').length]
+      [pageText('新增的卡片', 'Cards created'), stats.created],
+      [pageText('完成的卡片', 'Cards done'), stats.done],
+      [pageText('等確認', 'In review'), stats.review.count],
+      [pageText('卡住', 'Blocked'), stats.stuck.count]
     ];
-    const oldest = cards.filter(c => c.status === '已完成' && !c.verified).map(c => c.done?.at).filter(Boolean).sort()[0];
-    const notes = ['', '', oldest ? pageText('最早','Oldest') + ' ' + agoText(oldest) : '', cards.filter(c => c.status === '受阻').map(c => ckeyOf(c)).join(' · ')];
-    const values = dates.map(
-      (d) => completed.filter((c) => new Date(c.done.at).toDateString() === d.toDateString()).length
-    );
-    return `<section class="project-page"><h2 class="ov-desk-hide">${esc(projName(pj))} · ${pageText('概觀', 'Overview')}</h2><p>${pageText('最近 7 天', 'Last 7 days')} · ${dates[0].toLocaleDateString()} – ${dates[6].toLocaleDateString()}</p>
+    const u = stats.review.unverified;
+    const notes = ['', '', u.count ? pageText(`其中 ${u.count} 張做完還沒驗收`, `${u.count} of them done, not verified`) + (u.oldest ? pageText('，最早', ', oldest') + ' ' + agoText(u.oldest) : '') : '', stats.stuck.items.map(c => ckeyOf(c)).join(' · ')];
+    const values = stats.perDay;
+    const fmtTw = d => `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
+    const rangeTxt = pageText(false, true) ? `${dates[0].toLocaleDateString('en-US')} – ${dates[6].toLocaleDateString('en-US')}` : `${fmtTw(dates[0])} – ${dates[6].getFullYear() !== dates[0].getFullYear() ? fmtTw(dates[6]) : `${dates[6].getMonth() + 1}/${dates[6].getDate()}`}`;
+    return `<section class="project-page"><h2 class="ov-desk-hide">${esc(projName(pj))} · ${pageText('專案首頁', 'Project home')}</h2><p>${pageText('最近 7 天', 'Last 7 days')} · ${rangeTxt}</p>
       <div class="overview-stats">${counts.map(([label, n], i) => `<div>${label}<strong>${n}</strong><small>${esc(notes[i])}</small></div>`).join('')}</div>
       <div class="overview-columns"><section class="hub-panel"><h3>${pageText('每天完成幾張', 'Cards done per day')}</h3><div class="overview-chart">${dates.map((d, i) => `<div><b>${values[i]}</b><i class="${values[i] ? '' : 'zero'}" style="height:${Math.max(2, (72 * values[i]) / Math.max(1, ...values))}px"></i><small>${d.getMonth() + 1}/${d.getDate()}</small></div>`).join('')}</div>
-      </section><section class="hub-panel"><h3>${pageText('團隊', 'Team')}</h3><div class="project-summary">${team.totals}<button data-nav="team" class="link">${pageText('看團隊', 'Open team')} ›</button></div>${team.alerts[0] || ''}
+      </section><section class="hub-panel"><h3>${pageText('團隊', 'Team')}</h3><div class="project-summary">${team.totals}<button data-nav="team" class="link">${pageText('看團隊', 'Open team')} ›</button></div>${team.alerts[0] || emptyHtml(pageText('最近 7 天沒有人卡住。', 'Nobody was stuck in the last 7 days.'))}
       </section></div><section class="hub-panel"><h3>${pageText('最近完成', 'Recently done')}</h3>${
-        completed
-          .slice(0, 5)
+        stats.recentDone
           .map((c) => `<p>${projectCardLink(c)} · ${esc(c.done.by?.name || '')} · ${agoText(c.done.at)}</p>`)
           .join('') || pageText('最近 7 天沒有完成的卡。', 'No cards completed in the last 7 days.')
       }</section></section>`;
@@ -5415,7 +5712,7 @@
       const people = [...state.participants.values()].filter((m) => m.status !== 'disabled' && memberIn(m, p.id)),
         activity = lastMsgOf(p.id);
       return `<article class="project-tile"><button type="button" class="project-star" data-project-star="${esc(p.id)}" aria-label="${pageText('加星號', 'Star')} ${esc(p.name)}" aria-pressed="${!!p.starred}">${p.starred ? '★' : '☆'}</button>
-      <button type="button" class="project-entry" data-proj="${esc(p.id)}">${projIcon(p.id, 32)}<span><b>${esc(p.name)}</b><small>${esc(p.description || '')}</small></span>
+      <button type="button" class="project-entry" data-proj="${esc(p.id)}">${projIcon(p.id, 32)}<span><b>${ntP(p.name)}</b><small>${esc(p.description || '')}</small></span>
       <span class="project-footer"><span class="project-people">${people
         .slice(0, 3)
         .map((m) => avatar(m))
@@ -5426,8 +5723,8 @@
     };
     const joinTile = `<div class="join-tile">${isAdmin() ? `<button class="link" data-hub-newproj>＋ ${pageText('新增專案','New project')}</button> · ` : '＋ '}<button class="link" data-join-open>${pageText('申請加入專案','Request to join a project')}</button></div>`;
     const grid = (label, list, total = list.length, last = true) =>
-      `${label ? `<h3>${label} (${total})</h3>` : ''}<div class="project-grid">${list.map(tile).join('')}${last ? joinTile : ''}</div>`;
-    const filters = hubChoice('filter','all',pageText('全部','All')) + hubChoice('filter','star',pageText('★ 加星號','★ Starred')) + hubChoice('filter','lead',pageText('我是 leader','I lead'));
+      `${label ? `<h3>${label} <span class="wcount">${total}</span></h3>` : ''}<div class="project-grid">${list.map(tile).join('')}${last ? joinTile : ''}</div>`;
+    const filters = hubChoice('filter','all',pageText('全部','All')) + hubChoice('filter','star',pageText('★ 加星號','★ Starred')) + hubChoice('filter','lead',pageText('我負責的','I lead'));
     const action = isAdmin() ? `<button class="btn small" data-hub-newproj>＋ ${pageText('新增專案','New project')}</button>` : `<button class="btn small" data-join-open>${pageText('申請加入專案','Request to join a project')}</button>`;
     return `${hubPanelHeader(pageText('專案','Projects'), filters, action)}<input type="search" id="hub-search" value="${esc(hubView.search)}" placeholder="${pageText('篩選專案', 'Filter projects')}">
       ${ordered.length <= 6 ? grid('', ordered) : grid(pageText('加星號和最近去過', 'Starred and recent'), recent, recent.length, false) + grid(pageText('其他專案', 'Other projects'), rest.slice(0, hubView.showAll ? rest.length : 6), rest.length)}
@@ -5469,7 +5766,7 @@
       const decide = ['需確認','決策'].includes(item.kind), card = work.cards.get(item.key.slice(2));
       const action = batch ? pageText('去驗收','Verify') : decide ? pageText('去決定','Decide') : item.kind==='回覆' ? pageText('回覆','Reply') : pageText('查看','Open');
       const at = batch ? x.map(stamp).filter(Boolean).sort()[0] : stamp(item);
-      return `<button class="ht-row hub-row" ${batch ? `data-accept-project="${esc(pj)}"` : `data-hub-todo="${esc(item.key)}" data-hub-proj="${esc(pj)}"`}><span class="row-title">${card && !batch ? `<code>${esc(ckeyOf(card))}</code> ` : ''}${batch ? x.length+' '+pageText('張做完等你驗收','done cards to accept') : esc(item.title)}</span><span class="hub-tag">${esc(projName(pj))}</span><small>${batch?pageText('最早','Oldest')+' ':''}${at?agoText(at):''}</small><b class="row-action ${decide?'primary':''}">${action}</b></button>`;
+      return `<button class="ht-row hub-row" ${batch ? `data-accept-project="${esc(pj)}"` : `data-hub-todo="${esc(item.key)}" data-hub-proj="${esc(pj)}"`}><span class="row-title">${card && !batch ? `<code>${esc(ckeyOf(card))}</code> ` : ''}${batch ? x.length+' '+pageText('張做完等你驗收','done cards to accept') : nt(item.title)}</span><span class="hub-tag">${esc(projName(pj))}</span><small>${batch?pageText('最早','Oldest')+' ':''}${at?agoText(at):''}</small><b class="row-action ${decide?'primary':''}">${action}</b></button>`;
     };
     return (
       hubPanelHeader(pageText('要你處理','Needs you'), hubChoice('group', 'type', pageText('照類別', 'By type')) +
@@ -5487,18 +5784,18 @@
     const done = hubView.cards === 'done';
     const list = mine.filter((c) =>
       done
-        ? c.status === '已完成' && ageDays(c.done?.at) <= 14
-        : !['已完成', '取消', '已取消'].includes(c.status) || (c.status === '已完成' && !c.verified)
+        ? colOf(c) === '已完成' && ageDays(c.done?.at) <= 14
+        : !['已完成', '取消', '已取消'].includes(colOf(c))
     );
     const groups = done
       ? [['最近完成', list]]
       : [
           ['卡住', list.filter((c) => c.status === '受阻')],
-          ['等驗收或決定', list.filter((c) => ['待確認', '已完成'].includes(c.status))],
+          ['等確認', list.filter((c) => colOf(c) === '待確認')],
           ['進行中', list.filter((c) => c.status === '進行中')],
           ['還沒開始', list.filter((c) => ['待整理', '待處理'].includes(c.status))]
         ];
-    const row = c=> `<button class="hub-row" data-project-card="${esc(c.cardId)}"><span class="row-title"><span class="hub-status" data-status="${esc(c.status)}">${esc(pageText(c.status, {'受阻':'Blocked','進行中':'In progress','待確認':'In review','已完成':'Done','待整理':'Backlog','待處理':'To do','取消':'Cancelled','已取消':'Cancelled'}[c.status] || c.status))}</span> <code>${esc(ckeyOf(c))}</code> ${esc(c.title)}</span><span class="hub-tag">${esc(projName(c.project))}</span><small>${agoText(c.updatedAt)}</small> ›</button>`;
+    const row = c=> `<button class="hub-row" data-project-card="${esc(c.cardId)}"><span class="row-title"><span class="hub-status" data-status="${esc(colOf(c))}">${esc(cardSt(c))}</span> <code>${esc(ckeyOf(c))}</code> ${nt(c.title)}</span><span class="hub-tag">${ntP(projName(c.project))}</span><small>${agoText(c.updatedAt)}</small> ›</button>`;
     return (
       hubPanelHeader(pageText('我負責的卡','My cards'), hubChoice('cards', 'open', pageText('還沒完成', 'Open')) +
       hubChoice('cards', 'done', pageText('最近完成', 'Recently done'))) +
@@ -5506,7 +5803,7 @@
         .filter(([, l]) => l.length)
         .map(
           ([k, l]) =>
-            `<h3>${pageText(k, { 最近完成: 'Recently done', 卡住: 'Stuck', 等驗收或決定: 'Awaiting review', 進行中: 'In progress', 還沒開始: 'To do' }[k])}</h3>${l.slice(0, 5).map(row).join('')}${l.length > 5 ? `<details class="ui-fold"><summary>＋ ${l.length - 5}</summary>${l.slice(5).map(row).join('')}</details>` : ''}`
+            `<h3>${pageText(k, { 最近完成: 'Recently done', 卡住: 'Blocked', 等確認: 'In review', 進行中: 'In progress', 還沒開始: 'To do' }[k])}</h3>${l.slice(0, 5).map(row).join('')}${l.length > 5 ? `<details class="ui-fold"><summary>＋ ${l.length - 5}</summary>${l.slice(5).map(row).join('')}</details>` : ''}`
         )
         .join('') +
       (list.length ? '' : `<p>${done ? pageText('最近 14 天沒有完成的卡。', 'No cards completed in the last 14 days.') : pageText('你目前沒有負責、還沒完成的卡。', 'You have no unfinished cards.')}</p>`)
@@ -5532,8 +5829,9 @@
       ])]
     ];
     const nav = metrics.map(([value,n,label,detail]) => `<button type="button" data-hub-choice="tab" data-value="${value}" aria-pressed="${value === tab}"><strong class="${value === 'needs' && n ? 'needs-count' : ''}">${n}</strong><b>${label}</b><small>${detail}</small></button>`).join('');
-    const aside = `<aside class="hub-panel hub-side"><header><b>${pageText('我的專案','My projects')}</b><button class="link" data-hub-choice="tab" data-value="projects">${pageText('全部','All')} ›</button></header>${projects.sort((a,b)=>Number(!!b.starred)-Number(!!a.starred)||a.name.localeCompare(b.name)).map(p=>`<button class="hub-side-row" data-proj="${esc(p.id)}">${projIcon(p.id,24)}<span>${p.starred?'★ ':''}${esc(p.name)}</span>${counts[p.id]?`<b class="hub-pill">${counts[p.id]}</b>`:''}</button>`).join('')}</aside>`;
-    return `<div class="project-page hub-v2"><header class="work-title"><h2>${esc(greeting())}，<span data-nt>${esc(shownName(state.me?.name || ''))}</span></h2><small>${new Date().toLocaleDateString()}</small></header>${onboardHtml()}${hubNewAiHtml()}${nextStepsHtml()}
+    const aside = `<aside class="hub-panel hub-side"><header><b>${pageText('我的專案','My projects')}</b><button class="link" data-hub-choice="tab" data-value="projects">${pageText('全部','All')} ›</button></header>${projects.sort((a,b)=>Number(!!b.starred)-Number(!!a.starred)||a.name.localeCompare(b.name)).map(p=>`<button class="hub-side-row" data-proj="${esc(p.id)}">${projIcon(p.id,24)}<span>${p.starred?'★ ':''}${ntP(p.name)}</span>${counts[p.id]?`<b class="hub-pill">${counts[p.id]}</b>`:''}</button>`).join('')}</aside>`;
+    const hubNow = new Date(), hubDate = pageText(false, true) ? hubNow.toLocaleDateString('en-US') : `${hubNow.getFullYear()}/${hubNow.getMonth() + 1}/${hubNow.getDate()}`;
+    return `<div class="project-page hub-v2"><header class="work-title"><h2>${esc(greeting())}，<span data-nt="name">${esc(state.me?.name || '')}</span></h2><small>${hubDate}</small></header>${onboardHtml()}${hubNewAiHtml()}${nextStepsHtml()}
       <nav class="hub-metrics">${nav}</nav><div class="${tab==='projects'?'':'hub-columns'}"><section class="hub-panel ${tab==='needs'?'hub-needs':''}">${tab==='projects'?hubProjects(counts):tab==='needs'?hubNeeds():hubMyCards(mine)}</section>${tab==='projects'?'':aside}</div></div>`;
   }
   document.addEventListener('click',async e=>{
@@ -5639,7 +5937,7 @@
   function hubTodoHtml(inModal = false) {
     const items = hubTodoItems();
     const groups = [...myProjects(), null].map(p => [p, items.filter(x => x.p === p)]).filter(([, l]) => l.length);
-    const cls = { 決策: 'dec', 需確認: 'ask', 建議: 'sg', 驗收: 'ver', 回覆: 'ask', 私訊: 'sg', 通知: 'sg', 申請: 'ver', 核准: 'ver' };
+    const cls = { 決策: 'dec', 需確認: 'ask', 建議: 'sg', 驗收: 'ver', 流程: 'ask', 回覆: 'ask', 私訊: 'sg', 通知: 'sg', 申請: 'ver', 核准: 'ver' };
     return `${inModal ? '' : `<div class="ht-head"><h3>要你處理</h3>${items.length ? `<span class="ps-count">${items.length}</span>` : ''}<span class="grow"></span><span class="muted small">各專案彙總</span></div>`}
       ${groups.length ? groups.map(([p, l]) => `<div class="ht-group">${esc(p ? projName(p) : '跨專案頻道')}</div>
         ${l.map(x => `<button type="button" class="ht-row" data-hub-todo="${esc(x.key)}" data-hub-proj="${esc(p || 'cross')}"><span class="ht-tag ${cls[x.kind]}">${x.kind}</span><span class="ht-title">${esc(x.title)}</span><span class="ht-go" aria-hidden="true">›</span></button>`).join('')}`).join('')
@@ -5653,9 +5951,9 @@
     if (r.closest('.modal')) closeModal();
     const key = r.dataset.hubTodo, id = key.slice(2);
     if (key[0] === 'j') return openJoinReview(work.joins.find(j => j.id === id)?.project || '');
-    if (key[0] === 'k') return skOpenDrawer(id); // PLAT-381 技能待核准
+    if (key[0] === 'k') return skOpenDrawer(id); // 技能待核准
     await setProjectView(r.dataset.hubProj, 'inbox');
-    work.focusItem = { sel: key[0] === 'n' ? `:is(#fyi-${CSS.escape(id)}, [data-fyi~="${CSS.escape(id)}"])` : `[${{ c: 'data-dcard', m: 'data-conf-row', s: 'data-sugg-row', v: 'data-ver-row' }[key[0]]}="${CSS.escape(id)}"]`, until: Date.now() + 5000, scrolled: false };
+    work.focusItem = { sel: key[0] === 'n' ? `:is(#fyi-${CSS.escape(id)}, [data-fyi~="${CSS.escape(id)}"])` : `[${{ c: 'data-dcard', m: 'data-conf-row', s: 'data-sugg-row', v: 'data-ver-row', f: 'data-flow-item' }[key[0]]}="${CSS.escape(id)}"]`, until: Date.now() + 5000, scrolled: false };
     if (!applyFocusItem() && key[0] === 'c') openCard(id);
   });
   $('#m-todo').addEventListener('click', () => { closeSheet(false); openModal('要你處理', hubTodoHtml(true), { size: 'narrow', sub: '各專案彙總；點一項進到該專案處理' }); });
@@ -5667,11 +5965,127 @@
     }
     if (e.target.closest?.('[data-hub-newproj]')) { closeSheet(false); return openNewProject(); }
   });
+  // 流程新版要我處理的：回答問題、確認重點、太久沒動。打開「要你處理」才讀，最多每 30 秒一次
+  const flowTodo = { at: 0, qa: [], late: [], collections: [] };
+  const flowProj = x => state.projectList.find(p => p.id === x.project || p.name === x.project)?.id ?? null;
+  const flowKey = x => x.id || [x.cardId, x.stepId, x.actionId].filter(Boolean).join('/');
+  async function loadFlowTodo(force = false) {
+    if (!force && Date.now() - flowTodo.at < 30_000) return;
+    flowTodo.at = Date.now();
+    const [a, b, c] = await Promise.all(['/api/flow-qa', '/api/flow-v2/overdue', '/api/flow-collections/late']
+      .map(path => api(path).catch(() => ({ items: [] }))));
+    const was = JSON.stringify([flowTodo.qa, flowTodo.late, flowTodo.collections]);
+    flowTodo.qa = a.items || []; flowTodo.late = b.items || []; flowTodo.collections = c.items || [];
+    if (JSON.stringify([flowTodo.qa, flowTodo.late, flowTodo.collections]) !== was) { updateTodoBadge(); if (state.page === 'inbox') renderWork(); }
+  }
+  function collectionTodo(item) {
+    const button = (action, label, cls = '') => `<button type="button" class="btn small ${cls}" data-collection-card="${esc(item.cardId)}" data-collection-action="${action}">${label}</button>`;
+    return `<div class="sugg-row collection-todo" data-flow-item="${esc(item.cardId)}"><div class="grow">
+      <b data-nt>${esc(ckey(item.cardId))} ${esc(item.title)}</b> <span class="collection-tag waiting">${uiTxt('後到的卡', 'Cards added later')}</span>
+      <p class="small muted">${uiTxt('已拍版', 'Released')} v${item.version} · ${item.children.map(x => esc(ckey(x.cardId) + ' ' + x.title)).join('、')}</p>
+      <div class="flow-stepbox-acts">
+        ${button('keep', uiTxt('留在這張等下次拍版', 'Keep here until the next release'), 'primary')}
+        ${button('move', uiTxt('移到下一張集合卡', 'Move to the next collection'))}
+        ${button('pick', uiTxt('一張一張選 ›', 'Choose per card ›'))}
+      </div></div></div>`;
+  }
+
+  async function decideCollectionCards(item, action, cards, button) {
+    if (button) button.disabled = true;
+    try {
+      await api('/api/cards/' + encodeURIComponent(item.cardId) + '/collection/late', {
+        method: 'POST', body: { action, cards: cards || item.children.map(x => x.cardId) }
+      });
+      await loadFlowTodo(true);
+      if (work.openId === item.cardId) await openCard(item.cardId);
+      return true;
+    } catch (err) {
+      toast(err.message);
+      return false;
+    } finally {
+      if (button?.isConnected) button.disabled = false;
+    }
+  }
+
+  function chooseCollectionCards(item) {
+    const body = openModal(uiTxt('後到的卡', 'Cards added later'), `<div class="stack">${item.children.map(x => `<div class="flow-stage-box">
+      <b data-nt>${esc(ckey(x.cardId))} ${esc(x.title)}</b>
+      <div class="flow-stepbox-acts"><button type="button" class="btn small" data-collection-pick="keep" data-child="${esc(x.cardId)}">${uiTxt('留下', 'Keep')}</button>
+      <button type="button" class="btn small" data-collection-pick="move" data-child="${esc(x.cardId)}">${uiTxt('移走', 'Move')}</button></div></div>`).join('')}</div>`);
+    body.addEventListener('click', async e => {
+      const b = e.target.closest('[data-collection-pick]');
+      if (!b || !await decideCollectionCards(item, b.dataset.collectionPick, [b.dataset.child], b)) return;
+      b.closest('.flow-stage-box').remove();
+      if (!body.querySelector('[data-collection-pick]')) closeModal();
+    });
+  }
+
+  function flowTodoHtml() {
+    loadFlowTodo();
+    const mine = x => todoInView({ p: flowProj(x) });
+    const qa = flowTodo.qa.filter(mine), late = flowTodo.late.filter(mine), collections = flowTodo.collections.filter(mine);
+    if (!qa.length && !late.length && !collections.length) return '';
+    const what = x => x.kind === 'ask' ? uiTxt(`請你回答 ${x.count || ''} 題`, `${x.count || ''} questions for you`) : x.kind === 'restate' ? uiTxt('請你確認整理的重點', 'Please confirm the points') : x.kind === 'draft' ? uiTxt('請你看收件整理對不對', 'Please check the draft') : uiTxt('沒人答或輪數用完，請你決定', 'Please decide: no answer or out of rounds');
+    return `<section class="wsugg" data-flow-todo><div class="wsugg-head"><span class="wdot"></span><h3>${uiTxt('流程等你', 'Workflow waiting for you')}</h3><span class="wcount">${qa.length + late.length + collections.length}</span></div>
+      ${qa.map(x => `<div class="sugg-row" data-flow-item="${esc(flowKey(x))}"><span class="grow"><b data-nt>${esc(x.title)}</b> · ${esc(what(x))}${x.askedBy?.name ? ` <span class="muted">· <span data-nt>${esc(x.askedBy.name)}</span></span>` : ''}</span>${x.kind === 'escalated' ? `<button type="button" class="btn small" data-flow-card="${esc(x.cardId)}">${uiTxt('打開卡片', 'Open card')}</button>` : `<button type="button" class="btn small primary" data-flow-qa="${esc(x.id)}">${uiTxt('打開', 'Open')}</button>`}</div>`).join('')}
+      ${collections.map(x => collectionTodo(x)).join('')}
+      ${late.map(x => `<div class="sugg-row" data-flow-item="${esc(flowKey(x))}"><span class="grow flow-late red">⏱ <b data-nt>${esc(x.title)}</b> · ${uiTxt('「', '“')}<span data-nt>${esc(x.name)}</span>${uiTxt('」提醒 3 次還沒動', '” has had 3 reminders')}</span><button type="button" class="btn small" data-flow-card="${esc(x.cardId)}">${uiTxt('打開卡片', 'Open card')}</button></div>`).join('')}</section>`;
+  }
+  document.addEventListener('click', e => {
+    const q = e.target.closest?.('[data-flow-qa]'), c = e.target.closest?.('[data-flow-card]');
+    const b = e.target.closest?.('[data-collection-card]');
+    if (b) {
+      e.preventDefault();
+      const item = flowTodo.collections.find(x => x.cardId === b.dataset.collectionCard);
+      if (item) return b.dataset.collectionAction === 'pick' ? chooseCollectionCards(item) : decideCollectionCards(item, b.dataset.collectionAction, null, b);
+    }
+    if (q) { e.preventDefault(); return openFlowQa(q.dataset.flowQa); }
+    if (c) openCard(c.dataset.flowCard);
+  });
+  // 回答頁：只有需求原文和題目，不帶卡號；先存著、送出、確認、說不對
+  async function openFlowQa(id) {
+    let d;
+    try { d = await api('/api/flow-qa/' + encodeURIComponent(id)); } catch (e) { return toast(e.message); }
+    const title = d.kind === 'ask' ? uiTxt('請你回答幾個問題', 'A few questions for you') : d.kind === 'restate' ? uiTxt('這樣整理對嗎？', 'Is this right?') : uiTxt('收件整理，請你看對不對', 'Please check this draft');
+    const body = openModal(title, '', { size: 'form', sub: esc(d.project) });
+    const prev = (d.mine?.answers?.length ? d.mine.answers : d.mine?.draft) || [];
+    const got = q => prev.find(x => x.id === q.id) || {};
+    const closed = d.state !== 'open', can = d.kind === 'ask' ? d.canAnswer : d.canConfirm;
+    const request = `<section class="qa-req"><b data-nt>${esc(d.request.title)}</b>${d.request.text ? `<p data-nt>${esc(d.request.text)}</p>` : ''}<p class="muted small">${d.askedBy?.name ? `<span data-nt>${esc(d.askedBy.name)}</span> · ` : ''}${uiTxt('第 ', 'Round ')}${d.round || 1}${uiTxt(' 輪', '')}${d.maxRounds ? uiTxt(`（最多 ${d.maxRounds} 輪）`, ` of ${d.maxRounds}`) : ''}</p></section>`;
+    const people = (list, t) => list?.length ? `<p class="muted small">${t}<span data-nt>${esc(list.map(x => x.name || x.by?.name).filter(Boolean).join('、'))}</span></p>` : '';
+    const qHtml = (q, i) => { const a = got(q); return `<fieldset class="qa-q"><legend>${i + 1}. <span data-nt>${esc(q.text)}</span>${q.optional ? ` <small class="muted">${uiTxt('（可以不答）', '(optional)')}</small>` : ''}</legend>${q.why ? `<p class="muted small" data-nt>${esc(q.why)}</p>` : ''}${(q.options || []).map((o, n) => `<label><input type="radio" name="q_${esc(q.id)}" value="${n}"${a.choice === n ? ' checked' : ''}${can ? '' : ' disabled'}> <span data-nt>${esc(o)}</span>${q.suggest === n ? ` <small class="wf-tag">${uiTxt('建議', 'Suggested')}</small>` : ''}</label>`).join('')}<textarea name="t_${esc(q.id)}" rows="2" maxlength="1000" aria-label="${uiTxt('補充或自己寫', 'Add or write your own')}" placeholder="${q.options?.length ? uiTxt('補充，或都不對就自己寫', 'Add, or write your own') : uiTxt('寫在這裡', 'Write here')}"${can ? '' : ' disabled'}>${esc(a.text || '')}</textarea></fieldset>`; };
+    const points = `<ol class="qa-points">${(d.points || []).map(p => `<li><span data-nt>${esc(p.text)}</span>${p.assumed ? ` <small class="wf-tag warn">${uiTxt('假設，沒人答過', 'Assumed')}</small>` : ''}</li>`).join('')}</ol>`;
+    const state1 = closed ? `<p class="notice">${uiTxt('這一則已經收了，不用再回。', 'This is closed.')}</p>` : !can ? `<p class="notice">${d.mine?.answered ? uiTxt('你回答過了，等其他人。', 'You have answered; waiting for others.') : uiTxt('這一則不是問你的，或你已經回過。', 'This is not for you, or you already replied.')}</p>` : '';
+    body.innerHTML = request + state1 + (d.kind === 'ask' ? `<form id="flow-qa" class="stack">${d.questions.map(qHtml).join('')}</form>${people(d.answeredBy, uiTxt('已經回答：', 'Answered: '))}` : d.kind === 'restate' ? points : `<div class="qa-draft" data-nt>${esc(d.text || '')}</div>`)
+      + (d.kind !== 'ask' ? people(d.confirms, uiTxt('已經確認：', 'Confirmed: ')) + (d.fixes || []).map(f => `<p class="rv-comment bad"><span data-nt>${esc(f.by?.name || '')}</span>：<span data-nt>${esc(f.reason || '')}</span></p>`).join('') : '')
+      + '<p class="error" role="alert"></p>' + (can ? `<div class="row qa-acts">${d.kind === 'ask' ? `<button type="button" class="btn" data-qa="draft">${uiTxt('先存著', 'Save for later')}</button><button type="button" class="btn primary" data-qa="answer">${uiTxt('送出', 'Send')}</button>` : `<button type="button" class="btn" data-qa="fix">${uiTxt('有地方不對…', 'Something is wrong…')}</button><button type="button" class="btn primary" data-qa="confirm">${uiTxt('對，就是這樣', 'Yes, that is right')}</button>`}</div>` : '');
+    if (d.kind !== 'ask' && can) body.querySelector('.qa-acts').insertAdjacentHTML('beforebegin', `<p class="muted small">${uiTxt('確認後會鎖住這一版；之後要改得開新版。', 'Confirming locks this version; later changes need a new version.')}</p>`);
+    const read = () => d.questions.map(q => { const c = body.querySelector(`[name="q_${CSS.escape(q.id)}"]:checked`), t = body.querySelector(`[name="t_${CSS.escape(q.id)}"]`).value.trim(); return { id: q.id, ...(c ? { choice: Number(c.value) } : {}), ...(t ? { text: t } : {}) }; }).filter(a => a.choice !== undefined || a.text);
+    body.addEventListener('click', async e => {
+      const b = e.target.closest('[data-qa]'); if (!b || b.disabled) return;
+      const what = b.dataset.qa, err = body.querySelector('[role=alert]');
+      let payload = {};
+      if (what === 'draft' || what === 'answer') {
+        payload = { answers: read() };
+        const miss = what === 'answer' ? d.questions.filter(q => !q.optional && !payload.answers.some(a => a.id === q.id)) : [];
+        if (miss.length) { err.textContent = uiTxt('還沒答：', 'Not answered: ') + miss.map(q => q.text).join('、'); return; }
+      }
+      if (what === 'fix') { const got2 = await flowV2Ask(uiTxt('哪裡不對？', 'What is wrong?'), [{ label: uiTxt('寫給整理的人看（必填）', 'For the person who wrote it (required)'), long: true }], uiTxt('送出', 'Send')); if (!got2) return openFlowQa(id); payload = { reason: got2[0] }; }
+      b.disabled = true; err.textContent = '';
+      try {
+        await api('/api/flow-qa/' + encodeURIComponent(id) + '/' + what, { method: what === 'draft' ? 'PUT' : 'POST', body: payload });
+        toast(what === 'draft' ? uiTxt('先存著了', 'Saved') : uiTxt('送出了，謝謝', 'Sent, thanks'));
+        if (what !== 'draft') closeModal();
+        loadFlowTodo(true);
+      } catch (x) { b.disabled = false; if (err.isConnected) err.textContent = x.message; else toast(x.message); }
+      b.disabled = false;
+    });
+  }
   function inboxHtml() {
     const all = [...work.cards.values()].filter(cardInView);
-    const open = todoByView()[projectView()] || 0;
+    const open = todoByView()[projectView()] || 0, flow = flowTodoHtml(), other = !flow || todoItems().some(x => x.kind !== '流程' && todoInView(x)) || reviewSectionHtml(); // 有流程等你時，別又說「目前沒有」
     return `<div class="work-head"><div class="work-title"><h2>要你處理</h2><span class="muted small">${open ? `${open} 件` : '目前沒有'}</span></div></div>
-      ${todoHtml(all)}${(markAskClamp(), '')}
+      ${flow}${other ? todoHtml(all) : ''}${(markAskClamp(), '')}
       ${noteList().length || work.sec?.length ? notesHtml() : ''}`;
   }
 
@@ -5695,19 +6109,28 @@
     const verifyMe = all.filter(verifyingMe);
     const asks = askNotes(), dms = dmNotes();
     const inV = pj => projectView() === 'hub' || pj === projectView();
-    const joins = (work.joins || []).filter(j => inV(j.project) && dueForMe(j.project, j.createdAt)); // PLAT-381 leader 先處理
+    const joins = (work.joins || []).filter(j => inV(j.project) && dueForMe(j.project, j.createdAt)); // leader 先處理
     const skRev = (work.skillRev || []).filter(k => inV(k.project) && dueForMe(k.project, k.uploadedAt));
     if (!decideMe.length && !confirms.length && !sg.length && !verifyMe.length && !asks.length && !dms.length && !joins.length && !skRev.length && !reviewSectionHtml()) return '<section class="wpanel"><p class="muted">目前沒有要你處理的事。</p></section>';
     for (const id of [...work.askSel]) if (!asks.some(n => n.notificationId === id)) work.askSel.delete(id); // 清單變了就丟掉不在的勾選
     const askN = work.askSel.size, askAll = asks.length > 0 && askN === asks.length;
+    const flowActBtn = n => {
+      const cid = (n.cardIds || [])[0] || cardRefsIn(askText(n))[0];
+      if (n.flowAction && cid) {
+        const lbl = { choose: '去選 ›', approve: '去按同意 ›', do: '去做 ›', draft: '去看草稿 ›' }[n.flowAction] || '去處理 ›';
+        return `<button type="button" class="btn small primary" data-flow-goto="${esc(cid)}" data-flow-step="${esc(n.flowStep || '')}" data-n="${esc(n.notificationId)}">${lbl}</button>`;
+      }
+      const cids = n.cardIds?.length ? n.cardIds : (state.msgCards.get(n.messageId) || []);
+      if (cids.length === 1) return `<button type="button" class="btn small" data-card-goto="${esc(cids[0])}" data-n="${esc(n.notificationId)}">開 ${esc(cids[0])} ›</button>`;
+      return `<button type="button" class="btn small" data-note-goto="${esc(n.messageId)}" data-n="${esc(n.notificationId)}">到訊息 ›</button>`;
+    };
     const askSection = asks.length ? `
       <section class="wsugg"><div class="wsugg-head"><span class="wdot"></span><h3>要你回覆</h3><span class="wcount ora">${asks.length}</span><span class="muted small">別人指定要你回覆的訊息；回覆了或按「不用回」就移走</span></div>
         <div class="batch-bar ask-batch" role="group" aria-label="批次不用回"><label class="sugg-check ask-all"><input type="checkbox" data-ask-all ${askAll ? 'checked' : ''} aria-label="全選要你回覆"> <span class="small">全選</span></label><span class="small">已選 <b>${askN}</b> 則</span><button type="button" class="btn small batch-go" data-ask-done ${askN ? '' : 'disabled'}>${L(`不用回（${askN}）`, `Not needed (${askN})`)}</button></div>
         ${asks.map(n => `<div class="sugg-row ask-row-item" id="fyi-${esc(n.notificationId)}">
           <label class="sugg-check"><input type="checkbox" id="askchk-${esc(n.notificationId)}" data-ask-check="${esc(n.notificationId)}" ${work.askSel.has(n.notificationId) ? 'checked' : ''} aria-label="${esc(L(`勾選 ${n.sender.name} 這則`, `Select the one from ${n.sender.name}`))}"></label>
           <div class="sugg-main"><label class="ask-head" for="askchk-${esc(n.notificationId)}"><b><span class="apill ask me">要你回覆</span> ${esc(n.sender.name)} <span class="muted small ask-when">· ${agoText(n.createdAt)}</span></b></label>${askPvHtml(n)}</div>
-          <div class="sugg-actions">${cloudLimitActs(n) || `<button type="button" class="btn small primary" data-note-goto="${esc(n.messageId)}" data-n="${esc(n.notificationId)}">到訊息回覆</button>
-            <button type="button" class="btn small" data-note-ack="${esc(n.notificationId)}">不用回</button>`}</div>
+          <div class="sugg-actions">${cloudLimitActs(n) || flowActBtn(n)}<button type="button" class="btn small" data-note-ack="${esc(n.notificationId)}">${uiTxt('不用回', 'No reply needed')}</button></div>
         </div>`).join('')}</section>` : '';
     for (const id of [...work.verSel]) if (!verifyMe.some(c => c.cardId === id)) work.verSel.delete(id); // 清單變了就丟掉不在的勾選
     const verN = work.verSel.size, verAll = verifyMe.length > 0 && verN === verifyMe.length;
@@ -5716,7 +6139,7 @@
         <div class="batch-bar ver-batch" role="group" aria-label="批次驗收通過"><label class="sugg-check ask-all"><input type="checkbox" data-ver-all ${verAll ? 'checked' : ''} aria-label="全選等你驗收"> <span class="small">全選</span></label><span class="small">${`已選 ${verN} 張`}</span><button type="button" class="btn small primary batch-go" data-ver-batch ${verN ? '' : 'disabled'}>驗收通過（${verN}）</button></div>
         ${verifyMe.map(c => `<div class="sugg-row ver-row" data-ver-row="${esc(c.cardId)}">
           <label class="sugg-check"><input type="checkbox" data-ver-check="${esc(c.cardId)}" ${work.verSel.has(c.cardId) ? 'checked' : ''} aria-label="${esc(`勾選 ${c.key || c.cardId} ${cardTitle(c)}`)}"></label>
-          <div class="sugg-main"><b>${cidHtml(c)} ${cardPTag(c)} ${esc(cardTitle(c))}</b><span class="muted small">${c.next ? '下一步：' + esc(c.next) + ' · ' : ''}<span>${agoText(c.updatedAt)}交來</span></span></div>
+          <div class="sugg-main"><b>${cidHtml(c)} ${cardPTag(c)} ${nt(cardTitle(c))}</b><span class="muted small">${c.next ? '下一步：' + nt(c.next) + ' · ' : ''}<span>${agoText(c.updatedAt)}交來</span></span></div>
           <div class="sugg-actions">${reportBtn(c)}<button type="button" class="btn small primary" data-ver-ok="${esc(c.cardId)}">驗收通過</button><button type="button" class="btn small" data-ver-no="${esc(c.cardId)}">退回…</button><button type="button" class="link small" data-card="${esc(c.cardId)}">查看詳情</button></div>
         </div>`).join('')}</section>` : '';
     if (work.acceptOnly) return verSection || pageText('目前沒有待驗收的卡。','No cards to accept.');
@@ -5727,21 +6150,21 @@
         <div class="batch-bar conf-batch" role="group" aria-label="批次標為已處理"><label class="sugg-check ask-all"><input type="checkbox" data-conf-all ${confAll ? 'checked' : ''} aria-label="全選 [需確認] 訊息"> <span class="small">全選</span></label><span class="small">已選 <b>${confN}</b> 則</span><button type="button" class="btn small batch-go" data-conf-done ${confN ? '' : 'disabled'}>${L(`標為已處理（${confN}）`, `Mark handled (${confN})`)}</button></div>
         ${confirms.map(d => { const cm = state.byId.get(d.messageId), quick = cm ? authHtml(cm, { inbox: true }) : ''; return `<div class="sugg-row conf-row" data-conf-row="${esc(d.messageId)}">
           <label class="sugg-check"><input type="checkbox" data-conf-check="${esc(d.messageId)}" ${work.confSel.has(d.messageId) ? 'checked' : ''} aria-label="${esc(L(`勾選「${d.title || '（無標題）'}」`, `Select "${d.title || '(untitled)'}"`))}"></label>
-          <div class="sugg-main"><b>${esc(d.title || '（無標題）')}</b><span class="muted small">${esc(d.author?.name || '')} · ${agoText(d.createdAt)}${d.replyCount ? ` · 後續回覆 ${d.replyCount} 則` : ''}</span></div>
-          <div class="sugg-actions"><button type="button" class="btn small primary" data-todo-jump="${esc(d.messageId)}">到訊息處理</button>
+          <div class="sugg-main"><b>${d.title ? nt(d.title) : '（無標題）'}</b><span class="muted small">${nt(d.author?.name || '')} · ${agoText(d.createdAt)}${d.replyCount ? ` · 後續回覆 ${d.replyCount} 則` : ''}</span></div>
+          <div class="sugg-actions"><button type="button" class="btn small" data-todo-jump="${esc(d.messageId)}">到訊息處理</button>
             <button type="button" class="btn small" data-todo-resolve="${esc(d.messageId)}" title="已經決定了，從這裡移出">已處理</button></div>
-          ${cm ? `<div class="conf-text">${esc(cm.text.replace(/^\s*\[需確認\]\s*/, ''))}</div>` : ''}
+          ${cm ? `<div class="conf-text" data-nt>${esc(cm.text.replace(/^\s*\[需確認\]\s*/, ''))}</div>` : ''}
           ${quick || inlineHtml('m:' + d.messageId, 'confirm', d)}
         </div>`; }).join('')}</section>` : '';
-    const dmg = dmGroups(dms); // PLAT-388 E：同一隻 AI 連發的合併成一列
+    const dmg = dmGroups(dms); // E：同一隻 AI 連發的合併成一列
     const dmSection = dmg.length ? `
-      <section class="wsugg"><div class="wsugg-head"><span class="wdot"></span><h3>🔒 私訊</h3><span class="wcount ora">${dmg.length}</span><span class="muted small">只有你看得到</span></div>
+      <section class="wsugg"><div class="wsugg-head"><span class="wdot"></span><h3>私訊</h3><span class="wcount ora">${dmg.length}</span><span class="muted small">只有你看得到</span></div>
         ${dmg.map(({ list, last: n }) => { const k = list.length, ids = esc(list.map(x => x.notificationId).join(' '));
-          return `<div class="sugg-row dm-note" id="fyi-${esc(n.notificationId)}" data-fyi="${ids}"><div class="sugg-main"><b>${n.sender.system ? '平台通知' : `${esc(n.sender.name)} 回你了`}${k > 1 ? ` <span class="pill-tag">${k} 則</span>` : ''}</b><span class="muted small">${esc(oneLine(n.sender.system ? dmGist(n.preview, true) : String(n.preview).replace(/^\[頭像提案 [^\]]+\]\s*/, '🖼 頭像提案：'), 80))} · ${k > 1 ? '最後一則 ' : ''}${agoText(n.createdAt)}</span></div>
+          return `<div class="sugg-row dm-note" id="fyi-${esc(n.notificationId)}" data-fyi="${ids}"><div class="sugg-main"><b>${n.sender.system ? '平台通知' : `${esc(n.sender.name)} 回你了`}${k > 1 ? ` <span class="pill-tag">${k} 則</span>` : ''}</b><span class="muted small">${esc(oneLine(n.sender.system ? dmGist(n.preview, true) : String(n.preview).replace(/^\[頭像提案 [^\]]+\]\s*/, '頭像提案：'), 80))} · ${k > 1 ? '最後一則 ' : ''}${agoText(n.createdAt)}</span></div>
           <div class="sugg-actions"><button type="button" class="btn small primary" data-dm-open="${esc(n.sender.participantId)}" data-dm-pj="${esc(n.project || '')}">打開私訊</button><button type="button" class="btn small" data-dm-read="${ids}" title="不打開對話，直接從這裡清掉">${k > 1 ? `全部已讀（${k}）` : '已讀'}</button></div></div>`; }).join('')}</section>` : '';
-    // PLAT-381「👑 你負責的專案」：自己專案的加入申請、技能核准；管理員看到的是沒有 leader 或 leader 超過 1 天沒處理的
+    // 「👑 你負責的專案」：自己專案的加入申請、技能核准；管理員看到的是沒有 leader 或 leader 超過 1 天沒處理的
     const leadPjs = [...new Set([...joins.map(j => j.project), ...skRev.map(k => k.project)])].filter(pj => leadersOf(pj).includes(meId()));
-    const late = pj => !leadersOf(pj).includes(meId()) && otherLeads(pj).length ? `<span class="pill-tag yellow">leader ${esc(leadNames(pj))} 還沒處理</span> ` : ''; // 管理員看到的（已超過 1 天）
+    const late = pj => !leadersOf(pj).includes(meId()) && otherLeads(pj).length ? `<span class="pill-tag yellow">專案負責人 ${esc(leadNames(pj))} 還沒處理</span> ` : ''; // 管理員看到的（已超過 1 天）
     const joinSection = joins.length || skRev.length ? `
       <section class="wsugg wlead"><div class="wsugg-head"><span class="wdot"></span><h3>${leadPjs.length ? '👑 你負責的專案' : '🛡 專案待處理'}</h3><span class="wcount ora">${joins.length + skRev.length}</span></div>
         <p class="muted small wlead-note">${leadPjs.length ? `你是「${esc(leadPjs.map(projName).join('、'))}」的 leader，這些由你處理；超過 1 天沒處理，會提醒管理員。` : '專案沒有 leader，或 leader 超過 1 天沒處理的，會出現在這裡；你也可以直接處理。'}</p>
@@ -5753,59 +6176,104 @@
   }
 
   const wide = () => matchMedia('(min-width: 900px)').matches;
-  // 「已完成」列表上方：全選、已選 N 張、驗收通過（N）；每列：勾選框、原本那列、驗收通過
-  function doneBar(listed) {
-    if (work.filter !== '已完成') return '';
+  // （移到「等確認」）：列表上方：全選、已選 N 張、驗收通過（N）；每列：勾選框、原本那列、驗收通過
+  function doneBar(listed, board = false) {
+    if (!board && work.filter !== '待確認') return '';
     const can = listed.filter(canVerifyDone);
     for (const id of [...work.doneSel]) if (!can.some(c => c.cardId === id)) work.doneSel.delete(id);
     if (!can.length) return '';
-    const n = work.doneSel.size, all = n === can.length;
-    return `<div class="batch-bar done-batch" role="group" aria-label="批次驗收通過"><label class="sugg-check ask-all"><input type="checkbox" data-done-all ${all ? 'checked' : ''} aria-label="全選已完成・待驗收"> <span class="small">全選</span></label><span class="small">${`已選 ${n} 張`}</span><button type="button" class="btn small primary batch-go" data-done-batch ${n ? '' : 'disabled'}>驗收通過（${n}）</button></div>`;
+    const n = work.doneSel.size, all = n === can.length, other = listed.filter(verifyingMe).length;
+    return `<div class="batch-bar done-batch" role="group" aria-label="批次驗收通過"><label class="sugg-check ask-all"><input type="checkbox" data-done-all ${all ? 'checked' : ''} aria-label="全選做完等驗收的"> <span class="small">全選</span></label><span class="small">${`已選 ${n} 張`}</span>${other > 0 ? `<span class="muted small">另 ${other} 張要先回覆</span>` : ''}<button type="button" class="btn small primary batch-go" data-done-batch ${n ? '' : 'disabled'}>驗收通過（${n}）</button></div>`;
   }
   const doneLineStart = c => `<div class="crow-line">${canVerifyDone(c) ? `<label class="sugg-check"><input type="checkbox" data-done-check="${esc(c.cardId)}" ${work.doneSel.has(c.cardId) ? 'checked' : ''} aria-label="${esc(`勾選 ${c.key || c.cardId} ${cardTitle(c)}`)}"></label>` : '<span class="sugg-check"></span>'}`;
-  const doneLineEnd = c => `<span class="crow-act">${canVerifyDone(c) ? `<button type="button" class="btn small primary" data-done-ok="${esc(c.cardId)}">驗收通過</button>` : selfDoneNote(c)}</span></div>`;
+  const doneLineEnd = c => `<span class="crow-act">${canVerifyDone(c) ? `<button type="button" class="btn small" data-done-ok="${esc(c.cardId)}">驗收通過</button>` : selfDoneNote(c)}</span></div>`;
   function boardHtml(all) {
-    const BOARD_ORDER = ['待整理', '待處理', '進行中', '受阻', '待確認', '已完成', '已封存']; // 受阻提前到第三欄（待整理有卡才顯示）
-    const colName = st => (st === '待確認' ? '待驗收／決定' : st); // 欄裡混著驗收與決定；只改欄名，狀態值不變
-    const cols = wide() ? BOARD_ORDER.filter(s => (s !== '已封存' || work.showArchived) && (s !== '待整理' || all.some(c => c.status === '待整理'))) : [work.mCol];
+    const BOARD_ORDER = [...COLS, '已封存'], board = all.filter(c => c.type !== NOTE); // 紀錄卡只在工作總覽的「紀錄」分頁
+    const visible = new Set(board.map(card => card.cardId));
+    for (const id of batchStatusCards) if (!visible.has(id)) batchStatusCards.delete(id);
+    const cols = wide() ? BOARD_ORDER.filter(st => st !== '已封存' || work.showArchived) : [work.mCol];
+    // 「等確認」欄也能勾選、驗收通過（跟工作總覽「等確認」同一份勾選）
+    const verifyFoot = c => colOf(c) !== '待確認' ? '' : canVerifyDone(c)
+      ? `<div class="ctile-verify"><label class="sugg-check"><input type="checkbox" data-done-check="${esc(c.cardId)}" ${work.doneSel.has(c.cardId) ? 'checked' : ''} aria-label="${esc(`選取 ${c.cardId}`)}"></label><button type="button" class="btn small" data-done-ok="${esc(c.cardId)}">驗收通過</button></div>`
+      : selfDoneNote(c) ? `<div class="ctile-verify">${selfDoneNote(c)}</div>` : '';
     const tile = c => `
-      <div class="ctile${isMeRef(c.waitFor) ? ' me' : ''}${c.type === NOTE ? ' note' : ''}" role="button" tabindex="0" data-card="${esc(c.cardId)}" draggable="${wide()}">
-        ${linkWaitTag(c)}<div class="ctile-top">${cidHtml(c)}${typeTag(c)}${confirmPill(c)}${c.type === NOTE ? (c.mergedInto ? '' : noteStPill(c)) : c.status === '已完成' ? doneTag(c) : c.status === '已封存' ? archTag(c) : markHtml(c)}</div>
-        <b class="ctile-title">${cardPTag(c)} ${esc(cardTitle(c))}</b>
-        ${linkBlocksTag(c)}
-        ${c.next ? `<span class="muted small">下一步：${esc(c.next)}</span>` : ''}
-        ${waitText(c) ? `<span class="cwait ${isMeRef(c.waitFor) ? 'me' : c.status === '受阻' ? 'bad' : ''}">${esc(waitText(c))}</span>` : ''}
-        <div class="ctile-foot">${ownerHtml(c)}<span class="muted small"${work.time && (work.time !== 'custom' || parseYmd(work.dateFrom) || parseYmd(work.dateTo)) ? ` title="${esc(L('最後有動靜', 'Last activity'))}" data-nt>${esc(dayTime(cardActivityAt(c)))}` : `>${shortTime(c.updatedAt).split(' ')[0]}`}</span></div>${canVerifyDone(c) ? `<div class="ctile-act"><button type="button" class="btn small primary ctile-ok" data-done-ok="${esc(c.cardId)}" aria-label="${esc(`驗收通過 ${c.key || c.cardId}`)}">通過</button></div>` : selfDoneNote(c)}
-        ${mergedHtml(c)}
+      <div class="ctile${c.flow?.urgent ? ' ctile-urgent' : ''}" role="button" tabindex="0" data-card="${esc(c.cardId)}" draggable="${wide() && !c.flow}">
+        <div class="ctile-top">${state.me?.memberType === 'human' && !meRO(c.project) && c.type !== '決策' ? `<input type="checkbox" class="ctile-status-check" data-board-status-check="${esc(c.cardId)}" aria-label="${esc(uiTxt('選取 ', 'Select ') + c.cardId)}"${batchStatusCards.has(c.cardId) ? ' checked' : ''}>` : ''}${cidHtml(c)}${typeTag(c)}${c.flow?.urgent ? `<span class="collection-tag urgent">${uiTxt('緊急', 'Urgent')}</span>` : ''}</div>
+        <b class="ctile-title">${cardPTag(c)} ${nt(cardTitle(c))}</b>
+        ${c.flow?.collection ? `<div class="small ctile-collection">${collectionProgress(c.flow.collection)}</div>` : ''}
+        ${c.flow?.urgent ? `<div class="small urgency-summary"><b>${esc(c.flow.stepName || c.flow.urgent.flowName)}</b><span data-nt>${esc(c.flow.urgent.by)} · ${esc(c.flow.urgent.reason)}</span></div>` : ''}
+        ${whoLine(c)}${verifyFoot(c)}
       </div>`;
-    const mini = c => `<button type="button" class="cmini" data-card="${esc(c.cardId)}" draggable="${wide()}">${cidHtml(c)}<span class="cmini-t">${cardPTag(c)} ${esc(cardTitle(c))}</span><span class="muted small">${esc(mmdd(c.verified?.at || c.done?.at || c.updatedAt))}</span>${doneTag(c)}</button>`;
     const archFoot = work.archived.count ? `<button type="button" class="bfoot" data-show-archived>更早完成的 ${work.archived.count} 張已收進「已封存」· 查看</button>` : '';
     const colBody = (st, list) => {
       if (st === '已完成') {
-        const pend = list.filter(c => !c.verified), ver = list.filter(c => c.verified);
-        return `${pend.length ? `<div class="bsub warn">待驗證 ${pend.length}（不會自動收起）</div>${pend.map(tile).join('')}` : ''}
-          ${ver.length ? `<div class="bsub ok">已驗證 ${ver.length}（精簡一行，點開看詳情）</div>${ver.map(mini).join('')}` : ''}
-          ${!pend.length && !ver.length ? `<p class="muted small bempty">${work.doneSkipped ? L('因為上限沒有載入已完成的卡', 'Done cards not loaded (board limit)') : L('最近 7 天沒有完成的卡', 'No cards completed in the last 7 days')}</p>` : ''}${archFoot}`;
+        const hidden = hiddenIn(st);
+        return `${list.map(tile).join('') || `<p class="muted small bempty">${work.doneSkipped && hidden ? '因為上限沒有載入已完成的卡' : uiTxt('驗收過才算完成', 'Cards land here once they are verified')}</p>`}${hidden && list.length ? `<p class="muted small bempty">${`還有 ${hidden} 張沒載入`}</p>` : ''}${archFoot}`;
       }
       if (st === '已封存') return (list.length ? list.map(tile).join('') : `<p class="muted small bempty">${work.archived.loading ? '載入中…' : '沒有已封存的卡片'}</p>`)
         + (work.archived.hasMore ? `<button type="button" class="bfoot" data-arch-more>再載入 50 張</button>` : '');
-      return list.length ? list.map(tile).join('') : `<p class="muted small bempty">${wide() ? '拖曳卡片到這裡' : '這個狀態沒有卡片'}</p>`;
+      const more = st === '待確認' && hiddenIn(st);
+      return (st === '待確認' ? doneBar(list, true) : '') + (more ? list.map(tile).join('') + `<button type="button" class="bfoot" data-review-more ${work.reviewLoading ? 'disabled' : ''}>${work.reviewLoading ? uiTxt('載入中…', 'Loading…') : uiTxt(`再載入 ${Math.min(200, more)} 張`, `Load ${Math.min(200, more)} more`)}</button>` : list.length ? list.map(tile).join('') : `<p class="muted small bempty">${wide() ? '拖曳卡片到這裡' : '這個狀態沒有卡片'}</p>`);
     };
-    const mLabel = st => (st === '已完成' ? '已完成（7 天）' : colName(st));
+    const mLabel = st => (st === '已完成' ? uiTxt('已完成（7 天）', 'Done (7 days)') : stName(st));
     return `
-      ${work.openHidden > 0 ? `<div class="board-cap">${L(`⚠ 卡片太多，看板只放 ${work.boardCap ?? state.me?.boardLimit ?? 200} 張。還有 ${work.openHidden} 張未結案的卡沒顯示，可以用搜尋或篩選找。`, `⚠ Too many cards; the board shows ${work.boardCap ?? state.me?.boardLimit ?? 200}. ${work.openHidden} more open cards aren't shown. Use search or filters to find them.`)}</div>` : ''}
-      ${wide() ? `<div class="board-tools"><span class="muted small">拖曳卡片到其他欄可以改狀態</span><span class="grow"></span><span class="muted small">已封存 ${work.archived.count} 張（完成滿 7 天自動收起）</span><button type="button" class="link small" id="toggle-archived">${work.showArchived ? '隱藏已封存' : '顯示已封存'}</button></div>`
-        : `<div class="wchips" role="group" aria-label="狀態">${BOARD_ORDER.map(st => `<button type="button" data-mcol="${esc(st)}" aria-pressed="${work.mCol === st}"${st === '已封存' ? ' class="dashed"' : ''}>${mLabel(st)}<span>${st === '已封存' ? work.archived.count : st === '已完成' && work.doneSkipped && !all.some(c => c.status === '已完成') ? '—' : all.filter(c => c.status === st).length}</span></button>`).join('')}</div>`}
+      ${work.openHidden > 0 ? `<div class="board-cap">⚠ 卡片太多，看板只放 ${work.boardCap ?? state.me?.boardLimit ?? 200} 張。還有 ${work.openHidden} 張未結案的卡沒顯示，可以用搜尋或篩選找。</div>` : ''}
+      ${wide() ? `<div class="board-tools"><span class="muted small">${board.length && board.every(c => c.flow) ? '' : '拖曳卡片到其他欄可以改狀態'}</span><span class="grow"></span><span class="muted small">已封存 ${work.archived.count} 張（完成滿 7 天自動收起）</span><button type="button" class="link small" id="toggle-archived">${work.showArchived ? '隱藏已封存' : '顯示已封存'}</button></div>`
+        : `<div class="wchips" role="group" aria-label="狀態">${BOARD_ORDER.map(st => `<button type="button" data-mcol="${esc(st)}" aria-pressed="${work.mCol === st}"${st === '已封存' ? ' class="dashed"' : ''}>${mLabel(st)}<span>${st === '已封存' ? work.archived.count : board.filter(c => colOf(c) === st).length + hiddenIn(st)}</span></button>`).join('')}</div>`}
+      ${state.me?.memberType === 'human' && batchStatusCards.size ? batchStatusBar() : ''}
       <div class="board">
         ${cols.map(s => {
-          const list = all.filter(c => c.status === s);
-          const colCount = s === '已封存' ? work.archived.count : s === '已完成' && work.doneSkipped && !list.length ? '—' : list.length;
-          return `<section class="bcol" data-col="${esc(s)}" aria-label="${esc(colName(s))}">
-            <div class="bcol-head"><span class="wdot" data-st="${esc(s)}"></span><b>${esc(colName(s))}</b>${s === '已完成' ? '<span class="small ok-text">最近 7 天</span>' : ''}<span class="wcount${s === '受阻' && list.length ? ' bad' : ''}">${colCount}</span></div>
+          if (wide() && work.sts.length && WORK_STS.includes(s) && !work.sts.includes(s)) return `<button type="button" class="bcol-strip" data-wf-add="${esc(s)}" title="${uiTxt('點一下加回這個狀態', 'Click to add this status back')}"><b>${esc(stName(s))}</b><small>${uiTxt('沒選', 'Not selected')}</small></button>`;
+          const list = board.filter(c => colOf(c) === s);
+          const colCount = s === '已封存' ? work.archived.count : list.length + hiddenIn(s);
+          return `<section class="bcol" data-col="${esc(s)}" aria-label="${esc(stName(s))}">
+            <div class="bcol-head"><span class="wdot" data-st="${esc(s)}"></span><b>${esc(stName(s))}</b>${s === '已完成' ? '<span class="small ok-text">最近 7 天</span>' : ''}<span class="wcount${s === '受阻' && list.length ? ' bad' : ''}">${colCount}</span></div>
             <div class="bcol-list">${colBody(s, list)}</div>
           </section>`;
         }).join('')}
       </div>`;
+  }
+
+
+  function batchStatusBar() {
+    const n = batchStatusCards.size;
+    return `<div class="batch-bar card-status-batch" role="group" aria-label="${uiTxt('批次改狀態', 'Change statuses')}"><strong>${uiTxt(`已選 ${n} 張`, `${n} selected`)}</strong><details class="st-menu"><summary class="btn small">${uiTxt('改狀態', 'Change status')} ▾</summary><div class="st-list">${COLS.map(st => `<button type="button" class="st-it" data-board-status="${esc(st)}">${esc(stName(st))}</button>`).join('')}</div></details><button type="button" class="btn small" data-board-status-clear>${uiTxt('取消選取', 'Clear selection')}</button></div>`;
+  }
+
+  function cardStatusDialog(title, message, required, submit) {
+    const body = openModal(title, `<form id="card-status-form" class="stack"><p>${message}</p>
+      <label>${required ? uiTxt('原因（必填）', 'Reason (required)') : uiTxt('原因', 'Reason')}<textarea name="reason" rows="3" maxlength="500"${required ? ' required' : ''}></textarea></label>
+      <p class="error" role="alert"></p></form>`, { size: 'narrow', foot: `<button type="button" class="btn" data-close>${uiTxt('取消', 'Cancel')}</button><button type="submit" class="btn primary" form="card-status-form">${uiTxt('確認', 'Confirm')}</button>` });
+    const form = body.querySelector('form'), button = body.modal.querySelector('[form=card-status-form]');
+    const refreshConfirm = () => { button.disabled = required && !form.reason.value.trim(); };
+    form.reason.addEventListener('input', refreshConfirm);
+    refreshConfirm();
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const reason = form.reason.value.trim();
+      if (required && !reason) {
+        form.querySelector('.error').textContent = uiTxt('請填寫結案原因', 'Enter a reason for closing.');
+        form.reason.focus();
+        return;
+      }
+      button.disabled = true;
+      try { await submit(reason); closeModal(); }
+      catch (error) { form.querySelector('.error').textContent = error.message; refreshConfirm(); }
+    });
+  }
+
+  function editManagedStatus(d, status) {
+    const steps = d.workflow.steps || [];
+    const remaining = steps.filter(step => !['done', 'skipped', 'notRun'].includes(step.status));
+    const current = remaining.find(step => step.stepId === d.flow?.stepId) || remaining[0];
+    const message = status === '已完成'
+      ? `${uiTxt('目前步驟', 'Current step')} · ${esc(current?.name || '—')}<br>${uiTxt('結案時略過', 'Steps skipped on close')} · ${esc(remaining.map(step => step.name).join(uiTxt('、', ', ')) || '—')}`
+      : esc(uiTxt(`改為「${stName(status)}」`, `Change status to “${stName(status)}”`));
+    const closing = status === '已完成';
+    cardStatusDialog(closing ? uiTxt('直接結案', 'Close now') : uiTxt('改卡片狀態', 'Change card status'), message, closing, async reason => {
+      const result = await patchCard(d.cardId, { status, statusReason: reason, version: d.version });
+      if (!result) throw new Error(uiTxt('狀態未儲存，請重新開卡確認', 'Status could not be saved. Reopen the card and try again.'));
+    });
   }
 
   // 互動
@@ -5815,6 +6283,24 @@
   workBox.addEventListener('click', async e => {
     if (decisionClick(e)) return;
     const t = e.target;
+    if (t.closest('[data-board-status-check]')) return;
+    if (t.closest('[data-board-status-clear]')) { batchStatusCards.clear(); return renderWork(); }
+    const batchStatus = t.closest('[data-board-status]');
+    if (batchStatus) {
+      const status = batchStatus.dataset.boardStatus;
+      const cards = [...batchStatusCards].map(id => ({ id, version: work.cards.get(id)?.version }));
+      cardStatusDialog(uiTxt('批次改狀態', 'Change card statuses'),
+        esc(uiTxt(`將 ${cards.length} 張卡改為「${stName(status)}」`, `Change ${cards.length} selected cards to “${stName(status)}”`)), status === '已完成', async reason => {
+          const r = await api('/api/cards/batch-status', { method: 'POST', body: { cards, status, statusReason: reason } });
+          for (const item of r.results) if (item.ok) batchStatusCards.delete(item.id);
+          const failed = r.results.filter(item => !item.ok);
+          await syncCards().catch(() => {});
+          renderWork();
+          if (failed.length) toast(failed.map(item => item.id + ' · ' + item.message).join('；'));
+          else toast(uiTxt('已改狀態', 'Statuses updated'));
+        });
+      return;
+    }
     const v = t.closest('[data-view]');
     if (v) { work.view = v.dataset.view; store.set(VIEW_KEY, work.view); return renderWork(); }
     const f = t.closest('[data-filter]');
@@ -5823,6 +6309,7 @@
       if (work.filter === '已封存' && !work.archived.fetched) { renderWork(); await loadArchived().catch(err => toast(err.message)); }
       return renderWork();
     }
+    if (t.closest('[data-review-more]')) return loadReview();
     if (t.closest('[data-arch-more]')) { await loadArchived(true).catch(err => toast(err.message)); return renderWork(); }
     if (t.closest('[data-arch-toggle]')) { work.archSearch.open = !work.archSearch.open; return renderWork(); }
     if (t.closest('[data-show-archived]')) {
@@ -5832,6 +6319,12 @@
       return workBox.querySelector('[data-col="已封存"]')?.scrollIntoView({ inline: 'end', block: 'nearest' });
     }
     if (t.closest('[data-goto-inbox]')) { showPage('inbox'); return; }
+    const cap = t.closest('[data-cap]');
+    if (cap) return openCard(cap.dataset.cap, cap);
+    const fg = t.closest('[data-flow-goto]');
+    if (fg) return openCard(fg.dataset.flowGoto, fg, { scrollStepName: fg.dataset.flowStep || '' });
+    const cg = t.closest('[data-card-goto]');
+    if (cg) return openCard(cg.dataset.cardGoto, cg);
     const ng = t.closest('[data-note-goto]');
     if (ng) { try { await ackNotes([ng.dataset.n]); } catch (err) { return toast(err.message); } if (ng.hasAttribute('data-profile-notice')) return openSettings({tab:'me'}); if (ng.dataset.roleProject) return openMemberRoles(ng.dataset.roleProject); showPage('messages'); return jumpTo(ng.dataset.noteGoto); }
     const pv = t.closest('[data-ask-pv]');
@@ -5862,7 +6355,7 @@
     if (tj) { showPage('messages'); return jumpTo(tj.dataset.todoJump); }
     if (t.closest('[data-ver-batch]') && work.verSel.size) { // 批次驗收通過
       const ids = [...work.verSel];
-      const ok = await confirmDialog({ title: `把 ${ids.length} 張標為驗收通過？`, confirmText: `驗收通過（${ids.length}）`,
+      const ok = await confirmDialog({ title: `把 ${ids.length} 張標為驗收通過？`, confirmText: `驗收通過 ${ids.length}`,
         message: `這 ${ids.length} 張會改成「已完成」並記你驗收，跟一張一張按「驗收通過」一樣。要退回的請取消勾選，再一張一張按「退回…」寫原因。` });
       if (!ok) return;
       const bad = [];
@@ -5901,7 +6394,7 @@
     const bt = t.closest('[data-batch]');
     if (bt && work.sel.size) {
       const ids = [...work.sel], action = bt.dataset.batch;
-      const ok = await confirmDialog({ title: action === 'apply' ? '批次採用' : '批次略過', message: action === 'apply' ? `確定採用已勾選的 ${ids.length} 則 AI 建議？卡片會依建議建立或更新，提案的 AI 會收到一則合併通知。` : `確定略過已勾選的 ${ids.length} 則 AI 建議？`, confirmText: action === 'apply' ? '採用' : '略過' });
+      const ok = await confirmDialog({ title: action === 'apply' ? '批次採用' : '批次略過', message: action === 'apply' ? `確定採用已勾選的 ${ids.length} 則 AI 建議？卡片會依建議建立或更新，提案的 AI 會收到一則合併通知。採用後不能整批還原，要改請到卡片上改。` : `確定略過已勾選的 ${ids.length} 則 AI 建議？卡片不會改變；略過後這幾則不能再採用。`, confirmText: action === 'apply' ? '採用' : '略過' });
       if (!ok) return;
       try {
         const r = await api('/api/suggestions/batch', { method: 'POST', body: { ids, action } });
@@ -5943,11 +6436,12 @@
       inp.dispatchEvent(new Event('input', { bubbles: true }));
       return toast('選一隻 AI，確認內容後送出');
     }
+    if (t.closest('.ctile-verify .sugg-check, .ctile-verify .done-self')) return; // 看板卡上勾選不打開卡片
     const dok = t.closest('[data-done-ok]');
     if (dok) { e.stopPropagation(); return verifyDone([dok.dataset.doneOk]); } // 只驗這張，不打開卡片
     if (t.closest('[data-done-batch]') && work.doneSel.size) {
       const ids = [...work.doneSel];
-      const ok = await confirmDialog({ title: `把 ${ids.length} 張標為驗收通過？`, confirmText: `驗收通過（${ids.length}）`,
+      const ok = await confirmDialog({ title: `把 ${ids.length} 張標為驗收通過？`, confirmText: `驗收通過 ${ids.length}`,
         message: `這 ${ids.length} 張已完成的卡會記你驗收，跟一張一張按「驗收通過」一樣。要退回的請取消勾選，打開卡片按「重新打開」。` });
       if (!ok) return;
       return verifyDone(ids);
@@ -5968,12 +6462,12 @@
   }
   workBox.addEventListener('keydown', e => {
     const c = e.target.closest?.('.ctile');
-    if (c && e.key === 'Enter' && !e.target.closest('[data-done-ok]')) openCard(c.dataset.card);
+    if (c && e.key === 'Enter' && !e.target.closest('[data-done-ok], [data-done-check]')) openCard(c.dataset.card);
+    const pv = e.target.closest?.('[data-ask-pv]');
+    if (pv && (e.key === 'Enter' || e.key === ' ') && !e.target.closest?.('[data-cap]')) { e.preventDefault(); toggleAskPv(pv); }
   });
-  workBox.addEventListener('input', e => { if (e.target.id === 'card-q') { work.q = e.target.value; searchArchived(); renderWork(); } });
+  document.addEventListener('input', e => { if (e.target.id === 'card-q') { work.q = e.target.value; searchArchived(); renderWork(); } });
   workBox.addEventListener('change', e => {
-    if (e.target.id === 'card-owner') { work.owner = e.target.value; renderWork(); }
-    if (e.target.id === 'card-type') { work.type = e.target.value; renderWork(); }
   });
   workBox.addEventListener('change', e => { // 要你回覆的勾選、全選
     const ca = e.target.closest?.('[data-conf-check]'), call = e.target.closest?.('[data-conf-all]');
@@ -6008,6 +6502,19 @@
     workBox.querySelector(all ? '[data-ask-all]' : `[data-ask-check="${CSS.escape(a.dataset.askCheck)}"]`)?.focus(); // 重畫後焦點留在剛按的那格
   });
   workBox.addEventListener('change', e => {
+    const pick = e.target.closest?.('[data-board-status-check]');
+    if (pick) {
+      const id = pick.dataset.boardStatusCheck;
+      if (pick.checked && batchStatusCards.size >= 50) {
+        pick.checked = false;
+        return toast(uiTxt('一次最多選 50 張卡', 'Select up to 50 cards at a time'));
+      }
+      if (pick.checked) batchStatusCards.add(id);
+      else batchStatusCards.delete(id);
+      renderWork();
+      workBox.querySelector(`[data-board-status-check="${CSS.escape(id)}"]`)?.focus();
+      return;
+    }
     const c = e.target.closest?.('[data-sugg-check]');
     if (!c) return;
     if (c.checked) work.sel.add(c.dataset.suggCheck); else work.sel.delete(c.dataset.suggCheck);
@@ -6015,7 +6522,7 @@
   });
   // 看板拖曳（桌面）
   workBox.addEventListener('dragstart', e => {
-    const c = e.target.closest?.('.ctile, .cmini');
+    const c = e.target.closest?.('.ctile');
     if (!c) return;
     work.dragId = c.dataset.card;
     e.dataTransfer.setData('text/plain', c.dataset.card);
@@ -6053,7 +6560,9 @@
     const id = e.dataTransfer.getData('text/plain');
     col.classList.remove('over');
     const c = work.cards.get(id);
-    if (c && c.status !== col.dataset.col) patchCard(id, { status: col.dataset.col });
+    if (!c || c.flow || colOf(c) === col.dataset.col) return;
+    if (col.dataset.col === '已完成' && c.status === '已完成') verifyDone([id]); // 做完等驗收的拖到「已完成」＝驗收通過
+    else patchCard(id, { status: col.dataset.col });
   });
 
   async function decideCard(id, result, note) {
@@ -6078,7 +6587,7 @@
     const rsm = t.closest('[data-resume]');
     if (rsm) {
       const id = rsm.dataset.resume; rsm.disabled = true;
-      api(`/api/cards/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} }).then(async r => { work.cards.set(id, r); toast('已恢復，回到待確認'); await Promise.all([loadTeam().catch(() => {}), syncCards().catch(() => {})]); updateTodoBadge(); renderWork(); if (work.openId) openCard(work.openId); }).catch(err => { rsm.disabled = false; toast(err.message); });
+      api(`/api/cards/${encodeURIComponent(id)}/resume`, { method: 'POST', body: {} }).then(async r => { work.cards.set(id, r); toast('已恢復，回到等確認'); await Promise.all([loadTeam().catch(() => {}), syncCards().catch(() => {})]); updateTodoBadge(); renderWork(); if (work.openId) openCard(work.openId); }).catch(err => { rsm.disabled = false; toast(err.message); });
       return true;
     }
     const open = t.closest('[data-note-open]');
@@ -6127,24 +6636,38 @@
   }
 
   // 卡片詳情（桌面右側抽屜、手機底部滑出）
-  async function openCard(id, trigger, { bg = false } = {}) {
+  async function openCard(id, trigger, { bg = false, scrollStepId = '', scrollStepName = '' } = {}) {
     const reqId = id;
     let d;
     try { d = await api(`/api/cards/${encodeURIComponent(id)}`); } catch (err) { return toast(err.code === 'CARD_FORBIDDEN' ? `${id} 屬於其他專案，你沒有權限查看` : err.code === 'NOT_FOUND' ? `找不到 ${id}，可能輸入錯誤或已刪除` : err.message); }
+    if (d.workflow?.flowV2) await loadFlowRules().catch(() => {}); // 審核單跟伺服器同一套算法
     if (bg && (!work.openId || (work.openId !== reqId && work.openId !== d.cardId) || !$('#card-drawer'))) return;
     if (trigger) work.returnFocus = trigger;
     rememberLinks(d);
-    // 相關訊息不在目前載入範圍的先抓回來，抽屜才看得到內容（不插進訊息串）
-    const missMsgs = (d.messageIds || []).filter(mid => !state.byId.has(mid)).slice(0, 20);
-    if (missMsgs.length) await Promise.all(missMsgs.map(mid => api(`/api/messages/${encodeURIComponent(mid)}`).then(m => { state.byId.set(mid, m); }).catch(() => {})));
-    if (bg && (!work.openId || (work.openId !== reqId && work.openId !== d.cardId) || !$('#card-drawer'))) return;
     id = d.cardId || id; // 點舊的 C-xxx 也存成專案卡號
     putCard({ ...d, log: undefined, messageIds: undefined });
     const reopen = work.openId === id && $('#card-drawer');
     work.openId = id; work.detail = d;
-    if (!reopen) work.editing = false;
+    if (!reopen) { work.editing = false; work.tlFilter = 'all'; work.logAll = false; }
+    if (!reopen || work.timelineMessages?.token !== state.token) work.timelineMessages = { token: state.token, errors: new Map(), loading: false };
     setCardHash(id);
     renderDrawer(!reopen, { bg });
+    void loadTimelineMessages();
+    if (scrollStepId || scrollStepName) {
+      const steps = d.workflow?.steps || [];
+      const st = steps.find(s => (scrollStepId && s.stepId === scrollStepId) || (scrollStepName && s.name === scrollStepName));
+      const sid = st?.stepId || scrollStepId;
+      const box = sid
+        ? document.querySelector(`#card-drawer [data-flow-choose="${CSS.escape(sid)}"], #card-drawer [data-flow-conds="${CSS.escape(sid)}"], #card-drawer [data-flow-auto="${CSS.escape(sid)}"]`)
+        : document.querySelector('#card-drawer [data-flow-choose], #card-drawer [data-flow-conds], #card-drawer [data-flow-auto]');
+      if (box) {
+        requestAnimationFrame(() => {
+          box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+          box.classList.add('flow-jump-hi');
+          setTimeout(() => box.classList.remove('flow-jump-hi'), 2000);
+        });
+      }
+    }
   }
   const canHandover = d => d.type !== '決策' && !closedSt(d.status) && d.owner && (state.me.memberType === 'human' || d.owner.participantId === meId());
   // 交接歷程：從紀錄裡「交接 A → B：說明」整理成 PO → UX → PG
@@ -6155,7 +6678,7 @@
     if (!h) return '';
     const rows = [['做到哪', h.progress], ['改了什麼', h.changes], ['下一步', h.nextStep], ['注意', h.caution], ['說明', h.note]].filter(([, v]) => v);
     return `<div class="group-title">上一棒交接 · ${esc(h.from?.name || '')} → ${esc(h.to?.name || '')} · ${esc(shortTime(h.at))}</div>
-          <dl class="dfields">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
+          <dl class="dfields">${rows.map(([k, v]) => `<dt>${k}</dt><dd data-nt>${esc(v)}</dd>`).join('')}</dl>`;
   };
   const prevHandName = d => { for (const l of d.log || []) { const m = /^交接 (.+?) → (.+?)：/.exec(l.text); if (m) return m[1]; } return ''; };
   // 短名：名字很長的 AI 用代號（AB12），其他照原名
@@ -6169,25 +6692,30 @@
     else if (ownsOpen(d)) acts = actBtn('done', '標為已完成', '你自己做完了', true) + (canHandover(d) ? actBtn('handover', '交接…', '換人負責') : '');
     return acts ? `<section class="now-acts" aria-label="現在要你處理"><b class="now-title">現在要你處理</b>${acts}</section>` : '';
   }
-  const ownsOpen = d => d.type !== '決策' && isMeRef(d.owner) && !closedSt(d.status) && d.status !== '待確認';
+  const ownsOpen = d => !d.flow && d.type !== '決策' && isMeRef(d.owner) && !closedSt(d.status) && d.status !== '待確認';
   // 「⋯ 其他動作」：每項一句說明；人類畫面不再有「標為已驗證」（人類按驗收通過就同時完成＋驗證）
   // 「⋯」只留不常用的（複製卡號、在工作頁開啟、封存）；改狀態、標為已完成、重新打開移到標題下「改狀態 ▾」
   function moreActsHtml(d) {
     const items = [actBtn('copy-id', '複製卡號', '貼到訊息裡')];
+    const urgent = d.workflow?.urgent;
+    if (urgent?.canMark) items.push(actBtn('collection-urgent', uiTxt('標成緊急…', 'Mark urgent…'), uiTxt(`改走「${urgent.flowName}」`, `Move to "${urgent.flowName}"`)));
+    else if (urgent && !urgent.marked && urgent.leadOnly) items.push(`<button type="button" class="btn act-btn" disabled><b>${uiTxt('標成緊急', 'Mark urgent')}</b><span>${uiTxt('只有專案負責人能標緊急', 'Only the project lead can mark urgent')}</span></button>`);
     if (state.page === 'messages') items.push(actBtn('open-work', '在工作頁開啟', '在看板上看這張卡'));
     if (d.status !== '已封存' && !meRO(d.project) && d.type !== NOTE) items.push(`<button type="button" class="btn act-btn danger-outline" data-act="set-st" data-st="已封存"><b>封存</b><span>收起來，不在看板與 AI 預設查詢裡</span></button>`);
     return `<details class="more-acts"><summary class="btn icon" aria-label="其他動作" title="其他動作">⋯</summary><div class="more-list">${items.join('')}</div></details>`;
   }
   function stMenuHtml(d, mine) {
-    if (meRO(d.project) || work.editing) return '';
+    if (meRO(d.project) || work.editing || (d.flow && state.me?.memberType !== 'human')) return ''; // 開了新版流程的卡不手改狀態
     const it = (act, label, st = '') => `<button type="button" class="st-it" role="menuitem" data-act="${act}"${st ? ` data-st="${esc(st)}"` : ''}>${label}</button>`;
     const items = [];
-    if (d.type === NOTE) for (const [v, t] of [['進行中', '收集中'], ['已完成', '已整理']]) { if ((d.status === '已完成') !== (v === '已完成')) items.push(it('note-st', t, v)); }
+    if (d.workflow?.flowV2) {
+      for (const st of COLS) if (st !== d.status) items.push(it('managed-status', stName(st), st));
+    } else if (d.type === NOTE) for (const [v, t] of [['進行中', '收集中'], ['已完成', '已整理']]) { if ((d.status === '已完成') !== (v === '已完成')) items.push(it('note-st', t, v)); }
     else {
       if (!verifyingMe(d) && !closedSt(d.status) && d.type !== '決策' && !ownsOpen(d)) items.push(it('done', '標為已完成'));
       if (d.status === '已完成' && !d.verified && !mine && !verifyingMe(d) && state.me?.memberType === 'human') items.push(it('verify', '驗收通過'));
       if (d.status === '已完成') items.push(it('reopen', '重新打開'));
-      for (const s of CARD_ST) if (s !== d.status && s !== '已封存') items.push(it('set-st', s, s));
+      for (const st of COLS) if (st !== colOf(d) && !(st === '已完成' && d.status === '已完成')) items.push(it('set-st', stName(st), st));
     }
     return items.length ? `<details class="st-menu"><summary class="btn small">改狀態 ▾</summary><div class="st-list" role="menu">${items.join('')}</div></details>` : '';
   }
@@ -6197,34 +6725,57 @@
     const y = new Date(now); y.setDate(now.getDate() - 1);
     return t.toDateString() === now.toDateString() ? L('今天 ', 'Today ') + hm : t.toDateString() === y.toDateString() ? L('昨天 ', 'Yesterday ') + hm : `${t.getMonth() + 1}/${t.getDate()} ${hm}`;
   }
-  // 「發生了什麼」：同人同秒的多筆合成一句；交接寫成「A 把這張交給 B 驗收／做」，備註收合、版號抽出放小字
+  // 同人同秒合併；流程動作後面緊跟的「狀態 A → B（流程）」併進同一筆
   function logGroups(d) {
     const groups = [];
-    for (const l0 of d.log || []) {
+    const logs = [...(d.log || [])].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    for (const l0 of logs) {
       const l = { ...l0, text: String(l0.text).replace(/\bC-\d{3,}\b/g, cardIdNorm) }; // 舊紀錄的 C-xxx 顯示成專案卡號
+      const stM = /^狀態 (.+?) → (.+?)（流程）$/.exec(l.text);
+      const prev = groups[groups.length - 1];
+      if (stM && prev && !prev.statusTo && prev.items.some(t => /^流程「/.test(t))) { prev.statusTo = stName(stM[2]); continue; }
       const k = (l.by?.participantId || l.by?.name || '') + '|' + String(l.at).slice(0, 19);
-      const g = groups[groups.length - 1];
-      if (g && g.k === k && !/^(?:建立卡片|用「)/.test(l.text) && !g.items.some(t => /^(?:建立卡片|用「)/.test(t))) g.items.push(l.text); else groups.push({ k, by: l.by, at: l.at, items: [l.text] }); // 建卡永遠單獨一句
+      if (prev && prev.k === k && !/^(?:建立卡片|用「)/.test(l.text) && !prev.items.some(t => /^(?:建立卡片|用「)/.test(t)) && !(/^流程「/.test(l.text) && prev.items.some(t => /^流程「/.test(t)))) prev.items.push(l.text);
+      else groups.push({ k, by: l.by, at: l.at, items: [l.text], statusTo: '' });
     }
     return groups;
   }
-  function logLine(g) {
-    const ho = g.items.map(t => /^交接 (.+?) → (.+?)：([\s\S]*)$/.exec(t)).find(Boolean);
-    let icon = '•', cls = '', body, note = '', ver = '';
-    if (g.items.some(t => /人類完成即驗收|驗收通過/.test(t))) { icon = '✓'; cls = 'ok'; body = '驗收通過，這張卡結案了'; }
-    else if (ho) {
-      icon = '⇢'; cls = 'ho';
-      note = ho[3].replace(/（狀態[^（）]*）\s*$/, '').trim();
-      ver = (note.match(/v\d+\.\d+\.\d+/) || [''])[0];
-      body = `把這張交給 <b>${esc(shortOf(ho[2]))}</b> ${/等 .+ 驗收/.test(ho[3]) ? '驗收' : '做'}`;
-    }
-    else if (g.items.some(t => /^用「/.test(t))) { icon = '＋'; body = esc(g.items.find(t => /^用「/.test(t))); } // 用範本建立
-    else if (g.items.some(t => /^建立卡片/.test(t))) { icon = '＋'; body = '建了這張卡'; }
-    else if (g.items.some(t => /^退回/.test(t))) { icon = '↩'; cls = 'bad'; body = esc(g.items.find(t => /^退回/.test(t))); }
-    else if (g.items.some(t => /^標為已完成/.test(t))) { icon = '✓'; body = '標為已完成'; }
-    else body = g.items.map(t => `<span>${esc(t.replace(/^狀態 (.+?) → (.+)$/, '把狀態從「$1」改成「$2」').replace(/^.+? 認領了這張卡片$/, '認領了這張卡'))}</span>`).join(g.items.length > 3 ? '<br>' : pageText('，', ', ')); // 同一秒的幾筆各自一段，英文介面才能逐句翻；超過 3 筆每筆一行
+  function logItem(g) {
     const who = g.by ? shortOf(g.by.name || '') : '系統';
-    return `<li class="tl tl-sys lg ${cls}"><span class="lg-ic" aria-hidden="true">${icon}</span><div class="lg-main"><span><b>${esc(who)}</b> ${body}</span><span class="muted small">${dayTime(g.at)} · <span>系統</span>${ver ? ' · ' + esc(ver) : ''}</span>${note ? `<details class="ui-fold lg-note"><summary>看交接說明</summary><p>${esc(note)}</p></details>` : ''}</div></li>`;
+    const whoHtml = !g.by || g.by.memberType === 'system' ? uiTxt('系統', 'System') : nt(who);
+    const stSuffix = g.statusTo ? ` · 狀態變成「${esc(g.statusTo)}」` : '';
+    const ho = g.items.map(t => /^交接 (.+?) → (.+?)：([\s\S]*)$/.exec(t)).find(Boolean);
+    const decM = g.items.map(t => /^流程「([^」]+)」(?:改選|平台照規則選|由 AI 直接選|選)「([^」]+)」(.*)$/.exec(t)).find(Boolean);
+    const stepDoneM = g.items.map(t => /^流程「([^」]+)」完成(.*)$/.exec(t)).find(Boolean);
+    const stepAskM = g.items.map(t => /^流程「([^」]+)」(送出收件草稿請人看|需求鎖版：.*|確認收件草稿.*)$/.exec(t)).find(Boolean);
+    if (decM) {
+      const rest = decM[3] ? decM[3].replace(/^（原本[^）]*）/, '').replace(/^，後面重來/, '').replace(/^：/, '').trim() : '';
+      return { kind: 'dec', cat: 'flow', html: `<div class="tl-ev"><b data-nt>${esc(decM[1])} → ${esc(decM[2])}</b> <span class="muted">${whoHtml}${rest ? ' · ' + esc(rest) : ''}${stSuffix}</span></div>` };
+    }
+    const badTxt = g.items.find(t => /^(?:退回|流程「[^」]+」退回)/.test(t) || /不同意|卡住/.test(t));
+    if (badTxt) {
+      const txt = badTxt.replace(/^流程「([^」]+)」/, '$1 ');
+      return { kind: 'bad', cat: 'flow', html: `<div class="tl-ev"><b data-nt>${esc(txt)}</b> <span class="muted">${whoHtml}${stSuffix}</span></div>` };
+    }
+    if (stepDoneM || g.items.some(t => /人類完成即驗收|驗收通過/.test(t))) {
+      const title = stepDoneM ? `${esc(stepDoneM[1])} 完成` : '驗收通過';
+      const extra = stepDoneM?.[2]?.replace(/^[（(]/, '').replace(/[）)]$/, '').trim() || '';
+      return { kind: 'step', cat: 'flow', html: `<div class="tl-ev"><b data-nt>${title}</b> <span class="muted">${whoHtml}${extra ? ' · ' + esc(extra) : ''}${stSuffix}</span></div>` };
+    }
+    if (stepAskM) {
+      return { kind: 'sys', cat: 'flow', html: `<div class="tl-sysline"><b data-nt>${esc(who)}</b> ${esc(stepAskM[1] + '：' + stepAskM[2])}${stSuffix}</div>` };
+    }
+    if (ho) {
+      const note = ho[3].replace(/（狀態[^（）]*）\s*$/, '').trim();
+      const ver = (note.match(/v\d+\.\d+\.\d+/) || [''])[0];
+      return { kind: 'step', cat: 'flow', html: `<div class="tl-ev"><b>交接給 ${nt(shortOf(ho[2]))}</b> <span class="muted">${whoHtml}${ver ? ' · ' + esc(ver) : ''}${stSuffix}</span>${note ? `<details class="ui-fold lg-note"><summary>看交接說明</summary><p>${esc(note)}</p></details>` : ''}</div>` };
+    }
+    let body = '';
+    if (g.items.some(t => /^用「/.test(t))) body = esc(g.items.find(t => /^用「/.test(t)));
+    else if (g.items.some(t => /^建立卡片/.test(t))) body = '建了這張卡';
+    else if (g.items.some(t => /^標為已完成/.test(t))) body = '標為已完成';
+    else body = g.items.map(t => esc(t.replace(/^狀態 (.+?) → (.+)$/, (m, a, b) => `把狀態從「${stName(a)}」改成「${stName(b)}」`).replace(/^.+? 認領了這張卡片$/, '認領了這張卡'))).join(pageText('，', ', '));
+    return { kind: 'sys', cat: 'flow', html: `<div class="tl-sysline"><b data-nt>${esc(who)}</b> ${body}${stSuffix}</div>` };
   }
   // ---------- 卡片關聯（前置卡、這張擋住、關聯卡）；被擋只提醒、不擋接單 ----------
   const LINK_GROUPS = [['blockedBy', '前置卡（這張要等它）'], ['blocks', '這張擋住'], ['related', '關聯卡']];
@@ -6235,19 +6786,11 @@
     const waiting = openLinks(d.links.blockedBy).map(x => x.cardId), blocks = openLinks(d.links.blocks).length;
     return waiting.length || blocks ? { waiting, blocks } : undefined;
   };
-  // 看板：被擋的卡左上「⏳ 等 MAIN-7」（多張「⏳ 等 2 張」）；擋住別人的卡灰色「擋住 1 張」
-  const linkWaitTag = c => {
-    const w = c.linkSum?.waiting || [];
-    if (!w.length || closedSt(c.status)) return '';
-    return `<span class="lk-tag wait" title="${esc(`還在等 ${w.join('、')}`)}">⏳ ${w.length === 1 ? `等 ${esc(w[0])}` : `等 ${w.length} 張`}</span>`;
-  };
-  const linkBlocksTag = c => (c.linkSum?.blocks && !closedSt(c.status) ? `<span class="lk-tag blocks">擋住 ${c.linkSum.blocks} 張</span>` : '');
   // 抽屜：黃色提醒（還沒解開時才出現）
   function waitNoteHtml(d) {
     const w = closedSt(d.status) ? [] : openLinks(d.links?.blockedBy);
     if (!w.length) return '';
-    const stWord = st => (window.aigileI18n?.lang === 'en' ? window.aigileI18n.tr?.(st) ?? st : st); // 英文介面：狀態查字典；卡片標題不翻（data-nt）
-    const who = w.length === 1 ? `<b data-nt>${esc(w[0].cardId)} ${esc(w[0].title)}</b>${pageText('（', ' (')}${esc(stWord(w[0].status))}${pageText('）', ')')}` : w.map(x => `<b>${esc(x.cardId)}</b>`).join(pageText('、', ', '));
+    const who = w.length === 1 ? `<b data-nt>${esc(w[0].cardId)} ${esc(w[0].title)}</b>${pageText('（', ' (')}${esc(stName(w[0].status))}${pageText('）', ')')}` : w.map(x => `<b>${esc(x.cardId)}</b>`).join(pageText('、', ', '));
     return `<div class="wait-note" role="status">${pageText('⏳ 還在等 ', '⏳ Still waiting on ')}${who}${pageText('。可以先做不受影響的部分。', ". You can start on the parts it doesn't affect.")}</div>`;
   }
   // 抽屜：「關聯」區塊（三組；沒有任何關聯時只留一行）；唯讀成員看得到，但沒有「＋ 加關聯」和 ✕
@@ -6256,7 +6799,7 @@
     const L = d.links, ro = meRO(d.project), n = L.blockedBy.length + L.blocks.length + L.related.length;
     const add = ro ? '' : '<button type="button" class="btn small" data-act="link-add">＋ 加關聯</button>';
     if (!n) return `<section class="clinks clinks-none" aria-label="關聯"><div class="clinks-head"><b>關聯</b>${add}</div></section>`;
-    const row = x => `<li class="clink"><button type="button" class="link clink-id" data-link-card="${esc(x.cardId)}">${esc(x.cardId)}</button><span class="clink-t" title="${esc(x.title)}">${esc(x.title)}</span><span class="lk-st" data-st="${esc(x.status)}">${esc(x.status)}</span>${ro ? '' : `<button type="button" class="icon-btn clink-x" data-link-del="${esc(x.cardId)}" aria-label="${esc(`移除 ${x.cardId}`)}" title="移除">✕</button>`}</li>`;
+    const row = x => `<li class="clink"><button type="button" class="link clink-id" data-link-card="${esc(x.cardId)}">${esc(x.cardId)}</button><span class="clink-t" data-nt title="${esc(x.title)}">${esc(x.title)}</span><span class="lk-st" data-st="${esc(x.status)}">${esc(stName(x.status))}</span>${ro ? '' : `<button type="button" class="icon-btn clink-x" data-link-del="${esc(x.cardId)}" aria-label="${esc(`移除 ${x.cardId}`)}" title="移除">✕</button>`}</li>`;
     return `<section class="clinks" aria-label="關聯"><div class="clinks-head"><b>關聯</b>${add}</div>
       ${LINK_GROUPS.filter(([k]) => L[k].length).map(([k, t]) => `<div class="clinks-g muted small">${t}</div><ul>${L[k].map(row).join('')}</ul>`).join('')}</section>`;
   }
@@ -6307,7 +6850,7 @@
         const done = linked.has(c.cardId), cyc = cycleOf(c.cardId);
         return `<li role="option" aria-selected="${pick === c.cardId}" aria-disabled="${done || !!cyc}" class="lk-opt${done ? ' linked' : ''}${cyc ? ' cycle' : ''}" data-lk-pick="${esc(c.cardId)}" tabindex="-1">
           <span class="cid">${esc(c.cardId)}</span><span class="lk-opt-t">${c.project !== d.project ? `<span class="muted small">${esc(projName(c.project))} · </span>` : ''}${esc(cardTitle(c))}</span>
-          ${done ? '<span class="lk-st linked">已連</span>' : cyc ? '<span class="lk-cyc" aria-label="會變成互相等">⛔</span>' : `<span class="lk-st" data-st="${esc(c.status)}">${esc(c.status)}</span>`}</li>`;
+          ${done ? '<span class="lk-st linked">已連</span>' : cyc ? '<span class="lk-cyc" aria-label="會變成互相等">⛔</span>' : `<span class="lk-st" data-st="${esc(colOf(c))}">${esc(cardSt(c))}</span>`}</li>`;
       }).join('') || `<li class="muted small lk-none">${q.trim() ? '找不到符合的卡' : '看板上沒有其他卡'}</li>`;
       if (had) (modal.querySelector(`[data-lk-pick="${CSS.escape(had)}"]`) || modal.querySelector('[data-lk-pick]') || modal.querySelector('[data-lk-q]'))?.focus();
       modal.querySelector('[data-lk-go]').disabled = !pick;
@@ -6366,40 +6909,133 @@
   function tlMsgFiles(m) {
     const fs = m.files?.length ? m.files : m.file ? [m.file] : [];
     return fs.length ? `<div class="tl-files">${fs.map((f, i) => f.available
-      ? `<button type="button" class="link small" data-tl-file="${esc(m.messageId)}" data-i="${i}">${isImgName(f) ? '🖼' : '📎'} ${esc(f.name)}</button>`
-      : `<span class="muted small tl-gone">📎 ${esc(f.name || '檔案')}（已過期）</span>`).join('')}</div>` : '';
+      ? `<button type="button" class="link small" data-tl-file="${esc(m.messageId)}" data-i="${i}">${isImgName(f) ? '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="M21 16l-5-5-8 8"/></svg>' : '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.4a1.6 1.6 0 0 1-2.3-2.3L14.5 7"/></svg>'} ${esc(f.name)}</button>`
+      : `<span class="muted small tl-gone">${esc(f.name || '檔案')}（已過期）</span>`).join('')}</div>` : '';
   }
+  function timelineMessageStatus(mid) {
+    const error = work.timelineMessages?.errors.get(mid);
+    if (!error) return `<span class="muted small" role="status">${uiTxt('訊息載入中…', 'Loading message…')}</span>`;
+    const unavailable = ['NOT_FOUND', 'MESSAGE_HIDDEN', 'FORBIDDEN'].includes(error);
+    const label = unavailable ? uiTxt('訊息已刪除或無法查看。', 'This message was deleted or is unavailable.') : uiTxt('訊息載入失敗。', 'Could not load the message.');
+    return `<span class="muted small" role="status">${label}</span> <button type="button" class="link small" data-tl-retry="${esc(mid)}">${uiTxt('重試', 'Retry')}</button>`;
+  }
+
+  function refreshTimelineMessages() {
+    const timeline = $('#card-drawer [data-card-timeline]');
+    if (!timeline || !work.detail) return;
+    const body = timeline.closest('.drawer-body'), scroll = body?.scrollTop;
+    timeline.innerHTML = timelineHtml(work.detail);
+    shortenShas(timeline);
+    if (body) body.scrollTop = scroll;
+  }
+
+  async function loadTimelineMessages() {
+    const timeline = work.timelineMessages;
+    if (!timeline || timeline.loading) return;
+    const current = () => work.timelineMessages === timeline && state.token === timeline.token && work.detail;
+    timeline.loading = true;
+    try {
+      while (current()) {
+        const ids = (work.detail.messageIds || []).filter(id => !state.byId.has(id) && !timeline.errors.has(id)).slice(0, 6);
+        if (!ids.length) break;
+        await Promise.all(ids.map(async id => {
+          try {
+            const m = await api(`/api/messages/${encodeURIComponent(id)}`, { timeoutMs: 10000 });
+            if (m?.messageId !== id || typeof m.text !== 'string') throw new Error('Invalid message response');
+            if (current()) state.byId.set(id, m);
+          } catch (error) {
+            if (current()) timeline.errors.set(id, error.code || 'LOAD_FAILED');
+          }
+        }));
+        if (current()) refreshTimelineMessages();
+      }
+    } finally { timeline.loading = false; }
+  }
+
   function timelineHtml(d) {
     const items = [];
-    for (const mid of d.messageIds || []) { const m = state.byId.get(mid); items.push({ at: m?.createdAt || '', kind: 'msg', mid, m }); }
-    for (const n of d.notes || []) items.push({ at: n.at, kind: 'note', n });
-    for (const f of d.attachments || []) if (!f.noteId) items.push({ at: f.createdAt, kind: 'file', f });
-    for (const g of logGroups(d)) items.push({ at: g.at, kind: 'sys', g });
-    items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
-    const all = work.logAll, list = all ? items : items.slice(-TL_SHOW);
-    const row = it => {
-      if (it.kind === 'sys') return logLine(it.g);
-      if (it.kind === 'msg') {
-        const m = it.m;
-        if (!m) return '<li class="tl tl-msg"><span class="muted small">訊息載入中…</span></li>';
-        const fi = m.file || m.files?.length ? m.text.indexOf('[文件] ') : -1, txt = (fi > 0 ? m.text.slice(0, fi).trim() : m.text).replace('[回覆] ' + d.cardId + '：', ''); // 帶檔的訊息：伺服器附的檔案說明不顯示（跟訊息列表一樣）
-        const open = work.openMsgs?.has(it.mid), long = txt.length > 160;
-        return `<li class="tl tl-msg"><div class="tl-head"><b>${esc(m.author.name)}</b> <span class="muted small">${dayTime(m.createdAt)} · <span>回覆</span></span></div>
-          <div class="tl-text" data-nt>${esc(open || !long ? txt : txt.slice(0, 160) + '…')}</div>${tlMsgFiles(m)}
-          <div class="tl-foot">${long ? `<button type="button" class="link small" data-dmsg-toggle="${esc(it.mid)}" aria-expanded="${!!open}">${open ? '收合' : '看全文'}</button>` : ''}<button type="button" class="link small" data-jump-msg="${esc(it.mid)}">到訊息 ›</button></div></li>`;
-      }
-      if (it.kind === 'note') {
-        const n = it.n, files = (d.attachments || []).filter(f => f.noteId && f.noteId === n.noteId);
-        return `<li class="tl tl-note"><div class="tl-head"><b>${esc(n.by?.name || '')}</b> <span class="muted small">${dayTime(n.at)} · <span>紀錄（只存卡上）</span></span></div>
-          <div class="tl-text" data-nt>${esc(n.text)}</div>${files.length ? `<div class="tl-files">${files.map(f => `<button type="button" class="link small" data-note-file="${esc(f.docId)}">${isImgName(f) ? '🖼' : '📎'} ${esc(f.name)}</button>`).join('')}</div>` : ''}</li>`;
-      }
-      const f = it.f;
-      return `<li class="tl tl-file"><span class="muted small">📎</span> <b>${esc(f.uploader?.name || '')}</b> 附加 <button type="button" class="link" data-note-file="${esc(f.docId)}">${esc(f.name)}</button> <span class="muted small">${dayTime(f.createdAt)}</span></li>`;
+    for (const mid of d.messageIds || []) { const m = state.byId.get(mid); items.push({ at: m?.createdAt || '', kind: 'msg', cat: 'msg', mid, m }); }
+    for (const n of d.notes || []) items.push({ at: n.at, kind: 'note', cat: 'msg', n });
+    for (const f of d.attachments || []) if (!f.noteId) items.push({ at: f.createdAt, kind: 'file', cat: 'msg', f });
+    for (const g of logGroups(d)) { const x = logItem(g); items.push({ at: g.at, ...x, g }); }
+    items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    const msgN = items.filter(x => x.cat === 'msg').length, flowN = items.filter(x => x.cat === 'flow').length;
+    const flt = work.tlFilter || 'all';
+    const filtered = flt === 'all' ? items : items.filter(x => x.cat === flt);
+    const all = work.logAll, list = all ? filtered : filtered.slice(0, TL_SHOW);
+    const hm = iso => { if (!iso) return ''; const t = new Date(iso); return isNaN(t) ? '' : `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
+    const dayKey = iso => { if (!iso) return ''; const t = new Date(iso); return isNaN(t) ? '' : `${t.getFullYear()}-${t.getMonth()}-${t.getDate()}`; };
+    const dayLabel = iso => {
+      const t = new Date(iso), now = new Date(), y = new Date(now); y.setDate(now.getDate() - 1);
+      const md = `${t.getMonth() + 1}/${t.getDate()}`;
+      if (t.toDateString() === now.toDateString()) return `今天 ${md}`;
+      if (t.toDateString() === y.toDateString()) return `昨天 ${md}`;
+      const wd = ['週日', '週一', '週二', '週三', '週四', '週五', '週六'][t.getDay()];
+      return `${md}（${wd}）`;
     };
+    const renderMsgCard = (whoP, name, badge, at, bodyHtml, filesHtml, jumpId, toggleId, open, long) => {
+      const av = whoP ? avatar(whoP, d.project) : `<span class="av" aria-hidden="true">${esc((name || '?').slice(0, 1))}</span>`;
+      return `<div class="tl-card">
+        <div class="tl-card-h">${av}<b data-nt>${esc(name)}</b><span class="tl-badge">${esc(badge)}</span>${jumpId ? `<button type="button" class="link small tl-jump" data-jump-msg="${esc(jumpId)}">到訊息 ›</button>` : ''}</div>
+        <div class="tl-card-b${!open && long ? ' clamp' : ''}" data-nt>${bodyHtml}</div>${filesHtml || ''}
+        ${long || jumpId ? `<div class="tl-card-f">${long ? `<button type="button" class="link small" data-dmsg-toggle="${esc(toggleId)}" aria-expanded="${!!open}">${open ? '收合' : '看全文'}</button>` : ''}${jumpId ? `<button type="button" class="link small tl-jump-mob" data-jump-msg="${esc(jumpId)}">到訊息 ›</button>` : ''}</div>` : ''}
+      </div>`;
+    };
+    const renderOne = it => {
+      let nodeCls = 'dot-sys', inner = it.html || '';
+      if (it.kind === 'step') nodeCls = 'dot-step';
+      else if (it.kind === 'dec') nodeCls = 'dot-dec';
+      else if (it.kind === 'bad') nodeCls = 'dot-bad';
+      else if (it.kind === 'msg') {
+        nodeCls = 'dot-msg';
+        const m = it.m;
+        if (!m) inner = `<div class="tl-card">${timelineMessageStatus(it.mid)}</div>`;
+        else {
+          const fi = m.file || m.files?.length ? m.text.indexOf('[文件] ') : -1, txt = (fi > 0 ? m.text.slice(0, fi).trim() : m.text).replace('[回覆] ' + d.cardId + '：', '');
+          const open = work.openMsgs?.has(it.mid), long = txt.length > 120 || txt.split('\n').length > 3;
+          const ap = state.participants.get(m.author.participantId) || m.author;
+          inner = renderMsgCard(ap, ap.name || '', '回覆', m.createdAt, linkCardRefsHtml(txt), tlMsgFiles(m), it.mid, it.mid, open, long);
+        }
+      } else if (it.kind === 'note') {
+        nodeCls = 'dot-msg';
+        const n = it.n, files = (d.attachments || []).filter(f => f.noteId && f.noteId === n.noteId);
+        const fHtml = files.length ? `<div class="tl-files">${files.map(f => `<button type="button" class="link small" data-note-file="${esc(f.docId)}"> ${nt(f.name)}</button>`).join(' ')}</div>` : '';
+        const bp = n.by?.participantId ? state.participants.get(n.by.participantId) || n.by : n.by;
+        inner = renderMsgCard(bp, n.by?.name || '', '紀錄（只存卡上）', n.at, linkCardRefsHtml(n.text), fHtml, '', '', true, false);
+      } else if (it.kind === 'file') {
+        nodeCls = 'dot-sys';
+        const f = it.f;
+        inner = `<div class="tl-sysline"><b data-nt="name">${esc(f.uploader?.name || '')}</b> 附加 <button type="button" class="link small" data-note-file="${esc(f.docId)}">${nt(f.name)}</button></div>`;
+      }
+      return `<li class="tl-row tl-${it.kind}"><span class="tl-t">${hm(it.at)}</span><span class="tl-axis"><i class="tl-node ${nodeCls}" aria-hidden="true"></i></span><div class="tl-c">${inner}</div></li>`;
+    };
+    // 連續 3 筆以上的灰字系統紀錄收成一行可展開
+    const chunks = [];
+    for (const it of list) {
+      const last = chunks[chunks.length - 1];
+      if (it.kind === 'sys' && last?.sysRun) last.items.push(it);
+      else if (it.kind === 'sys') chunks.push({ sysRun: true, items: [it] });
+      else chunks.push({ sysRun: false, item: it });
+    }
+    let lastDay = '', htmlRows = '';
+    const pushDay = iso => { const dk = dayKey(iso); if (dk && dk !== lastDay) { lastDay = dk; htmlRows += `<li class="tl-day"><span class="tl-t"></span><span class="tl-axis"></span><span class="tl-day-t">${esc(dayLabel(iso))}</span></li>`; } };
+    for (const ch of chunks) {
+      if (!ch.sysRun) { pushDay(ch.item.at); htmlRows += renderOne(ch.item); }
+      else if (ch.items.length < 3) { for (const x of ch.items) { pushDay(x.at); htmlRows += renderOne(x); } }
+      else {
+        pushDay(ch.items[0].at);
+        htmlRows += `<li class="tl-row tl-fold-row"><span class="tl-t">${hm(ch.items[0].at)}</span><span class="tl-axis"><i class="tl-node dot-sys" aria-hidden="true"></i></span><div class="tl-c"><details class="tl-fold"><summary>${ch.items.length} 筆系統紀錄</summary><ul class="tl-fold-list">${ch.items.map(renderOne).join('')}</ul></details></div></li>`;
+      }
+    }
     const mids = d.messageIds || [];
-    return `<div class="group-title">時間軸${items.length ? ` · ${items.length}` : ''}${mids.length ? ` <button type="button" class="link small" data-ver-report="${esc(d.report?.messageId || mids[mids.length - 1])}">${d.report ? '看回報' : '看訊息串'}</button>` : ''}</div>
-      ${items.length > TL_SHOW ? `<button type="button" class="link small tl-more" data-act="log-all">${all ? `只看最近 ${TL_SHOW} 則` : `看更早的 ${items.length - TL_SHOW} 則`}</button>` : ''}
-      <ol class="timeline">${list.map(row).join('') || '<li class="muted small">還沒有任何動靜。</li>'}</ol>`;
+    return `<div class="tl-bar"><div class="group-title">時間軸${items.length ? ` · ${items.length}` : ''}${mids.length ? ` <button type="button" class="link small" data-ver-report="${esc(d.report?.messageId || mids[mids.length - 1])}">${d.report ? '看回報' : '看訊息串'}</button>` : ''}</div>
+      <div class="tl-filters" role="group" aria-label="篩選時間軸">
+        <button type="button" class="tl-flt" data-act="tl-filter" data-filter="all" aria-pressed="${flt === 'all'}">全部</button>
+        <button type="button" class="tl-flt" data-act="tl-filter" data-filter="msg" aria-pressed="${flt === 'msg'}">訊息 ${msgN}</button>
+        <button type="button" class="tl-flt" data-act="tl-filter" data-filter="flow" aria-pressed="${flt === 'flow'}">流程 ${flowN}</button>
+      </div></div>
+      <ol class="timeline">${htmlRows || '<li class="muted small">還沒有任何動靜。</li>'}</ol>
+      ${filtered.length > TL_SHOW ? `<button type="button" class="link small tl-more" data-act="log-all">${all ? `只看最近 ${TL_SHOW} 筆` : `看更早的 ${filtered.length - TL_SHOW} 筆`}</button>` : ''}`;
   }
   function handoverChain(d) {
     const hs = [...(d.log || [])].reverse().map(l => /^交接 (.+?) → (.+?)：/.exec(l.text)).filter(Boolean);
@@ -6459,6 +7095,7 @@
     $('#card-drawer')?.remove();
     document.body.classList.remove('drawer-docked');
     work.openId = null; work.detail = null; work.editing = false;
+    work.timelineMessages = null;
     setCardHash('');
     const back = work.returnFocus; work.returnFocus = null;
     if (back?.isConnected) back.focus(); // 回到原本點的膠囊
@@ -6469,7 +7106,7 @@
     const base = items || projPeople(project);
     const extra = cur && !base.some(p => p.participantId === cur) && state.participants.get(cur);
     const all = [...base, ...(extra ? [extra] : [])], dups = dupNameSet(all);
-    const fmt = p => `<option value="${esc(p.participantId)}"${cur === p.participantId ? ' selected' : ''}>${esc(nameCodeText(p, dups))}${!noRole && roleIn(p, project) ? '（' + esc(roleIn(p, project)) + '）' : ''}${p === extra ? '（不在此專案）' : ''}</option>`;
+    const fmt = p => `<option data-nt value="${esc(p.participantId)}"${cur === p.participantId ? ' selected' : ''}>${esc(nameCodeText(p, dups))}${!noRole && roleIn(p, project) ? '（' + esc(memberRoleText(p, project)) + '）' : ''}${p === extra ? L('（不在此專案）', ' (outside this project)') : ''}</option>`;
     const humans = all.filter(p => p.memberType === 'human'), ais = all.filter(p => p.memberType !== 'human');
     let out = none ? `<option value="">${esc(none)}</option>` : '';
     if (humans.length && ais.length) {
@@ -6521,26 +7158,26 @@
   // 右欄卡片資訊：狀態、負責、專案、流程、版本、標籤（手機收成標題下一列小標籤＋「詳細資訊」）
   const cardVer = d => d.review?.version || d.review?.passed?.version || '';
   function cardSideHtml(d) {
-    const w = d.workflow, ver = cardVer(d), st = d.type === NOTE ? noteStText(d) : verifyingMe(d) ? '等你驗收' : d.status;
-    const tags = [typeTag(d), d.type === NOTE ? '<span class="ctype note-tag">🔒 人類紀錄</span>' : ''].filter(Boolean).join(' ');
-    const rows = [[uiTxt('狀態', 'Status'), `<span>${esc(st)}</span>`], [uiTxt('負責', 'Owner'), `<span data-nt>${esc(d.owner?.name || uiTxt('未指派', 'Unassigned'))}</span>`],
+    const w = d.workflow, ver = cardVer(d), st = verifyingMe(d) ? uiTxt('等你驗收', 'Your review') : cardSt(d);
+    const tags = [typeTag(d), d.type === NOTE ? '<span class="ctype note-tag"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> 人的紀錄</span>' : ''].filter(Boolean).join(' ');
+    const rows = [[uiTxt('狀態', 'Status'), `<span>${esc(st)}</span>${w?.flowV2?.closedByHand ? ` <span class="card-manual-tag">${uiTxt('人工結案', 'Closed manually')}</span>` : ''}`], [uiTxt('負責', 'Owner'), `<span data-nt>${esc(d.owner?.name || uiTxt('未指派', 'Unassigned'))}</span>`],
+      ...(d.flow?.waits?.length && d.status !== '已封存' ? [[uiTxt('等誰', 'Waiting on'), `<span data-nt>${esc(d.flow.waits.map(x => (isMeRef(x) ? uiTxt('你', 'You') : state.participants.get(x.participantId)?.name || x.name)).join(uiTxt('、', ', ')))}</span>`]] : []),
       [uiTxt('專案', 'Project'), `<span data-nt>${esc(projName(d.project) || '')}</span>`],
-      ...(w?.flowId && w.steps?.length ? [[uiTxt('流程', 'Workflow'), `<span data-nt>${esc(w.steps.map(s => s.name).join(' → '))}</span>`]] : []),
       ...(ver ? [[uiTxt('版本', 'Version'), verHtml(ver)]] : []), ...(tags ? [[uiTxt('標籤', 'Tags'), tags]] : [])];
     return `<dl class="dside">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>`;
   }
   const cardChipsHtml = d => {
-    const ver = cardVer(d), st = d.type === NOTE ? noteStText(d) : verifyingMe(d) ? '等你驗收' : d.status;
-    return `<div class="drawer-chips"><span class="dchip">${esc(st)}</span><span class="dchip" data-nt>${esc(d.owner?.name || uiTxt('未指派', 'Unassigned'))}</span>${ver ? `<span class="dchip"><code title="${esc(ver)}">${esc(/^[0-9a-f]{40}/.test(ver) ? ver.slice(0, 7) : ver)}</code></span>` : ''}<button type="button" class="link small dchip-more" data-side-toggle aria-expanded="${!!work.sideOpen}">${uiTxt('詳細資訊', 'Details')} ${work.sideOpen ? '▴' : '▾'}</button></div>`;
+    const ver = cardVer(d), st = verifyingMe(d) ? uiTxt('等你驗收', 'Your review') : cardSt(d);
+    return `<div class="drawer-chips"><span class="dchip">${esc(st)}</span>${d.workflow?.flowV2?.closedByHand ? ` <span class="card-manual-tag">${uiTxt('人工結案', 'Closed manually')}</span>` : ''}<span class="dchip" data-nt>${esc(d.owner?.name || uiTxt('未指派', 'Unassigned'))}</span>${ver ? `<span class="dchip"><code title="${esc(ver)}">${esc(/^[0-9a-f]{40}/.test(ver) ? ver.slice(0, 7) : ver)}</code></span>` : ''}<button type="button" class="link small dchip-more" data-side-toggle aria-expanded="${!!work.sideOpen}">${uiTxt('詳細資訊', 'Details')} ${work.sideOpen ? '▴' : '▾'}</button></div>`;
   };
-  // 卡片欄位：專案、負責、阻塞收成一列；有填的欄位小標題在上、內容在下；空的收成一行「還沒填：…　＋ 補上」
+  // 卡片欄位：專案、負責、卡住收成一列；有填的欄位小標題在上、內容在下；空的收成一行「還沒填：…　＋ 補上」
   function cardFieldsHtml(d) {
     const note = d.type === NOTE, wait = waitText(d);
     const meta = [ // 專案、負責人在右欄（手機在「詳細資訊」）
-      ...(d.claim ? [['正在做', `${esc(d.claim.by?.name || '')} · ${esc(shortTime(d.claim.at))} 起`]] : []), ['阻塞', esc(wait || '沒有')]];
-    const fields = [[note ? '內容' : '背景／緣由', d.reason], [L('下一步', 'Next step'), d.next], ['完成條件', d.criteria]];
+      ...(d.claim ? [['正在做', `${esc(d.claim.by?.name || '')} · ${esc(shortTime(d.claim.at))} 起`]] : []), ...(d.flow ? [] : d.status === '受阻' ? [['', `<span class="cwho bad"><span>${esc(cardWho(d).text)}</span></span>`]] : [[wait && d.waitFor ? uiTxt('等誰', 'Waiting on') : uiTxt('卡住', 'Blocked'), esc((d.waitFor ? wait.replace(/^等\s?/, '') : wait) || uiTxt('沒有', 'None'))]])];
+    const fields = [[note ? '內容' : '背景／緣由', d.reason], [uiTxt('下一步', 'Next step'), d.next], ['完成條件', d.criteria]];
     const filled = fields.filter(([, v]) => v), blank = fields.filter(([, v]) => !v).map(([k]) => k);
-    return `<div class="dmeta">${meta.map(([k, v]) => `<span class="dmeta-i"><span class="muted">${k}</span> <span>${v}</span></span>`).join('')}</div>
+    return `${meta.length ? `<div class="dmeta">${meta.map(([k, v]) => `<span class="dmeta-i">${k ? `<span class="muted">${k}</span> ` : ''}<span>${v}</span></span>`).join('')}</div>` : ''}
           ${filled.length ? `<dl class="dstack">${filled.map(([k, v]) => `<dt>${k}</dt><dd data-nt>${esc(v)}</dd>`).join('')}</dl>` : ''}
           ${blank.length ? `<div class="dblank"><span><span class="dblank-l">還沒填：</span>${blank.map(k => `<span class="dblank-k">${k}</span>`).join('')}</span>${meRO(d.project) ? '' : '<button type="button" class="btn small" data-act="edit">＋ 補上</button>'}</div>` : ''}`;
   }
@@ -6551,7 +7188,7 @@
     const images = files.filter(f => ['png','jpg','jpeg'].includes(f.ext));
     const others = files.filter(f => !images.includes(f));
     return `<section class="card-files" data-writable="${writable}">
-      <header><h3>📎 附件 ${files.length}</h3></header>
+      <header><h3>附件 ${files.length}</h3></header>
       <div class="card-image-grid">${images.map((f,i) => `<button type="button" data-card-image="${i}" ${i > 3 ? 'hidden' : ''}>
         <img alt="" loading="lazy"><span data-nt>${esc(f.name)}</span>${i === 3 && images.length > 4 ? `<b>+${images.length-3}</b>` : ''}</button>`).join('')}</div>
       ${others.map(f => `<div class="card-file-row"><b>${esc(f.ext.toUpperCase())}</b>
@@ -6660,14 +7297,27 @@
     const rkey = Object.keys(work.cretry || {}).find(k => k.endsWith(':' + id)) || '', rt = work.cretry?.[rkey]; // 不管現在在哪個分頁（交接、退回後分頁可能不見）
     if (rt && !attHas(rkey)) delete work.cretry[rkey]; // 附件都拿掉了就不用重試
     const retryingNote = rkey.startsWith('n:') && Boolean(work.cretry?.[rkey]);
-    const seg = modes.length > 1 ? `<div class="seg-scope cmode" role="tablist" aria-label="要做什麼">${modes.map(m => `<button type="button" role="tab" data-cmode="${m}" aria-selected="${m === mode}">${CMODE[m]}</button>`).join('')}</div>` : '';
+    // 平常收成一行（筆電高度留給卡片內容），點了才展開；收起不清草稿、附件（存在 work.drafts、attMap）
+    work.cexpand ||= {};
+    if (d.type !== NOTE && !work.cexpand[id] && !rt) { // 人類紀錄卡主要就是寫紀錄，照舊展開
+      const keys = Object.keys(work.drafts).filter(k => k.endsWith(':' + id) && /^(k|n|h|hn|r):/.test(k)), draft = keys.map(k => work.drafts[k] || '').find(t => t.trim()) || '';
+      const files = ['k', 'n', 'h', 'r'].some(x => attHas(x + ':' + id));
+      const preview = draft.trim().replace(/\s+/g, ' ');
+      const available = modes.map(m => CMODE[m]);
+      const label = preview ? uiTxt('草稿：', 'Draft: ') + preview.slice(0, 40) + (preview.length > 40 ? '…' : '')
+        : files ? uiTxt('有附件還沒送出', 'Unsent attachments')
+          : uiTxt(`寫${available.join('、')}…`, `Write: ${available.join(', ')}…`);
+      return `<div class="dcompose dcompose-min" aria-label="輸入區"><button type="button" class="dcompose-open${draft.trim() || files ? ' has-draft' : ''}" data-act="compose-open" aria-expanded="false">${esc(label)}</button></div>`;
+    }
+    const fold = d.type === NOTE ? '' : `<button type="button" class="btn small dcompose-fold" data-act="compose-fold" aria-expanded="true" title="${esc(uiTxt('收起輸入區，打到一半的字會留著', 'Collapse the input area and keep the draft'))}">${uiTxt('收起', 'Collapse')}</button>`;
+    const seg = modes.length > 1 ? `<div class="cmode-row"><div class="seg-scope cmode" role="tablist" aria-label="要做什麼">${modes.map(m => `<button type="button" role="tab" data-cmode="${m}" aria-selected="${m === mode}">${CMODE[m]}</button>`).join('')}</div>${fold}</div>` : `<div class="cmode-row">${fold}</div>`;
     const box = (key, ta, bar) => `<div class="att-box" data-cdrop="${esc(key)}">${attGridHtml(key)}${ta}<div class="att-bar">${attPickBtn(key)}${bar}</div></div>`;
     let body;
     if (mode === 'reply') { work.openInl = 'k:' + id; body = inlineHtml('k:' + id, 'card', d, emphasizeSend); }
     else if (mode === 'note') {
       const key = 'n:' + id;
       body = box(key, `<div class="inl-field"><textarea id="note-text" class="inl-text" rows="2" maxlength="1000" data-cdraft="${esc(key)}" data-att-key="${esc(key)}" placeholder="寫一筆紀錄（只存卡上，不通知）" aria-label="寫一筆紀錄">${cdraft(key)}</textarea><ul class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div>`,
-        `${attHint('可直接貼上或拖進截圖')}${retryingNote ? '' : `<button type="button" class="${submitClass}" data-act="add-note">記下（不通知）</button>`}`);
+        `${attHint('可直接貼上或拖進截圖')}${retryingNote ? '' : `<button type="button" class="${submitClass}" data-act="add-note" title="只存在卡上，不通知人">記下</button>`}`);
     } else if (mode === 'handover') {
       const key = 'h:' + id, list = hoPeople(d), to = hoTarget(d), dups = dupNameSet(list);
       body = `<label class="cfield">給 <select data-ho-to data-ui-sel data-ui-search="member" aria-label="交給誰">${peopleGroupOpts(d.project, to?.participantId || '', null, list)}</select></label>`
@@ -6837,39 +7487,62 @@
       return `<div class="dmsg${open ? ' open' : ''}"><button type="button" class="dmsg-main" data-dmsg-toggle="${esc(mid)}" aria-expanded="${!!open}"><b>${esc(m.author.name)}</b> <span class="muted small">${shortTime(m.createdAt)}</span><span class="dmsg-text">${esc(open || !long ? m.text : m.text.slice(0, 120) + '…')}</span></button><button type="button" class="link small dmsg-go" data-jump-msg="${esc(mid)}">到訊息</button></div>`;
     }).join('');
     const headInner = () => `
-          <div class="drawer-titles">${cidHtml(d)}${typeTag(d)}${confirmPill(d)}${d.type === NOTE ? '<span class="ctype note-tag">🔒 人類紀錄</span>' : ''}${cardPTag(d)}<h2 id="drawer-title">${esc(cardTitle(d))}</h2>
-            <span class="muted small">建立 ${shortTime(d.createdAt)} · ${esc(d.createdBy?.name || '')}</span>
+          <div class="drawer-titles">${cidHtml(d)}${typeTag(d)}${d.type === NOTE ? '<span class="ctype note-tag"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> 人的紀錄</span>' : ''}${cardPTag(d)}<h2 id="drawer-title" data-nt>${esc(cardTitle(d))}</h2>
+            <span class="muted small">建立 ${shortTime(d.createdAt)} · ${nt(d.createdBy?.name || '')}</span>
             ${cardChipsHtml(d)}
             ${d.type === NOTE ? `<details class="ui-fold lock-line"><summary>🔒 AI 看不到這張卡，除非你給它卡號。<span class="lock-more" data-nt>${L('說明', 'More')}</span></summary><p>AI 不會主動看到這張卡。下面的紀錄只存在卡片上，<b>不會發到群組</b>；你給 AI 卡號，它才讀得到卡片和紀錄。</p></details>` : ''}</div>
-          <div class="drawer-acts">${work.editing || meRO(d.project) ? '' : '<button class="btn small drawer-edit" type="button" data-act="edit" title="編輯">編輯</button>'}<button class="btn icon modal-x" type="button" data-close-drawer aria-label="關閉" title="關閉">×</button></div>`;
+          <div class="drawer-acts">${wide() ? stMenuHtml(d, mine) + moreActsHtml(d) : ''}${work.editing || meRO(d.project) ? '' : '<button class="btn small drawer-edit" type="button" data-act="edit" title="編輯">編輯</button>'}<button class="btn icon modal-x" type="button" data-close-drawer aria-label="關閉" title="關閉">×</button></div>`;
     const bodyInner = () => `
           ${d.type === NOTE ? `${d.mergedInto ? `<div class="merged-line">${mergedHtml(d)}</div>` : ''}` : ''}
-          ${d.mergedFrom?.length ? `<div class="merged-line">整理自 ${d.mergedFrom.map(x => `<button type="button" class="merged-into" data-card="${esc(x)}">🔒${esc(x)}</button>`).join('、')}</div>` : ''}
+          ${d.mergedFrom?.length ? `<div class="merged-line">整理自 ${d.mergedFrom.map(x => `<button type="button" class="merged-into" data-card="${esc(x)}"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>${esc(x)}</button>`).join('、')}</div>` : ''}
           <div class="drawer-status">
-            <!-- 狀態、負責在右欄（手機在標題下小標籤），這列只留改狀態與「⋯」 -->${stMenuHtml(d, mine)}${moreActsHtml(d)}
+            <!-- 手機：這列放改狀態與「⋯」；桌面移到右上跟編輯排一起 -->${wide() ? '' : stMenuHtml(d, mine) + moreActsHtml(d)}
           </div>
           ${d.type === NOTE ? '' : waitNoteHtml(d)}
           ${d.type === NOTE ? '' : `<div class="rel-line" data-rel-card="${esc(d.cardId)}"></div>`}
           ${d.type === NOTE ? '' : nowActsHtml(d)}
           ${d.status === '已封存' ? (() => {
             const sys = (d.log || []).find(l => /^系統自動封存/.test(l.text));
-            const why = sys ? `${mmdd(sys.at)} 系統自動封存（${mmdd(d.verified?.at || d.done?.at || sys.at)} 驗證完成，滿 ${ARCHIVE_DAYS} 天）。` : `${mmdd(d.updatedAt)} 已封存。`;
+            const why = sys ? `${mmdd(sys.at)} 系統自動封存（${mmdd(d.verified?.at || d.done?.at || sys.at)} ${d.flow ? '流程走完' : '驗證完成'}，滿 ${ARCHIVE_DAYS} 天）。` : `${mmdd(d.updatedAt)} 已封存。`;
             return `<div class="arch-note" role="status">${why}內容和紀錄都還在，只是不在看板與 AI 預設查詢裡。
-              <div class="row"><button class="btn small" type="button" data-act="reopen">重新打開（改回待處理）</button></div>
-              <span class="muted small">重新打開後照一般卡片流程；再次完成＋驗證後重新計 ${ARCHIVE_DAYS} 天。</span></div>`;
+              <div class="row"><button class="btn small" type="button" data-act="reopen">${d.flow ? '重新打開' : '重新打開（改回待處理）'}</button></div>
+              <span class="muted small">${d.flow ? '重新打開後回到流程該在的欄。' : `重新打開後照一般卡片流程；再次完成＋驗證後重新計 ${ARCHIVE_DAYS} 天。`}</span></div>`;
           })() : ''}
-          ${d.status === '已完成' && doneTag(d) && d.verified ? `<div class="dmarks">${doneTag(d)}<span class="muted small">${d.verified ? '已驗證：明天會自動收進已封存' : pendingDays(d) > ARCHIVE_DAYS ? '超過 7 天沒驗證，請驗證或退回' : '待驗證的卡不會自動收起'}</span></div>` : ''}
-          ${(d.done || d.verified) && d.type !== NOTE ? `<div class="dmarks">
-            ${d.verified ? `<span class="cmark ok-bg" title="${esc(doneTitle(d))}">✓ 已完成</span><span class="muted small">${esc(doneTitle(d))}</span>` : d.done ? `<span class="cmark wait" title="${esc(doneTitle(d))}">已完成 · 待驗收</span><span class="muted small">${esc(doneTitle(d))}</span>` : ''}
+          ${d.status === '已完成' && (d.verified || d.flow) && closeSoonTag(d) ? `<div class="dmarks">${closeSoonTag(d)}<span class="muted small">${d.flow ? '流程走完' : '已驗證'}：明天會自動收進已封存</span></div>` : ''}
+          ${(d.done || d.verified) && d.type !== NOTE && !d.flow ? `<div class="dmarks">
+            ${d.verified ? `<span class="cmark ok-bg" title="${esc(doneTitle(d))}">✓ 已完成</span><span class="muted small">${esc(doneTitle(d))}</span>` : d.done ? `<span class="cmark wait" title="${esc(doneTitle(d))}">等驗收</span><span class="muted small">${esc(doneTitle(d))}</span>` : ''}
             ${mine && !d.verified ? '<span class="muted small">你是完成者，需由其他人或其他 AI 驗證。</span>' : ''}
           </div>` : ''}
           ${d.staleHint ? `<div class="stale-note" role="status"><b>可能過時</b><span class="small">卡片最後更新 ${esc(shortTime(d.staleHint.lastUpdatedAt))}，但之後 ${esc(shortTime(d.staleHint.latestMessageAt))} 有新的相關訊息。</span>${d.staleHint.latestMessageId ? `<button type="button" class="link small" data-stale-jump="${esc(d.staleHint.latestMessageId)}">看最新訊息</button>` : ''}</div>` : ''}
           ${d.type === NOTE ? handoverChain(d) : ''}
           ${d.type === '決策' && d.decision ? `<section class="ddecision"><h3>決策</h3><p class="dq" data-nt>${esc(d.decision.question)}</p>${decisionBox(d)}${decisionStatus(d)}</section>` : ''}
-          ${work.editing ? `
+          ${work.editing ? (() => {
+            const stList = d.type === NOTE ? ['待處理', '已完成', '已封存'] : [...(d.status === '待整理' ? ['待整理'] : []), '待處理', '進行中', '受阻', '待確認', '已完成', '已封存'];
+            const stOpts = stList.map(s => {
+              const dis = (d.type === '決策' && s === '已完成') || (!!d.flow && d.status !== '已封存' && s !== d.status && s !== '已封存');
+              const lbl = d.type === NOTE ? (s === '已完成' ? '已整理' : s === '已封存' ? '已封存' : '收集中') : stName(s);
+              return `<option value="${esc(s)}"${d.status === s ? ' selected' : ''}${dis ? ' disabled' : ''}>${esc(lbl)}</option>`;
+            }).join('');
+            const curStep = d.workflow?.steps?.find(s => ['ready', 'review', 'stuck'].includes(s.status));
+            const paused = d.workflow?.flowV2?.paused;
+            const flowBox = d.workflow?.flowV2?.canIntervene && !d.workflow.flowV2.jumpSteps?.length ? `<div class="edit-flow-box stack small" data-edit-flow-gone><span>${uiTxt('這張卡的流程已刪除，可以換到新流程或封存。', 'This workflow was deleted; switch to another or archive.')}</span><div class="row"><button type="button" class="btn small" data-act="flow-switch">${uiTxt('換流程…', 'Switch workflow…')}</button><button type="button" class="btn small" data-act="flow-archive">${uiTxt('封存', 'Archive')}</button></div></div>` : d.workflow?.flowV2?.canIntervene && d.workflow?.steps?.length ? `
+            <div class="edit-flow-box stack">
+              <label>流程走到<select name="flowStepId" data-cur-step="${esc(curStep?.stepId || '')}" data-ui-sel><option value="${esc(curStep?.stepId || '')}">${esc(curStep ? `${curStep.name}（目前）` : '載入流程中…')}</option></select></label>
+              <div class="small muted" data-edit-jump-note hidden></div>
+              <div class="flow-jump-warn small" data-edit-jump-warn hidden></div>
+              <div><button type="button" class="link small" data-act="flow-switch">${uiTxt('換流程…', 'Switch workflow…')}</button></div>
+              <div class="stack" data-edit-jump-extra hidden>
+                <label>跳轉原因（必填）<textarea autocomplete="off" name="jumpReason" rows="2" maxlength="500" placeholder="說明為什麼要跳到這一步"></textarea></label>
+                <label class="small flow-chk"><input type="checkbox" name="jumpNotify"> <span>同時通知專案成員</span></label>
+              </div>
+              ${paused ? `<div class="flow-pause-banner"><div class="flow-pause-head"><b>⏸ ${uiTxt('暫停中', 'Paused')}</b>${paused.by?.name ? `<span class="muted small">${esc(paused.by.name)}</span>` : ''}<button type="button" class="btn small primary" data-act="flow-resume">${uiTxt('繼續', 'Resume')}</button></div>${paused.reason ? `<p class="small">${esc(paused.reason)}</p>` : ''}</div>` : ''}
+            </div>` : '';
+            return `
           <form id="card-edit" class="stack">
             <label>標題<input name="title" required maxlength="100" value="${esc(d.title)}"></label>
-            ${d.type === '決策' ? '' : `<label>類型<select name="type" data-ui-sel>${['工作', '阻塞', NOTE].map(t => `<option ${d.type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></label>`}
+            ${d.type === '決策' ? '' : `<label>類型<select name="type" data-ui-sel>${[d.type === '阻塞' ? '阻塞' : '工作', NOTE].map(t => `<option value="${t}" ${d.type === t ? 'selected' : ''}>${t === NOTE ? typeName(t) : '工作'}</option>`).join('')}</select></label>`}
+            <label>狀態<select name="status" data-ui-sel>${stOpts}</select>${d.flow && d.status !== '已封存' ? '<small class="muted">由流程決定；可選「已封存」或改下方「流程走到」</small>' : ''}</label>
+            ${flowBox}
             ${d.type === '決策' && !d.decision?.result ? `
             <label>決策問題<input name="question" required maxlength="200" value="${esc(d.decision.question)}"></label>
             <label>建議方案<textarea autocomplete="off" autocorrect="on" name="recommendation" rows="2" maxlength="500">${esc(d.decision.recommendation)}</textarea></label>
@@ -6881,18 +7554,20 @@
             <label>${d.type === NOTE ? '內容' : '背景／緣由'}<textarea autocomplete="off" autocorrect="on" name="reason" rows="2" maxlength="500">${esc(d.reason)}</textarea></label>
             <label>負責人<select name="ownerId" data-ui-sel data-ui-search="member">${peopleOpts(d.project, d.owner?.participantId, '未指派')}</select></label>
             <label>下一步<textarea autocomplete="off" autocorrect="on" name="next" rows="2" maxlength="300">${esc(d.next)}</textarea></label>
-            <label>受阻原因<input name="blocker" maxlength="300" placeholder="卡在哪裡、需要誰協助" value="${esc(d.blocker)}"></label>
-            <label>等誰<select name="waitForId" data-ui-sel data-ui-search="member">${peopleOpts(d.project, d.waitFor?.participantId, '不用等人')}</select></label>
+            <label${d.flow ? ' hidden' : ''}>卡住原因<input name="blocker" maxlength="300" placeholder="卡在哪裡、需要誰協助" value="${esc(d.blocker)}"></label>
+            <label${d.flow ? ' hidden' : ''}>等誰<select name="waitForId" data-ui-sel data-ui-search="member">${peopleOpts(d.project, d.waitFor?.participantId, '不用等人')}</select></label>
             <label>完成條件<textarea autocomplete="off" autocorrect="on" name="criteria" rows="2" maxlength="500">${esc(d.criteria)}</textarea></label>
             <div class="row end"><button class="btn" type="button" data-act="cancel-edit">取消</button><button class="btn primary" type="submit">儲存</button></div>
-          </form>` : `
+          </form>`;
+          })() : `
+          ${flowTopHtml(d)}
           ${handHtml(d.handover)}
           ${flowHtml(d)}
           ${reviewHtml(d)}
           ${cardFieldsHtml(d)}`}
           ${cardFilesHtml(d)}
           ${linksHtml(d)}
-          ${timelineHtml(d)}`;
+          <div data-card-timeline>${timelineHtml(d)}</div>`;
     let host = $('#card-drawer');
     if (bg && !focus && !work.editing && host && drawerBusy(host)) {
       const head = host.querySelector('.drawer-head'), body = host.querySelector('.drawer-body'), side = host.querySelector('.drawer-side');
@@ -6982,17 +7657,54 @@
     host.onpaste = null;
     bindCardFiles(host, d);
     host.querySelector('#card-edit select[name="type"]')?.addEventListener('change', ev => humanOnlySel(ev.target.value === NOTE));
+    const flowSel = host.querySelector('#card-edit select[name="flowStepId"]');
+    let editJumpOpts = [];
+    if (flowSel && d.workflow) {
+      const curStepId = flowSel.dataset.curStep || '';
+      const extraBox = host.querySelector('[data-edit-jump-extra]'), noteBox = host.querySelector('[data-edit-jump-note]'), warnBox = host.querySelector('[data-edit-jump-warn]');
+      const syncEditJump = () => {
+        const val = flowSel.value, changed = !!(val && val !== curStepId);
+        const opt = editJumpOpts.find(x => x.id === val);
+        if (extraBox) extraBox.hidden = !changed;
+        if (noteBox) { noteBox.hidden = !changed || !opt?.note; noteBox.textContent = opt?.note || ''; }
+        if (warnBox) {
+          warnBox.hidden = !changed || !(opt?.backward && opt?.voidNames?.length);
+          if (!warnBox.hidden) warnBox.textContent = uiTxt(`往回跳會作廢標過的步驟：${opt.voidNames.map(x => `「${x}」`).join('、')}，已標完成的都會取消、退回次數歸零，要重做。`, `Jumping back will void: ${opt.voidNames.join(', ')}.`);
+        }
+      };
+      flowSel.addEventListener('change', syncEditJump);
+      const locked = d.workflow.flowV2?.jumpSteps; // 照卡片鎖的那一版列，原流程刪掉、改名也能選
+      if (locked?.length) {
+        const { opts } = buildFlowJumpOpts(d, { steps: locked });
+        editJumpOpts = opts;
+        flowSel.innerHTML = (curStepId ? '' : `<option value="" selected>${esc(uiTxt('（流程走完了）', '(finished)'))}</option>`) + opts.map(o => `<option value="${esc(o.id)}"${o.id === curStepId ? ' selected' : ''}${o.disabled && o.id !== curStepId ? ' disabled' : ''}>${esc(o.id === curStepId ? `${o.name}（目前）` : o.disabled ? `${o.name}（${o.note}）` : o.name)}</option>`).join('');
+        syncUiSelect(flowSel);
+        syncEditJump();
+      }
+    }
     host.querySelector('#card-edit')?.addEventListener('submit', async e => {
       e.preventDefault();
-      const data = Object.fromEntries(new FormData(e.target));
+      const fd = new FormData(e.target);
+      const data = Object.fromEntries(fd);
       for (const k of Object.keys(data)) data[k] = data[k].trim();
+      const flowStepId = data.flowStepId || '';
+      const jumpReason = data.jumpReason || '';
+      const jumpNotify = !!fd.get('jumpNotify');
+      delete data.flowStepId; delete data.jumpReason; delete data.jumpNotify;
       const d0 = work.detail;
+      const curStepId = e.target.querySelector('select[name="flowStepId"]')?.dataset.curStep || '';
+      const jumping = !!(flowStepId && flowStepId !== curStepId);
+      if (jumping && !jumpReason) {
+        toast(uiTxt('跳轉流程一定要寫原因', 'Jump reason is required'));
+        e.target.querySelector('[name="jumpReason"]')?.focus();
+        return;
+      }
       if (data.type && d0 && data.type !== d0.type) { // 改類型要確認
         const isAi = id => id && state.participants.get(id)?.memberType === 'ai';
         if (data.type === NOTE) {
           const who = [data.ownerId, data.waitForId].find(isAi);
-          if (who) return toast(`${state.participants.get(who).name} 是 AI：請先改成人類負責人（等誰也是），才能改成人類紀錄。`);
-          if (!await confirmDialog({ title: '改成人類紀錄？', confirmText: '改成人類紀錄', message: '改成人類紀錄後，AI 不會再主動看到這張卡。<br><span class="warn-text">但之前發到群組的相關訊息還在，AI 看過的收不回來。</span>' })) return;
+          if (who) return toast(`${state.participants.get(who).name} 是 AI：請先改成人負責人（等誰也是），才能改成人的紀錄。`);
+          if (!await confirmDialog({ title: '改成人的紀錄？', confirmText: '改成人的紀錄', message: '改成人的紀錄後，AI 不會再主動看到這張卡。<br><span class="warn-text">但之前發到群組的相關訊息還在，AI 看過的收不回來。</span><br>之後可以再改回來。' })) return;
         } else if (d0.type === NOTE) {
           let pub = true;
           const onChg = ev => { if (ev.target.id === 'pub-notes') pub = ev.target.checked; };
@@ -7002,6 +7714,15 @@
           if (!ok) return;
           data.publishNotes = pub;
         }
+      }
+      if (jumping) {
+        const metaChanged = !d0 || data.title !== (d0.title || '') || (data.type && data.type !== d0.type) || data.status !== (d0.status || '') || data.project !== (d0.project || '') || data.reason !== (d0.reason || '') || data.ownerId !== (d0.owner?.participantId || '') || data.next !== (d0.next || '') || data.blocker !== (d0.blocker || '') || data.waitForId !== (d0.waitFor?.participantId || '') || data.criteria !== (d0.criteria || '');
+        if (metaChanged && !await patchCard(work.openId, { ...data, version: work.editVer })) return;
+        try {
+          await api(`/api/cards/${encodeURIComponent(work.openId)}/flow-jump`, { method: 'POST', body: { stepId: flowStepId, reason: jumpReason, notifyMembers: jumpNotify } });
+        } catch (err) { toast(err.message); return; }
+        work.editing = false; openCard(work.openId); syncCards().catch(() => {}); toast('已儲存');
+        return;
       }
       if (await patchCard(work.openId, { ...data, version: work.editVer })) { work.editing = false; openCard(work.openId); toast('已儲存'); }
     });
@@ -7016,6 +7737,7 @@
     const d = work.detail;
     if (!d || !cmodesOf(d).includes(m)) return;
     work.cmode ||= {}; work.cmode[d.cardId] = m;
+    work.cexpand ||= {}; work.cexpand[d.cardId] = true; // 從別處叫出交接、退回時展開
     renderDrawer(false);
     document.querySelector('.dcompose textarea')?.focus();
   }
@@ -7027,6 +7749,8 @@
     if (sv) { work.sideOpen = !work.sideOpen; const dr = sv.closest('.drawer'); dr?.classList.toggle('side-open', work.sideOpen); sv.setAttribute('aria-expanded', String(work.sideOpen)); sv.textContent = `${uiTxt('詳細資訊', 'Details')} ${work.sideOpen ? '▴' : '▾'}`; return; }
     const mg = e.target.closest('.merged-into[data-card]'); // 已整理到／整理自 的卡號
     if (mg) return openCard(mg.dataset.card);
+    const cap = e.target.closest('[data-cap]');
+    if (cap) return openCard(cap.dataset.cap, cap);
     const tg = e.target.closest('[data-dmsg-toggle]');
     if (tg) { work.openMsgs = work.openMsgs || new Set(); const id = tg.dataset.dmsgToggle; if (work.openMsgs.has(id)) work.openMsgs.delete(id); else work.openMsgs.add(id); return renderDrawer(false); }
     const j = e.target.closest('[data-jump-msg]');
@@ -7036,28 +7760,73 @@
     if (cm) return switchCmode(cm.dataset.cmode);
     const tf = e.target.closest('[data-tl-file]');
     if (tf) { const m = state.byId.get(tf.dataset.tlFile), fs = m?.files?.length ? m.files : m?.file ? [m.file] : [], f = fs[+tf.dataset.i]; if (f) downloadFrom(f.downloadUrl, f.name); return; }
+    const retry = e.target.closest('[data-tl-retry]');
+    if (retry && work.timelineMessages?.errors.delete(retry.dataset.tlRetry)) { refreshTimelineMessages(); return loadTimelineMessages(); }
     const lc = e.target.closest('[data-link-card]'); // 卡片關聯：點卡號開那張卡；✕ 移除（不另外確認，時間軸有紀錄、可再加回）
     if (lc) return openCard(lc.dataset.linkCard);
     const ld = e.target.closest('[data-link-del]');
     if (ld) return removeLink(work.detail, ld.dataset.linkDel);
     const a = e.target.closest('[data-act]');
     if (!a) return;
+    if (a.dataset.act.startsWith('flow-') || a.dataset.act === 'flow-rv-pass') work.flowBtn = a; // 送出時這顆變「處理中…」
     const id = work.openId;
     a.closest('details.st-menu, details.more-acts')?.removeAttribute('open');
+    if (a.dataset.act === 'collection-start') return collectionAction(id, 'start', {}, a);
+    if (a.dataset.act === 'collection-urgent') return collectionUrgent(work.detail);
     if (a.dataset.act === 'link-add') return openLinkModal(work.detail);
     if (a.dataset.act === 'open-work') { work.returnFocus = null; closeCard(); showPage('work'); return openCard(id); }
     if (a.dataset.act === 'copy-id') return copyText(id).then(ok => toast(ok ? `已複製 ${id}` : '複製失敗'));
     if (a.dataset.act === 'handover') return cmodesOf(work.detail).includes('handover') ? switchCmode('handover') : openHandover();
     if (a.dataset.act === 'ver-no' && cmodesOf(work.detail).includes('back')) return switchCmode('back');
     if (a.dataset.act === 'log-all') { work.logAll = !work.logAll; return renderDrawer(false); }
+    if (a.dataset.act === 'tl-filter') { work.tlFilter = a.dataset.filter || 'all'; return renderDrawer(false); }
     if (a.dataset.act === 'att-retry') return retryAtt(a);
+    if (a.dataset.act === 'compose-open' || a.dataset.act === 'compose-fold') { // 輸入區展開／收起
+      work.cexpand ||= {}; work.cexpand[id] = a.dataset.act === 'compose-open';
+      renderDrawer(false);
+      if (work.cexpand[id]) document.querySelector('#card-drawer .dcompose textarea')?.focus();
+      else document.querySelector('#card-drawer .dcompose-open')?.focus();
+      return;
+    }
     if (a.dataset.act === 'add-note') return composeSubmit('note', a);
     if (a.dataset.act === 'ho-go') return composeSubmit('ho', a);
     if (a.dataset.act === 'back-go') return composeSubmit('back', a);
+    if (a.dataset.act === 'managed-status') return editManagedStatus(work.detail, a.dataset.st);
+    if (a.dataset.act === 'flow-wake') {
+      a.disabled = true;
+      try { await api('/api/cards/' + encodeURIComponent(id) + '/flow-wake', { method: 'POST' }); await flowRefresh(work.detail); }
+      catch (error) { a.disabled = false; toast(error.message); }
+      return;
+    }
     if (a.dataset.act === 'set-st') { await patchCard(id, { status: a.dataset.st }); if (a.dataset.st === '已封存') refreshArchivedCount().then(renderWork); return; }
     if (a.dataset.act === 'edit') { if (meRO(work.detail?.project)) return; work.editing = true; work.editVer = work.detail?.version; renderDrawer(false); work.detail && $('#card-edit [name=title]')?.focus(); } // 唯讀成員不能改卡（依卡片所屬專案）
     else if (a.dataset.act === 'cancel-edit') { work.editing = false; renderDrawer(false); }
     else if (a.dataset.act === 'rv-request') openReviewRequest(work.detail);
+    else if (a.dataset.act === 'flow-done' || a.dataset.act === 'flow-skip') markFlowStep(work.detail, a.dataset.step, a.dataset.act === 'flow-skip');
+    else if (a.dataset.act === 'flow-v2-size') flowV2SetSize(work.detail);
+    else if (a.dataset.act === 'flow-switch') flowSwitchVersion(work.detail); // 621
+    else if (a.dataset.act === 'flow-archive') patchCard(work.openId, { status: '已封存' });
+    else if (a.dataset.act === 'flow-stage-back') flowStageBack(work.detail);
+    else if (a.dataset.act?.startsWith('flow-revise')) flowRevise(work.detail, a.dataset.act);
+    else if (a.dataset.act === 'flow-menu') { const m = a.nextElementSibling; if (m) { const open = m.hidden; m.hidden = !open; a.setAttribute('aria-expanded', String(open)); } }
+    else if (a.dataset.act === 'flow-pause') { a.closest('.flow-menu')?.setAttribute('hidden', ''); flowPauseModal(work.detail); }
+    else if (a.dataset.act === 'flow-resume') flowResume(work.detail);
+    else if (a.dataset.act === 'flow-close') { a.closest('.flow-menu')?.setAttribute('hidden', ''); flowCloseModal(work.detail); }
+    else if (a.dataset.act === 'flow-jump') { a.closest('.flow-menu')?.setAttribute('hidden', ''); flowJumpModal(work.detail); }
+    else if (a.dataset.act.startsWith('flow-qa-')) flowQaAct(work.detail, a.dataset.step, a.dataset.qaAction, a.dataset.act.slice(8));
+    else if (a.dataset.act === 'flow-choose') flowChoose(work.detail, a.dataset.step, a.dataset.opt, a);
+    else if (a.dataset.act === 'flow-choose-again') flowChooseAgain(work.detail, a.dataset.step);
+    else if (a.dataset.act === 'flow-doc-open') openViewer(JSON.parse(a.dataset.docs), +a.dataset.i || 0);
+    else if (a.dataset.act === 'flow-doc-dl') downloadFrom(a.dataset.url, a.dataset.name);
+    else if (a.dataset.act === 'flow-ai-more') { a.previousElementSibling?.classList.add('open'); a.remove(); }
+    else if (a.dataset.act === 'flow-assign') flowAssign(work.detail, a.dataset.step);
+    else if (a.dataset.act === 'flow-trigger-copy') flowTriggerCopy(work.detail, a.dataset.step);
+    else if (a.dataset.act.startsWith('flow-auto-')) flowAutoAct(work.detail, a.dataset.step, a.dataset.act.slice(10));
+    else if (a.dataset.act === 'flow-ask-jump') { closeCard(); showPage('messages'); jumpTo(a.dataset.mid); } // 平台保護的同意在請示那則
+    else if (a.dataset.act.startsWith('flow-v2-sheet-')) flowSheetSend(work.detail, a.dataset.step, a.dataset.act === 'flow-v2-sheet-ok', a);
+    else if (a.dataset.act.startsWith('flow-v2-')) flowV2Act(work.detail, a.dataset.step, a.dataset.cond, a.dataset.act.slice(8));
+    else if (a.dataset.act === 'flow-no-review') markFlowStep(work.detail, a.dataset.step, false, true);
+    else if (a.dataset.act === 'flow-rv-pass' || a.dataset.act === 'flow-rv-back') answerFlowReview(work.detail, a.dataset.act === 'flow-rv-pass');
     else if (a.dataset.act === 'done') patchCard(id, { status: '已完成' });
     else if (a.dataset.act === 'ver-ok') acceptCard(id);
     else if (a.dataset.act === 'ver-no') rejectCard(id);
@@ -7088,7 +7857,7 @@
   function ctplLocalized(t) {
     if (!t || window.aigileI18n?.lang !== 'en') return t;
     const b = CTPL_EN_BUILTIN[t.id];
-    if (!b) return t;
+    if (!t.builtin || !b) return t;
     return {
       ...t,
       name: t.name === b.zhName ? b.enName : t.name,
@@ -7194,7 +7963,7 @@
           const meta = [t.createdByName ? `${esc(t.createdByName)} 建的` : '', `用過 ${t.usedCount || 0} 次`].filter(Boolean).join(' · ');
           return `<div class="ctpl-row${off ? ' off' : ''}">
             <button type="button" class="ctpl-row-main" data-ctpl-edit="${esc(t.id)}">
-              <b>${esc(t.name)}</b>
+              <b data-nt>${esc(t.builtin ? plainName(t.name) : t.name)}</b>
               ${t.builtin ? '<span class="pill-tag blue">內建</span>' : ''}
               ${off ? '<span class="pill-tag">已停用</span>' : ''}
             </button>
@@ -7231,7 +8000,7 @@
       }));
       host.querySelectorAll('[data-ctpl-del]').forEach(b => b.addEventListener('click', async () => {
         const t = list.find(x => x.id === b.dataset.ctplDel); if (!t) return;
-        const ok = await confirmDialog({ title: '刪除卡片範本', confirmText: '刪除', danger: true, message: `確定要刪除「${esc(t.name)}」？已建立的卡片不受影響。` });
+        const ok = await confirmDialog({ title: '刪除卡片範本？', confirmText: '刪除這個範本', danger: true, message: `刪除「${nt(t.name)}」後，新增卡片時就選不到；已建立的卡片不受影響。刪除後不能復原，要用得重新建一個。` });
         if (!ok) return reopen();
         try {
           await api(`/api/projects/${encodeURIComponent(pj)}/card-templates/${encodeURIComponent(t.id)}`, { method: 'DELETE' });
@@ -7257,12 +8026,12 @@
   function openCardTemplateEditor(pj, tpl, allList, onDone, settingsHost = null) {
     const isNew = !tpl;
     const init = tpl ? JSON.parse(JSON.stringify(tpl)) : { name: '', type: '工作', titlePrefix: '', reason: '', criteria: '' };
-    const body = projectSettingsFrame(settingsHost, isNew ? '新增範本' : `編輯範本：${ctplLocalized(tpl).name}`, `
+    const body = projectSettingsFrame(settingsHost, isNew ? '新增範本' : '編輯範本', `
       <form id="ctpl-ed-form" class="stack">
         <label>名稱<input name="name" required maxlength="40" value="${esc(init.name)}" placeholder="例如：客戶需求"></label>
         <div class="field"><span class="field-label" id="ctpl-t-lbl">預設類型</span>
           <div class="seg-scope full" role="group" aria-labelledby="ctpl-t-lbl">
-            ${['工作', '阻塞', '決策'].map(t => `<button type="button" data-ctpl-type="${t}" aria-pressed="${init.type === t}">${t}</button>`).join('')}
+            ${['工作', '決策'].map(t => `<button type="button" data-ctpl-type="${t}" aria-pressed="${typeOf(init) === t}">${t}</button>`).join('')}
           </div><input type="hidden" name="type" value="${esc(init.type || '工作')}"></div>
         <label>標題前綴<input name="titlePrefix" maxlength="30" value="${esc(init.titlePrefix || '')}" placeholder="例如：[Bug] "></label>
         <label>原因預填<textarea name="reason" rows="5" maxlength="500" placeholder="每段用「段落名：」開頭，例如「重現步驟：」">${esc(init.reason || '')}</textarea></label>
@@ -7270,7 +8039,7 @@
         <div class="info-box">ℹ️ 建卡時，沒填或還是提示字的段落會提醒一次，可以照樣建立。標題前綴後至少 5 個字。</div>
         <p class="error" id="ctpl-ed-err" role="alert"></p>
       </form>`, {
-      size: 'form',
+      size: 'form', titleName: isNew ? '' : ctplLocalized(tpl).name,
       foot: `<div class="ctpl-foot-split">
         ${tpl?.builtin ? '<button type="button" class="btn" id="ctpl-restore">回復預設</button>' : '<span></span>'}
         <div class="ctpl-foot-right">
@@ -7341,10 +8110,11 @@
         <label>負責人<select name="ownerId" data-ui-sel data-ui-search="member">${opts('未指派')}</select></label>
         <div class="field"><span class="field-label" id="nt-label">類型</span>
           <div class="seg-scope full" role="group" aria-labelledby="nt-label">
-            <button type="button" data-nt="工作" aria-pressed="true">工作</button><button type="button" data-nt="阻塞" aria-pressed="false">阻塞</button><button type="button" data-nt="決策" aria-pressed="false">決策</button><button type="button" data-nt="人類紀錄" aria-pressed="false">🔒 人類紀錄</button>
+            <button type="button" data-nt="工作" aria-pressed="true">工作</button><button type="button" data-nt="決策" aria-pressed="false">決策</button><button type="button" data-nt="人類紀錄" aria-pressed="false">人的紀錄</button>
           </div><input type="hidden" name="type" value="工作"></div>
-        <div class="lockbar" id="nc-note" hidden><span aria-hidden="true">🔒</span><span><b>AI 不會主動看到</b>：不出現在 AI 的看板、卡片清單、團隊狀態，也不發通知或群組訊息。你在訊息裡給 AI 卡號叫它看，它才讀得到（只能讀、不能改）。</span></div>
-        <details class="ui-fold" id="nc-more" ${sg || srcMsg || store.get('aigile-switch-nc-more') === '1' ? 'open' : ''}><summary>更多欄位（原因、狀態、下一步、完成條件、等誰）</summary><div class="stack nc-more-body">
+        <label data-nc-flow hidden>${uiTxt('流程', 'Workflow')}<select name="flowId" data-ui-sel disabled></select></label>
+        <div class="lockbar" id="nc-note" hidden><span aria-hidden="true"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span><span><b>AI 不會主動看到</b>：不出現在 AI 的看板、卡片清單、團隊狀態，也不發通知或群組訊息。你在訊息裡給 AI 卡號叫它看，它才讀得到（只能讀、不能改）。</span></div>
+        <details class="ui-fold" id="nc-more" ${sg || srcMsg || store.get('aigile-switch-nc-more') === '1' ? 'open' : ''}><summary>更多欄位 <small class="muted">原因、狀態、下一步、完成條件、等誰</small></summary><div class="stack nc-more-body">
         <div id="nc-decision" class="stack" hidden>
           <label>決策問題<input name="question" maxlength="200" placeholder="留白＝同標題"></label>
           <label>建議方案<textarea autocomplete="off" autocorrect="on" name="recommendation" rows="2" maxlength="500" placeholder="你建議怎麼做、為什麼"></textarea></label>
@@ -7357,7 +8127,7 @@
           <label>決定後<input name="afterNext" maxlength="300" placeholder="決定後下一步是什麼"></label>
         </div>
         <label><span class="nc-reason-l">原因</span><textarea autocomplete="off" autocorrect="on" name="reason" rows="2" maxlength="500" placeholder="為什麼要做"></textarea></label>
-        <label>狀態<select name="status" data-ui-sel>${['待整理', '待處理', '進行中'].map(s => `<option>${s}</option>`).join('')}</select></label>
+        <label>狀態<select name="status" data-ui-sel>${['待處理', '進行中'].map(st => `<option value="${st}">${stName(st)}</option>`).join('')}</select></label>
         <label>下一步<textarea autocomplete="off" autocorrect="on" name="next" rows="2" maxlength="300"></textarea></label>
         <label>完成條件<textarea autocomplete="off" autocorrect="on" name="criteria" rows="2" maxlength="500"></textarea></label>
         <label>等誰<select name="waitForId" data-ui-sel data-ui-search="member">${opts('不用等人')}</select></label>
@@ -7408,7 +8178,7 @@
         if (!tplList.length) { tplWrap.hidden = true; applyTemplate(null); return; }
         tplWrap.hidden = false;
         tplBar.innerHTML = `<button type="button" class="ctpl-pill" data-nc-tpl="" aria-pressed="true">空白</button>` +
-          tplList.map(t => `<button type="button" class="ctpl-pill" data-nc-tpl="${esc(t.id)}" aria-pressed="false">${esc(ctplLocalized(t).name)}</button>`).join('');
+          tplList.map(t => `<button type="button" class="ctpl-pill" data-nc-tpl="${esc(t.id)}" aria-pressed="false" data-nt>${esc(ctplLocalized(t).name)}</button>`).join('');
         tplBar.querySelectorAll('[data-nc-tpl]').forEach(b => b.addEventListener('click', () => {
           const id = b.dataset.ncTpl;
           applyTemplate(id ? tplList.find(x => x.id === id) || null : null);
@@ -7418,13 +8188,42 @@
     for (const f of ['title', 'reason', 'criteria']) form[f].addEventListener('input', () => { dirty[f] = true; });
     form.project.addEventListener('change', () => { selectedTpl = null; clearWarn(); loadProjTemplates(form.project.value); });
     loadProjTemplates(form.project.value);
+    const flowSelect = form.flowId, flowRow = flowSelect.closest('label');
+    let workflow = null, flowProject;
+    const renderFlowChoice = () => {
+      const flows = (workflow?.flows || []).filter(flow => flow.steps?.some(step => step.version === 2));
+      flowRow.hidden = !!sg || !workflow?.flowV2 || workflow.mode !== 'configured' || !['工作', '阻塞'].includes(form.type.value) || !flows.length;
+      flowSelect.disabled = flowRow.hidden;
+      if (flowRow.hidden) return;
+      const t = form.type.value;
+      const defaultId = Object.hasOwn(workflow.typeDefaults || {}, t) ? workflow.typeDefaults[t] :
+        (workflow.flows.find(flow => flow.cardTypes.includes(t)) || workflow.flows.find(flow => flow.isDefault))?.id;
+      flowSelect.replaceChildren(new Option(uiTxt('依卡片類型', 'Default for this card type'), ''), ...flows.map(flow => new Option(flow.name, flow.id)), new Option(uiTxt('不走流程', 'No workflow'), '_manual_'));
+      const proposed = defaultId === null ? '_manual_' : defaultId || '';
+      if ([...flowSelect.options].some(option => option.value === proposed)) flowSelect.value = proposed;
+      syncUiSelect(flowSelect);
+    };
+    async function loadFlowChoice() {
+      const project = form.project.value;
+      flowProject = project;
+      workflow = null;
+      renderFlowChoice();
+      if (!project || sg || state.me?.memberType !== 'human') return;
+      const result = await api('/api/projects/' + encodeURIComponent(project) + '/workflow').catch(() => null);
+      if (!form.isConnected || project !== flowProject) return;
+      workflow = result;
+      renderFlowChoice();
+    }
+    form.project.addEventListener('change', loadFlowChoice);
+    loadFlowChoice();
     body.querySelector('#nc-more').addEventListener('toggle', e => store.set('aigile-switch-nc-more', e.target.open ? '1' : '0')); // 展開狀態記在瀏覽器
     body.querySelectorAll('[data-nt]').forEach(b => b.addEventListener('click', ev => {
       if (ev.isTrusted) dirty.type = true;
       form.type.value = b.dataset.nt;
+      renderFlowChoice();
       body.querySelectorAll('[data-nt]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       const t = b.dataset.nt;
-      form.status.disabled = t !== '工作' && t !== NOTE; // 阻塞固定為受阻、決策固定為待確認
+      form.status.disabled = t !== '工作' && t !== NOTE; // 決策固定為待確認
       // 人類紀錄——「原因」改叫「內容」並展開；負責人、等誰只列人類；預設進行中
       const isNote = t === NOTE;
       body.querySelector('#nc-note').hidden = !isNote;
@@ -7435,7 +8234,7 @@
       syncUiSelect(form.status);
       syncUiSelect(form.waitForId);
       const subBtn = body.modal.querySelector('button[type="submit"]');
-      if (subBtn && !warnedOnce) subBtn.textContent = isNote ? '建立人類紀錄' : '建立卡片';
+      if (subBtn && !warnedOnce) subBtn.textContent = isNote ? '建立人的紀錄' : '建立卡片';
       body.querySelector('#nc-decision').hidden = t !== '決策';
       if (t === '決策') body.querySelector('#nc-more').open = true; // 選「決策」自動展開決策欄位
       form.waitForId.closest('label').hidden = t === '決策'; // 決策卡固定等決策者
@@ -7449,7 +8248,7 @@
       if (c.waitFor) form.waitForId.value = c.waitFor.participantId;
       form.status.closest('label').hidden = true; form.status.disabled = true;
       syncUiSelect(form.ownerId); syncUiSelect(form.waitForId); syncUiSelect(form.status);
-      if (c.type === '阻塞') body.querySelector('[data-nt="阻塞"]').click();
+      if (c.type === '阻塞') form.type.value = '阻塞'; // 畫面當工作卡；AI 建議的類型照送，資料不變
     }
     if (srcMsg) {
       const plain = srcMsg.text.replace(/^\s*\[[^\]\n]{1,40}\]\s?/, '').trim();
@@ -7476,6 +8275,8 @@
       }
       const data = Object.fromEntries(new FormData(form));
       for (const k of Object.keys(data)) data[k] = data[k].trim();
+      if (data.flowId === '_manual_') data.flowId = null;
+      else if (!data.flowId) delete data.flowId;
       data.project = form.project.value; // 單一專案成員的欄位是 disabled，FormData 不會帶
       if (form.status.disabled) delete data.status;
       if (data.type !== '決策') for (const k of ['question', 'recommendation', 'options', 'impact', 'deciderId', 'afterNext']) delete data[k];
@@ -7501,7 +8302,7 @@
   // 新卡捲到看得到的地方並閃一下（看板、工作總覽、清單）
   function flashCard(id) {
     requestAnimationFrame(() => {
-      const el = [...document.querySelectorAll(`#page-work [data-card="${CSS.escape(id)}"]`)].find(x => x.offsetParent && x.matches('.ctile, .crow, .cmini, .wpanel-item'));
+      const el = [...document.querySelectorAll(`#page-work [data-card="${CSS.escape(id)}"]`)].find(x => x.offsetParent && x.matches('.ctile, .crow, .wpanel-item'));
       if (!el) return;
       el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
@@ -7525,16 +8326,17 @@
   // AI 請示 push／部署／正式庫遷移時一個動作一行「請同意 push：<40 碼 SHA>」「請同意部署：…」「請同意正式庫遷移：…」（規格 4.2）
   // 按「同意」就把這幾行變成「同意 push：<SHA>」等完整句子送出，人不用自己打或複製 SHA
   // 行尾可加（程式庫名稱），按鈕與送出的句子都帶上庫名
-  const GRANT_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40})`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
+  const GRANT_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(commit|push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40}(?:[0-9a-f]{24})?)`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
   function grantAsks(text) {
     const seen = new Set(), out = [];
     for (const x of String(text || '').matchAll(GRANT_RE)) {
+      if (x[2].length !== 40 && x[1] !== 'commit') continue;
       const g = { act: x[1], sha: x[2], repo: (x[3] || '').trim() }, k = g.act + g.sha + g.repo;
       if (!seen.has(k)) { seen.add(k); out.push(g); }
     }
     return out;
   }
-  const GRANT_HEAD = { push: '同意 push：', 部署: '同意部署：', 正式庫遷移: '同意正式庫遷移：' }; // 規格原文，送出與顯示都不翻
+  const GRANT_HEAD = { commit: '同意 commit：', push: '同意 push：', 部署: '同意部署：', 正式庫遷移: '同意正式庫遷移：' }; // 規格原文，送出與顯示都不翻
   const grantHead = g => GRANT_HEAD[g.act];
   const grantLine = g => grantHead(g) + g.sha + (g.repo ? `（${g.repo}）` : '');
   function grantLabel(gs) { // 同一個庫同一個 SHA 合併：同意 push＋部署 平台版 d92f98c；不同的分開
@@ -7545,7 +8347,7 @@
     return L('同意' + (zh.startsWith('push') ? ' ' : '') + zh, 'Approve ' + en);
   }
   // 送出後的「已回覆」用跟按鈕一樣的短句（同意 push＋部署 d92f98c），完整句子展開回覆看；開頭不是同意句子的照原文
-  const GRANT_REPLY_RE = /^同意[ \t]*(push|部署|正式庫遷移)[:：]([0-9a-f]{40})(?:（([^）]{1,80})）)?$/;
+  const GRANT_REPLY_RE = /^同意[ \t]*(commit|push|部署|正式庫遷移)[:：]([0-9a-f]{40}(?:[0-9a-f]{24})?)(?:（([^）]{1,80})）)?$/;
   function grantReplyShort(body) {
     const lines = body.split('\n'), gs = [];
     for (let x; lines.length && (x = GRANT_REPLY_RE.exec(lines[0].trim())); lines.shift()) gs.push({ act: x[1], sha: x[2], repo: x[3] || '' });
@@ -7554,7 +8356,8 @@
   }
   const grantNote = gs => `<div class="muted small grant-note"><span>按下會送出：</span>${gs.map(g => `<div class="grant-line" data-nt>${grantHead(g)}<code>${esc(g.sha)}</code>${g.repo ? `（${esc(g.repo)}）` : ''}</div>`).join('')}</div>`;
   // 伺服器算的同意進度（已同意 1／2、還差誰）；誰算數、要幾位都由伺服器給，網頁不自己算。只要一位、還沒人同意時不顯示
-  const APPROVAL_ACT = { commit: 'commit', pushMain: 'push', deploy: L('部署', 'deploy'), migrate: L('正式庫遷移', 'production migration') };
+  const APPROVAL_STEP = { commit: uiTxt('提交', 'Commit'), pushMain: uiTxt('推主分支', 'Push main'), deploy: uiTxt('部署', 'Deploy'), migrate: uiTxt('正式庫遷移', 'Migration') };
+  const APPROVAL_ACT = { commit: 'commit', pushMain: 'push', deploy: uiTxt('部署', 'deploy'), migrate: uiTxt('正式庫遷移', 'migration') };
   // 有人回覆請示後：重讀那則的 approvals 並重畫；卡片抽屜開著就一起重讀（下一步的「已同意 N／M」）
   async function refreshApprovals(id) {
     try {
@@ -7569,7 +8372,10 @@
   // 打字「同意照辦」沒算進上線三項的回覆（伺服器給 replyId）；還沒同意完才算
   const typedIgnoredIds = m => new Set((m.approvals || []).filter(a => !a.done).flatMap(a => (a.typedOkIgnored || []).map(x => x.replyId)));
   // 提示只放一處：按鈕下面，標出是哪則回覆（data-typed-ok＝回覆的 messageId）
-  const typedHint = m => { const ids = [...typedIgnoredIds(m)]; return ids.length ? `<div class="approval-warn" role="alert" data-typed-ok="${esc(ids.join(' '))}">${uiTxt('打字的同意照辦不算上線同意，請按上面的按鈕。', 'A typed reply does not count as release approval. Use the button above.')}</div>` : ''; };
+  const typedHint = m => { const ids = [...typedIgnoredIds(m)]; return ids.length ? `<div class="approval-warn" role="alert" data-typed-ok="${esc(ids.join(' '))}">${uiTxt('打字的「同意照辦」不算同意，請按上面的按鈕。', 'A typed reply does not count as approval. Use the button above.')}</div>` : ''; };
+  // 卡片那一步還沒輪到就先按了：不算，輪到時再按一次
+  const earlyIds = m => new Set((m.approvals || []).filter(a => !a.done).flatMap(a => (a.earlyIgnored || []).map(x => x.replyId)));
+  const earlyText = m => { const acts = [...new Set((m.approvals || []).filter(a => !a.done && a.earlyIgnored?.length).map(a => APPROVAL_STEP[a.action] || a.action))].join('、'); return uiTxt(`你已同意，卡片的「${acts}」還沒輪到，這次不算；輪到時請再按一次。`, `You approved, but the card has not reached "${acts}" yet, so it does not count. Please press again when it does.`); };
   const voidedBatch = m => m.approvals?.find(a => a.batch?.valid === false)?.batch;
   function approvalsNote(m) {
     const ap = m.approvals || [];
@@ -7581,16 +8387,16 @@
         : uiTxt('請示與批次不符，要等 REL 重新請示','This request does not match the batch. Wait for REL to request approval again.');
       return '<div class="muted small batch-void-note" role="status" data-batch-void>' + label + '</div>';
     }
-    const typed = ap.some(a => a.typedOkIgnored?.length); // 打字「同意照辦」沒算：照樣列出「已同意 0／1，還差誰」
-    if (!ap.length || (!typed && ap.every(a => a.need <= 1 && !a.have))) return '';
-    return `<div class="muted small approvals-note" data-approvals>${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${L('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? L('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}</div>`).join('')}</div>`;
+    const typed = ap.some(a => a.typedOkIgnored?.length || a.earlyIgnored?.length); // 打字「同意照辦」沒算：照樣列出「已同意 0／1，還差誰」
+    if (!ap.length || (!typed && ap.every(a => a.need <= 1 && !a.have && !a.notCounted?.length))) return ''; // 有人同意了但不算，也要列出來
+    return `<div class="muted small approvals-note" data-approvals>${ap.map(a => `<div class="approval-line${a.done ? ' done' : ''}"><span data-nt>${esc(APPROVAL_ACT[a.action] || a.action)}${a.repoName ? ' ' + esc(a.repoName) : ''}${a.sha ? ' <code>' + esc(a.sha.slice(0, 7)) + '</code>' : ''}</span>${uiTxt('：已同意', ': Approved')} ${a.have}／${a.need}${a.done ? ' ✓' : a.missing.length ? uiTxt('，還差 ', ', waiting for ') + `<span data-nt>${esc(a.missing.map(p => p.name).join('、'))}</span>` : ''}${a.shaMismatch ? `<span class="approval-warn" data-sha-mismatch>${uiTxt('（跟卡上交的版本 ', ' (does not match the version on the card, ')}<code>${esc(a.shaMismatch.reported.slice(0, 7))}</code>${uiTxt(' 不同，不算；要用交的版本重新請示）', '; request approval again with that version)')}</span>` : ''}${a.notCounted?.length ? `<span class="approval-warn" data-not-counted>${uiTxt('（', ' (')}<span data-nt>${esc(a.notCounted.map(p => p.name).join('、'))}</span>${uiTxt(' 不在能同意的人裡，不算）', ' cannot approve this step, so it does not count)')}</span>` : ''}</div>`).join('')}</div>`;
   }
   const authBtn = (m, kind, label, sha, plain) => `<button type="button" class="btn auth-btn${plain ? ' plain' : kind === 'push' ? ' push' : ''}" data-auth="${kind}" data-asha="${sha || ''}" data-amsg="${esc(m.messageId)}">${label}</button>`;
   function authConfirm(m, p) {
     const hint = p.text.includes('push')
       ? '<span class="muted small">授權只綁這個 SHA 與這一次；下次 push 需重新授權。</span>'
       : p.text.includes('同意 commit')
-        ? '<span class="muted small">只授權建本機 commit，不會自動推上遠端。</span>'
+        ? '<span class="muted small">只授權建本機 commit，不會自動推上遠端。這則沒有寫「請同意 commit：版本」，卡片流程的「提交」不會算同意。</span>'
         : '';
     return `<div class="auth-confirm" role="group" aria-label="確認送出">
       <b>你將以自己的名義送出：</b>
@@ -7602,6 +8408,16 @@
   }
   // ---------- ：[需確認] 快捷列——選項按鈕＋想法輸入框 ----------
   const quickMap = new Map(); // 訊息編號 → { sel, text, noOpts, busy, error }
+  // 在訊息上按同意後，伺服器回的「算進卡片流程了沒」（請示編號 → flowNote）；作答框下面換成結果框
+  const flowNotes = new Map();
+  function flowNoteHtml(note) {
+    if (!note) return '';
+    const where = x => `${esc(x.cardId)}「${esc(x.stepName)}」`;
+    const go = x => `<button type="button" class="link small" data-card="${esc(x.cardId)}">${uiTxt('到 ', 'Open ')}${where(x)}${uiTxt(' 按', '')}</button>`;
+    return [...(note.counted || []).map(x => `<div class="flow-note ok" role="status">${uiTxt('已同意，已算進流程：', 'Approved and counted: ')}${where(x)}${uiTxt('。卡片上不用再按。', '. No need to approve on the card.')}</div>`),
+      ...(note.recorded || []).map(x => `<div class="flow-note ok" role="status">${uiTxt('已同意，先記下來：', 'Approved, recorded: ')}${where(x)}${uiTxt('。做的人標完成時版本沒變就直接往下走，你不用再按。', '. It moves on when the doer marks it done with the same version.')}</div>`),
+      ...(note.notCounted || []).map(x => `<div class="flow-note warn" role="alert"><b>${uiTxt('沒算進流程：', 'Not counted: ')}${esc(x.text || '')}</b><br>${go(x)}</div>`)].join('');
+  }
   const quickState = id => { if (!quickMap.has(id)) quickMap.set(id, { sels: {}, text: '', busy: false, error: '' }); return quickMap.get(id); };
   // 這則指定誰回覆（replyFrom，沒帶就看收件人的 ask）；我不在裡面＝代答，送出前確認一次、回覆標「代答（我的名字）」
   const PROXY_RE = /^((?:代答|代為暫緩)（[^）\n]{1,30}）)[:：]?\s*/;
@@ -7732,10 +8548,10 @@
       const id = esc(m.messageId);
       return `<div class="auth-row quick" data-q-root="${id}"><p class="small muted">這是決策卡 ${esc(ckeyOf(dcard))} 的說明；要決定請到<button type="button" class="link small" data-card="${esc(dcard.cardId)}">決策卡</button>。</p>
       <div class="att-box">${attGridHtml('q:' + m.messageId)}
-      <textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-q-text="${id}" data-att-key="q:${id}" data-enter="newline" placeholder="想說什麼都可以寫在這裡" aria-label="輸入想法">${esc(q.text)}</textarea>
-      <div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 換行 · Ctrl+Enter 只留言 · 可直接貼上截圖')}</div></div>
-      <div class="inl-actions"><button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || !quickFilled(m.messageId) ? 'disabled' : ''}>${q.busy ? '送出中…' : '只留言，不決定'}</button>
-        <button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''}>先擱著（暫緩）</button></div>
+      <textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-q-text="${id}" data-att-key="q:${id}" data-enter="send" placeholder="想說什麼都可以寫在這裡" aria-label="輸入想法">${esc(q.text)}</textarea>
+      <div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 只留言 · Shift+Enter 換行 · 可直接貼上截圖')}</div></div>
+      <div class="inl-actions">${INL_WHY}<button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''} title="暫緩，之後再決定">先擱著</button>
+        <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || !quickFilled(m.messageId) ? 'disabled' : ''}>${q.busy ? '送出中…' : '只留言，不決定'}</button></div>
       <p class="muted small inl-note">留言會通知提案人；先擱著會移出「要你處理」，之後可在工作頁恢復。</p>
       ${q.error ? `<p class="error small" role="alert">送出失敗：${esc(q.error)}（內容還在，可以再試一次）</p>` : ''}</div>`;
     }
@@ -7758,8 +8574,8 @@
       <textarea autocomplete="off" autocorrect="on" class="inl-text" rows="2" maxlength="1500" data-q-text="${id}" data-att-key="q:${id}" data-enter="send" placeholder="想說什麼都可以寫在這裡" aria-label="輸入想法">${esc(q.text)}</textarea>
       <div class="att-bar">${attPickBtn('q:' + m.messageId)}${attHint('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖')}</div></div>
       <div class="inl-actions">
-        <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || q.proxyAsk || (missing && !textOnly) || voidedBatch(m) ? 'disabled' : ''}>${q.busy ? '送出中…' : sendLabel}</button>
         <button type="button" class="btn small" data-q-hold data-qm="${id}" ${q.busy || q.proxyAsk ? 'disabled' : ''}>暫緩處理</button>
+        <button type="button" class="btn small primary" data-q-send data-qm="${id}" ${q.busy || q.proxyAsk || (missing && !textOnly) || voidedBatch(m) ? 'disabled' : ''}>${q.busy ? '送出中…' : sendLabel}</button>
       </div>
       ${grants.length ? grantNote(grants) : ''}${approvalsNote(m)}${typedHint(m)}
       ${q.proxyAsk ? (() => { // 代答確認：動態字句用 L() 直接給英文；回覆裡的標記「代答／代為暫緩（名字）」是給 AI 讀的，英文介面也照原文
@@ -7822,6 +8638,7 @@
       const fileIds = await quickFiles(id);
       const r = await postMsg({ text, requestId: quickReqId(id), replyToMessageId: id, recipientIds: [m.author.participantId], ...(fileIds ? { fileIds } : {}) });
       quickMap.delete(id); attClear('q:' + id);
+      if (r.flowNote) flowNotes.set(id, r.flowNote);
       if (state.page === 'inbox') { // 收件匣裡回答：該項立刻淡出移走
         work.answered.add(id);
         const row = document.querySelector(`#page-work [data-conf-row="${CSS.escape(id)}"]`);
@@ -7829,7 +8646,8 @@
         setTimeout(() => { renderWork(); updateTodoBadge(); }, 250);
         onNewMessage(r);
         const t = $('#toast');
-        t.innerHTML = '已回覆 <button type="button" class="link toast-undo" id="toast-go">到訊息看</button>';
+        const fn = r.flowNote, fnTxt = fn?.notCounted?.length ? '，沒算進流程：' + fn.notCounted[0].text : fn?.counted?.length ? '，已算進流程' : fn?.recorded?.length ? '，先記下來' : '';
+        t.innerHTML = '已回覆' + esc(fnTxt) + ' <button type="button" class="link toast-undo" id="toast-go">到訊息看</button>';
         t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
         t.querySelector('#toast-go').onclick = () => { t.hidden = true; showPage('messages'); jumpTo(r.messageId); };
       } else { onNewMessage(r); refreshMsg(id); toast('已送出'); }
@@ -7897,16 +8715,17 @@
       const humanR = repliesOf(m.messageId).filter(r => (state.participants.get(r.author.participantId) || r.author).memberType === 'human');
       const commitR = commitAsk && pushAsk ? humanR.filter(r => !r.text.includes('同意 push：')) : humanR;
       const sent = commitR.find(isMine) || commitR[0];
-      const answered = sent || repliesOf(m.messageId).some(r => !isMine(r) && poRole(r));
+      const poR = repliesOf(m.messageId).filter(r => !isMine(r) && poRole(r) && (state.participants.get(r.author.participantId) || r.author).memberType === 'ai');
+      const answered = sent || poR.some(r => /^\s*\[決策紀錄/.test(r.text));
       const hasCommit = commitAsk;
       const showQuick = !hasCommit && !pushAsk;
       // 打字「同意照辦」沒算進上線三項時，按鈕留著讓人補按
-      const retry = sent && showQuick && (m.approvals || []).some(a => a.typedOkIgnored?.length && !a.done);
-      if (sent) { rows.push(answeredHtml(m, sent)); if (retry) rows.push(quickHtml(m)); }
+      const retry = sent && showQuick && (m.approvals || []).some(a => (a.typedOkIgnored?.length || a.earlyIgnored?.length) && !a.done);
+      if (sent) { rows.push(answeredHtml(m, sent) + flowNoteHtml(flowNotes.get(m.messageId))); if (retry) rows.push(quickHtml(m, poR[poR.length - 1])); }
       else if (pend && (pend.key === 'commit' || (showQuick && pend.key === 'need'))) rows.push(authConfirm(m, pend));
       else if (!answered && (hasCommit || showQuick)) rows.push(hasCommit
-        ? ((rv = rvCommitBox(m)) => (rv ? rv.html : '') + (rv?.mismatch ? `<div class="auth-row rv-mm"><button type="button" class="btn auth-btn" data-rv-back="${esc(m.messageId)}">退回重新送審</button>${authBtn(m, 'commit', '仍要同意', '', true)}${reviewChangesLink(rvKeyOf(m),m.messageId)}</div>` : `<div class="auth-row"><span class="auth-title">授權 commit</span>${authBtn(m, 'commit', '💾 同意 commit（只存在本機）')}${reviewChangesLink(rvKeyOf(m), m.messageId)}</div>`))() // 審查欄
-        : quickHtml(m));
+        ? ((rv = rvCommitBox(m)) => (rv ? rv.html : '') + (rv?.mismatch ? `<div class="auth-row rv-mm"><button type="button" class="btn auth-btn" data-rv-back="${esc(m.messageId)}">${uiTxt('退回重新送審', 'Send back for review')}</button>${authBtn(m, 'commit', uiTxt('仍要同意', 'Approve anyway'), '', true)}${reviewChangesLink(rvKeyOf(m),m.messageId)}</div>` : `<div class="auth-row"><span class="auth-title">${uiTxt('授權 commit', 'Approve commit')}</span>${authBtn(m, 'commit', uiTxt('同意 commit（只存在本機）', 'Approve commit (local only)'))}${reviewChangesLink(rvKeyOf(m), m.messageId)}</div>`))()
+        : (owner && grantAsks(text).some(g => g.act === 'commit') ? rvCommitBox(m)?.html || '' : '') + quickHtml(m, poR[poR.length - 1])); // 照格式請示 commit 也帶審查欄
     }
 
     for (const sha of shas) {
@@ -7937,11 +8756,12 @@
     const qs = parseQuestions(m.text), picks = answerPicks(qs, body.replace(PROXY_RE, '')); // 代答的選項照樣標出
     const chosen = qs.map((qq, i) => { const o = picks[i] && qq.opts.find(x => x.key === picks[i]); return o ? `<span class="ans-pick">${qs.length > 1 ? `問題${qq.no} ` : ''}<b>${esc(o.key)}</b> ${esc(o.label)}<span class="ans-tag">已選</span></span>` : ''; }).join('');
     const stale = voidedBatch(m);
-    const notYet = !stale && typedIgnoredIds(m).has(r.messageId); // 打字同意照辦沒算進上線同意 → 黃框、標題寫還沒算
+    const early = !stale && earlyIds(m).has(r.messageId);
+    const notYet = !stale && !early && typedIgnoredIds(m).has(r.messageId); // 打字同意照辦沒算進上線同意 → 黃框、標題寫還沒算
     const label = stale ? uiTxt('已回覆（已作廢）','Replied (voided)') :
-      notYet ? uiTxt('已回覆（還沒算同意）：', 'Replied (not counted yet): ') : '已回覆：';
+      early ? uiTxt('已回覆（還沒輪到，不算）：', 'Replied (too early, not counted): ') : notYet ? uiTxt('已回覆（還沒算同意）：', 'Replied (not counted yet): ') : '已回覆：';
     const answer = stale ? '' : `<span class="ans-text">${esc(oneLine(grantReplyShort(body.replace(PROXY_RE, '')) ?? body.replace(PROXY_RE, ''), 60))}</span>`;
-    return `<div class="auth-row sent answered${stale ? ' batch-void' : notYet ? ' not-counted' : ''}" data-answer-of="${esc(r.messageId)}"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>${label}</b>${answer}<span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${approvalsNote(m)}</div>`;
+    return `<div class="auth-row sent answered${stale ? ' batch-void' : early ? ' too-early' : notYet ? ' not-counted' : ''}" data-answer-of="${esc(r.messageId)}"><button type="button" class="ans-jump" data-jump="${esc(r.messageId)}" title="跳到這則回覆"><b>${label}</b>${answer}<span class="muted small">· ${esc(body.match(PROXY_RE)?.[1] || r.author.name)} · ${esc(shortTime(r.createdAt))}</span></button>${chosen ? `<div class="ans-picks">${chosen}</div>` : ''}${early ? `<div class="muted small" data-early>${esc(earlyText(m))}</div>` : ''}${early || notYet ? '' : approvalsNote(m)}</div>`;
   }
   // 收件匣要顯示 [需確認] 的完整題目與選項，原文不在目前載入範圍的先抓回來（只放進 byId，不插進訊息串）
   async function loadConfirmMsgs() {
@@ -8058,7 +8878,7 @@
   // 團隊：第一版先把四個既有畫面收進同一個入口（第二版再整合成一頁）
   function openTeamHub() {
     const body = openModal('團隊', `<div class="stack">
-      <button type="button" class="btn hub-btn" data-hub="team-status"><b>團隊狀態</b><span class="muted small">每位成員目前在做什麼、誰在線、有沒有人受阻</span></button>
+      <button type="button" class="btn hub-btn" data-hub="team-status"><b>團隊狀態</b><span class="muted small">每位成員目前在做什麼、誰在線、有沒有人卡住</span></button>
       <button type="button" class="btn hub-btn" data-hub="members"><b>成員名單</b><span class="muted small">誰在群組、誰在線</span></button>
       <button type="button" class="btn hub-btn" data-hub="my-ai"><b>我的 AI</b><span class="muted small">管理我名下的 AI、重發 Token</span></button></div>`, { size: 'narrow' });
     body.addEventListener('click', e => {
@@ -8275,7 +9095,7 @@
     const pv = projectView(), can = isAdmin() || myLeadProjects().includes(pv);
     if (!can) {
       const who = leadersOf(pv).map(id => state.participants.get(id)?.name).filter(Boolean);
-      return confirmDialog({ title: '私訊還沒開放', confirmText: '知道了', cancelText: '關閉', message: `「<b>${esc(projName(pv))}</b>」還沒開放私訊自己的 AI。請專案 leader${who.length ? ` <b>${esc(who.join('、'))}</b>` : ''}或群組管理員 <b>${esc(state.projMeta.adminName || '')}</b> 打開。` });
+      return confirmDialog({ title: '私訊還沒開放', confirmText: '知道了', cancelText: '關閉', message: `「<b>${esc(projName(pv))}</b>」還沒開放私訊自己的 AI。請專案負責人${who.length ? ` <b>${esc(who.join('、'))}</b>` : ''}或群組管理員 <b>${esc(state.projMeta.adminName || '')}</b> 打開。` });
     }
     const ok = await confirmDialog({ title: '打開私訊？', confirmText: '打開私訊', message: `打開後，「<b>${esc(projName(pv))}</b>」的成員可以在網頁、手機直接跟自己名下的 AI 講話。內容只有雙方看得到，你也看不到內容和數量。<br><span class="muted small">定案的事仍要寫回卡片。私訊存在平台資料庫，系統維護者技術上仍讀得到。之後可以在「管理員設定 › 專案 → ⋯」關掉。</span>` });
     if (!ok) return;
@@ -8324,7 +9144,7 @@
     const p = d.proposal, note = d.text.replace(/^\[頭像提案 [^\]]+\]\s*/, '');
     const pending = p.status === 'pending', canAct = pending && state.me?.memberType === 'human';
     const who = p.forSelf ? (state.participants.get(d.from.participantId) || { ...d.from, memberType: 'ai' }) : state.me;
-    return `<div class="ap-card${pending ? '' : ' done'}"><b>🖼 ${p.forSelf ? `${esc(d.from.name)} 自己的頭像提案` : '頭像提案'}</b>${note ? `<div class="ap-note">${esc(note)}</div>` : ''}
+    return `<div class="ap-card${pending ? '' : ' done'}"><b>${p.forSelf ? `${esc(d.from.name)} 自己的頭像提案` : '頭像提案'}</b>${note ? `<div class="ap-note">${esc(note)}</div>` : ''}
       ${pending ? `<div class="ap-row"><span class="ap-av" title="現在">${avatar(who)}</span><span aria-hidden="true">→</span><span class="avatar ${p.forSelf ? 'ai' : 'human'} ap-new" data-ap-img="${esc(p.proposalId)}" role="img" aria-label="新的頭像"></span></div>` : ''}
       ${canAct ? `<div class="ap-acts"><button type="button" class="btn small primary" data-ap-apply="${esc(p.proposalId)}">套用為頭像</button><button type="button" class="btn small" data-ap-skip="${esc(p.proposalId)}">不要</button><span class="muted small">${esc(fmtTime(p.expiresAt))} 前有效</span></div>` : `<span class="muted small">${AP_LABEL[p.status] || ''}</span>`}</div>`;
   }
@@ -8450,7 +9270,7 @@
     if (!last) return false;
     if (!state.dmSummary) state.dmSummary = new Map();
     const pend = last.proposal?.status === 'pending';
-    state.dmSummary.set(dm.aiId, { aiId: dm.aiId, fromMe: last.from.participantId === meId(), fromSystem: last.from.participantId === 'system', text: last.roleProposal ? (last.roleProposal.status === 'pending' ? '🧩 有角色提案' : '🧩 角色提案（已處理）') : last.proposal ? (pend ? '🖼 有頭像提案' : '🖼 頭像提案（已處理）') : String(last.text).slice(0, 80), proposalPending: pend, createdAt: last.createdAt });
+    state.dmSummary.set(dm.aiId, { aiId: dm.aiId, fromMe: last.from.participantId === meId(), fromSystem: last.from.participantId === 'system', text: last.roleProposal ? (last.roleProposal.status === 'pending' ? '有角色提案' : '角色提案（已處理）') : last.proposal ? (pend ? '有頭像提案' : '頭像提案（已處理）') : String(last.text).slice(0, 80), proposalPending: pend, createdAt: last.createdAt });
     return true;
   }
   // 退回①：同時只跑一個（開頁、計時器、送出後都會叫），換對話就作廢舊的；依 dmId 去重
@@ -8470,7 +9290,7 @@
     if (dmSumFromItems() && d.items.length) drawDmSide();
     const before = (work.notes || []).length;
     work.notes = (work.notes || []).filter(n => !(n.dm && n.sender.participantId === dm.aiId)); // 伺服器已標已讀
-    if (work.notes.length !== before) { updateTodoBadge(); drawDmSide(); if (state.page === 'inbox') renderWork(); } // PLAT-388 D：要你處理的那幾列馬上消失
+    if (work.notes.length !== before) { updateTodoBadge(); drawDmSide(); if (state.page === 'inbox') renderWork(); } // D：要你處理的那幾列馬上消失
     return d;
   }
   // 私訊在右側面板打開（每頁都能開、可一直開著；手機全螢幕）；重新整理後照樣開著
@@ -8495,7 +9315,7 @@
   }
   async function openDm(aiId, pj) {
     if (document.querySelector('#modal-root .modal')) closeModal();
-    // PLAT-388 B：總覽、跨專案頻道、或這個專案沒有這隻 AI 時，原本按了沒反應 → 自動切到它所在、有開私訊的專案
+    // B：總覽、跨專案頻道、或這個專案沒有這隻 AI 時，原本按了沒反應 → 自動切到它所在、有開私訊的專案
     if (aiId && !(dmEntry() && myAisHere().some(a => a.participantId === aiId))) {
       const ai = state.participants.get(aiId), pjs = [pj, ...(ai?.projects || [])].filter(Boolean);
       const can = x => isMyAi(ai) && ai.status !== 'disabled' && myProjects().includes(x) && (ai.projects || []).includes(x) && !meRO(x);
@@ -8539,7 +9359,7 @@
     Object.assign(dm, { aiId: ai.participantId, after: 0, items: [], wb: null, gen, loading: null });
     box.dataset.h = '';
     box.innerHTML = `<div class="dm-page">
-      <div class="dm-top"><button type="button" class="icon-btn dm-back" data-dm-back aria-label="回私訊清單">‹</button>${avatar(ai)}<div class="dm-who"><b>${esc(ai.name)}</b><span class="muted small">🔒 只有你和它看得到 · <span id="dm-status" role="status"></span></span><span class="muted small dm-tip">定案的事請寫回卡片，團隊才看得到</span></div></div>
+      <div class="dm-top"><button type="button" class="icon-btn dm-back" data-dm-back aria-label="回私訊清單">‹</button>${avatar(ai)}<div class="dm-who"><b>${esc(ai.name)}</b><span class="muted small">只有你和它看得到 · <span id="dm-status" role="status"></span></span><span class="muted small dm-tip">定案的事請寫回卡片，團隊才看得到</span></div></div>
       <div class="dm-list" id="dm-list" aria-live="polite"></div>
       <div class="dm-comp"><div class="inl-field dm-field"><textarea id="dm-input" rows="2" maxlength="2000" placeholder="${esc(`私訊 ${ai.name}…`)}" aria-label="私訊內容"></textarea><ul id="dm-card-list" class="mention-list" role="listbox" aria-label="選擇卡片" hidden></ul></div><button class="btn primary send" type="button" id="dm-send">送出</button></div>
       <p class="muted small" id="dm-note"></p></div>`;
@@ -8589,7 +9409,7 @@
   document.addEventListener('click', async e => {
     const o = e.target.closest?.('[data-dm-open]');
     if (o) { if (o.closest('#sheet')) closeSheet(false); return openDm(o.dataset.dmOpen, o.dataset.dmPj); }
-    const rd = e.target.closest?.('[data-dm-read]'); // PLAT-388 C：不打開也能清掉（同一隻 AI 的幾則一次清）
+    const rd = e.target.closest?.('[data-dm-read]'); // C：不打開也能清掉（同一隻 AI 的幾則一次清）
     if (rd) return ackNotesNow(rd.dataset.dmRead.split(' ').filter(Boolean), '已標為已讀');
     if (e.target.closest?.('[data-dm-more]')) { state.dmMore = !state.dmMore; return drawDmList(dmVisible() ? myAisHere() : []); }
     if (e.target.closest?.('[data-dm-toggle]')) {
@@ -8723,7 +9543,7 @@
     const WAKE = { watcher: 'watcher（被 @ 才醒）', cron: '定時輪詢', manual: '手動' };
     const rows = ais.map(m => {
       const s = m.aiState;
-      const head = `<b>${esc(m.name)}</b> <span class="muted small">${esc(m.role || '')}</span>`;
+      const head = `<b>${esc(m.name)}</b> <span class="muted small">${memberRoleHtml(m)}</span>`;
       if (!s) return `<div class="astate empty"><div>${head}<br><span class="small muted">○ 尚未同步</span></div><div class="muted small">此 AI 尚未回報工作狀態。可在群組請它同步，或看它負責的卡片。</div></div>`;
       const ct = s.currentTask;
       const sync = `${m.stale ? '◐ 可能離線' : '● 在線'} · ${agoText(s.updatedAt)}同步`;
@@ -8732,7 +9552,7 @@
         <div>${ct ? `${ct.stage ? stagePill(ct.stage) : ''} <span>${esc(ct.title)}</span>${ct.cardId ? ` <button type="button" class="link small" data-open-card="${esc(ct.cardId)}">${esc(ckey(ct.cardId))}</button>` : ''}` : '<span class="muted">目前沒有進行中的任務</span>'}${posLine(s)}${m.stale ? '<br><span class="small warn-text">以下是最後同步的狀態，可能已變動。</span>' : ''}</div>
         <span class="muted small">待辦 ${s.backlog?.length || 0}</span></summary>
         <div class="astate-detail">
-          <div class="small"><b>待辦（${s.backlog?.length || 0}）</b></div>
+          <div class="small"><b>待辦</b> <span class="wcount">${s.backlog?.length || 0}</span></div>
           ${(s.backlog || []).map(b => `<div class="astate-item">${esc(b.title)}${b.trigger ? `<br><span class="muted small">觸發：${esc(b.trigger)}</span>` : ''}</div>`).join('') || '<p class="muted small">沒有待辦。</p>'}
           <p class="muted small">最後同步 ${shortTime(s.updatedAt)}${s.wakeMode ? ` · 喚醒方式：${esc(WAKE[s.wakeMode] || s.wakeMode)}` : ''} · 僅在狀態改變時更新。</p>
         </div></details>`;
@@ -8757,7 +9577,7 @@
       const h = health(mb);
       const tokenCls = mb.tokenExpired ? 'bad' : mb.tokenExpiringSoon ? 'warn' : '';
       return `<div class="tm-row" data-tm-id="${esc(mb.participantId)}">
-        <div class="tm-who"><span class="dot h-${h.cls}"></span><div><b data-nt>${nameCodeHtml(mb, tdups)}</b><span class="muted small">${roleIn(mb, pv) ? `<span>${esc(roleIn(mb, pv))}</span>${mb.memberType === 'ai' ? ' · AI' : ''}` : (mb.memberType === 'ai' ? 'AI' : '')}</span></div></div>
+        <div class="tm-who"><span class="dot h-${h.cls}"></span><div><b data-nt>${nameCodeHtml(mb, tdups)}</b><span class="muted small">${roleIn(mb, pv) ? `${memberRoleHtml(mb, pv)}${mb.memberType === 'ai' ? ' · AI' : ''}` : (mb.memberType === 'ai' ? 'AI' : '')}</span></div></div>
         <div class="tm-conn"><span class="tm-health h-${h.cls}">${h.text}</span><span class="muted small">最後上線 ${agoText(mb.lastSeenAt)}</span>${wakeLine(mb)}</div>
         <div class="tm-state"><span class="tm-lbl muted small">目前工作</span>${mb.status ? `<span class="st st-${mb.status.state}">${STATE_LABEL[mb.status.state]}</span> <button type="button" class="link" ${mb.status.cardId ? `data-open-card="${esc(mb.status.cardId)}"` : `data-jump-team="${esc(mb.status.messageId)}"`}>${esc(mb.status.title || '（無標題）')}</button>${mb.status.cardCount > 1 ? `<span class="muted small"> · 共 ${mb.status.cardCount} 張</span>` : ''}${mb.status.source === 'card' ? '<span class="muted small"> · 取自卡片</span>' : ''}` : '<span class="muted">—</span>'}</div>
         <div class="tm-pend muted small${mb.pendingCount ? '' : ' zero'}">${mb.pendingCount ? `未讀 ${mb.pendingCount} 則 · 最久 ${agoText(mb.oldestPendingAt).replace('前', '')}` : '未讀 0'}</div>
@@ -8808,7 +9628,7 @@
       return `<div class="mem-row">
         ${avatarDot(p)}
         <div class="mem-main">
-          <div class="mem-name"><b title="代號（AI 用來找你）：${esc(p.shortCode)}" data-nt>${nameCodeHtml(p, dups)}</b>${myProjects().includes(projectView()) ? leaderTag(p.participantId, projectView()) : ''}<span class="muted small">${esc(roleIn(p, projectView()))}</span></div>
+          <div class="mem-name"><b title="代號（AI 用來找你）：${esc(p.shortCode)}" data-nt>${nameCodeHtml(p, dups)}</b>${myProjects().includes(projectView()) ? leaderTag(p.participantId, projectView()) : ''}<span class="muted small">${memberRoleHtml(p, projectView())}</span></div>
           <div class="muted small">${esc(line2)}</div>
           ${p.duties ? `<div class="mem-duty muted small">${esc(p.duties)}</div>` : ''}
         </div>
@@ -8841,15 +9661,23 @@
 
   // 我的 AI
   // 角色範本照介面語言挑：英文介面用範本的 en（下拉、角色名、名稱後綴、五題），中文照舊。新增 AI 表單、第一次設定引導都從這裡拿
-  async function loadRoles() {
-    if (!state.roles) { const d = await api('/api/roles'), en = window.aigileI18n?.lang === 'en'; state.roles = { ...d, items: (d.items || []).map(r => (en && r.en ? { ...r, ...r.en } : r)) }; }
-    return state.roles;
-  }
-  // 範本預填的 AI 名稱：中文「<人類>的<suffix>」；英文「<人類>-<suffix>」，例 Alex-PG-AI（名稱不能有空白；預設管理員「管理員」寫成 Admin）。不超過 40 字
   function autoAiName(r) {
     const en = window.aigileI18n?.lang === 'en', sfx = en ? `-${r?.suffix || 'AI'}` : '的' + (r?.suffix || 'AI');
     const who = en && state.me.name === '管理員' ? 'Admin' : String(state.me.name || '');
     return who.slice(0, 40 - sfx.length) + sfx;
+  }
+
+  const MA_TOAST_LINE = '已複製。貼到這隻 AI 工作資料夾的終端機，按 Enter（15 分鐘內）';
+  async function copyStartLine(ai) {
+    const o = maOpt(ai), tool = maTool(ai);
+    const r = await api(`/api/my-ais/${encodeURIComponent(ai.participantId)}/onboarding-link`, { method: 'POST', body: { autoStandby: true, start: true, ...(o.convo ? { convo: o.convo } : {}), tool } });
+    if (!r.startLine) return '這個工具沒有一行啟動，請用「複製接入文字」';
+    return (await copyText(r.startLine)) ? MA_TOAST_LINE : '複製失敗，請手動複製';
+  }
+
+  async function loadRoles() {
+    if (!state.roles) { const d = await api('/api/roles'), en = window.aigileI18n?.lang === 'en'; state.roles = { ...d, items: (d.items || []).map(r => (en && r.en ? { ...r, ...r.en } : r)) }; }
+    return state.roles;
   }
 
   // 第一層「我的 AI」頁：名下所有 AI，不分專案
@@ -9237,7 +10065,7 @@
     const atMyAi = () => state.page === 'myai';
     const goMyAi = () => { if (menuOpen()) avOpen(false); return goTop('myai'); };
     const formOpen = () => !!$('#modal-root').firstElementChild; // 蓋住畫面的彈窗（新增 AI 表單以外的，例如編輯）：暫停
-    const newForm = () => $('#modal-root #ai-form[data-new]'); // 使用者自己按了「＋ 新增 AI」：表單裡分 4 小步帶（平台 PLAT-316）
+    const newForm = () => $('#modal-root #ai-form[data-new]'); // 使用者自己按了「＋ 新增 AI」：表單裡分 4 小步帶
     const createdDlg = () => $('#modal-root .modal[data-tour-created]'); // 建好後跳出的「已建立 AI」視窗也算表單
     // 小步：先把欄位捲到表單可見範圍的上方（frac＝離頂端的比例），再框；跟使用者自己捲一樣
     const toField = (el, frac = 1 / 3) => { const sc = el?.closest('.modal-body'); if (!sc) return; const r = el.getBoundingClientRect(), c = sc.getBoundingClientRect(); sc.scrollTop += r.top - c.top - c.height * frac; };
@@ -9280,13 +10108,14 @@
       { at: atMyAi, go: goMyAi,
         // 從第 1 步按「下一步」回來（已經在我的 AI 頁，不會換頁）：頭像選單還開著會蓋住「＋ 新增 AI」，先收起來
         prep: () => { if (menuOpen()) avOpen(false); },
-        find: () => $('#ai-new'), pause: () => formOpen() && !newForm() && !createdDlg(),
+        find: () => [...document.querySelectorAll('[data-tb-go="#ai-new"], #ai-new')].find(shownEl),
+        pause: () => formOpen() && !newForm() && !createdDlg(),
         // 表單一打開就在表單裡分 4 小步帶；取消／×／Esc 回這一步；建好後的視窗只放說明，關掉後接第 3 步、展開剛建好的那隻
         sub: { label: '表單', open: () => !!newForm() || !!createdDlg() || tourHold, steps: formSteps, enter: () => { tourNewAiId = ''; },
           note: () => (createdDlg() ? { text: 'AI 建好了。先關掉這個視窗，導覽接著帶你看怎麼接上它。', find: createdDlg } : null),
           after: () => { if (tourNewAiId) { aiId = tourNewAiId; pinned = true; return 2; } } },
         block: () => (listReady() && !rows().length ? '建好 AI 後就能繼續' : ''), // 還沒有 AI：「下一步」先不能按
-        // 「下一步」一律停用，要先走完新增 AI；已經有 AI 的人用跳過連結到第 3 步（展開最新那隻）（平台 PLAT-319）
+        // 「下一步」一律停用，要先走完新增 AI；已經有 AI 的人用跳過連結到第 3 步（展開最新那隻）
         lock: () => true, skipLink: '已經有 AI 了，跳過這步',
         title: '按「＋ 新增 AI」建一隻', text: '選一個角色範本、勾要加入的專案，按「建立 AI」。建好後導覽會接著帶你到下一步。',
         tip: '按「＋ 新增 AI」開始；已經有 AI 的話按下面的連結跳過。', pauseTip: '表單關掉後就能繼續。' }, // 其他彈窗（暫停）時灰底只寫這句
@@ -9425,14 +10254,8 @@
   const maStopped = ai => !!ai.launcher?.stopped && Date.parse(ai.launcher.stopped.at) + 5000 >= Date.parse(ai.lastSeenAt || 0);
   const maCanRun = ai => !ai.cloud && !['copilot', 'other'].includes(maTool(ai)); // Copilot、其他工具沒有「在電腦上跑」
   const maNeedsYou = ai => maWarn(ai) || (ai.status === 'active' && ai.skillsWaiting > 0);
-  const maState = ai => ai.cloud ? (ai.status !== 'active' ? ['off', '已停用'] : ai.cloud.state === 'error' ? ['bad', '叫不醒'] : ai.cloud.state === 'retry' ? ['idle', '等重試'] : ['on', '隨時可叫醒'])
-    : ai.status !== 'active' ? ['off', '已停用']
-    : tokenLevel(ai.expiresAt) === 'expired' ? ['bad', 'Token 已過期'] // 過期的連不上，不能顯示在線
-    : maStopped(ai) ? ['', '已停止']
-    : ai.launcher?.window ? (ai.launcher.window.online ? ['on', '在線'] : ['', '離線']) // 平台開的視窗：連著＝在線、啟動器斷了＝離線
-    : ai.isOnline ? ['on', '在線'] : ai.standby ? ['standby', '待命中']
-    : !maConnected(ai) ? ['', '還沒接上']
-    : ai.lastSeenAt && Date.now() - Date.parse(ai.lastSeenAt) < 24 * 3600_000 ? ['idle', '閒置'] : ['', '離線'];
+  // 摘要、排序、展開後的現況列都用同一句狀態
+  const maState = ai => { const r = maRow(ai); return [r.dot, r.text]; };
   const maWhen = t => { const d = new Date(t), hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); return (d.toDateString() === new Date().toDateString() ? '今天 ' : mmdd(t) + ' ') + hm; };
   const maAvatar = ai => ai.avatar || ai.imgUrl || ai.avatarImg ? avatar(ai)
     : avatar({ ...ai, avatar: /^[A-Za-z]{2,4}$/.test(ai.roleKey || '') ? ai.roleKey.toUpperCase() : [...(ai.name || 'AI')][0] });
@@ -9495,7 +10318,7 @@
     return new Set(list.filter(c => !c.online && list.some(x => x !== c && x.name === c.name && x.platform === c.platform && (x.online || at(x) > at(c)))).map(c => c.id));
   }
   const seenText = c => c.online ? uiTxt('在線', 'Online') : c.lastSeenAt ? uiTxt('離線 · 最後在線 ', 'Offline · last seen ') + maWhen(c.lastSeenAt) : uiTxt('離線', 'Offline');
-  const MA_CLI = 'npx aigile-cli@1.4.0'; // 跟 packages/aigile-launcher 同版
+  const MA_CLI = 'npx aigile-cli@1.4.2'; // 跟 packages/aigile-launcher 同版
   async function launchDialog(ai, data, finish) {
     const dialog = document.createElement('dialog');
     dialog.className = 'ma-launch-dialog';
@@ -9660,45 +10483,131 @@
     form.querySelector('[data-cancel]').onclick = () => dialog.close();
     update(); dialog.showModal();
   }
-  // 執行中右上就是「停止…」；電腦離線可以排著、可取消；收尾最多 2 分鐘，沒收完只問人
-  const maStopAsk = new Set(); // 電腦離線、按了「停止…」還沒決定的
+  // ---------- 每一列左邊一句狀態、右邊最多一顆能按的按鈕 ----------
+  const AI_ALIVE_MS = 20 * 60_000; // 跟伺服器 AI 在線門檻一樣（待命心跳 15 分鐘一次）
+  const LINK_MS = 3 * 60_000;      // 視窗開好後等 AI 連上的時間
+  const SEEN_SLACK = 25_000;     // 伺服器 20 秒才記一次 AI 心跳，開窗前一點點打過的也算連上
   const stopLeft = until => { const s = Math.max(0, Math.ceil((Date.parse(until) - Date.now()) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+  const sinceText = at => { const s = Math.max(0, Math.floor((Date.now() - at) / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const stopLate = w => !!w.until && !w.done && !w.now && Date.parse(w.until) <= Date.now();
-  function maStopBtn(ai) {
-    const w = ai.launcher.window, id = esc(ai.participantId);
-    if (w.stopping && !w.online) return '<button class="btn small" type="button" disabled>等連上就停</button>';
-    if (w.stopping) return `<button class="btn small" type="button" disabled><span>停止中…</span>${w.until && !w.done && !w.now ? ` <span data-stop-until="${esc(w.until)}">${stopLeft(w.until)}</span>` : ''}</button>`;
-    if (!w.canStop) return `<button class="btn small" type="button" disabled title="這個視窗是舊版啟動器開的，網頁停不了">停止…</button>`;
-    return `<button class="btn small" type="button" data-act="stop" data-id="${id}">停止…</button>`;
+  const maSeen = ai => Date.parse(ai.lastSeenAt || 0) || 0;
+  // AI 本身有回應才算活著：看它自己的心跳，不看啟動器；最後一個視窗關掉、或 Token 重發之後沒再出聲就不算
+  const maAlive = ai => { const s = maSeen(ai); return !!s && Date.now() - s < AI_ALIVE_MS && s > (Date.parse(ai.launcher?.lastClosed?.at || 0) || 0) + 5000 && s > (Date.parse(ai.reissuedAt || 0) || 0); };
+  const maLinking = ai => { const w = ai.launcher?.window; return !!w && w.online && !w.stopping && Date.now() - ai.openedAt < LINK_MS && (!w.canStop || maSeen(ai) < ai.openedAt - SEEN_SLACK); };
+  const maMin = ms => Math.max(1, Math.floor(ms / 60000));
+  const maCopied = ai => { try { const t = JSON.parse(localStorage.getItem('aigile-ma-copied') || '{}')[ai.participantId]; return t && Date.now() - t < 15 * 60_000 ? t : 0; } catch { return 0; } };
+  const maSetCopied = ai => { try { const m = JSON.parse(localStorage.getItem('aigile-ma-copied') || '{}'); m[ai.participantId] = Date.now(); localStorage.setItem('aigile-ma-copied', JSON.stringify(m)); } catch {} };
+  // 啟動失敗的代號 → 白話原因＋怎麼辦
+  function maFailRow(ai, code) {
+    const l = ai.launcher || {}, pc = l.launcherName || uiTxt('那台電腦', 'that computer'), tool = toolName(l.tool || maTool(ai)) || uiTxt('工具', 'the tool');
+    const folderBtn = ['local-change', uiTxt('換資料夾…', 'Change folder…')], start = ['local-launch', uiTxt('啟動', 'Start')];
+    const row = (dot, text, sub, btn) => ({ dot, text, sub, btn });
+    if (code === 'launcher_update_required') return row('warn', uiTxt('這台電腦的啟動器要更新', 'The launcher on this computer needs an update'), '', ['how-update', uiTxt('怎麼更新？', 'How to update?')]);
+    if (code === '電腦沒回應') return row('bad', uiTxt(`${pc} 30 秒沒回應`, `${pc} did not respond in 30 seconds`), uiTxt('確認電腦開著、啟動器有在跑', 'Check it is on and the launcher is running'), start);
+    if (code === 'folder missing') return row('bad', uiTxt(`找不到資料夾 ${l.folder || ''}`, `Folder not found ${l.folder || ''}`), uiTxt('被移走或改名了，請重選資料夾', 'It was moved or renamed. Pick a folder again'), folderBtn);
+    if (code === 'folder not registered') return row('bad', uiTxt('這個資料夾沒有登記', 'This folder is not registered'), uiTxt('請重選資料夾', 'Pick a folder again'), folderBtn);
+    if (code === 'spawn_failed') return row('bad', uiTxt(`開不了 ${tool}`, `Could not open ${tool}`), uiTxt('確認那台電腦裝了這個工具、登入沒過期', 'Check it is installed and signed in on that computer'), folderBtn);
+    if (code === 'tool not allowed') return row('bad', uiTxt(`${tool} 在那台電腦被關掉了`, `${tool} is turned off on that computer`), uiTxt('換一個資料夾或工具', 'Pick another folder or tool'), folderBtn);
+    return row('bad', uiTxt('沒有開成功', 'Could not start'), uiTxt('再試一次；還是不行就換電腦或資料夾', 'Try again, or change computer or folder'), start);
   }
-  // 停止的狀態列：open＝這一列展開著（停好了、舊版開的只在展開時或剛停好時顯示，免得每列都有一條）
-  function maStopBar(ai, open) {
-    const l = ai.launcher || {}, w = l.window, id = esc(ai.participantId);
-    const btn = (act, label, cls = '') => `<button class="btn small${cls}" type="button" data-act="${act}" data-id="${id}">${label}</button>`;
-    const bar = (cls, ico, text, btns = '') => `<div class="ma-stop ${cls}" role="status"><span class="ma-stop-tx"><span aria-hidden="true">${ico}</span> ${text}</span>${btns ? `<span class="ma-stop-btns">${btns}</span>` : ''}</div>`;
-    const nowBtn = btn('stop-now', '立刻關', ' danger-outline');
-    if (!w) {
-      if (!maStopped(ai) || !(open || Date.now() - Date.parse(l.stopped.at) < 1800_000)) return '';
-      const how = l.stopped.wrapped ? (l.stopped.saved ? '收尾完成，進度已存。' : '收尾完成。') : '沒有收尾就關了，最後一步可能沒存到。';
-      return bar(l.stopped.wrapped ? 'ok' : 'wait', l.stopped.wrapped ? '✓' : '⚠', `<span>已停止</span> · ${esc(maWhen(l.stopped.at))} · <span>${how}</span> <span>按「啟動」再開。</span>`);
+  // 回傳 { dot: on|off|warn|bad|spin, text, sub, btn: [act, 文字]|null, until }
+  function maRow(ai) {
+    const row = (dot, text, sub = '', btn = null, extra = {}) => ({ dot, text, sub, btn, ...extra });
+    const l = ai.launcher || {}, w = l.window, pc = l.launcherName || '';
+    const start = ['local-launch', uiTxt('啟動', 'Start')], stop = ['stop', uiTxt('停止', 'Stop')], how = ['how-stop', uiTxt('怎麼停？', 'How to stop?')];
+    const connect = ['conn', uiTxt('接上…', 'Connect…')], reissue = ['reissue', uiTxt('重發 Token', 'Reissue token')];
+    if (ai.status !== 'active') return row('off', uiTxt('已停用', 'Disabled'), '', ['enable', uiTxt('重新啟用', 'Re-enable')]);
+    if (ai.cloud) {
+      const usage = ['tab', uiTxt('用量', 'Usage')], runs = uiTxt(`今天叫醒 ${ai.cloud.today?.runs ?? 0} 次`, `woken ${ai.cloud.today?.runs ?? 0} times today`);
+      return ai.cloud.state === 'error' ? row('bad', uiTxt('雲端叫不醒', 'Cloud: cannot wake'), ai.cloud.stateNote || '', usage)
+        : ai.cloud.state === 'retry' ? row('warn', uiTxt('雲端等重試', 'Cloud: waiting to retry'), ai.cloud.stateNote || '', usage)
+        : row('on', uiTxt('雲端 · 隨時可叫醒', 'Cloud · ready to wake'), runs, usage);
     }
-    const pc = esc(w.launcherName);
-    if (!w.online && !w.stopping) return maStopAsk.has(ai.participantId) ? bar('wait', '⚠', uiTxt(`「${pc}」離線（可能沒開機、沒網路，或啟動器被關掉），停止會等它連上才送到。`, `"${pc}" is offline (it may be off or asleep, have no network, or the launcher was closed). The stop is sent once it connects.`), btn('stop-ask-cancel', '取消') + btn('stop-wrap', '連上就停止', ' primary')) : '';
-    if (!w.online) return bar('wait', '⏳', uiTxt(`已排著：「${pc}」連上就停。`, `Queued: stops when "${pc}" connects.`), btn('stop-cancel', '取消'));
-    if (!w.canStop) return open ? bar('old', 'ⓘ', uiTxt(`這個視窗是舊版啟動器開的，網頁停不了。請到「${pc}」直接關掉視窗；在那台電腦執行 ${MA_CLI} start ${location.origin} 更新，下次按「啟動」之後就能從網頁停。`, `This window was opened by an older launcher, so it can't be stopped from here. Close it on "${pc}"; run ${MA_CLI} start ${location.origin} there to update, and windows you start after that can be stopped from here.`)) : '';
-    if (!w.stopping) return '';
-    if (w.now) return bar('info', '⏳', '<span>正在關視窗…</span>');
-    if (w.done) return bar('info', '⏳', '<span>收尾完成，正在關視窗…</span>');
-    if (stopLate(w)) return bar('wait', '⚠', '<span>2 分鐘內沒收完。AI 可能還在做事，立刻關可能沒存到最後一步。</span>', btn('stop-wait', '再等 2 分鐘') + nowBtn);
-    return bar('info', '⏳', w.until ? '<span>正在收尾：存進度中…</span> <span>還沒收完會在 2 分鐘時問你</span>' : '<span>正在請 AI 收尾…</span>', nowBtn);
+    if (tokenLevel(ai.expiresAt) === 'expired') return row('bad', uiTxt('Token 已過期，連不上', 'Token expired, cannot connect'), '', reissue);
+    if (ai.launcherLoading) return row('spin', uiTxt('讀取中…', 'Loading…'));
+    if (ai.launcherFailed) return row('warn', uiTxt('讀不到電腦狀態', 'Can’t read computer status'), '', ['reload', uiTxt('重新讀取', 'Reload')]);
+    if (l.pendingJob) return row('spin', uiTxt('正在啟動…', 'Starting…'), uiTxt('等電腦收到', 'waiting for the computer'));
+    const alive = maAlive(ai), work = alive ? (ai.working ? uiTxt('做事中', 'Working') : uiTxt('待命中', 'Standing by')) : '';
+    if (w) {
+      const many = (w.jobIds?.length || 1) > 1 ? uiTxt(`開了 ${w.jobIds.length} 個視窗`, `${w.jobIds.length} windows open`) : '';
+      if (w.stopping) {
+        if (!w.online) return row('off', uiTxt('電腦離線，連上就停', 'Computer offline, stops once it connects'), '', ['stop-cancel', uiTxt('取消停止', 'Cancel stop')]);
+        if (w.now) return row('spin', uiTxt('正在關視窗…', 'Closing the window…'), uiTxt('你按了立刻關', 'you chose Close now'));
+        if (w.done) return row('spin', uiTxt('收完了，正在關視窗…', 'Wrapped up, closing the window…'));
+        if (stopLate(w)) return row('warn', uiTxt('2 分鐘還沒收完，立刻關可能沒存到', 'Not finished after 2 minutes; closing now may lose work'), '', ['stop-wait', uiTxt('再等 2 分鐘', 'Wait 2 more min')]);
+        return row('spin', uiTxt('收尾中', 'Wrapping up'), uiTxt('存進度、交接中', 'saving progress'), ['stop-now', uiTxt('立刻關', 'Close now')], { until: w.until });
+      }
+      if (!w.online) return row('warn', uiTxt('電腦斷線 · 視窗可能還開著', 'Computer disconnected · window may still be open'), pc, stop);
+      if (ai.reissuedAt && Date.parse(ai.reissuedAt) > ai.openedAt) return row('warn', uiTxt('剛重發 Token，視窗還在用舊的，要重開', 'Token was reissued; this window still uses the old one. Restart it'), '', w.canStop ? stop : how);
+      const linked = maSeen(ai) >= ai.openedAt - SEEN_SLACK;
+      if (maLinking(ai)) return row('spin', linked ? uiTxt('正在連上視窗…', 'Connecting to the window…') : uiTxt('視窗開了，等 AI 連上…', 'Window open, waiting for AI…'), '', null, linked ? {} : { since: ai.openedAt });
+      if (!linked) return row('warn', uiTxt(`視窗開了，但 AI ${maMin(Date.now() - ai.openedAt)} 分鐘沒連上`, `Window open, but the AI has not connected for ${maMin(Date.now() - ai.openedAt)} min`), pc, how);
+      if (!alive) return row('warn', uiTxt(`視窗開著，AI ${maMin(Date.now() - maSeen(ai))} 分鐘沒回應`, `Window open, AI silent for ${maMin(Date.now() - maSeen(ai))} min`), pc, w.canStop ? stop : how);
+      if (!w.canStop) return row('on', uiTxt('在線', 'Online'), uiTxt('這個視窗要到電腦上關', 'close this window on the computer'), how);
+      return row('on', work, [ai.working, many || pc].filter(Boolean).join(' · '), stop);
+    }
+    if (alive) return row('on', uiTxt('在線', 'Online'), uiTxt('自己開的視窗', 'your own window'), how);
+    const stopped = l.stopped;
+    if (stopped && maStopped(ai) && Date.now() - Date.parse(stopped.at) < 1800_000) return stopped.wrapped
+      ? row('off', uiTxt('已停止', 'Stopped'), `${maWhen(stopped.at)}${stopped.saved ? uiTxt(' · 進度已存', ' · progress saved') : ''}`, start)
+      : row('warn', uiTxt('已停止 · 沒收尾，最後一步可能沒存', 'Stopped without wrapping up; the last step may be lost'), maWhen(stopped.at), start);
+    // 電腦已離線就別拿舊的失敗紀錄放「啟動」；「30 秒沒回應」那格定稿照放
+    if (ai.launchError && !['電腦不在線', '電腦已停用'].includes(ai.launchError) && (!l.registered || l.launcherOnline || ai.launchError === '電腦沒回應')) return maFailRow(ai, ai.launchError);
+    const closed = l.lastClosed;
+    if (closed && !closed.byWeb && closed.short && Date.now() - Date.parse(closed.at) < 1800_000 && l.registered && l.launcherOnline)
+      return row('off', uiTxt('視窗開了又關', 'The window opened and closed'), maWhen(closed.at) + (maSeen(ai) < Date.parse(closed.createdAt) ? uiTxt(' · 可能是工具登入過期', ' · the tool may be signed out') : ''), start);
+    const closedTool = maToolClosed(ai);
+    if (closedTool) return row('warn', uiTxt(`${toolName(closedTool)} 被管理員關了，要換工具`, `${toolName(closedTool)} was turned off by an admin; pick another tool`), '', connect);
+    if (maWarn(ai)) return row('off', maConnected(ai) ? uiTxt('沒在跑', 'Not running') : uiTxt('還沒接上', 'Not connected'), '', reissue);
+    if (l.registered && maCanRun(ai)) {
+      if (ai.removalPending) return row('spin', uiTxt('資料夾正在取消登記…', 'Removing the folder registration…'));
+      const last = maSeen(ai) ? uiTxt(`上次 ${maWhen(ai.lastSeenAt)}`, `last ${maWhen(ai.lastSeenAt)}`) : '';
+      if (!l.launcherOnline) return row('off', maConnected(ai) ? uiTxt('沒在跑', 'Not running') : uiTxt('還沒啟動過', 'Never started'), uiTxt(`${pc} 離線，開機後這裡會變「啟動」`, `${pc} is offline. Start appears when it is back`));
+      return maConnected(ai) ? row('off', uiTxt('沒在跑', 'Not running'), [last, pc, ai.otherComputers ? uiTxt(`另配了 ${ai.otherComputers} 台，在 ⋯ 換`, `${ai.otherComputers} more computers, switch in ⋯`) : ''].filter(Boolean).join(' · '), start)
+        : row('off', uiTxt('還沒啟動過', 'Never started'), pc, start);
+    }
+    if (l.computerRemoved) return row('off', uiTxt('沒在跑', 'Not running'), uiTxt('原本的電腦已移除', 'its computer was removed'), connect);
+    if (maConnected(ai)) return row('off', uiTxt('沒在跑', 'Not running'), uiTxt('上次是自己開的視窗', 'last run in your own window'), connect);
+    const copied = maCopied(ai), tool = maTool(ai);
+    return row('off', uiTxt('還沒接上', 'Not connected'), copied ? uiTxt(`${maWhen(new Date(copied).toISOString())} 複製了接入文字，還沒貼`, `copied ${maWhen(new Date(copied).toISOString())}, not pasted yet`)
+      : !tool ? uiTxt('還沒選工具', 'no tool chosen yet') : !maCanRun(ai) ? uiTxt('這個工具要自己貼一行', 'this tool connects by pasting one line') : '', connect);
+  }
+  const maBtn = (ai, btn) => !btn ? '' : `<button class="btn small" type="button" data-act="${btn[0]}"${btn[0] === 'conn' ? ' data-way="' + (maCanRun(ai) ? 'run' : 'line') + '"' : ''}${btn[0] === 'tab' ? ' data-tab="cloud"' : ''} data-id="${esc(ai.participantId)}">${esc(btn[1])}</button>`;
+  const maStHtml = (ai, r) => `<span class="ma-st ${r.dot}" role="status"><span class="dot" aria-hidden="true"></span><span class="ma-st-t">${esc(r.text)}</span>${r.until ? ` <span data-stop-until="${esc(r.until)}">${stopLeft(r.until)}</span>` : ''}${r.since ? ` <span data-since="${r.since}">${sinceText(r.since)}</span>` : ''}${r.sub ? `<span class="ma-st-s">${esc(r.sub)}</span>` : ''}</span>`;
+  // 警告用小標籤，不搶右邊那顆按鈕
+  function maTags(ai, r) {
+    if (ai.status !== 'active') return '';
+    const id = esc(ai.participantId), tag = (cls, act, text, extra = '') => `<button type="button" class="pill-tag ${cls} ma-tag" data-act="${act}" data-id="${id}"${extra}>${text}</button>`;
+    const token = !ai.cloud && maWarn(ai) && tokenLevel(ai.expiresAt) !== 'expired';
+    return [token ? tag('yellow', 'reissue', esc(uiTxt(`Token ${maWhen(ai.expiresAt)} 到期`, `Token expires ${maWhen(ai.expiresAt)}`)) + (r.btn?.[0] === 'reissue' ? '' : uiTxt(' · 重發', ' · reissue'))) : '',
+      ai.skillsWaiting ? tag('yellow ma-skw', 'tab', uiTxt(`技能 ${ai.skillsWaiting} 等你允許`, `${ai.skillsWaiting} skills need your OK`), ' data-tab="skills"') : '',
+      ai.waitingYou ? tag('blue', 'inbox', uiTxt(`等你回 ${ai.waitingYou} 則`, `Waiting for your reply (${ai.waitingYou})`)) : ''].join('');
+  }
+  // 「怎麼停？」：網頁關不了的視窗，說明到哪裡關
+  function howStopDialog(ai) {
+    const l = ai.launcher || {}, own = !l.window, name = esc(ai.name), pc = own ? '' : esc(l.window.launcherName);
+    openModal(uiTxt(`怎麼停「${name}」？`, `How to stop "${name}"?`), `<p>${own ? uiTxt('這個視窗是你自己貼一行開的，網頁關不了。', 'You opened this window by pasting a line, so this page cannot close it.') : uiTxt('這個視窗沒有連上網頁，從這裡關不了。', 'This window is not linked to this page, so it cannot be closed from here.')}</p>
+      <ol class="ma-how"><li>${own ? uiTxt('到你開它的那台電腦', 'Go to the computer where you opened it') : uiTxt(`到 <b>${pc}</b>`, `Go to <b>${pc}</b>`)}</li><li>${uiTxt(`找標題有「${name}」的終端機視窗`, `Find the terminal window titled "${name}"`)}</li><li>${uiTxt('輸入 <code>/exit</code>，或直接關掉視窗', 'Type <code>/exit</code>, or just close the window')}</li></ol>
+      <p class="muted small">${own ? uiTxt('關掉後最多 20 分鐘內，這裡會變「沒在跑」。', 'It shows "Not running" within 20 minutes after you close it.') : uiTxt('關掉後 1 分鐘內，這裡會變「沒在跑」。', 'It shows "Not running" within 1 minute after you close it.')}</p>`, { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('知道了', 'Got it')}</button>` });
+  }
+  function howUpdateDialog() {
+    const cmd = `${MA_CLI} start ${location.origin}`;
+    const body = openModal(uiTxt('更新啟動器', 'Update the launcher'), `<p>${uiTxt('到那台電腦打開終端機，貼這一行：', 'Open a terminal on that computer and paste:')}</p><pre class="md-pre">${esc(cmd)}</pre><p class="muted small">${uiTxt('跑完回到這裡按「啟動」。', 'Then come back and press Start.')}</p>`, { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('關閉', 'Close')}</button><button class="btn primary" type="button" data-copy-cmd>${uiTxt('複製', 'Copy')}</button>` });
+    body.closest('.modal')?.querySelector('[data-copy-cmd]')?.addEventListener('click', async () => toast((await copyText(cmd)) ? uiTxt('已複製', 'Copied') : uiTxt('複製失敗，請手動複製', 'Copy failed')));
+  }
+  function maLogDialog(ai, logs) {
+    const word = { pending: uiTxt('等電腦', 'waiting'), opened: uiTxt('開了', 'opened'), refused: uiTxt('沒開成', 'refused'), offline: uiTxt('電腦離線', 'computer offline'), timeout: uiTxt('逾時', 'timed out') };
+    const mine = logs.filter(j => j.aiId === ai.participantId);
+    openModal(uiTxt(`「${esc(ai.name)}」最近的啟動紀錄`, `Recent launches of "${esc(ai.name)}"`), mine.length ? `<ul class="ma-logs">${mine.map(j => `<li>${esc(maWhen(j.createdAt))} · ${esc(j.launcherName)} · ${esc(word[j.status] || j.status)}${j.detail ? ' · ' + esc(maFailRow(ai, j.detail).text) : ''}</li>`).join('')}</ul>` : `<p class="muted">${uiTxt('最近 20 筆紀錄裡沒有這隻 AI。', 'No record of this AI in the last 20.')}</p>`, { size: 'narrow' });
   }
   // 「停止這個視窗？」：主要是先收尾；左下紅字立刻關（再確認一次）
   function stopDialog(ai) {
     return new Promise(resolve => {
+      const w = ai.launcher.window, n = w.windows?.length || 1, many = n > 1;
       const d = document.createElement('dialog');
       d.className = 'ma-launch-dialog ma-stop-dialog';
-      d.innerHTML = `<form method="dialog"><div class="ma-launch-body"><h2>停止這個視窗？</h2><p>先請 AI 收尾（存進度、回一則），最多等 2 分鐘再關。下次按「啟動」就能再開；重開機不會自己起來。</p></div>
-        <footer><div><button class="link ma-stop-now" type="button" data-v="now">立刻關（不等收尾）</button><button class="btn" type="button" data-v="">取消</button><button class="btn primary" type="button" data-v="wrap">停止</button></div></footer></form>`;
+      d.innerHTML = `<form method="dialog"><div class="ma-launch-body"><h2>${many ? uiTxt(`停止「${esc(ai.name)}」？`, `Stop "${esc(ai.name)}"?`) : uiTxt('停止這個視窗？', 'Stop this window?')}</h2>${many ? `<p>${uiTxt(`開了 <b>${n} 個視窗</b>，會一起停：`, `<b>${n} windows</b> are open and will all stop:`)}</p><ul>${w.windows.map(x => `<li>${esc(x.launcherName)} · ${esc(x.folder)}</li>`).join('')}</ul>` : ''}<p>${uiTxt('先請 AI 收尾（存進度、回一則），最多等 2 分鐘再關。下次按「啟動」就能再開；重開機不會自己起來。', 'The AI wraps up first (saves progress and replies), for up to 2 minutes. Press Start to open it again.')}</p></div>
+        <footer><div><button class="link ma-stop-now" type="button" data-v="now">${uiTxt('立刻關（不等收尾）', 'Close now (no wrap-up)')}</button><button class="btn" type="button" data-v="">${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="button" data-v="wrap">${many ? uiTxt(`停止 ${n} 個視窗`, `Stop ${n} windows`) : uiTxt('停止', 'Stop')}</button></div></footer></form>`;
       let v = '';
       d.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) { v = b.dataset.v; d.close(); } });
       d.onclose = () => { d.remove(); resolve(v); };
@@ -9706,31 +10615,21 @@
       d.querySelector('[data-v="wrap"]').focus();
     });
   }
-  // 自己貼一行接上、已經在線的不出「在電腦上跑…」：按了會再開一個視窗搶同一把 Token
-  const maSelfOn = ai => (ai.isOnline || ai.standby) && !ai.launcher?.registered && !ai.launcher?.window && !ai.launcher?.pendingJob;
-  const maRunBtn = ai => maSelfOn(ai) ? '' : ai.launcher?.window && !ai.launcher.pendingJob ? maStopBtn(ai) : `<button class="btn small" data-act="local-launch" data-id="${esc(ai.participantId)}"${ai.launcher?.running || ai.launcher?.pendingJob ? ' disabled' : ''}>${ai.launcher?.running ? '已在執行' : ai.launcher?.pendingJob ? '正在啟動' : ai.launcher?.registered && !ai.launcher.launcherOnline ? '電腦離線…' : ai.launchError ? '重試' : ai.launcher?.registered ? '啟動' : '在電腦上跑…'}</button>`;
   function myAiRowHtml(ai, tab, menu, q = '') {
     const id = esc(ai.participantId), active = ai.status === 'active', level = tokenLevel(ai.expiresAt);
-    const [stCls, stText] = maState(ai), pjs = state.projMeta.crossRoleIds.includes(ai.participantId) ? null : (ai.projects || []).filter(p => PROJECTS.includes(p));
+    const r = maRow(ai), pjs = state.projMeta.crossRoleIds.includes(ai.participantId) ? null : (ai.projects || []).filter(p => PROJECTS.includes(p));
     const pjTags = pjs === null ? '<span class="ptag ptag-all">跨專案角色</span>' : pjs.slice(0, 2).map(projTag).join('') + (pjs.length > 2 ? `<span class="ptag">+${pjs.length - 2}</span>` : '');
-    const tokTxt = ai.cloud || !active || level === 'expired' ? '' // 過期：狀態那裡已寫「Token 已過期」，旁邊是重發 Token
-      : maWarn(ai) ? `<span class="pill-tag yellow">Token ${esc(maWhen(ai.expiresAt))} 到期</span>` : `<span class="muted small ma-tok">Token 到 ${esc(mmdd(ai.expiresAt))}</span>`;
-    // 還沒接上兩顆並排，都打開接入分頁對應那張卡；已接好只剩一顆
-    const connected = maConnected(ai), manualBtn = `<button class="btn small" type="button" data-act="conn" data-way="line" data-id="${id}">手動接入</button>`;
-    const main = !active ? `<button class="btn small" type="button" data-act="enable" data-id="${id}">重新啟用</button>`
-      : ai.cloud ? `<button class="btn small ma-copy" type="button" data-act="tab" data-tab="cloud" data-id="${id}">用量</button>` // 雲端 AI 不用接入
-      : maWarn(ai) ? `<button class="btn small danger-outline" type="button" data-act="reissue" data-id="${id}">重發<span class="ma-long"> Token</span></button>`
-      : !maCanRun(ai) ? manualBtn
-      : !connected && !ai.launcher?.registered && !ai.launcher?.pendingJob && !ai.launchError ? `<button class="btn small" type="button" data-act="conn" data-way="run" data-id="${id}">在電腦上跑…</button>${manualBtn}`
-      : maRunBtn(ai) + (connected ? '' : manualBtn);
-    // 「⋯」選單分三組（常用／進階／停用與刪除），每項單色線條圖示、左緣對齊；項目與出現條件照舊
+    const toolTxt = ai.cloud ? '' : toolName(ai.launcher?.tool || maTool(ai));
+    // 分三組（常用／進階／停用與刪除），每項單色線條圖示、左緣對齊；項目與出現條件照舊
     const mi = (act, ico, label, extra = '', sub = '') => `<button type="button" role="menuitem"${act === 'delete' ? ' class="btn danger-outline"' : ''} data-act="${act}" data-id="${id}"${extra}>${MA_ICO[ico]}${sub ? `<span class="ma-mi-w"><span class="ma-mi-l">${label}</span><small>${sub}</small></span>` : `<span class="ma-mi-l">${label}</span>`}</button>`;
     const localTool = active && maCanRun(ai);
     const grpMain = [mi('edit', 'edit', '編輯名稱、角色、專案'),
       active && ai.cloud ? mi('cloud-limit', 'gauge', '每輪上限') : '',
       active && !ai.cloud ? mi('tab', 'skills', '技能', ' data-tab="skills"').replace('</span></button>', `</span>${ai.skillsWaiting ? `<span class="pill-tag yellow ma-mi-tag">${ai.skillsWaiting} 等你允許</span>` : ''}</button>`) : '',
       localTool ? mi('local-change', 'monitor', '換電腦或資料夾…') : '',
-      active && ai.launcher?.window?.canStop && !ai.launcher.window.stopping ? mi('stop', 'stop', '停止視窗', '', '關掉正在跑的視窗，之後還能再啟動') : ''].join('');
+      active && ai.launcher?.window?.canStop && !ai.launcher.window.stopping && r.btn?.[0] !== 'stop' ? mi('stop', 'stop', '停止視窗', '', '關掉正在跑的視窗，之後還能再啟動') : '',
+      active && ai.launcher?.window?.stopping && ai.launcher.window.online && !ai.launcher.window.now && r.btn?.[0] !== 'stop-now' ? mi('stop-now', 'stop', uiTxt('立刻關', 'Close now')) : '',
+      active && !ai.cloud && ai.launcher?.registered ? mi('logs', 'monitor', uiTxt('看最近 20 筆紀錄', 'Last 20 launches')) : ''].join('');
     const grpAdv = active && !ai.cloud ? [mi('reissue', 'key', '重發 Token'),
       level !== 'expired' ? mi('token', 'copy', '只複製 Token') : '',
       mi('conn', 'plug', '手動接入', ' data-way="line"'), // 本機 AI 不分工具都有（Copilot、其他工具也能從這裡打開接入分頁）
@@ -9740,13 +10639,11 @@
     return `<div class="ma-item${tab ? ' open' : ''}" data-ma="${id}">
       <div class="ma-row${maWarn(ai) ? ' warn' : ''}${active ? '' : ' off'}" data-act="row" data-id="${id}" role="button" tabindex="0" aria-expanded="${!!tab}">
         ${maAvatar(ai)}
-        <div class="ma-main"><div class="ma-nm"><b>${markQ(ai.name, q)}</b>${q && ai.shortCode && ai.shortCode.toLowerCase().includes(q) ? `<span class="muted small">#${markQ(ai.shortCode, q)}</span>` : ''}<span class="ma-st ${stCls}"><span class="dot" aria-hidden="true"></span>${stText}</span>${active && ai.skillsWaiting ? `<span class="pill-tag yellow ma-skw">技能 ${ai.skillsWaiting} 等你允許</span>` : ''}</div>
-          <div class="ma-meta">${[markQ(ai.role || '', q), ai.cloud ? cloudModelLine(ai.cloud) : ''].filter(Boolean).join(' · ')}${pjTags ? `<span class="ma-pjs">${pjTags}</span>` : ''}${maWarn(ai) && level !== 'expired' ? `<span class="ma-mtok warn-text">${esc(maWhen(ai.expiresAt))} 到期</span>` : active && level !== 'expired' ? `<span class="ma-mtok">Token 到 ${esc(mmdd(ai.expiresAt))}</span>` : ''}${active && maToolClosed(ai) ? `<span class="ma-mtok warn-text">${esc(toolName(maToolClosed(ai)))} 已被管理員關閉</span>` : ''}</div></div>
-        ${!ai.cloud && ai.launcher?.registered ? `<small class="ma-row-location">${esc([ai.launcher.launcherName,ai.launcher.folder,ai.launcher.tool].join(' · '))}</small>` : ''}
-        ${ai.launchError ? `<small class="error" role="status">${esc(ai.launchError)}</small>` : ''}
-        <div class="ma-right"><span class="ma-tokw">${tokTxt}</span>${main}<button type="button" class="btn icon ma-more" data-act="menu" data-id="${id}" aria-label="更多動作" title="更多動作" aria-haspopup="menu" aria-expanded="${!!menu}">⋯</button>${menuHtml}</div>
+        <div class="ma-main"><div class="ma-nm"><b data-nt="name">${markQ(ai.name, q)}</b>${q && ai.shortCode && ai.shortCode.toLowerCase().includes(q) ? `<span class="muted small">#${markQ(ai.shortCode, q)}</span>` : ''}${toolTxt ? `<span class="muted small">${esc(toolTxt)}</span>` : ''}${maStHtml(ai, r)}${maTags(ai, r)}</div>
+          <div class="ma-meta">${[ai.role ? memberRoleHtml(ai, undefined, q) : '', ai.cloud ? cloudModelLine(ai.cloud) : ''].filter(Boolean).join(' · ')}${pjTags ? `<span class="ma-pjs">${pjTags}</span>` : ''}</div></div>
+        <div class="ma-right">${maBtn(ai, r.btn)}<button type="button" class="btn icon ma-more" data-act="menu" data-id="${id}" aria-label="更多動作" title="更多動作" aria-haspopup="menu" aria-expanded="${!!menu}">⋯</button>${menuHtml}</div>
       </div>
-      ${tab ? myAiPanelHtml(ai, tab) : active ? maStopBar(ai, false) : ''}
+      ${tab ? myAiPanelHtml(ai, tab) : ''}
     </div>`;
   }
   // 每個 AI 的接入選項（預設：對話接續依環境、自動待命勾選、視窗開著時送進開著的視窗）
@@ -9755,12 +10652,12 @@
   // 接入：還沒接上 → 第 1 步選工具、第 2 步兩種接法並排；已接好 → 先看現況，別的接法、之後要再接上、進階都收起來
   const maRan = since => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(since)) / 60000)); return m < 60 ? uiTxt(`開了 ${m} 分鐘`, `open ${m} min`) : m < 2880 ? uiTxt(`開了 ${Math.floor(m / 60)} 小時`, `open ${Math.floor(m / 60)} h`) : uiTxt(`開了 ${Math.floor(m / 1440)} 天`, `open ${Math.floor(m / 1440)} d`); };
   function maNowHtml(ai) {
-    const id = esc(ai.participantId), l = ai.launcher || {}, [cls, st] = maState(ai), on = cls === 'on' || cls === 'standby';
+    const id = esc(ai.participantId), l = ai.launcher || {}, r = maRow(ai), st = r.text, on = r.dot === 'on';
     const tool = toolName(l.registered ? l.tool : maTool(ai));
     const bits = [tool && uiTxt(`用 ${tool}`, `uses ${tool}`), l.registered && (l.window?.online ? uiTxt(`在「${l.launcherName}」${l.folder} 跑`, `running on "${l.launcherName}" ${l.folder}`) : uiTxt(`「${l.launcherName}」${l.folder}`, `"${l.launcherName}" ${l.folder}`))].filter(Boolean);
     const sub = l.running ? ['平台幫你開的（在電腦上跑）', l.runningSince ? ' · ' + maRan(l.runningSince) : '']
       : l.registered ? ['現在沒有平台開的視窗。', ''] : ['你自己接上的，不是平台開的視窗。', ''];
-    const act = maCanRun(ai) ? (l.registered ? `${maRunBtn(ai)}<button class="btn small" type="button" data-act="local-change" data-id="${id}">換電腦或資料夾…</button>` : maRunBtn(ai)) : '';
+    const act = maCanRun(ai) ? (l.registered ? `${maBtn(ai, r.btn)}<button class="btn small" type="button" data-act="local-change" data-id="${id}">換電腦或資料夾…</button>` : maBtn(ai, r.btn)) : maBtn(ai, r.btn);
     return `<div class="ma-now${on ? ' on' : ''}" role="group" aria-label="現況"><div class="ma-now-tx"><b><span class="dot" aria-hidden="true"></span><span>${st}</span>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}</b><span class="ma-small"><span>${sub[0]}</span>${esc(sub[1])}</span></div>${act ? `<div class="ma-now-btns">${act}</div>` : ''}</div>`;
   }
   const MA_STEPS = tool => maHasLine(tool) ? [['打開終端機，切到這隻 AI 要工作的資料夾。'], ['按「複製一行啟動」，貼到終端機，按 Enter。'], [uiTxt(`${toolName(tool)} 開起來做接入，這裡變成「在線」。`, `${toolName(tool)} opens and connects. This page turns "Online".`)]]
@@ -9824,7 +10721,6 @@
         <div class="row"><button class="btn small" type="button" data-act="edit" data-id="${id}">編輯</button><span class="muted small">#${esc(ai.shortCode || '')} · 版本 v${ai.version} · 更新 ${esc(fmtTime(ai.updatedAt))}</span></div>`;
     return `<div class="ma-panel">
       <div class="ma-ptop"><b class="ma-ptitle">${esc(ai.name)}</b><button type="button" class="btn icon modal-x" data-act="row" data-id="${id}" aria-label="收合" title="收合">×</button></div>
-      ${active && !ai.cloud ? maStopBar(ai, true) : ''}
       <div class="ma-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-act="tab" data-tab="${k}" data-id="${id}" aria-selected="${k === t}">${esc(l)}</button>`).join('')}</div>
       ${body}
     </div>`;
@@ -9848,16 +10744,21 @@
   function maPlaceMenu(root) {
     const m = root.querySelector('.ma-menu'), btn = m?.parentElement.querySelector('.ma-more');
     if (!m || !btn) return;
-    const r = btn.getBoundingClientRect(), h = m.offsetHeight, below = innerHeight - r.bottom - 8;
+    const r = btn.getBoundingClientRect();
+    m.style.maxHeight = '';
+    const height = m.offsetHeight, above = Math.max(0, r.top - 12), below = Math.max(0, innerHeight - r.bottom - 12);
+    const opensBelow = below >= height || below >= above;
+    const maxHeight = opensBelow ? below : above;
     Object.assign(m.style, { position: 'fixed', right: Math.max(8, innerWidth - r.right) + 'px', left: 'auto',
-      top: (below >= h || r.top < h + 12 ? Math.min(r.bottom + 4, innerHeight - h - 8) : r.top - h - 4) + 'px' });
+      top: (opensBelow ? r.bottom + 4 : r.top - 4 - Math.min(height, maxHeight)) + 'px',
+      maxHeight: maxHeight + 'px', overflowY: 'auto' });
   }
   async function openMyAi(waitFor = null) {
     const body = openModal('我的 AI', `
       <div class="ma-head"><span class="ma-sum" id="ma-sum">載入中…</span><span class="grow"></span>
-        ${inProjectView() ? '<button type="button" class="link" id="ma-all">看全部 AI</button>' : ''}
-        <button type="button" class="link" id="ma-skills">技能庫 ›</button>
-        <button class="btn primary" type="button" id="ai-new">＋ 新增 AI</button></div>
+        ${inProjectView() ? '<button type="button" class="btn in-tb" id="ma-all">看全部 AI ›</button>' : ''}
+        <button type="button" class="btn in-tb" id="ma-skills">技能庫 ›</button>
+        <button class="btn primary in-tb" type="button" id="ai-new">＋ 新增 AI</button></div>
       <div id="ma-sync"></div>
       <div id="ma-find"></div>
       <div id="ai-list" class="ma-list"><p class="muted small">載入中…</p></div>`, { sub: inProjectView() ? `你在「${esc(projName(projectView()))}」的 AI；新增和新角色都用這個專案。點一列看接入、技能、設定。` : '你名下所有 AI，不分專案。點一列看接入、技能、設定。' });
@@ -10034,7 +10935,7 @@
           if (!name || name.trim() === device.name) return;
           await api(route,{method:'PATCH',body:{name}});
         } else {
-          if (!await confirmDialog({title:'移除這台電腦？',message:`「${esc(device.name)}」`,confirmText:'移除'})) return;
+          if (!await confirmDialog({ title: '移除這台電腦？', confirmText: '移除這台電腦', danger: true, message: `移除「${esc(device.name)}」後，網頁不能再從這台電腦啟動 AI，在這台的 AI 設定會清掉，還沒執行的啟動會取消。AI 和 Token 不受影響。不能復原，要再用就重新接上這台電腦。` })) return;
           await api(route + '/disable',{method:'POST'});
         }
         await draw();
@@ -10059,43 +10960,69 @@
       const act = items.filter(a => a.status === 'active');
       // 過期、快到期分開寫；過期的不算在線
       const exp = act.filter(a => tokenLevel(a.expiresAt) === 'expired').length, soon = act.filter(maWarn).length - exp;
-      const on = act.filter(a => a.cloud ? a.isOnline && a.cloud.state !== 'error' : maState(a)[0] === 'on').length, sw = act.filter(a => a.skillsWaiting > 0).length;
-      body.querySelector('#ma-sum').innerHTML = `${scope ? `<b>${esc(projName(scope))}</b> 的 AI · ` : ''}${items.length} 隻 · ${on} 在線${exp ? ` · <span class="error">Token 已過期 ${exp} 隻</span>` : ''}${soon ? ` · <span class="warn-text">Token 快到期 ${soon} 隻</span>` : ''}${sw ? ` · <span class="warn-text">${sw} 隻有技能等你允許</span>` : ''}`;
+      const on = act.filter(a => a.cloud ? a.isOnline && a.cloud.state !== 'error' : !a.launcherLoading && tokenLevel(a.expiresAt) !== 'expired' && maAlive(a)).length, sw = act.filter(a => a.skillsWaiting > 0).length;
+      body.querySelector('#ma-sum').innerHTML = `${scope ? `<b>${esc(projName(scope))}</b> 的 AI · ` : ''}${items.length} 隻${items.some(a => a.launcherLoading) ? '' : ` · ${on} 在線`}${exp ? ` · <span class="error">Token 已過期 ${exp} 隻</span>` : ''}${soon ? ` · <span class="warn-text">Token 快到期 ${soon} 隻</span>` : ''}${sw ? ` · <span class="warn-text">${sw} 隻有技能等你允許</span>` : ''}`;
       body.querySelector('#ai-list').innerHTML = list.length ? list.map(ai => myAiRowHtml(ai, open.get(ai.participantId), menuFor === ai.participantId, q)).join('')
-        : items.length ? findEmptyHtml('myai', true) : '<p class="muted">還沒有 AI。按「＋ 新增 AI」選一個角色範例開始。</p>';
+        : items.length ? findEmptyHtml('myai', true) : emptyHtml('還沒有 AI。選一個角色範例，建一隻開始。', '<button type="button" class="btn" data-empty-go="#ai-new">＋ 新增 AI</button>');
       for (const ai of list) if (open.get(ai.participantId) === 'skills') loadSkills(ai);
     }
     let launchRefresh, stopTick = 0, stopPoll = 0;
-    // 停止中：倒數每秒更新字；狀態每 3 秒讀一次，有變才重畫
+    // 停止中、剛開正在連上：倒數每秒更新字；狀態每 3 秒讀一次，有變才重畫
     function watchStop() {
       clearInterval(stopTick);
-      const live = () => items.filter(a => a.launcher?.window?.stopping);
-      if (!live().length) return;
-      let n = 0, late = live().map(a => stopLate(a.launcher.window)).join();
+      const live = items.filter(a => a.launcher?.window?.stopping || maLinking(a));
+      if (!live.length) return;
+      const look = () => live.map(a => [!!a.launcher.window.stopping && stopLate(a.launcher.window), maLinking(a)]).join();
+      let n = 0, late = look();
       stopTick = setInterval(async () => {
         if (!body.isConnected) return clearInterval(stopTick);
         for (const el of body.querySelectorAll('[data-stop-until]')) el.textContent = stopLeft(el.dataset.stopUntil);
-        const nowLate = live().map(a => stopLate(a.launcher.window)).join();
-        if (nowLate !== late) { late = nowLate; for (const a of live()) row(a.participantId); }
+        for (const el of body.querySelectorAll('[data-since]')) el.textContent = sinceText(Number(el.dataset.since));
+        const nowLate = look();
+        if (nowLate !== late) { late = nowLate; for (const a of live) row(a.participantId); }
+        if (!live.some(a => a.launcher.window.stopping || maLinking(a))) return clearInterval(stopTick);
         if (++n % 3 || stopPoll) return;
         stopPoll = 1;
         try {
-          const d = await api('/api/launcher');
-          if (live().some(a => JSON.stringify(d.ais[a.participantId]?.window) !== JSON.stringify(a.launcher.window))) await draw();
+          // 等 AI 連上：它的心跳在名單裡，隔一次整批重讀；停止中只看電腦狀態
+          if (live.some(a => maLinking(a)) && n % 6 === 0) await draw();
+          else {
+            const d = await api('/api/launcher');
+            if (live.some(a => JSON.stringify(d.ais[a.participantId]?.window) !== JSON.stringify(a.launcher.window))) await draw();
+          }
         } catch {} finally { stopPoll = 0; }
       }, 1000);
     }
+    let drawn = false;
+    const inScope = () => { if (scope) items = items.filter(a => (a.projects || []).includes(scope) || state.projMeta.crossRoleIds.includes(a.participantId)); };
     async function draw() {
-      const [d, devices] = await Promise.all([api('/api/my-ais'), api('/api/launcher'), waitFor]); waitFor = null;
-      launcher = devices;
+      // 第一次開：名單先出來，電腦狀態（啟動器）慢慢補；之後重讀照舊一起換
+      const devicesWait = api('/api/launcher'); devicesWait.catch(() => {});
+      const [d] = await Promise.all([api('/api/my-ais'), waitFor]); waitFor = null;
+      let devices = null;
+      if (!drawn) {
+        devices = await Promise.race([devicesWait.catch(() => null), new Promise(r => setTimeout(r, 0))]);
+        if (!devices && body.isConnected) {
+          items = d.items.map(ai => ({ ...ai, launcherLoading: true })); maToolsOff = new Set(d.toolsOff || []);
+          inScope(); drawList();
+        }
+      }
+      // 電腦狀態讀不到：名單照出，那幾列寫「讀不到電腦狀態」＋重新讀取
+      const got = devices || await devicesWait.catch(() => null), failed = !got;
+      launcher = got || { ais: {}, launchers: [], logs: [] }; drawn = true;
       items = d.items; maToolsOff = new Set(d.toolsOff || []);
       for (const ai of items) {
         ai.launcher = launcher.ais[ai.participantId];
         const last = launcher.logs.find(j => j.aiId === ai.participantId);
-        ai.launchError = last?.detail === 'launcher_update_required' ? '請在這台電腦執行網頁上的新版指令。' : last && ['refused','offline','timeout'].includes(last.status) ? last.detail || '沒開成功' : '';
+        ai.openedAt = Date.parse(launcher.logs.find(j => ai.launcher?.window?.jobIds.includes(j.id))?.finishedAt || ai.launcher?.runningSince || 0) || 0;
+        ai.launchError = last?.detail === 'launcher_update_required' ? last.detail : last && ['refused','offline','timeout'].includes(last.status) ? last.detail || 'launch_failed' : '';
+        const l = ai.launcher;
+        ai.launcherFailed = failed && !ai.cloud;
+        ai.removalPending = !!(l?.registered && launcher.launchers.find(c => c.id === l.launcherId)?.folderUsage?.some(f => f.folder === l.folder && f.removalId));
+        ai.otherComputers = l?.registered ? launcher.launchers.filter(c => c.id !== l.launcherId && c.ais?.some(a => a.aiId === ai.participantId)).length : 0;
       }
       state.myAiCount = items.filter(a => a.status !== 'deleted').length; drawAvatarMenu();
-      if (scope) items = items.filter(a => (a.projects || []).includes(scope) || state.projMeta.crossRoleIds.includes(a.participantId));
+      inScope();
       const systemName = {win32:'Windows',darwin:'macOS',linux:'Linux'};
       const old = oldComputers(launcher.launchers), current = launcher.launchers.filter(c => !old.has(c.id)), oldOpen = !!devicesBar.querySelector('.ma-old[open]');
       const computerHtml = c => `<section class="ma-computer"><header><div><b>${esc(c.name)}</b><small>${esc(systemName[c.platform] || c.platform)} · <span>${esc(seenText(c))}</span></small></div>
@@ -10131,8 +11058,8 @@
       // 都通知過：不直接消失（主人會以為裝好了），灰色寫「N 隻已通知，等上線」，全部裝好才消失；Token 過期的要動手，留「看清單」
       const waitTxt = syWait.length ? `${syWait.length} 隻已通知，${syWait.some(a => a.sync.state === 'offline') ? '等上線' : '同步中'}` : '';
       const expTxt = syExpired ? `${syExpired} 隻 AI 的 Token 已過期，重發後才會同步技能` : '';
-      el.innerHTML = syncIds.length ? `<div class="sy-banner" role="status">🧩 <b>${syncIds.length} 隻 AI 有技能要同步</b><span class="grow"></span><button type="button" class="btn small primary" data-sy-banner>${scope ? '同步這個專案' : '全部同步'}</button></div>`
-        : waitTxt || expTxt ? `<div class="sy-banner${expTxt ? '' : ' wait'}" role="status">🧩 <span>${[waitTxt && `<span class="sy-wait-txt">${waitTxt}</span>`, expTxt && `<b>${expTxt}</b>`].filter(Boolean).join(' · ')}</span>${expTxt ? '<span class="grow"></span><button type="button" class="btn small" data-sy-banner>看清單</button>' : ''}</div>` : '';
+      el.innerHTML = syncIds.length ? `<div class="sy-banner" role="status"><b>${syncIds.length} 隻 AI 有技能要同步</b><span class="grow"></span><button type="button" class="btn small primary" data-sy-banner>${scope ? '同步這個專案' : '全部同步'}</button></div>`
+        : waitTxt || expTxt ? `<div class="sy-banner${expTxt ? '' : ' wait'}" role="status"><span>${[waitTxt && `<span class="sy-wait-txt">${waitTxt}</span>`, expTxt && `<b>${expTxt}</b>`].filter(Boolean).join(' · ')}</span>${expTxt ? '<span class="grow"></span><button type="button" class="btn small" data-sy-banner>看清單</button>' : ''}</div>` : '';
     }
     body.querySelector('#ma-sync').addEventListener('click', e => { if (e.target.closest('[data-sy-banner]')) openSkillSync({ run: syncIds.length ? syncIds : null, onDone: drawSync, project: scope }); });
     if (new URLSearchParams(location.search).get('sync') === '1') {
@@ -10186,28 +11113,34 @@
           (way || el.querySelector('.ma-panel')).scrollIntoView({ block: 'nearest' });
           return (way ? way.querySelector('.ma-btns button') : el.querySelector('.ma-tool button'))?.focus({ preventScroll: true });
         }
+        if (b.dataset.act === 'how-stop') return howStopDialog(ai);
+        if (b.dataset.act === 'how-update') return howUpdateDialog();
+        if (b.dataset.act === 'logs') return maLogDialog(ai, launcher.logs);
+        if (b.dataset.act === 'reload') return draw();
+        if (b.dataset.act === 'inbox') return setProjectView('hub');
         if (b.dataset.act === 'stop' || b.dataset.act.startsWith('stop-')) {
           const w = ai.launcher?.window;
           let act = b.dataset.act;
-          if (act === 'stop-ask-cancel') { maStopAsk.delete(id); return row(id); }
           if (!w) return draw();
-          if (act === 'stop' && !w.online) { maStopAsk.add(id); row(id); return body.querySelector(`[data-ma="${CSS.escape(id)}"] [data-act="stop-wrap"]`)?.focus(); }
+          if (act === 'stop' && !w.online) {
+            if (!await confirmDialog({ title: uiTxt('連上就停止？', 'Stop once it connects?'), confirmText: uiTxt('連上就停止', 'Stop when connected'), message: uiTxt(`「${esc(w.launcherName)}」離線（可能沒開機、沒網路，或啟動器被關掉），停止會等它連上才送到。`, `"${esc(w.launcherName)}" is offline. The stop is sent once it connects.`) })) return;
+            act = 'stop-wrap';
+          }
           if (act === 'stop') { const v = await stopDialog(ai); if (!v) return; act = 'stop-' + v; }
           if (act === 'stop-now' && !await confirmDialog({ title: '立刻關掉視窗？', confirmText: '立刻關', danger: true, message: '不等 AI 收尾就關，正在做的可能沒存到。Token 不變，之後還能再啟動。' })) return;
-          maStopAsk.delete(id);
           try { await api('/api/my-ais/' + encodeURIComponent(id) + '/stop', { method: 'POST', body: { jobIds: w.jobIds, action: act.slice(5) } }); }
           catch (e) { toast(e.message); }
           return draw();
         }
         if (b.dataset.act === 'cloud-limit') { const c = await cloudLimitDialog(ai); if (c) { ai.cloud = c; toast('已儲存每輪上限'); row(id); } return; }
         if (b.dataset.act === 'local-remove') {
-          if (!await confirmDialog({title:'從這台電腦移除？',message:`「${esc(ai?.name || '')}」`,confirmText:'移除'})) return;
+          if (!await confirmDialog({ title: '從這台電腦移除？', confirmText: '從這台電腦移除', message: `移除後，網頁不能再從這台電腦啟動「${esc(ai?.name || '')}」，還沒執行的啟動會取消。AI 和 Token 不受影響，之後可以再設定一次。` })) return;
           await api('/api/my-ais/' + encodeURIComponent(id) + '/launcher',{method:'DELETE'}); return draw();
         }
         if (b.dataset.act === 'local-change' || b.dataset.act === 'local-launch') {
           if (b.dataset.act === 'local-change' || !ai.launcher?.registered || !ai.launcher.launcherOnline) return launchDialog(ai,launcher,draw);
           try { await api('/api/my-ais/' + encodeURIComponent(id) + '/launch',{method:'POST',body:{}}); return draw(); }
-          catch (e) { ai.launchError = e.message; return row(id); }
+          catch (e) { toast(e.message); return draw(); }
         }
         if (b.dataset.act === 'cloud-run') { const d = await api(`/api/my-ais/${encodeURIComponent(id)}/cloud/run`, { method: 'POST' }); ai.cloud = d.cloud; toast(d.started ? '已叫醒，再跑一輪' : '它正在跑，這輪結束會接著處理'); return row(id); }
         if (b.dataset.act === 'copy') { // 平台只存 Token 雜湊：完整接入設定一律附一組新 Token（舊的失效）
@@ -10226,9 +11159,10 @@
             maAskTool.add(id); maAdvOpen.add('line:' + id); open.set(id, 'conn'); row(id);
             return body.querySelector(`[data-ma="${CSS.escape(id)}"] .ma-tool button`)?.focus();
           }
-          if (ai.lastSeenAt && !await confirmDialog({ title: '複製接入文字？', confirmText: '複製',
-            message: `AI 讀這個連結時會拿到<b>一組新 Token</b>（平台不保存 Token 原文）：<b>${esc(ai.name)}</b> 現在用的會在那時失效。` })) return;
-          toast(await copyShortOnboarding(ai));
+          toast(await copyShortOnboarding(ai)); maSetCopied(ai);
+        } else if (b.dataset.act === 'start') { // 一行啟動：裡面帶一次性連結（沒有 .token 才用）
+          if (ai.tokenExpired) return toast('Token 已過期，請先按「重發 Token」');
+          toast(await copyStartLine(ai)); maSetCopied(ai);
         } else if (b.dataset.act === 'tool') {
           maSetTool(ai, b.dataset.tool); maAskTool.delete(id); row(id);
           return body.querySelector(`[data-ma="${CSS.escape(id)}"] [data-tool="${b.dataset.tool}"]`)?.focus();
@@ -10251,7 +11185,7 @@
           Object.assign(ai, r); drawList(); // 列表換上新的到期時間（不再顯示過期）
           openTokenOnly(ai);
         } else if (b.dataset.act === 'disable') {
-          if (!await confirmDialog({ title: '停用 AI？', confirmText: '停用', danger: true,
+          if (!await confirmDialog({ title: '停用 AI？', confirmText: '停用這隻 AI', danger: true,
             message: `停用後 <b>${esc(ai.name)}</b> 的 Token 會立即失效，它將無法再讀寫群組，之後可以重新啟用。` })) return;
           await api(`/api/my-ais/${id}/disable`, { method: 'POST' });
           await draw();
@@ -10453,7 +11387,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const d = old && old.text !== f.text ? skDiff(old.text, f.text) : null;
     const body = d ? d.map(([k, l]) => `<span class="sk-${k === '+' ? 'add' : k === '-' ? 'del' : 'same'}">${esc(k + ' ' + l)}</span>`).join('\n') : esc(f.text);
     const kb = (new TextEncoder().encode(f.text).length / 1024).toFixed(1);
-    return `<details class="sk-file"${skScript(f.path) && (!prev || (old && old.text !== f.text) || !old) ? ' open' : ''}><summary><span class="sk-fn">${skScript(f.path) ? '⚙️' : '📄'} <code>${esc(f.path)}</code>${skScript(f.path) ? ' <span class="pill-tag purple">腳本</span>' : ''} ${tag}</span><span class="muted small">${kb} KB · 看全文</span></summary><pre class="sk-pre">${body}</pre></details>`;
+    return `<details class="sk-file"${skScript(f.path) && (!prev || (old && old.text !== f.text) || !old) ? ' open' : ''}><summary><span class="sk-fn">${skScript(f.path) ? '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2"/></svg>' : '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg>'} <code>${esc(f.path)}</code>${skScript(f.path) ? ' <span class="pill-tag purple">腳本</span>' : ''} ${tag}</span><span class="muted small">${kb} KB · 看全文</span></summary><pre class="sk-pre">${body}</pre></details>`;
   };
   // 發給誰的標籤：所有 AI／每個角色一個／「指定 N 隻 AI」（滑過看名字）
   const skRoleTags = s => (s.aiIds?.length ? `<span class="pill-tag blue" title="${esc((s.ais || []).map(a => a.name).join('、'))}">指定 ${s.aiIds.length} 隻 AI</span>` : s.roles?.length ? s.roles.map(r => `<span class="pill-tag blue">${esc(skRoleLabel(s.project, r))}</span>`).join(' ') : '<span class="pill-tag grey">所有 AI</span>');
@@ -10474,8 +11408,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   async function skLoad() {
     if (skv.loading) return;
     skv.loading = true;
-    try { skv.data = await api('/api/skills'); if (joinReviewer()) { work.skillRev = skv.data.items.filter(x => x.canReview); updateTodoBadge(); } } catch (e) { toast(e.message); } // PLAT-381：核准後「要你處理」跟著少
-    // PLAT-365 範本技能：跟著程式走，讀一次就好（照介面語言）；讀不到不影響技能清單
+    try { skv.data = await api('/api/skills'); if (joinReviewer()) { work.skillRev = skv.data.items.filter(x => x.canReview); updateTodoBadge(); } } catch (e) { toast(e.message); } // 核准後「要你處理」跟著少
+    // 範本技能：跟著程式走，讀一次就好（照介面語言）；讀不到不影響技能清單
     if (!skv.tpls) try { skv.tpls = (await api('/api/skill-templates?lang=' + (window.aigileI18n?.lang === 'en' ? 'en' : 'zh'))).items; } catch { skv.tpls = null; }
     skv.loading = false;
     skv.redraw?.();
@@ -10527,7 +11461,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       </div>
     </div>`;
   }
-  // PLAT-365（UX #6386）：範本只從「＋ 新增技能」視窗和空專案卡套用（leader／管理員才能套用）
+  // （UX #6386）：範本只從「＋ 新增技能」視窗和空專案卡套用（leader／管理員才能套用）
   const skTplTag = (s, manage) => (s.template ? ` <span class="pill-tag grey" title="${esc(s.template.name)} v${s.template.version}">📚 來自範本 v${s.template.version}</span>${s.template.outdated && manage ? ' <span class="pill-tag yellow">範本有新版</span>' : ''}` : '');
   const SK_TPL_CAT = { git: 'Git／提交', quality: '測試與審查', handoff: '交接與回報', security: '安全', other: '其他' };
   const SK_TPL_MANY = 6; // 範本到 6 個就加搜尋、分類，預設只列推薦
@@ -10618,7 +11552,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           toast('已允許，已私訊 AI 請它同步'); s = await draw(); return skLoad();
         }
         if (t.hasAttribute('data-skrm')) {
-          if (!await confirmDialog({ title: '下架技能？', message: `「${esc(s.name)}」下架後，主人按「同步」時會從 AI 的技能資料夾移除。`, confirmText: '下架', danger: true })) return;
+          if (!await confirmDialog({ title: '下架技能？', message: `「${esc(s.name)}」下架後，主人按「同步」時會從 AI 的技能資料夾移除；之後可以再發布。`, confirmText: '下架這個技能', danger: true })) return;
           await api(`/api/projects/${encodeURIComponent(s.project)}/skills/${encodeURIComponent(s.name)}/remove`, { method: 'POST' });
           toast('已下架，已通知各 AI 的主人'); close(); return skLoad();
         }
@@ -10750,20 +11684,20 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       try {
         const r = await api(`/api/projects/${encodeURIComponent(target)}/skills`, { method: 'POST', body: { files: pv().files, ...pick.body() } }); // 只送文字檔（技能包的圖片等略過）
         if (r.status === 'published') { foot.remove(); return skUploaded(body, r); }
-        toast(`「${r.name}」含腳本，等 leader 或管理員核准`);
+        toast(`「${r.name}」含腳本，等專案負責人或管理員核准`);
         closeModal(); if (skv.modal) openSkillsView(skv.filter); else skLoad();
       } catch (ex) { busy = false; err(ex.message); drawFoot(); }
     });
     drawFile(); drawFoot();
   }
-  // PLAT-365 套用範本：1 套用到（能管理的專案）→ 2 內容（範本 SKILL.md 放進編輯框，可以先改）→ 3 發給誰；送出走一般上傳
+  // 套用範本：1 套用到（能管理的專案）→ 2 內容（範本 SKILL.md 放進編輯框，可以先改）→ 3 發給誰；送出走一般上傳
   // 專案已有同名技能：顯示目前的 SKILL.md 對照，發給誰沿用原本的，其他檔照留；上架後成為新版（不會自動做，要 leader 按）
   const skNameOf = text => /^---\r?\n[\s\S]*?^name:\s*([^\s#]+)/m.exec(text || '')?.[1] || '';
   function skOpenApply(name, pj = '') {
     const tpl = (skv.tpls || []).find(t => t.name === name);
     if (!tpl) return toast('找不到這個範本');
     const pjs = (skv.data?.projects || []).filter(p => p.canManage);
-    if (!pjs.length) return toast('只有專案的 leader 或管理員能套用範本');
+    if (!pjs.length) return toast('只有專案負責人或管理員能套用範本');
     let target = pjs.some(p => p.id === pj) ? pj : pjs[0].id, busy = false, cur = null, seq = 0;
     let pick = skTargetPicker(() => target);
     const body = openModal('套用範本', `<label class="field sk-up-step">1. 套用到<select data-ui-sel id="sk-ap-pj">${pjs.map(x => `<option value="${esc(x.id)}"${x.id === target ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
@@ -10812,13 +11746,13 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         const files = [{ path: 'SKILL.md', text: ta.value }, ...(cur ? cur.files.filter(f => f.path !== 'SKILL.md') : [])];
         const r = await api(`/api/projects/${encodeURIComponent(target)}/skills`, { method: 'POST', body: { files, ...pick.body() } });
         if (r.status === 'published') { foot.remove(); return skUploaded(body, r); }
-        toast(`「${r.name}」含腳本，等 leader 或管理員核准`);
+        toast(`「${r.name}」含腳本，等專案負責人或管理員核准`);
         closeModal(); if (skv.modal) openSkillsView(skv.filter); else skLoad();
       } catch (ex) { busy = false; err(ex.message); drawFoot(); }
     });
     drawFoot(); loadCur();
   }
-  // PLAT-365「＋ 新增技能」視窗（UX #6386）：1 加到哪個專案 → 2 從範本開始（建議）→ 或 上傳自己的 SKILL.md
+  // 「＋ 新增技能」視窗（UX #6386）：1 加到哪個專案 → 2 從範本開始（建議）→ 或 上傳自己的 SKILL.md
   // 範本到 6 個：上方加搜尋與分類，預設只列推薦 3 個、其餘收在「看全部 N 個範本」；搜尋或展開後列表變精簡，點一列在右邊看全文
   function skOpenNew(pj, opt = {}) {
     const pjs = (skv.data?.projects || []).filter(p => p.canUpload);
@@ -10827,11 +11761,11 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const st = { target: pjs.some(p => p.id === pj) ? pj : pjs[0].id, q: '', cat: '', all: !!opt.all, unused: false, sel: '', peek: new Set() };
     const pjOpts = () => pjs.map(x => `<option value="${esc(x.id)}"${x.id === st.target ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
     const top = many
-      ? `<div class="sk-new-top"><label class="sk-new-pj"><span>加到：</span><select data-ui-sel id="sk-new-pj" aria-label="加到哪個專案">${pjOpts()}</select></label><input type="search" id="sk-new-q" class="sk-new-q" placeholder="🔍 找範本：名稱或說明…" aria-label="找範本"></div>`
+      ? `<div class="sk-new-top"><label class="sk-new-pj"><span>加到：</span><select data-ui-sel id="sk-new-pj" aria-label="加到哪個專案">${pjOpts()}</select></label><input type="search" id="sk-new-q" class="sk-new-q" placeholder="找範本：名稱或說明…" aria-label="找範本"></div>`
       : `<label class="field sk-up-step">1. 加到哪個專案<select data-ui-sel id="sk-new-pj">${pjOpts()}</select></label>`;
     const body = openModal('新增技能', `${top}<div id="sk-new-list"></div>
       <div class="sk-new-or" role="separator"><span>或</span></div>
-      <div class="sk-new-up"><span class="sk-new-ic" aria-hidden="true">📄</span><span class="sk-new-tx"><b>上傳自己的 SKILL.md</b><span class="muted small">可以附腳本；含腳本的要核准</span></span><button type="button" class="btn small" data-sknew-up>選檔案</button></div>`,
+      <div class="sk-new-up"><span class="sk-new-ic" aria-hidden="true"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6zM14 3v4h4"/></svg></span><span class="sk-new-tx"><b>上傳自己的 SKILL.md</b><span class="muted small">可以附腳本；含腳本的要核准</span></span><button type="button" class="btn small" data-sknew-up>選檔案</button></div>`,
       { size: many ? 'wide sk-new' : 'sk-new', foot: '<button type="button" class="btn sk-new-cancel" data-skcancel>取消</button>' });
     const modal = body.modal, list = body.querySelector('#sk-new-list'), qEl = body.querySelector('#sk-new-q');
     const pjName = () => skPjInfo(st.target).name || projName(st.target);
@@ -10853,7 +11787,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const p = skPjInfo(st.target);
       if (!tpls.length) { list.innerHTML = ''; return; }
       if (qEl) qEl.hidden = !p.canManage;
-      if (!p.canManage) { list.innerHTML = `<p class="muted small sk-new-note">只有${esc(pjName())}的 leader 或管理員能套用範本；你可以上傳自己的 SKILL.md。</p>`; return; }
+      if (!p.canManage) { list.innerHTML = `<p class="muted small sk-new-note">只有${esc(pjName())}的專案負責人或管理員能套用範本；你可以上傳自己的 SKILL.md。</p>`; return; }
       const rank = skTplRank(st.target), rec = new Set(rank.slice(0, SK_TPL_REC).map(t => t.name));
       if (!many) {
         list.innerHTML = `<p class="sk-up-step sk-new-h"><b>2. 從範本開始</b> <span class="muted small">（建議，套用後可以先改再上架）</span></p><div class="sk-new-rows">${rank.map(row).join('')}</div>`;
@@ -10912,7 +11846,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     try { ids = (await api('/api/skill-sync')).items.filter(a => a.skills.some(s => s.skillId === r.skillId) && a.needs).map(a => a.aiId); } catch {}
     const el = body.querySelector('#sk-up-sync');
     if (!el) return;
-    el.innerHTML = ids.length ? `<div class="sy-banner">🧩 <b>你有 ${ids.length} 隻 AI 會用到</b><span class="grow"></span><button type="button" class="btn small primary" data-sk-upsync>全部同步</button></div>` : '<p class="muted small">你名下沒有要裝這個技能的 AI。</p>';
+    el.innerHTML = ids.length ? `<div class="sy-banner"><b>你有 ${ids.length} 隻 AI 會用到</b><span class="grow"></span><button type="button" class="btn small primary" data-sk-upsync>全部同步</button></div>` : '<p class="muted small">你名下沒有要裝這個技能的 AI。</p>';
     el.querySelector('[data-sk-upsync]')?.addEventListener('click', () => openSkillSync({ run: ids, skillId: r.skillId }));
   }
   // 技能畫面的事件（成員與權限分頁與我的 AI 彈窗共用）
@@ -10963,7 +11897,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <div class="sk-side">${mark(s)}${s.hasScripts ? `<div class="row"><button type="button" class="btn small" data-sk-look="${esc(s.skillId)}">看腳本</button>${s.allowed ? `<button type="button" class="btn small" data-sk-revoke="${esc(s.skillId)}">收回允許</button>` : `<button type="button" class="btn small primary" data-sk-allow="${esc(s.skillId)}">允許並同步到這台</button>`}</div>` : ''}</div></div>`).join('')).join('')
         : '<p class="muted">這隻 AI 所屬的專案還沒有發給它的技能。</p>'}
         ${removed.length ? `<p class="small">● 已下架、同步後會移除：${esc(removed.join('、'))}</p>` : ''}
-        ${items.some(s => s.kind === 'pack') ? `<p class="small sk-pack-note">🧩 技能包要帶參數啟動 Claude Code 才會載入：<code>claude --plugin-dir "&lt;AI 的工作資料夾&gt;\\.aigile\\${esc((ai.roleKey && ai.roleKey !== 'custom' ? ai.roleKey : 'AI') + '_' + (ai.shortCode || ''))}\\plugins"</code>。同步完 AI 會印出完整路徑；新裝或更新後要重開對話。Codex 先不支援。</p>` : ''}`;
+        ${items.some(s => s.kind === 'pack') ? `<p class="small sk-pack-note">技能包要帶參數啟動 Claude Code 才會載入：<code>claude --plugin-dir "&lt;AI 的工作資料夾&gt;\\.aigile\\${esc((ai.roleKey && ai.roleKey !== 'custom' ? ai.roleKey : 'AI') + '_' + (ai.shortCode || ''))}\\plugins"</code>。同步完 AI 會印出完整路徑；新裝或更新後要重開對話。Codex 先不支援。</p>` : ''}`;
       onCount?.(items.filter(s => s.hasScripts && !s.allowed).length);
     };
     if (body.dataset.bound) return draw().catch(e => { body.innerHTML = `<p class="error">${esc(e.message)}</p>`; });
@@ -11200,35 +12134,234 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     return `<div class="pm-repo small">${code ? `<span>API 代號：<b>${esc(p.id)}</b></span>` : ''}<span class="pm-repo-url">${p.repositories?.length > 1 ? repoLinks(p) : r ? `程式庫：<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>${r.branch ? `（分支 ${esc(r.branch)}）` : ''}` : '<span class="muted">還沒有程式庫連結</span>'}</span>${canEdit ? `<button type="button" class="link small" data-pm-repo="${esc(p.id)}">程式庫設定</button>` : ''}</div>`;
   }
   const workflowTemplates = L => [
-    { id: 'platform', name: L('平台現在的流程','Current platform flow'), steps: ['develop','commit','review','ux','integrate','pushMain','deploy','close'] },
-    { id: 'simple', name: L('精簡版','Streamlined'), steps: ['develop','commit','review','deploy','close'] },
-    { id: 'strict', name: L('嚴格版','Strict'), steps: ['develop','commit','review','ux','qa','integrate','pushMain','deploy','close'], extraApprovals: ['qa','commit'] },
+    { id: 'platform', name: L('平台現在的流程','Current platform flow'), steps: ['develop','commit','ux','integrate','pushMain','deploy','close'] },
+    { id: 'simple', name: L('精簡版','Streamlined'), steps: ['develop','commit','deploy','close'] },
+    { id: 'strict', name: L('嚴格版','Strict'), steps: ['develop','commit','ux','qa','integrate','pushMain','deploy','close'], extraApprovals: ['qa'] },
     { id: 'blank', name: L('從空白開始','Start from scratch'), steps: [] },
   ];
 
-  async function openWorkflowEditor(pj, settingsHost = null) {
+  // 流程設定新版（專案開了「新版流程」才用到）：flow-edit.js／css 打開才載入
+  let flowBoardReady = null;
+  function loadFlowBoard() {
+    return flowBoardReady ||= new Promise((ok, no) => {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet'; css.href = '/flow-edit.css'; document.head.append(css);
+      const files = ['/flow-text.js', '/flow-rules.js', '/flow-tree.js', '/flow-edit.js', '/flow-run.js']; // 解析與執行規則跟伺服器同一份
+      const next = () => {
+        const src = files.shift();
+        if (!src) return ok();
+        const js = document.createElement('script');
+        js.src = src; js.onload = next; js.onerror = () => { flowBoardReady = null; no(new Error(src)); };
+        document.head.append(js);
+      };
+      next();
+    });
+  }
+  let flowRulesReady = null;
+  function loadFlowRules() {
+    if (window.AigileFlowRules) return Promise.resolve();
+    return flowRulesReady ||= new Promise((ok, no) => { const js = document.createElement('script'); js.src = '/flow-rules.js'; js.onload = ok; js.onerror = () => { flowRulesReady = null; no(new Error(js.src)); }; document.head.append(js); });
+  }
+  let flowLast = {}; // 存完重畫還停在同一條、同一個分頁
+  const isFlowV2 = flow => flow.steps.some(s => s.version === 2);
+  const flowTextCtx = {}; // 解析用的名單以伺服器給的為準（專案 → { people, roles }）
+  const FLOW_CONFIRM_OFF = new Set(['commit', 'pushMain', 'migrate', 'deploy']);
+  // 新版畫面要的名字與文字：誰做、要審查的說明、平台保護
+  function flowBoardOpts(pj, flow, L) {
+    const project = state.projectList.find(p => p.id === pj);
+    const people = [...state.participants.values()].filter(p => p.projects?.includes(pj) && p.status !== 'disabled');
+    const roles = [...new Set(['PG','PO','QA','UX','REL',...people.map(p => p.roleKey).filter(Boolean),...(project?.roles || []).map(x => x.key),'SRE'])];
+    const name = o => o.kind === 'role' ? o.id : people.find(p => p.participantId === o.id)?.name || o.id;
+    const owners = raw => raw.assignees?.length ? raw.assignees : raw.assignee ? [raw.assignee] : [];
+    const who = { any: L('人或 AI','people or AI'), ai: L('只有 AI','AI only'), human: L('只有人','people only') };
+    return {
+      // 畫面要的名單與固定文字
+      typed: {
+        lang: L('zh','en'),
+        skills: flowTextCtx[pj]?.skills,
+        people: flowTextCtx[pj] ? flowTextCtx[pj].people.map(p => ({ ...p, lead: leadersOf(pj).includes(p.id) })) : people.map(p => ({ id: p.participantId, name: p.name, kind: p.memberType === 'ai' ? 'ai' : 'human', lead: leadersOf(pj).includes(p.participantId), roles: [p.projectRoles?.[pj] || p.roleKey].filter(Boolean) })),
+        roles: flowTextCtx[pj]?.roles || roles.map(x => { const who = people.filter(p => (p.projectRoles?.[pj] || p.roleKey) === x); return { id: x, name: x, humans: who.filter(p => p.memberType !== 'ai').length, ais: who.filter(p => p.memberType === 'ai').length }; }),
+        guard: raw => {
+          if (!FLOW_CONFIRM_OFF.has(raw.action)) return null;
+          const a = raw.approval || {}, list = (a.eligibleIds || []).map(id => name({ id })).join(L('、',', '));
+          return { key: 'sys', required: !!a.required, text: a.required ? L(`🔒 要人同意（平台保護）：${list || '專案裡的人'} ${a.count || 1} 位`, `🔒 Needs approval (platform protected): ${a.count || 1} of ${list || 'the project people'}`) : L('平台保護已關：不用人同意','Platform protection off'), action: !a.required ? L('改回要人同意','Turn back on') : flow.emergency ? '' : L('關掉…','Turn off…') };
+        },
+        // 舊版流程只看：完成條件、跳過、審查、要人同意攤成幾句
+        oldLines: raw => [raw.completion === 'written' ? raw.completionText : { reviewPassed: L('審查通過才算完成','Done when review passes'), acceptancePassed: L('驗收通過才算完成','Done when accepted'), testsPassed: L('測試通過','Tests pass'), shaReported: L('回報 SHA 才算完成','Done when the SHA is reported'), releaseVerified: L('驗證上線','Verified live'), diffUploaded: L('上傳比較才算完成','Done when the comparison is uploaded') }[raw.completion],
+          raw.review ? L(`要審查：${who[raw.review.who || 'any'] || L('指定的人','Chosen people')} ${raw.review.need || 1} 位通過`, `Review: ${raw.review.need || 1} to pass`) : '',
+          raw.approval?.required && !FLOW_CONFIRM_OFF.has(raw.action) ? (ids => L(`要人同意：${ids.length ? ids.join('、') + ' ' : ''}${raw.approval.count || 1} 位`, `Needs approval: ${raw.approval.count || 1}${ids.length ? ' of ' + ids.join(', ') : ''}`))((raw.approval.eligibleIds || []).map(id => name({ id }))) : '',
+          { noUiChanges: L('沒有介面變更就跳過','Skipped when no UI changes'), noDbChanges: L('沒有資料庫變更就跳過','Skipped when no database changes'), written: raw.skipText && L('跳過：','Skip: ') + raw.skipText }[raw.skipWhen]].filter(Boolean),
+      },
+    };
+  }
+
+  let aiImported = false; // 匯入過 AI 的草稿：存檔成功後回報存成哪一版
+  // 用講的排：右邊抽屜，左邊流程照常可點。AI 排的先是地圖上的虛線格，按「放進流程」才換，按「儲存」才生效
+  async function flowAiPanel(pj, L, boardOpts, board, host, after) {
+    const url = '/api/projects/' + encodeURIComponent(pj) + '/flow-ai', F = window.AigileFlowEdit, mem = board.state.ai ||= { typed: '', picked: [], model: '' };
+    let d, busy = false, err = '', closed = false, menu = false;
+    host.className = 'fai';
+    host.innerHTML = `<p class="muted">${L('載入中…','Loading…')}</p>`;
+    host.addEventListener('fe-close', () => { closed = true; });
+    const open = () => !closed && host.isConnected;
+    try { d = await api(url); } catch (e) { host.innerHTML = `<p class="error" role="alert">${esc(e.message)}</p>`; return; }
+    if (!mem.model || (mem.model.startsWith('ai|') && !d.talkers.some(a => 'ai|' + a.aiId === mem.model && a.online))) mem.model = d.session.wait ? 'ai|' + d.session.wait.aiId : d.models[0] ? d.models[0].connectionId + '|' + d.models[0].model : 'ai|' + (d.talkers.find(a => a.online)?.aiId || '');
+    const withAi = () => mem.model.startsWith('ai|'), waitMs = () => d.session.wait ? Date.now() - Date.parse(d.session.wait.at) : 0, k = fmtTok;
+    // 提案帶「結束之後」：對得到畫面上的流程才套；跟現在一樣就不算有改
+    const nextOf = p => (p?.next && after.flows().some(f => f.id === p.next.flowId) ? p.next : null);
+    const nextDiffers = n => { const now = after.get(); return !!n && (!now || now.flowId !== n.flowId || !!now.join !== !!n.join || (!!n.title && n.title !== now.title)); };
+    const nextLine = n => L(`結束之後：接「${n.flow}」（${n.join ? '掛進那條流程還沒結案的卡' : '每次開一張新卡'}${n.title ? '；新卡標題：' + n.title : ''}）`, `After it ends: “${n.flow}” (${n.join ? 'join its open card' : 'open a new card'}${n.title ? '; title: ' + n.title : ''})`);
+    const stage = () => { const flows = after.flows(), n = after.get(), to = n && flows.find(f => f.id === n.flowId); return { flows, next: to ? { flow: to.name, how: n.join ? 'join' : 'new', ...(n.title ? { title: n.title } : {}) } : null }; };
+    const sameSteps = p => F.plain({ steps: board.steps() }, boardOpts).join('\n') === F.plain({ steps: F.fromServer(p.steps, boardOpts) }, boardOpts).join('\n');
+    const isNew = p => !sameSteps(p) || nextDiffers(nextOf(p));
+    const propose = i => {
+      const p = d.session.messages[i]?.proposal; if (!p) return board.preview(null);
+      const n = nextOf(p), change = nextDiffers(n) ? nextLine(n) : '';
+      board.preview({ steps: F.fromServer(p.steps, boardOpts), ...(change ? { extra: change, stepsSame: sameSteps(p) } : {}), note: [L('這是跟 AI 討論排的草稿，看一下對不對再存。','Drafted with AI. Check it before saving.'), change].filter(Boolean).join('\n'),
+        done: () => { if (n) after.set(n); mem.seen = i; aiImported = true; api(url + '/imported', { method: 'POST', body: {} }).catch(() => {}); }, no: () => { mem.seen = i; } });
+    };
+    // 最新一份還沒放進去的，直接在地圖上看得到
+    const latest = () => { const i = d.session.messages.findLastIndex(m => m.proposal); if (i >= 0 && mem.seen !== i && mem.shown !== i) { mem.shown = i; if (isNew(d.session.messages[i].proposal)) propose(i); } };
+    function draw() {
+      const head = `<div class="fai-h"><b>💬 ${L('跟 AI 討論','Discuss with AI')}</b>${d.ready ? `<span class="fai-turns${d.session.turns >= d.limits.turns ? ' over' : ''}" data-fai-turns>${L(`已談 ${d.session.turns} 輪`, `${d.session.turns} turns`)}${d.session.turns >= d.limits.turns ? L('，到上限了',' (limit)') : ''}</span>` : ''}<span class="grow"></span>${d.ready ? `<span class="fai-more"><button type="button" class="ic" data-fai-menu aria-expanded="${menu}" aria-label="${L('更多','More')}">⋯</button>${menu ? `<div role="menu"><button type="button" role="menuitem" data-fai-reset>${L('重新開始','Start over')}</button></div>` : ''}</span>` : ''}<button type="button" class="ic" data-fai-close aria-label="${L('關掉','Close')}" title="${L('關掉','Close')}">✕</button></div>`;
+      if (!d.ready) {
+        host.innerHTML = head + `<div class="fai-none" role="note"><b>${L('現在沒有可以談的 AI','No AI to talk to yet')}</b><p>${L('兩種接法，選一種：','Connect one of these:')}</p><p>1. ${L('打開你自己的 AI 視窗（例如 Claude、Codex），等它在「我的 AI」顯示「待命」，再回來。','Open one of your AI windows (Claude, Codex) and wait until My AIs shows it standing by.')} <button type="button" class="link" data-fai-myai>${L('怎麼開 ›','How ›')}</button></p><p>2. ${L('到專案設定 › 模型加一組雲端金鑰或地端網址，勾一個模型。費用算在這個專案。','Add a model in Project settings › Models. Costs go to this project.')} <button type="button" class="link" data-fai-models>${L('去設定 ›','Settings ›')}</button></p>${d.hosted ? `<p class="muted small">${L('這裡連不到公司內網，只能用官方的雲端模型；地端模型要用架在公司內的版本。','This site cannot reach your internal network, so only official cloud models work here. For local models, use a version hosted inside your company.')}</p>` : ''}<p>${L('不接也能點句子排完。','You can also build it by clicking, without AI.')}</p></div>`;
+        return;
+      }
+      const s = d.session, last = s.messages.at(-1), wait = s.wait, over = s.turns >= d.limits.turns || (!withAi() && (s.tokens >= d.limits.tokens || d.today.tokens >= d.limits.dayTokens)), off = busy || over || wait ? ' disabled' : '';
+      const plan = (p, i) => { const steps = F.fromServer(p.steps, boardOpts); return `<div class="fai-plan"><ol>${F.plain({ steps }, boardOpts).map(x => `<li data-nt>${esc(x.replace(/^(第 \d+ 步|Step \d+ )/, ''))}</li>`).join('')}</ol>${p.next ? `<p data-fai-next data-nt>${esc(nextLine(p.next))}</p>` : ''}${p.why ? `<p><b>${L('為什麼這樣排：','Why: ')}</b><span data-nt>${esc(p.why)}</span></p>` : ''}${[['reselect', L('⚠ 要你看一下：','⚠ Needs your look: ')], ['dropped', L('拿掉或改掉的：','Removed or changed: ')], ['warnings', L('提醒：','Note: ')]].map(([key, t]) => p[key]?.length ? `<p class="warn"><b>${t}</b>${p[key].map(esc).join('；')}</p>` : '').join('')}<p>${mem.seen === i ? `<span class="muted small">${L('看過了','Handled')}</span> ` : ''}<button type="button" class="link" data-fai-show="${i}">${L('在地圖上看這份 ›','Show on the map ›')}</button></p></div>`; };
+      host.innerHTML = head + `<div class="fai-use fai-who"><label>${L('跟誰談','Talk to')} <select data-ui-sel data-fai-model aria-label="${L('跟誰談','Talk to')}"${wait ? ' disabled' : ''}>${d.talkers.map(a => `<option value="ai|${esc(a.aiId)}"${mem.model === 'ai|' + a.aiId ? ' selected' : ''}${a.online ? '' : ' disabled'}>${esc(L('我的 AI · ','My AI · ') + a.name + (a.online ? '' : L('（沒開著）',' (not running)')))}</option>`).join('')}${d.models.map(m => `<option value="${esc(m.connectionId + '|' + m.model)}"${mem.model === m.connectionId + '|' + m.model ? ' selected' : ''}>${esc(m.name + ' · ' + m.model)}</option>`).join('')}${d.models.length ? '' : `<option value="" disabled>${L('模型（這個專案還沒設）','Models (none set here)')}</option>`}</select></label></div><p class="muted small">${L('用平常講話的方式說你們怎麼做事，AI 會問幾題再排。按「放進流程」才改左邊，按「儲存」才生效。','Describe how you work; the AI asks a few questions and drafts it. Nothing changes until you put it in and save.')}</p>
+        <div class="fai-chat" aria-live="polite">${s.messages.map((m, i) => `<div class="fai-msg ${m.from === 'me' ? 'me' : ''}" data-nt>${m.name ? `<b>${esc(m.name)}</b>\n` : ''}${esc(m.text)}${m.files?.length ? `<span class="fai-files">${m.files.map(n => `<span class="fai-file">📎 ${esc(n.name || n)}</span>`).join('')}</span>` : ''}</div>${m.proposal ? plan(m.proposal, i) : ''}${m === last && m.options?.length && !busy && !over && !wait ? `<div class="fai-opts">${m.options.map(o => `<button type="button" class="btn small" data-fai-opt="${esc(o)}">${esc(o)}</button>`).join('')}</div>` : ''}`).join('')}${wait ? `<div class="fai-msg muted" data-fai-wait>${L('等 ','Waiting for ')}<span data-nt>${esc(wait.name)}</span>${L(' 回…','…')} ${waitMs() > 180000 ? L('3 分鐘沒回，它可能沒醒。可以再等，或取消換一個。','No reply for 3 minutes; it may not be awake. Keep waiting, or cancel and pick another.') : ''} <button type="button" class="btn small" data-fai-cancel>${L('取消','Cancel')}</button></div>` : busy ? `<div class="fai-msg muted">${L('AI 正在想…','Thinking…')}</div>` : ''}</div>
+        ${err ? `<p class="error" role="alert">${esc(err)}</p>` : ''}${over ? `<p class="error" role="alert">${L('這次對話或今天的用量到上限了。','The limit is reached.')}</p>` : ''}
+        ${mem.picked.length ? `<div class="fai-files" data-fai-picked>${mem.picked.map((f, i) => `<span class="fai-file">📎 <span data-nt>${esc(f.name)}</span> <small class="muted">${f.text.length >= 1000 ? k(f.text.length) : f.text.length + L(' 字','')}</small> <button type="button" class="link" data-fai-unpick="${i}" aria-label="${esc(L('拿掉 ','Remove ') + f.name)}">✕</button></span>`).join('')}</div>` : ''}
+        <form class="fai-in"><button class="btn icon" type="button" data-fai-file title="${L('附上寫好的 .md 或 .txt','Attach a .md or .txt file')}" aria-label="${L('附上寫好的 .md 或 .txt','Attach a .md or .txt file')}"${off}>📎</button><input type="file" accept=".md,.markdown,.txt" multiple hidden data-fai-input><textarea rows="2" maxlength="2000" aria-label="${L('想說什麼','Message')}" placeholder="${L('例如：PO 寫規格，AI 寫程式，UX 和測試同時看，上線要我同意。也可以把寫好的 .md 拖進來。','e.g. The PO writes the spec, AI codes, UX and QA check together, I approve the release.')}"${off}>${esc(mem.typed)}</textarea><button class="btn primary" type="submit"${off}>${L('送出','Send')}</button></form>
+        <div class="fai-use"><span data-fai-use>${withAi() ? L('用量看不到（用你的訂閱額度）', 'usage not visible (your own subscription)') : L(`${k(s.tokens)}／${k(d.limits.tokens)} token · 專案今天 ${k(d.today.tokens)}／${k(d.limits.dayTokens)}`, `${k(s.tokens)}/${k(d.limits.tokens)} tokens · project today ${k(d.today.tokens)}/${k(d.limits.dayTokens)}`)}</span></div>${mem.picked.length ? `<p class="muted small">${withAi() ? L('附檔只給這隻 AI 看，留在這次對話裡；不要放客戶個資。','Files are only read by this AI in this chat. No customer data.') : L('附檔會傳給這個模型，算 token；不要放客戶個資。','Files are sent to this model and count as tokens. No customer data.')}</p>` : ''}`;
+      enhanceUiSelects(host);
+      const chat = host.querySelector('.fai-chat'); chat.scrollTop = chat.scrollHeight;
+      if (!busy && host.isConnected) host.querySelector('textarea')?.focus({ preventScroll: true });
+    }
+    async function say(text) {
+      const files = mem.picked;
+      if (busy || (!text && !files.length)) return;
+      busy = true; err = ''; mem.typed = ''; mem.picked = [];
+      d.session.messages.push({ from: 'me', text: text || L('請看我附的檔','Please read my files'), ...(files.length ? { files: files.map(f => f.name) } : {}) });
+      draw();
+      try {
+        const cutAt = mem.model.indexOf('|');
+        d = await api(url + '/message', { method: 'POST', body: { text, ...(files.length ? { files } : {}), ...(withAi() ? { aiId: mem.model.slice(3) } : { connectionId: mem.model.slice(0, cutAt), model: mem.model.slice(cutAt + 1) }), steps: F.toServer(board.steps(), boardOpts), stage: stage() } });
+      } catch (e) { d.session.messages.pop(); mem.typed = text; mem.picked = files; err = e.message; }
+      busy = false;
+      if (!closed) { draw(); latest(); poll(); }
+    }
+    // 等本機 AI：每 3 秒看一次，回了或取消就停；抽屜關了也停（重開會接著等）
+    let polling = false;
+    async function poll() {
+      if (polling) return;
+      polling = true;
+      while (!closed && d.session.wait) {
+        await new Promise(ok => setTimeout(ok, 3000));
+        if (closed || !d.session.wait || !document.body.contains(host) && !board.state.side) break;
+        try { const n = await api(url); const late = waitMs() > 180000; if (!n.session.wait || late || n.session.messages.length !== d.session.messages.length) { mem.typed = host.querySelector('textarea')?.value || mem.typed; d = n; draw(); latest(); } } catch { /* 斷線就下一次再看 */ }
+      }
+      polling = false;
+    }
+    host.addEventListener('submit', e => { e.preventDefault(); say(e.target.querySelector('textarea').value.trim()); });
+    // 附檔在瀏覽器讀成文字再送：只收 .md、.txt；讀不了就說是哪一個
+    async function pick(files) {
+      mem.typed = host.querySelector('textarea')?.value || ''; err = '';
+      for (const f of files) {
+        if (!/\.(md|markdown|txt)$/i.test(f.name)) { err = L(`「${f.name}」不能附，只收 .md、.txt`, `"${f.name}": only .md and .txt`); continue; }
+        const text = f.size > 200000 ? '' : await f.text();
+        if (!text.trim() || text.length > (d.limits.fileChars || 20000)) { err = text.trim() || f.size > 200000 ? L(`「${f.name}」太長，每個最多 ${d.limits.fileChars} 字`, `"${f.name}" is too long (max ${d.limits.fileChars} characters)`) : L(`「${f.name}」是空的`, `"${f.name}" is empty`); continue; }
+        mem.picked = [...mem.picked.filter(x => x.name !== f.name), { name: f.name, text }].slice(0, d.limits.files || 5);
+      }
+      draw();
+    }
+    host.addEventListener('dragover', e => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); host.querySelector('.fai-in')?.classList.add('drop'); } });
+    host.addEventListener('dragleave', e => { if (!host.contains(e.relatedTarget)) host.querySelector('.fai-in')?.classList.remove('drop'); });
+    host.addEventListener('drop', e => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); e.stopPropagation(); host.querySelector('.fai-in')?.classList.remove('drop'); if (!busy && !d.session.wait && d.ready) pick([...e.dataTransfer.files]); });
+    host.addEventListener('input', e => { if (e.target.matches('textarea')) mem.typed = e.target.value; });
+    host.addEventListener('change', e => { e.stopPropagation(); if ('faiInput' in e.target.dataset) pick([...e.target.files]); else if ('faiModel' in e.target.dataset) { mem.model = e.target.value; draw(); } });
+    host.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); if (menu) { menu = false; draw(); } else board.close(); } });
+    host.addEventListener('click', async e => {
+      const b = e.target.closest('button'); if (!b) { if (menu) { menu = false; draw(); } return; }
+      const x = b.dataset;
+      if ('faiClose' in x) return board.close();
+      if ('faiModels' in x) return openProjectSettings(pj, 'models');
+      if ('faiMyai' in x) return goTop('myai');
+      if ('faiMenu' in x) { menu = !menu; return draw(); }
+      if ('faiFile' in x) return host.querySelector('[data-fai-input]').click();
+      if (x.faiUnpick) { mem.picked = mem.picked.filter((_, i) => i !== Number(x.faiUnpick)); return draw(); }
+      if (x.faiOpt) return say(x.faiOpt);
+      if (x.faiShow) return propose(Number(x.faiShow));
+      if ('faiCancel' in x) { try { d = await api(url + '/cancel', { method: 'POST', body: {} }); draw(); } catch (z) { toast(z.message); } return; }
+      if ('faiReset' in x) {
+        menu = false;
+        if (!await confirmDialog({ title: L('重新開始？','Start over?'), message: L('這次談的內容和附檔會清掉，已經放進流程的不動。','This chat and its files are cleared. What you put in stays.'), confirmText: L('重新開始','Start over'), cancelText: L('取消','Cancel'), danger: true })) return draw();
+        try { d = await api(url + '/reset', { method: 'POST', body: {} }); err = ''; mem.seen = mem.shown = undefined; board.preview(null); draw(); } catch (z) { toast(z.message); }
+      }
+    });
+    draw();
+    if (board.state.preview === undefined || !board.state.preview) latest();
+    poll();
+  }
+  const fmtTok = n => n >= 1000 ? (Math.round(n / 100) / 10) + 'k' : String(n || 0);
+
+  async function openWorkflowEditor(pj, settingsHost = null, inline = false) { // inline＝新版流程直接在設定頁編輯，不開視窗
     const L = (zh,en) => window.aigileI18n?.lang === 'en' ? en : zh;
     const project = state.projectList.find(p => p.id === pj);
     const endpoint = '/api/projects/' + encodeURIComponent(pj) + '/workflow';
     const draft = await api(endpoint);
+    let flowV2 = draft.flowV2; // 伺服器有新版才回 true／false；沒有就完全照舊
+    delete draft.flowV2;
+    if (draft.textContext) flowTextCtx[pj] = draft.textContext;
+    delete draft.textContext;
+    const canEditFlows = draft.canEditFlows || []; delete draft.canEditFlows; // 不是專案負責人、但被指定能改某幾條流程
+    const removeFlowDefault = id => {
+      if (!draft.typeDefaults) return;
+      for (const [type, selected] of Object.entries(draft.typeDefaults)) if (selected === id) delete draft.typeDefaults[type];
+      if (!Object.keys(draft.typeDefaults).length) delete draft.typeDefaults;
+    };
+    const typedOf = f => flowBoardOpts(pj, f, L).typed;
+    const tidyV2 = () => { for (const f of draft.flows.filter(isFlowV2)) f.steps = window.AigileFlowEdit.toServer(window.AigileFlowEdit.fromServer(f.steps, typedOf(f)), typedOf(f)); }; // 先整理成畫面送出的樣子，沒改就不會被當成改過
+    if (flowV2) { await loadFlowBoard(); tidyV2(); }
+    const flowExt = flowV2 ? await api('/api/projects/' + encodeURIComponent(pj) + '/flow-ext').catch(() => null) : null; // 連線與腳本的名稱（沒有這支或不能看就當沒有）
     if (settingsHost && !settingsHost.isConnected) return;
     const media = matchMedia('(max-width: 767px)');
-    const editable = () => canEditProjectSettings(pj) && !media.matches;
+    const editable = () => (canEditProjectSettings(pj) || !!canEditFlows.length) && !media.matches;
     if (!editable()) return;
-    const body = openModal(L('流程','Flow') + ' · ' + project.name, '', {
-      foot: `<button class="btn" type="button" data-close>${L('取消','Cancel')}</button><button class="btn primary" type="button" data-workflow-save>${L('儲存','Save')}</button>`,
+    const body = (inline ? projectSettingsFrame.bind(null, settingsHost) : openModal)(L('流程','Flow') + ' · ' + project.name, '', {
+      foot: `<button class="btn" type="button" ${inline ? 'data-settings-cancel' : 'data-close'}>${L('取消','Cancel')}</button><button class="btn primary" type="button" data-workflow-save>${L('儲存','Save')}</button>`,
     });
-    const footer = body.modal.querySelector('.modal-foot');
+    if (inline) body.modal.classList.add('fb-inline');
+    const footer = body.modal.querySelector(inline ? '.settings-editor-actions' : '.modal-foot');
     const save = footer.querySelector('[data-workflow-save]');
     const snapshot = () => JSON.stringify(draft);
     let savedSnapshot;
     const workflowDraft = { body, dirty: () => snapshot() !== savedSnapshot, saving: false };
     const people = [...state.participants.values()].filter(p => p.projects?.includes(pj) && p.status !== 'disabled');
     const newId = () => crypto.randomUUID();
-    const actions = {develop:'開發',commit:'提交',pushBranch:'推工作分支',review:'程式審查',ux:'UX 驗收',integrate:'整合測試',pushMain:'推主分支',migrate:'遷移',deploy:'部署',close:'結案',custom:'自訂'};
-    const completion = {manual:'手動標完成',reviewPassed:'審查通過',acceptancePassed:'驗收通過',testsPassed:'測試通過',shaReported:'回報 SHA',releaseVerified:'驗證上線',diffUploaded:'比較已上傳（腳本）'};
-    const skips = {never:'不跳過',noUiChanges:'沒有介面變更',noDbChanges:'沒有資料庫變更'};
-    const english = {develop:'Code', commit:'Commit', pushBranch:'Push work branch', review:'Code review', ux:'UX check', integrate:'Integration tests', pushMain:'Push main', migrate:'Database migration', deploy:'Deploy', close:'Close card', custom:'Custom step',manual:'Marked done',reviewPassed:'Review passed',acceptancePassed:'Check passed',testsPassed:'All tests pass',shaReported:'Reports SHA',releaseVerified:'Live and version checked',diffUploaded:'Comparison uploaded (script)',never:'Never',noUiChanges:'No UI changes',noDbChanges:'No database changes',git:'Git host',local:'Local',none:'None',lines:'Line by line',summary:'Summary only'};
+    const actions = {develop:'開發',commit:'提交',pushBranch:'推工作分支',ux:'UX 驗收',integrate:'整合測試',pushMain:'推主分支',migrate:'遷移',deploy:'部署',close:'結案',custom:'自訂'};
+    const completion = {manual:'手動標完成',reviewPassed:'審查通過',acceptancePassed:'驗收通過',testsPassed:'測試通過',shaReported:'回報 SHA',releaseVerified:'驗證上線',diffUploaded:'比較已上傳（腳本）',written:'✎ 自己寫一句…'};
+    const skips = {never:'不跳過',noUiChanges:'沒有介面變更',noDbChanges:'沒有資料庫變更',written:'✎ 自己寫…'};
+    // 系統步驟（順序固定、不能跨區、完成條件不能自己寫）；平台判斷的完成條件；多位負責人（其中一位做完就算）
+    const SYSTEM=new Set(['develop','commit','pushBranch','pushMain','migrate','deploy']);
+    const BATCH_ACTIONS=new Set(['integrate','pushMain','migrate','deploy']);
+    const LOCKED=new Set(['reviewPassed','acceptancePassed','diffUploaded','shaReported']);
+    const ownersOf=s=>s.assignees?.length?s.assignees:[s.assignee];
+    const setOwners=(s,list)=>{s.assignee=list[0]; if(list.length>1) s.assignees=list; else delete s.assignees;};
+    const ownerName=o=>o.kind==='role'?o.id:(people.find(p=>p.participantId===o.id)?.name||o.id);
+    const ownersLine=s=>{const l=ownersOf(s); if(l.length>1) return L('負責：'+l.map(ownerName).join('、')+' 其中一位','Owners: '+l.map(ownerName).join(' or ')); return l[0].kind==='role'?L('負責：角色 '+l[0].id,'Owner: role '+l[0].id):L('負責：'+ownerName(l[0]),'Owner: '+ownerName(l[0]));};
+    const groupOf=s=>s.action==='custom'?(s.scope==='batch'?'batch':'card'):BATCH_ACTIONS.has(s.action)?'batch':'card';
+    const quoted=t=>L('「'+t+'」','"'+t+'"');
+    const tagEl=(parent,text,tone)=>{const t=node(parent,'span',text); t.className='wf-tag '+tone; return t;};
+    // 「要審查」：新開預設人或 AI · 1 位 · 不限
+    const REVIEW_NEW={skipWhen:'never',who:'any',need:1,needHuman:false,differ:'any'};
+    const reviewSkips={never:L('不跳過','Never'),notCode:L('不是程式卡（沒附 commit、分支、diff）','Not a code card (no commit, branch or diff)'),noUiChanges:L('沒有介面變更','No UI changes'),noDbChanges:L('沒有資料庫變更','No database changes')};
+    const reviewWho={any:L('人或 AI','People or AI'),ai:L('只有 AI','AI only'),human:L('只有人','People only'),roles:L('指定角色','Chosen roles'),members:L('指定成員','Chosen members')};
+    const reviewDiffer={any:L('不限','Any'),model:L('不同模型','Different model'),vendor:L('不同家','Different vendor')};
+    const CONFIRM_OFF=new Set(['commit','pushMain','migrate','deploy']);
+    const english = {develop:'Code', commit:'Commit', pushBranch:'Push work branch', review:'Code review', ux:'UX check', integrate:'Integration tests', pushMain:'Push main', migrate:'Database migration', deploy:'Deploy', close:'Close card', custom:'Custom step',manual:'Marked done',reviewPassed:'Review passed',acceptancePassed:'Check passed',testsPassed:'All tests pass',shaReported:'Reports SHA',releaseVerified:'Live and version checked',diffUploaded:'Comparison uploaded (script)',written:'✎ Write your own…',never:'Never',noUiChanges:'No UI changes',noDbChanges:'No database changes',git:'Git host',local:'Local',none:'None',lines:'Line by line',summary:'Summary only'};
     const optionName = (key, zh) => L(zh,english[key]);
     const node = (parent,tag,text) => { const el=document.createElement(tag); if (text !== undefined) el.textContent=text; parent.append(el); return el; };
     const button = (parent,title,fn) => { const el=node(parent,'button',title); el.type='button'; el.className='btn'; el.onclick=fn; return el; };
@@ -11252,6 +12385,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     }
     // 完成條件分三組；內建動作是平台給的腳本，只能從清單選、不能自己填指令
     const completionGroups=[[L('平台自己看結果','Platform checks the result'),['reviewPassed','acceptancePassed']],[L('AI 做完回報','AI reports when done'),['manual','testsPassed','shaReported','releaseVerified']],[L('內建動作 · 平台給的腳本','Built-in actions · Platform scripts'),['diffUploaded'],'builtin']];
+    function writtenInput(box,step,key,placeholder,hint){
+      const input=node(box,'input'); input.className='wf-written'; input.maxLength=100; input.required=true; input.value=step[key]||''; input.placeholder=placeholder;
+      input.setAttribute('aria-label',placeholder); input.dataset.wfWritten=key;
+      input.oninput=()=>{step[key]=input.value;};
+      node(box,'small',hint).className='wf-hint';
+      return input;
+    }
+
     function completionField(box,step){
       const sel=field(box,L('完成條件','Completion'),step,'completion',options(completion));
       if(sel.tagName==='SELECT'){
@@ -11265,6 +12406,74 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if(step.completion!=='diffUploaded') return;
       const ul=node(box,'ul'); ul.className='wf-builtin-note small';
       for(const t of [L('內建動作只能從清單選，不能自己填指令。','Built-in actions come from this list only; you cannot type a command.'),L('選了以後這一步由平台判斷，不能手動標完成；仍可設「跳過條件」。','The platform decides when this step is done, so it cannot be marked done by hand. You can still set a skip condition.'),L('比的是卡上最新的 40 碼 SHA；舊版本的比較不算。','It checks the latest 40-character SHA on the card; a comparison for an older version does not count.')]) node(ul,'li',t);
+    }
+    // 「算在」切換（只有自訂步驟）：換區時移到那一區最後面
+    function scopeField(box,flow,step){
+      const wrap=node(box,'div'); wrap.className='field wf-scope'; node(wrap,'span',L('算在','Runs'));
+      const seg=node(wrap,'div'); seg.className='wf-seg'; seg.setAttribute('role','radiogroup'); seg.setAttribute('aria-label',L('算在','Runs'));
+      for(const [v,t] of [['card',L('每張卡','Per card')],['batch',L('一批一起上線','Released together')]]){
+        const b=node(seg,'button',t); b.type='button'; b.setAttribute('role','radio'); b.dataset.wfScope=v;
+        b.setAttribute('aria-checked',String(groupOf(step)===v));
+        b.onclick=()=>{ if(groupOf(step)===v) return; moveToScope(flow,step,v); draw(); };
+      }
+      node(wrap,'small',L('換到「一批一起上線」，這一步會移到下面那一區。','Switch to "Released together" and this step moves to the lower section.')).className='wf-hint';
+    }
+    function moveToScope(flow,step,scope,at=null){
+      flow.steps.splice(flow.steps.indexOf(step),1);
+      step.scope=scope;
+      if(at!==null) return flow.steps.splice(at,0,step);
+      const last=flow.steps.map(groupOf).lastIndexOf(scope);
+      flow.steps.splice(last<0?(scope==='card'?0:flow.steps.length):last+1,0,step);
+    }
+    function notesField(box,step){
+      const wrap=node(box,'label'); wrap.className='field wf-notes';
+      const head=node(wrap,'span'); head.append(L('步驟說明','Step notes'));
+      tagEl(head,L('只是說明','Notes only'),'sys');
+      const count=node(head,'small'); count.className='wf-notes-count';
+      const ta=node(wrap,'textarea'); ta.rows=3; ta.maxLength=300; ta.value=step.notes||''; ta.dataset.wfNotes='';
+      const sync=()=>{count.textContent=ta.value.length+' / 300';};
+      ta.oninput=()=>{ if(ta.value.trim()) step.notes=ta.value; else delete step.notes; sync(); };
+      sync();
+      node(wrap,'small','ⓘ '+L('給負責人看的說明。AI 只拿來參考，不會當指令執行，也不能用它跳過要人同意的步驟。','Notes for the owner. AI uses them for reference only: they never run as commands and cannot skip a step that needs approval.')).className='wf-hint';
+    }
+    // 誰負責：小標籤可以放多個角色或人，按 × 移除、「＋ 加負責人」新增；其中一位做完就算
+    function ownersField(box,step){
+      const wrap=node(box,'div'); wrap.className='field wf-owners';
+      const head=node(wrap,'span'); head.append(L('誰負責','Owners')); node(head,'small',L(' · 其中一位做完就算',' · Any one of them can finish it'));
+      const chips=node(wrap,'div'); chips.className='wf-chips';
+      const list=ownersOf(step);
+      for(const o of list){
+        const chip=node(chips,'span'); chip.className='wf-chip'; chip.dataset.owner=o.kind+'/'+o.id;
+        node(chip,'span',(o.kind==='role'?L('角色 ','Role '):'')+ownerName(o));
+        if(list.length>1){ const x=node(chip,'button','×'); x.type='button'; x.setAttribute('aria-label',L('移除 ','Remove ')+ownerName(o)); x.onclick=()=>{setOwners(step,list.filter(y=>y!==o));draw();}; }
+      }
+      if(list.length>=10) return;
+      const roleIds=new Set(['PG','PO','QA','UX','REL',...people.map(p=>p.roleKey).filter(Boolean),...(project.roles || []).map(r=>r.key)]);
+      const has=(kind,id)=>list.some(o=>o.kind===kind&&o.id===id);
+      const add=node(chips,'select'); add.className='wf-add-owner'; add.dataset.uiSel=''; add.dataset.wfAddOwner=''; add.setAttribute('aria-label',L('加負責人','Add owner'));
+      node(add,'option',L('＋ 加負責人','＋ Add owner')).value='';
+      for(const id of roleIds) if(!has('role',id)) node(add,'option',L('角色：','Role: ')+id).value='role/'+id;
+      for(const p of people) if(!has('person',p.participantId)) node(add,'option',L('成員：','Person: ')+p.name).value='person/'+p.participantId;
+      add.onchange=()=>{ if(!add.value) return; const [kind,...rest]=add.value.split('/'); setOwners(step,[...list,{kind,id:rest.join('/')}]); draw(); };
+    }
+    // 步驟側欄的「要審查」（紫框，跟「要人同意」分開）：開了才展開什麼時候不用審、誰可以審、要幾位、要多不一樣
+    function reviewField(box,step,inline=false){ // inline＝放在條件框裡：開關不用
+      if(groupOf(step)!=='card') return;
+      const wrap=node(box,'div'); wrap.className='wf-review'; wrap.dataset.wfReview='';
+      const on=inline?wrap:field(wrap,'🔍 '+L('要審查','Needs review'),{on:!!step.review},'on','checkbox');
+      if(on.tagName==='INPUT'){ on.dataset.wfReviewOn=''; on.onchange=()=>{ if(on.checked) step.review={...REVIEW_NEW}; else delete step.review; draw(); }; }
+      if(!inline) node(wrap,'small',L('開了，這一步標完成後要審過才算完成。','When on, this step is done only after it passes review.')).className='wf-hint';
+      if(!step.review) return;
+      const r=step.review;
+      field(wrap,L('什麼時候不用審','No review when'),r,'skipWhen',reviewSkips);
+      field(wrap,L('誰可以審','Eligible reviewers'),r,'who',reviewWho);
+      if(r.who==='roles'){ r.roles||=[]; const ids=new Set(['PG','PO','QA','UX','REL',...people.map(p=>p.roleKey).filter(Boolean),...(project.roles||[]).map(x=>x.key)]); multi(wrap,L('哪些角色','Which roles'),r,'roles',[...ids].map(id=>[id,id])); }
+      if(r.who==='members'){ r.members||=[]; multi(wrap,L('哪些成員','Which members'),r,'members',people.map(p=>[p.participantId,p.name])); }
+      const need=field(wrap,L('要幾位通過','Required passes'),r,'need',{1:'1',2:'2'});
+      if(need.tagName==='SELECT'){ need.value=String(r.need); need.oninput=()=>{ r.need=Number(need.value); if(r.need!==2) r.needHuman=false; }; }
+      if(r.need===2 && r.who!=='ai') field(wrap,L('至少一位是人','At least one person'),r,'needHuman','checkbox');
+      field(wrap,L('要多不一樣','How different'),r,'differ',reviewDiffer);
+      node(wrap,'small',L('🔒 審查者不能是作者。作者的主人、附比較等共用設定在「審查」頁。','🔒 The author cannot review. Shared settings such as the author\'s owner and diffs are on the Review page.')).className='wf-hint';
     }
     function multi(parent,title,obj,key,choices) {
       if (!editable()) {
@@ -11282,7 +12491,217 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     function fold(parent,key,open=false) { const d=node(parent,'details'); d.dataset.wfFold=key; d.open=folds.has(key)?folds.get(key):open; return d; }
     const scrollers = () => [body, body.closest('.modal'), ...body.querySelectorAll('.workflow-layout > *')];
     const focusables = () => [...body.querySelectorAll('input,select,button,summary,textarea')];
+    // 新版流程的畫面（flow-edit.js）；外面重畫前先寫回草稿，打開的條件、試跑結果留著
+    let boardSync = null, boardCheck = null;
+    const boardStates = new Map(), copiedFlows = new Map(); // 複製來的流程 → 複製時的提醒
+    // 範本（打字版）：一步幾行字，解析照 flow-text.js
+    function flowV2Templates() {
+      const ap = required => ({ required, count: 1, allowAuthor: false, eligibleIds: [] });
+      const make = rows => () => {
+        const ids = rows.map(newId);
+        return window.AigileFlowEdit.fromServer(rows.map(([name, action, ...lines], i) => ({ id: ids[i], name, action, ...(action === 'custom' ? { scope: 'card' } : {}), assignee: { kind: 'role', id: 'PO' }, completion: 'manual', skipWhen: 'never', dependsOn: i ? [ids[i - 1]] : [], approval: ap(FLOW_CONFIRM_OFF.has(action)), version: 2,
+          text: { v: 1, lines: lines.map((text, n) => ({ id: 't' + newId().replace(/-/g, '').slice(0, 8) + n, text })) } })), flowBoardOpts(pj, { emergency: false }, L).typed);
+      };
+      const dev = ['開發', 'develop', '@PG 做', '要交 版本、測試報告', '測試全過，沒有跳過的測試'], qa = ['測試', 'custom', '@QA 做', '要交 測試報告、受測版本', '@專案負責人 同意', '不同意就退回 開發，最多 2 次，超過找 @專案負責人'], rel = ['部署', 'deploy', '@' + releaseRole + ' 做', '@專案負責人 同意'];
+      return [
+        { name: L('完整開發','Full development'), make: make([['收件', 'custom', '@PO 做', '整理成需求，@提出的人 確認後鎖版'], ['提問', 'custom', '@PO 做', '先問 @提出的人'], ['規格', 'custom', '@PO 做 · 只有大改才走', '開始前要有 確認過的需求', '要交 規格文件', '@專案負責人 同意', '不同意就退回 提問，最多 2 次，超過找 @專案負責人'], ['資料庫審', 'custom', '@PO 做 · 動資料庫才走', '@專案負責人 同意'], [...dev.slice(0, 3), '開始前要有 確認過的需求', ...dev.slice(3)], qa, rel]) },
+        { name: L('小改快速','Quick change'), make: make([dev, qa, rel]) },
+        { name: L('只有人','People only'), make: make([['寫文案', 'custom', '@PO 做', '要交 文案、主圖', '字數不超過 300 字'], ['主管看', 'custom', '@PO 做', '沒有錯字，品牌名稱寫對', '@專案負責人 同意', '不同意就退回 寫文案，最多 2 次'], ['上架', 'custom', '@PO 做', '要交 上架截圖']]) },
+        { name: L('空白','Blank'), make: make([['新步驟', 'custom', '@PO 做']]) },
+      ];
+    }
+    // 地圖、清單、試跑；改了就寫回草稿（步驟順序、dependsOn、打的字）
+    function flowBoard(panel, flow, toolbar, onSettings) {
+      const opts = flowBoardOpts(pj, flow, L), F = window.AigileFlowEdit, live = isFlowV2(flow) || !flow.steps.length;
+      const model = { steps: F.fromServer(flow.steps, opts.typed), collection: flow.collection ? structuredClone(flow.collection) : null,
+        notice: [...(copiedFlows.has(flow.id) ? [L('這份是從舊流程複製的，規則沒變，看一下對不對再存。','Copied from the old workflow. Check it before saving.')] : []), ...(copiedFlows.get(flow.id) || [])].join('\n') };
+      const sync = () => {
+        flow.steps = F.toServer(model.steps, opts.typed);
+        if (!model.collection || !flow.steps.some(s => s.id === model.collection.stepId)) {
+          delete flow.collection;
+          model.collection = null;
+        } else {
+          if (!flow.steps.some(s => s.action === 'deploy')) model.collection.verify = 'none';
+          flow.collection = { ...model.collection };
+        }
+      };
+      if (!boardStates.has(flow.id)) boardStates.set(flow.id, flowLast.pj === pj && flowLast.id === flow.id ? { tab: flowLast.st?.tab, fit: flowLast.st?.fit, cur: flowLast.st?.cur, side: flowLast.st?.side === 'flow' ? 'flow' : null } : {});
+      flowLast = { pj, id: flow.id, st: boardStates.get(flow.id) };
+      const host = node(panel, 'div'); host.dataset.flowBoard = flow.id;
+      const board = F.mount(host, { ...opts.typed, flow: model, state: boardStates.get(flow.id), editable: live && editable(), toolbar, onSettings, ext: flowExt, toast, collections: true,
+        collectionManager: canEditProjectSettings(pj), emergencyWorkFlow: flow.emergency,
+        emergencyFlows: () => draft.flows.filter(f => f.emergency && isFlowV2(f) && f.steps.some(s => s.action === 'deploy' && s.approval?.required)),
+        templates: flowV2Templates().slice(0, -1),
+        onChange: () => { const a = host.closest('.workflow-form')?.querySelector('p.error[role=alert]'); if (a?.textContent) a.textContent = ''; sync(); },
+        afterDraw: el => { if (el.isConnected) enhanceUiSelects(el); },
+        onAi: (b, el) => flowAiPanel(pj, L, opts.typed, b, el, { // 結束之後
+          flows: () => draft.flows.filter(f => f !== flow).map(f => ({ id: f.id, name: f.name })), get: () => flow.next || null,
+          set: n => { const was = flow.next || {}; flow.next = { ...was, flowId: n.flowId, title: n.title || was.title || '{來源卡標題}' }; if (n.join) flow.next.join = true; else delete flow.next.join; } }),
+        newRaw: () => ({ id: newId(), name: '', action: 'custom', scope: 'card', assignee: { kind: 'role', id: 'PO' }, completion: 'manual', skipWhen: 'never', dependsOn: [], approval: { required: false, count: 1, allowAuthor: false, eligibleIds: [] } }),
+        canDelete: s => removeAsk('移除步驟', 'Remove step', s.name || L('沒名字','No name')),
+        onGuard: async (s, changed) => {
+          const off = s.raw.approval.required;
+          if (off) {
+            const ok = await confirmDialog({ title: L('關掉平台保護？','Turn off platform protection?'), message: L(`關掉後，「${esc(s.name)}」AI 做完就會直接做，不再問人。之後可以再打開；存檔前也能取消。`, `With this off, "${esc(s.name)}" runs without asking anyone. You can turn it back on later.`), confirmText: L('關掉','Turn off'), cancelText: L('取消','Cancel'), danger: true, expectText: project.name });
+            if (!ok) return;
+            draft.confirmProjectName = project.name;
+          }
+          s.raw = { ...s.raw, approval: { ...s.raw.approval, required: !off } };
+          s.guard = opts.typed.guard(s.raw);
+          changed();
+        },
+      });
+      if (live) { boardSync = sync; boardCheck = board.beforeSave; }
+      return { model, board: board.board, sync };
+    }
+    function flowSettings(panel, flow) {
+      const settings=fold(panel,'settings:'+flow.id); settings.className='ui-fold wf-settings'; node(settings,'summary',L('流程設定','Flow settings'));
+      field(settings,L('流程名稱','Flow name'),flow,'name');
+      const types={text:flow.cardTypes.join(', ')};
+      const input=field(settings,L('卡片類型（逗號分隔）','Card types (comma-separated)'),types,'text');
+      input.addEventListener('input',()=>{flow.cardTypes=list(types,'text');});
+      field(settings,L('預設流程','Default flow'),flow,'isDefault','checkbox');
+      field(settings,L('緊急流程','Emergency flow'),flow,'emergency','checkbox');
+      return settings;
+    }
+    function flowRemove(panel, flow) {
+      const rmFlow=button(panel,L('移除流程','Remove flow'),async()=>{
+        if(!await removeAsk('移除流程','Remove flow',flow.name)) return;
+        boardSync=boardCheck=null; draft.flows=draft.flows.filter(f=>f!==flow); removeFlowDefault(flow.id);draw();
+      });
+      rmFlow.classList.add('wf-remove', 'danger-outline'); rmFlow.dataset.wfRemoveFlow='';
+    }
+    // ⋯ 抽屜：這條流程 → 整個專案 → 移除。改了就算這次的變更，按儲存一起存
+    const FLOW_TYPES = ['工作', '決策', NOTE];
+    function flowSettingsPanel(el, flow, live, general, close) {
+      el.className = 'fe-set';
+      const head = node(el,'div'); head.className='dh'; node(head,'b',L('流程設定','Workflow settings'));
+      if (!live) node(head,'small',L('舊版，不能改','Old version, view only')).className='muted';
+      node(head,'span').className='grow';
+      const x = node(head,'button','✕'); x.type='button'; x.className='ic'; x.setAttribute('aria-label',L('關掉','Close')); x.onclick=close;
+      const sec = (title, tag, cls) => { const h=node(el,'h4'); node(h,'b',title); const t=node(h,'span',tag); t.className='fe-tagline '+cls; };
+      const label = (title, cls='') => { const d=node(el,'div'); d.className='fe-f '+cls; node(d,'b',title); return d; };
+      sec(L('這條流程','This workflow'), L(`只影響「${flow.name}」`,`Only "${flow.name}"`), 'one');
+      const nameBox = label(L('名稱','Name'));
+      if (live) { const i=node(nameBox,'input'); i.type='text'; i.maxLength=60; i.required=true; i.value=flow.name; i.dataset.flowName=''; i.oninput=()=>{ flow.name=i.value; }; i.onchange=()=>{ flow.name=i.value.trim()||flow.name; draw(); }; } else node(nameBox,'span',flow.name);
+      const types = label(L('哪些卡走這條','Which cards follow it'), 'fe-types'); types.dataset.flowTypes='';
+      if (live) {
+        const chips=node(types,'div'); chips.className='fe-chips';
+        for (const t of [...new Set([...FLOW_TYPES, ...draft.flows.flatMap(f=>f.cardTypes)])]) {
+          const owner = draft.flows.find(f=>f!==flow && f.emergency===flow.emergency && f.cardTypes.includes(t)), on = flow.cardTypes.includes(t);
+          const b=node(chips,'button',(on?'✓ ':'')+typeName(t)+(owner?L(` · 已給「${owner.name}」`,` · used by "${owner.name}"`):'')); b.type='button'; b.className='fe-chip'+(owner?' taken':''); b.dataset.flowType=t; b.setAttribute('aria-pressed',String(on));
+          if (owner && !on) { b.disabled=true; b.title=L('先到那條的 ⋯ 拿掉','Remove it there first'); } else b.onclick=()=>{ flow.cardTypes = on ? flow.cardTypes.filter(y=>y!==t) : [...flow.cardTypes, t]; draw(); };
+        }
+        node(types,'small',L('點一下就選；灰的已經給別條流程，要換過來先到那條的 ⋯ 拿掉。','Click to pick. Grey ones belong to another workflow; remove them there first.')).className='muted';
+        const sw = (title, hint, key, set) => { const w=node(el,'label'); w.className='fe-sw wf-switch'; const t=node(w,'span'); node(t,'span',title); node(t,'small',hint).className='muted'; const i=node(w,'input'); i.type='checkbox'; i.checked=flow[key]; i.setAttribute('role','switch'); i.dataset.flowSwitch=key; i.onchange=()=>{ flow[key]=i.checked; set?.(i.checked); draw(); }; };
+        sw(L('預設流程','Default workflow'), L('沒選到類型的卡也走這條（整個專案只能一條）','Cards of any other type follow it (one per project)'), 'isDefault', on => { if (!on) return; const was=draft.flows.filter(f=>f!==flow && f.isDefault && f.emergency===flow.emergency); was.forEach(f=>{ f.isDefault=false; }); if (was.length) toast(L(`「${was[0].name}」不再是預設流程`,`"${was[0].name}" is no longer the default`)); });
+        sw(L('緊急流程','Emergency workflow'), L('緊急的卡改走這條；它的平台保護不能關','Emergency cards follow it; its platform protection cannot be turned off'), 'emergency');
+        // 結束之後開下一階段的卡（只有專案負責人能存流程）
+        sec(L('結束之後','After it ends'), L('走完時要不要開下一階段的卡','Open a next-stage card when done'), 'one');
+        const endBox=node(el,'div'); endBox.className='fe-f fe-stage'; endBox.dataset.flowStage='';
+        const others=draft.flows.filter(f=>f!==flow);
+        const on=node(endBox,'label'); on.className='fe-sw wf-switch'; const ot=node(on,'span'); node(ot,'span',L('開下一階段的卡','Open a next-stage card')); node(ot,'small',L('新卡帶上這張交的東西和來源卡；對方接單才算交出','The new card carries what was handed in and links back; handed over once picked up')).className='muted';
+        const oi=node(on,'input'); oi.type='checkbox'; oi.setAttribute('role','switch'); oi.checked=!!flow.next; oi.disabled=!others.length; oi.dataset.flowNextOn='';
+        oi.onchange=()=>{ flow.next = oi.checked ? { flowId: others[0].id, title: L('{來源卡標題}','{來源卡標題}') } : undefined; if (!flow.next) delete flow.next; draw(); };
+        if (!others.length) node(endBox,'small',L('專案裡要有另一條流程才能設','Add another workflow first')).className='muted';
+        if (flow.next) {
+          const f1=node(endBox,'label'); f1.className='field'; node(f1,'span',L('下一階段是哪條流程','Next-stage workflow'));
+          const fs=node(f1,'select'); fs.dataset.flowNextFlow=''; for (const f of others) { const o=node(fs,'option',f.name); o.value=f.id; } fs.value=flow.next.flowId; fs.onchange=()=>{ flow.next.flowId=fs.value; };
+          const fj=node(endBox,'label'); fj.className='field'; node(fj,'span',L('怎麼接','How it connects'));
+          const js=node(fj,'select'); js.dataset.flowNextJoin=''; node(js,'option',L('每次開一張新卡','Open a new card each time')).value=''; node(js,'option',L('掛進那條流程還沒結案的卡（沒有才開）','Join that workflow’s open card (open one if none)')).value='1'; js.value=flow.next.join?'1':''; js.onchange=()=>{ if (js.value) flow.next.join=true; else delete flow.next.join; draw(); };
+          node(fj,'small',L('多張卡要一起往下走（例如一批一起上線）選掛進','Join when several cards move on together, e.g. one release')).className='muted';
+          const f2=node(endBox,'label'); f2.className='field'; node(f2,'span',L('新卡標題','New card title'));
+          const ti=node(f2,'input'); ti.type='text'; ti.maxLength=100; ti.value=flow.next.title||'{來源卡標題}'; ti.dataset.flowNextTitle=''; ti.oninput=()=>{ flow.next.title=ti.value.trim()||undefined; if (!flow.next.title) delete flow.next.title; };
+          const help = node(f2, 'small'); help.className = 'muted';
+          node(help, 'code', '{來源卡標題}').dataset.nt = '';
+          help.append(uiTxt(' 會換成這張卡的標題', ' is replaced by this card’s title'));
+          const f3=node(endBox,'label'); f3.className='field'; f3.hidden=!!flow.next.join; node(f3,'span',L('最多退回幾次','Max send-backs'));
+          const mb=node(f3,'input'); mb.type='number'; mb.min=1; mb.max=10; mb.value=flow.next.maxBack||3; mb.dataset.flowNextMax=''; mb.onchange=()=>{ const n=Math.min(10,Math.max(1,parseInt(mb.value,10)||3)); mb.value=n; if (n===3) delete flow.next.maxBack; else flow.next.maxBack=n; };
+          node(f3,'small',L('下一階段可以退回給這條流程重做；超過次數交給專案負責人決定','Beyond this a project lead decides')).className='muted';
+          node(endBox,'small',L('新卡先交給開卡的人；流程輪到誰做，負責人就轉給誰。','The new card first goes to whoever opened this one; then it follows the workflow.')).className='muted';
+        }
+        if (canEditProjectSettings(pj)) {
+          sec(L('誰能改這條流程','Who can edit this workflow'), L('專案負責人一直能改','Project leads always can'), 'one');
+          const box=node(el,'div'); box.className='fe-f fe-chips'; box.dataset.flowEditors='';
+          for (const p of people.filter(x=>x.memberType==='human')) {
+            const on=(flow.editors||[]).includes(p.participantId), b=node(box,'button',(on?'✓ ':'')+p.name); b.type='button'; b.className='fe-chip'; b.dataset.flowEditor=p.participantId; b.setAttribute('aria-pressed',String(on));
+            b.onclick=()=>{ const list=on ? flow.editors.filter(x=>x!==p.participantId) : [...(flow.editors||[]), p.participantId]; if (list.length) flow.editors=list; else delete flow.editors; draw(); };
+          }
+          node(el,'p',L('點到的人能改這條的步驟；提交／推／遷移／部署、自動步驟、哪些卡走、結束之後仍只有專案負責人能改。','They can edit this workflow’s steps; protected and automated steps, card types and handover stay with project leads.')).className='muted small';
+        }
+      } else {
+        node(types,'span',[...flow.cardTypes.map(typeName), ...(flow.isDefault?[L('其他類型的卡','Other card types')]:[])].join(L('、',', '))||L('沒有','None'));
+        node(el,'p',L('要改請在新版重建。整個專案的設定請到新版流程的 ⋯。','Rebuild it in the new version to change it.')).className='muted small';
+      }
+      if (live) { sec(L('整個專案','Whole project'), L('改了會影響所有流程','Affects every workflow'), 'all'); el.append(general); }
+      const red=node(el,'div'); red.className='fe-red fe-rm'; const t=node(red,'div'); node(t,'b',L('移除這條流程','Remove this workflow'));
+      const stay = draft.flows.find(f=>f!==flow && f.isDefault && !f.emergency), stuck = draft.flows.length<2 || (flow.isDefault && !flow.emergency);
+      node(t,'small',stuck ? L('先把預設改給別條','Make another workflow the default first') : stay ? L(`走這條的卡改走預設流程「${stay.name}」`,`Its cards move to the default "${stay.name}"`) : L('走這條的卡會沒有流程可走','Its cards will have no workflow')).className='muted';
+      const rm=button(red,L('移除…','Remove…'),async()=>{
+        const ok = await confirmDialog({ title: L(`移除「${esc(flow.name)}」？`,`Remove "${esc(flow.name)}"?`), confirmText: L('移除','Remove'), cancelText: L('取消','Cancel'), danger: true,
+          message: (live ? L('已經在走的卡照原本的走完；','Cards already on it finish as they are; ') : '') + (stay ? L(`${live?'還沒開始的':'走這條的卡'}改走預設流程「${esc(stay.name)}」，`,`${live?'others':'its cards'} move to the default "${esc(stay.name)}". `) : L('還沒開始的會沒有流程可走，','others will have no workflow. ')) + L('已走過的紀錄留著。按儲存才生效。','Past records stay. Takes effect when you save.') });
+        if (!ok) return;
+        boardSync=boardCheck=null; draft.flows=draft.flows.filter(f=>f!==flow); removeFlowDefault(flow.id); boardStates.delete(flow.id); save.disabled=false; flowRemoved=true; draw();
+      });
+      rm.classList.add('small','danger-outline'); rm.disabled=stuck; rm.dataset.wfRemoveFlow='';
+    }
+    let flowRemoved = false; // 移除後停在舊版流程也要能儲存
+    // 新版頁：頁首一列（哪條流程、⋯、用講的排、地圖／清單／試跑、儲存），下面就是流程
+    function renderV2(form, general) {
+      form.classList.add('fe-page');
+      general.remove();
+      if (!draft.flows.some(f=>f.id===selectedFlow)) selectedFlow=draft.flows[0]?.id;
+      const flow = draft.flows.find(f=>f.id===selectedFlow), live = !!flow && (isFlowV2(flow) || !flow.steps.length); // 剛新增、還沒有步驟的也是新版
+      const head = node(form,'div'); head.className='fe-head';
+      node(head,'h2',L('流程設定','Workflow'));
+      const pick = node(head,'select'); pick.className='fe-pick'; pick.dataset.uiSel=''; pick.dataset.flowPick=''; pick.setAttribute('aria-label',L('哪一條流程','Which workflow'));
+      for (const f of draft.flows) { const v2=isFlowV2(f)||!f.steps.length, o=node(pick,'option',f.name+(/新版|\(new\)/.test(f.name)&&v2?'':v2?L('（新版）',' (new)'):L('（舊版）',' (old)'))); o.value=f.id; }
+      node(pick,'option',L('＋ 新增流程','＋ Add flow')).value='+';
+      pick.value=selectedFlow||'+';
+      pick.onchange=()=>{ boardSync?.(); boardSync=boardCheck=null; if (pick.value==='+') { selectedFlow=newId(); draft.flows.push({id:selectedFlow,name:L('新流程','New flow'),cardTypes:[],isDefault:false,emergency:false,steps:[]}); } else selectedFlow=pick.value; selectedStep=null; draw(); };
+      const dots = button(head,'⋯',()=>b?.board.side('flow')); dots.classList.add('small','fe-dots'); dots.title=L('這條流程的設定','Settings for this workflow'); dots.setAttribute('aria-label',dots.title); dots.dataset.flowMore='';
+      node(head,'span').className='grow';
+      const tools = node(head,'div'); tools.className='fe-tools';
+      head.append(footer);
+      save.disabled = !!flow && !live && !flowRemoved;
+      save.title = live || !flow ? '' : L('舊版流程只能看；要改請複製一份成新版','Old workflows are view only');
+      if (!flow) { dots.remove(); wireSave(form); form.append(general); finish(form); return; }
+      let b = null;
+      if (!live) {
+        const box=node(form,'div'); box.className='fe-old'; box.setAttribute('role','note');
+        node(box,'span',L('這是舊版流程，只能看；已經在走的卡照舊跑。','This is an old workflow: view only. Cards on it keep running.'));
+        const copy=button(box,L('複製一份成新版（舊的留著）','Copy to the new version'),async()=>{
+          copy.disabled=true;
+          try {
+            const r=await api('/api/projects/'+encodeURIComponent(pj)+'/workflow/copy-v2',{method:'POST',body:{flowId:flow.id}});
+            draft.flows.push(r.flow); tidyV2(); copiedFlows.set(r.flow.id, L(r.notes || [], [])); selectedFlow=r.flow.id; selectedStep=null; draw();
+          } catch(e){ copy.disabled=false; toast(e.message); }
+        });
+        copy.classList.add('small','primary'); copy.dataset.flowCopyV2='';
+      } else { // 存了卻沒有卡會走，要講
+        const off = draft.mode !== 'configured', none = !flow.emergency && !flow.isDefault && !flow.cardTypes.length;
+        if (off || none) {
+          const w = node(form, 'p'); w.className = 'flow-unused'; w.dataset.flowUnused = '';
+          node(w, 'span', off ? L('這個專案還沒開始照流程走，存了也不會有卡走這條。', 'This project does not use flows yet; no card will follow this one. ') : L('還沒有卡會走這條流程。', 'No card follows this workflow yet. '));
+          const go = button(w, off ? L('設定卡片怎麼走 ›', 'Set how cards move ›') : L('設定哪些卡走這條 ›', 'Set which cards follow it ›'), () => {
+            b.board.side('flow', true);
+            const box = form.querySelector(off ? '.fe-whole' : '[data-flow-types]'); if (!box) return;
+            box.scrollIntoView({ block: 'nearest' }); box.classList.add('fe-flash'); setTimeout(() => box.classList.remove('fe-flash'), 2000);
+          });
+          go.className = 'link'; go.dataset.flowUse = '';
+        }
+      }
+      const error = wireSave(form);
+      b = flowBoard(form, flow, tools, el => flowSettingsPanel(el, flow, live, general, () => b.board.side(null)));
+      finish(form);
+    }
+    function finish(form) {
+      footer.hidden = !editable();
+      form.disabled = workflowDraft.saving;
+      enhanceUiSelects(form); enhanceUiFolds(form);
+    }
     function draw() {
+      boardSync?.();
       folds = new Map([...body.querySelectorAll('details[data-wf-fold]')].map(d => [d.dataset.wfFold, d.open]));
       const tops = scrollers().map(el => el?.scrollTop || 0), at = focusables().indexOf(document.activeElement);
       render();
@@ -11295,21 +12714,21 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const releaseRole = people.some(p => p.roleKey === 'REL') || project.roles?.some(role => role.key === 'REL')
       ? 'REL' : 'SRE';
     const templateSteps = {
-      develop: { action: 'develop', role: 'PG', completion: 'manual', deps: [] },
-      commit: { action: 'commit', role: 'PG', completion: 'shaReported', deps: ['develop'] },
-      review: { action: 'review', role: 'PG', completion: 'reviewPassed', deps: ['commit'] },
+      // 沒有單獨的審查步驟，改成「開發」開要審查；提交預設要人同意
+      develop: { action: 'develop', role: 'PG', completion: 'manual', deps: [], review: true },
+      commit: { action: 'commit', role: 'PG', completion: 'shaReported', deps: ['develop'], approval: true },
       ux: { action: 'ux', role: 'UX', completion: 'acceptancePassed', deps: ['commit'], skipWhen: 'noUiChanges' },
-      qa: { action: 'custom', role: 'QA', completion: 'testsPassed', deps: ['review', 'ux'], name: 'QA' },
-      integrate: { action: 'integrate', role: releaseRole, completion: 'testsPassed', deps: ['review', 'ux', 'qa'] },
+      qa: { action: 'custom', role: 'QA', completion: 'testsPassed', deps: ['ux'], name: 'QA' },
+      integrate: { action: 'integrate', role: releaseRole, completion: 'testsPassed', deps: ['ux', 'qa'] },
       pushMain: { action: 'pushMain', role: releaseRole, completion: 'shaReported', deps: ['integrate'], approval: true },
-      deploy: { action: 'deploy', role: releaseRole, completion: 'releaseVerified', deps: ['pushMain', 'review'], approval: true },
+      deploy: { action: 'deploy', role: releaseRole, completion: 'releaseVerified', deps: ['pushMain', 'commit'], approval: true },
       close: { action: 'close', role: 'PO', completion: 'manual', deps: ['deploy'] },
     };
     const templates = workflowTemplates(L);
     const templateApproval = (template, key) => !!(templateSteps[key].approval || template.extraApprovals?.includes(key));
     const templateStepName = (template, key) => template.id === 'simple' && key === 'deploy'
       ? L('上線','Release') : templateSteps[key].name || optionName(key, actions[key]);
-    let selectedFlow, selectedStep;
+    let selectedFlow = flowV2 ? (flowLast.pj === pj && draft.flows.find(f => f.id === flowLast.id)?.id) || draft.flows.find(f => isFlowV2(f) && f.isDefault)?.id || draft.flows.find(isFlowV2)?.id : undefined, selectedStep; // 有新版就先開新版
     function addTemplate(template) {
       const ids = new Map(template.steps.map(key => [key, newId()]));
       const steps = template.steps.map(key => {
@@ -11321,6 +12740,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           assignee: { kind: 'role', id: step.role }, completion: step.completion,
           skipWhen: step.skipWhen || 'never', dependsOn: prerequisites.filter(dep => ids.has(dep)).map(dep => ids.get(dep)),
           approval: { required: templateApproval(template, key), count: 1, allowAuthor: false, eligibleIds: [] },
+          ...(step.review ? { review: { ...REVIEW_NEW } } : {}),
         };
       });
       selectedFlow = newId();
@@ -11333,21 +12753,31 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       draw();
     }
     function render() {
+      boardSync = boardCheck = null;
       body.replaceChildren();
       const form=node(body,'fieldset'); form.className='stack workflow-form'; form.dataset.readonly=String(!editable());
       if (!editable()) node(form,'p',media.matches?L('改流程請用電腦','Use a computer to edit the flow'):L('流程僅供檢視','Read-only flow'));
-      node(form,'b',L('這個專案怎麼走','How this project runs'));
+      const v2Page = flowV2 && editable(); // 新版先看流程圖，其他設定收在最下面
+      const general = v2Page ? node(form, 'div') : form;
+      if (v2Page) { // 整個專案的設定放 ⋯ 抽屜
+        general.className = 'fe-whole';
+        node(general,'b',L('卡片怎麼走','How cards move'));
+        const seg = node(general,'span'); seg.className='fe-seg';
+        for (const [v,t] of [['configured',L('照流程走','Follow the workflow')],['auto',L('AI 自己判斷','AI decides')]]) { const b=node(seg,'button',t); b.type='button'; b.dataset.flowMode=v; b.setAttribute('aria-pressed',String(draft.mode===v)); b.onclick=()=>{ draft.mode=v; draw(); }; }
+      } else {
+      node(general,'b',L('這個專案怎麼走','How this project runs'));
+      }
       for (const [value,title,description] of [
         ['auto',L('AI 自己判斷','Let AI decide'),L('依角色、技能和群組慣例執行。','Use project roles, skills and team conventions.')],
         ['configured',L('照下面設定的流程','Follow the flow below'),L('依卡片類型套用流程及同意條件。','Apply steps and approvals by card type.')]
       ]) {
-        if (!editable() && value!==draft.mode) continue;
-        const choice=node(form,'label');choice.className='wf-choice';
+        if (v2Page || (!editable() && value!==draft.mode)) continue;
+        const choice=node(general,'label');choice.className='wf-choice';
         if(editable()){const radio=node(choice,'input');radio.type='radio';radio.name='flow-mode';radio.value=value;radio.checked=draft.mode===value;radio.onchange=()=>{draft.mode=value;draw();};}
         node(choice,'b',title);node(choice,'small',description);
       }
-      node(form,'p',L('流程沒寫到的情況：在群組請專案負責人確認。','When the flow does not cover a situation, ask the project lead in the group.'));
-      if (editable()) {
+      if (!v2Page) node(general,'p',L('流程沒寫到的情況：在群組請專案負責人確認。','When the flow does not cover a situation, ask the project lead in the group.'));
+      if (editable() && !v2Page) {
         const picker=fold(form,'picker',!draft.flows.length);
         picker.className='ui-fold wf-template-picker';
         node(picker,'summary',L('先選範本，再自己改','Choose a template, then customize it'));
@@ -11357,7 +12787,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           node(card,'b',template.name);
           const approvals = template.steps.filter(key => templateApproval(template, key)).length;
           const approvalSummary = template.id === 'platform'
-            ? L('1 則發布請示 · 2 項需同意','1 release request · 2 actions require approval')
+            ? L('提交＋1 則發布請示 · 3 項需同意','Commit plus 1 release request · 3 actions require approval')
             : approvals+L('處要人同意',' require approval');
           node(card,'small',template.steps.length
             ? template.steps.length+L('步',' steps')+' · '+approvalSummary
@@ -11371,16 +12801,58 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           use.setAttribute('aria-label',L('用這個','Use this template')+' · '+template.name);
         }
       }
+      if (flowV2 !== undefined && editable()) { // 專案開關，預設關；開了才看得到新版畫面
+        const label = node(general, 'label'); label.className = 'field wf-switch'; node(label, 'span', v2Page ? L('用新版流程','Use the new workflow') : L('新版流程（試用）：步驟卡掛條件。關著就跟現在一樣','New workflow (trial): conditions on step cards. Off means nothing changes'));
+        if (v2Page) node(general, 'small', L('關掉就回到舊版，所有流程一起','Off goes back to the old version for every workflow')).className = 'muted';
+        const on = node(label, 'input'); on.type = 'checkbox'; on.checked = flowV2; on.setAttribute('role', 'switch'); on.dataset.flowV2 = '';
+        on.onchange = async () => {
+          on.disabled = true;
+          try {
+            if (on.checked) await loadFlowBoard();
+            await api('/api/projects/' + encodeURIComponent(pj) + '/flow-v2', { method: 'PUT', body: { on: on.checked } });
+            flowV2 = on.checked;
+            document.querySelector('.project-settings')?.dispatchEvent(new CustomEvent('flow-v2', { detail: flowV2 }));
+            if (flowV2) { const t = (await api(endpoint)).textContext; if (t) flowTextCtx[pj] = t; }
+            const dirty = workflowDraft.dirty();
+            if (flowV2) tidyV2();
+            if (!dirty) savedSnapshot = snapshot();
+            toast(flowV2 ? L('新版流程開了','New workflow is on') : L('新版流程關了，照舊版走','New workflow is off'));
+            draw();
+          } catch (e) { on.checked = flowV2; on.disabled = false; toast(e.message); }
+        };
+      }
+      if (flowV2 && canEditProjectSettings(pj) && draft.mode === 'configured') {
+        const table = node(general, 'fieldset');
+        table.className = 'stack workflow-type-defaults';
+        node(table, 'legend', L('卡片類型的預設流程', 'Workflow defaults by card type'));
+        node(table, 'p', L('只套用到之後新增的卡片。', 'Applies to new cards.'));
+        for (const [type, label] of [['工作', L('工作', 'Work')], ['阻塞', L('阻塞', 'Blocker')]]) {
+          const row = node(table, 'label', label);
+          const select = node(row, 'select');
+          select.append(new Option(L('沿用流程對應', 'Use workflow mappings'), ''), ...draft.flows.filter(isFlowV2).map(flow => new Option(flow.name, flow.id)), new Option(L('不走流程', 'No workflow'), '_manual_'));
+          const current = draft.typeDefaults?.[type];
+          select.value = current === null ? '_manual_' : current || '';
+          select.onchange = () => {
+            const values = { ...draft.typeDefaults };
+            if (select.value) values[type] = select.value === '_manual_' ? null : select.value;
+            else delete values[type];
+            if (Object.keys(values).length) draft.typeDefaults = values;
+            else delete draft.typeDefaults;
+            form.dispatchEvent(new Event('input', { bubbles: true }));
+          };
+        }
+      }
       const repos=new Map(draft.repositories.map(r=>[r.url,r]));
       for (const row of project.repositories || []) if (!repos.has(row.url)) repos.set(row.url,{url:row.url,canPushBranch:false,diffSource:'none',allowContent:false,visibility:'local'});
       draft.repositories=[...repos.values()].filter(r=>(project.repositories || []).some(x=>x.url===r.url));
       for (const r of draft.repositories) {
-        const panel=fold(form,'repo:'+r.url); panel.className='ui-fold wf-repo'; node(panel,'summary',L('程式庫','Repository')+' · '+r.url+' · '+L('審查看得到：','Review access: ')+({local:L('須在本機審','Local review only'),summary:L('僅摘要','Summary only'),lines:L('逐行','Line by line')}[r.visibility]));
+        const panel=fold(general,'repo:'+r.url); panel.className='ui-fold wf-repo'; node(panel,'summary',L('程式庫','Repository')+' · '+r.url+' · '+L('審查看得到：','Review access: ')+({local:L('須在本機審','Local review only'),summary:L('僅摘要','Summary only'),lines:L('逐行','Line by line')}[r.visibility]));
         field(panel,L('可推工作分支','Allow work branches'),r,'canPushBranch','checkbox');
         field(panel,L('差異來源','Diff source'),r,'diffSource',options({git:'Git 主機',local:'本機',none:'無'}));
         field(panel,L('可傳程式內容','Allow code content'),r,'allowContent','checkbox');
         field(panel,L('可見範圍','Visibility'),r,'visibility',options({lines:'逐行',summary:'僅摘要',local:'本機審查'}));
       }
+      if (v2Page) { renderV2(form, general); return; }
       const layout=node(form,'div'); layout.className='workflow-layout';
       const nav=node(layout,'nav'); const center=node(layout,'section'); const side=node(layout,'aside');
       if (!draft.flows.some(f=>f.id===selectedFlow)) selectedFlow=draft.flows[0]?.id;
@@ -11391,13 +12863,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       }
       for (const flow of draft.flows.filter(f=>f.id===selectedFlow)) {
         const panel=node(center,'fieldset'); panel.className='stack'; node(panel,'legend',flow.name);
-        const settings=fold(panel,'settings:'+flow.id); settings.className='ui-fold wf-settings'; node(settings,'summary',L('流程設定','Flow settings'));
-        field(settings,L('流程名稱','Flow name'),flow,'name');
-        const types={text:flow.cardTypes.join(', ')};
-        const input=field(settings,L('卡片類型（逗號分隔）','Card types (comma-separated)'),types,'text');
-        input.addEventListener('input',()=>{flow.cardTypes=list(types,'text');});
-        field(settings,L('預設流程','Default flow'),flow,'isDefault','checkbox');
-        field(settings,L('緊急流程','Emergency flow'),flow,'emergency','checkbox');
+        flowSettings(panel, flow);
+        const removeFlowButton=()=>flowRemove(panel, flow);
         if(!flow.steps.some(s=>s.id===selectedStep)) selectedStep=flow.steps[0]?.id;
         // 新增步驟放在步驟清單上方；加在目前選的步驟後面（沒選就加在最後）
         const after=flow.steps.find(s=>s.id===selectedStep);
@@ -11429,13 +12896,20 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         }
         const displayNumber = new Map([...parents.keys()].map((id,index) => [id,index+1]));
         for (const [i,step] of flow.steps.entries()) {
-          const approvalLocked=step.action==='commit' && !flow.steps.some(s=>s.action==='review');
-          if (approvalLocked) step.approval.required=true;
-          const batch=['integrate','pushMain','migrate','deploy'].includes(step.action);
-          const pick=button(parents.get(step.id),displayNumber.get(step.id)+' · '+step.name,()=>{selectedStep=step.id;draw();});
+          // 提交的要人同意可以關（要打專案名稱），緊急流程不能關
+          const approvalLocked=flow.emergency && CONFIRM_OFF.has(step.action) && step.approval.required;
+          // 步驟卡：第一行名稱；第二行完成條件＋標；第三行負責人
+          const pick=button(parents.get(step.id),'',()=>{selectedStep=step.id;draw();});
+          node(pick,'b',displayNumber.get(step.id)+' · '+step.name).className='wf-pick-title';
           pick.dataset.navigate='true'; pick.setAttribute('aria-current',String(selectedStep===step.id));
-          node(pick,'small',(batch?L('專案批次','Project batch'):L('每張卡','Per card'))+' · '+optionName(step.completion,completion[step.completion]));
-          if(step.dependsOn.length) node(pick,'small',L('前置：','Requires ')+step.dependsOn.map(id=>flow.steps.find(s=>s.id===id)?.name).join(L('、',', ')));
+          const line=node(pick,'small'); line.className='wf-pick-done';
+          if(step.completion==='written'){ node(line,'span',quoted(step.completionText||'…')).dataset.nt=''; tagEl(line,L('自己寫','Written'),'written'); }
+          else { node(line,'span',optionName(step.completion,completion[step.completion])); if(LOCKED.has(step.completion)) tagEl(line,'🔒 '+L('平台判斷','Platform checks'),'lock'); }
+          if(step.notes) tagEl(line,'📝 '+L('有說明','Has notes'),'notes');
+          if(SYSTEM.has(step.action)) tagEl(line,L('系統步驟','System step'),'sys');
+          if(step.approval.required) tagEl(line,L('要人同意','Needs approval'),'approval');
+          if(step.review) tagEl(line,'🔍 '+L('要審查 · '+step.review.need+' 位','Needs review · '+step.review.need),'review');
+          node(pick,'small',ownersLine(step)).className='wf-pick-owner';
           pick.dataset.stepId=step.id;
           const tags=node(pick,'span');tags.className='wf-tags';
           if(['commit','pushBranch','pushMain','migrate','deploy'].includes(step.action)) node(tags,'span',L('系統','System'));
@@ -11449,14 +12923,16 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           field(box,L('步驟名稱','Step name'),step,'name');
           field(box,L('動作','Action'),step,'action',options(actions));
           completionField(box,step);
-          field(box,L('跳過條件','Skip when'),step,'skipWhen',options(skips));
-          const who={value:step.assignee.kind+'/'+step.assignee.id};
-          const roleIds=new Set(['PG','PO','QA','UX','REL',...people.map(p=>p.roleKey).filter(Boolean),...(project.roles || []).map(r=>r.key)]);
-          if(step.assignee.kind==='role') roleIds.add(step.assignee.id);
-          const choices=Object.fromEntries([...Array.from(roleIds,id=>['role/'+id,L('角色：','Role: ')+id]),...people.map(p=>['person/'+p.participantId,L('成員：','Person: ')+p.name])]);
-          const whoField=field(box,L('誰負責','Who is responsible'),who,'value',choices);
-          whoField.onchange=()=>{const [kind,id]=whoField.value.split('/');step.assignee={kind,id};draw();};
+          const skip=field(box,L('跳過條件','Skip when'),step,'skipWhen',options(skips));
+          if(step.skipWhen==='written') writtenInput(box,step,'skipText',L('例：這張卡沒有新畫面','e.g. This card has no new screens'),L('跳過時還是要寫原因，會留在卡片紀錄。','Skipping still needs a reason, which stays in the card log.'));
+          else if(step.skipWhen!=='never' && skip.tagName==='SELECT') node(box,'small',L('跳過時還是要寫原因，會留在卡片紀錄。','Skipping still needs a reason, which stays in the card log.')).className='wf-hint';
+          ownersField(box,step);
+          if(SYSTEM.has(step.action)){
+            const ul=node(box,'ul'); ul.className='wf-system-note small'; ul.dataset.wfSystem='';
+            for(const t of [L('🔒 系統步驟：順序固定，不能跨區。','🔒 System step: the order is fixed and it cannot move to the other section.'),L('🔒 平台判斷的完成條件不能改成自己寫。','🔒 A platform-checked condition cannot become a written one.'),...(CONFIRM_OFF.has(step.action)?[L('🔒 要人同意：要關得打專案名稱，緊急流程不能關。','🔒 Approval: turning it off needs the project name, and emergency flows cannot turn it off.')]:[]),L('可以改：名稱、步驟說明、誰負責、完成條件（不能選自己寫）。','You can change the name, notes, owners and done condition (except a written one).')]) node(ul,'li',t);
+          }
           multi(box,L('前置步驟','Prerequisites'),step,'dependsOn',flow.steps.filter(s=>s!==step).map(s=>[s.id,s.name]));
+          reviewField(box,step);
           field(box,L('要人同意','Require human approval'),step.approval,'required','checkbox').disabled=approvalLocked;
           if(step.approval.required){
           multi(box,L('同意的人','Eligible approvers'),step.approval,'eligibleIds',people.filter(p=>p.memberType==='human').map(p=>[p.participantId,p.name]));
@@ -11467,7 +12943,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           countField.addEventListener('input',updateCount);updateCount();
           }
           field(box,L('作者本人可以算','Count the author'),step.approval,'allowAuthor','checkbox');
-          if (['review','ux'].includes(step.action)) {
+          if (step.action==='ux') {
             step.pass ||= {count:1,minHumans:0,eligibleIds:[]};
             const passes=field(box,L('要幾位通過','Required passes'),step.pass,'count','number');
             const preview=node(box,'p'); preview.className='wf-count wf-pass-count';
@@ -11490,10 +12966,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
             passes.addEventListener('input',updatePasses);
             humans.addEventListener('input',updatePasses);
             updatePasses();
-            multi(box,step.action==='review'?L('可審查的成員','Eligible reviewers'):L('可驗收的成員','Eligible UX reviewers'),step.pass,'eligibleIds',people.filter(p=>draft.reviewCandidates.some(c=>c.id===p.participantId)).map(p=>[p.participantId,p.name]));
+            multi(box,L('可驗收的成員','Eligible UX reviewers'),step.pass,'eligibleIds',people.filter(p=>draft.reviewCandidates.some(c=>c.id===p.participantId)).map(p=>[p.participantId,p.name]));
           }
-          if (['pushMain','deploy','migrate'].includes(step.action) && !step.approval.required) {
-            node(box,'p',L('警告：這個動作沒有要求人類同意','Warning: human approval is disabled')).className='error';
+          if (CONFIRM_OFF.has(step.action) && !step.approval.required) {
+            node(box,'p',step.action==='commit'?L('警告：關掉後 AI 做完就直接提交，不會先問人','Warning: with this off, AI commits as soon as it finishes without asking anyone'):L('警告：這個動作沒有要求人類同意','Warning: human approval is disabled')).className='error';
             field(box,L('輸入專案名稱以確認','Confirm the project name'),draft,'confirmProjectName');
           }
           const move=offset=>{const j=i+offset; if(j>=0 && j<flow.steps.length){[flow.steps[i],flow.steps[j]]=[flow.steps[j],flow.steps[i]];draw();}};
@@ -11511,14 +12987,21 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         }
         if (!flow.steps.some(s=>s.action==='pushBranch')) for (const r of draft.repositories.filter(r=>r.diffSource==='git'))
           node(panel,'p',r.url+' · '+L('未設推工作分支，送審時可能無法取得差異','No work-branch push step; the diff may be unavailable'));
-        if (!flow.steps.some(s=>s.action==='commit') && flow.steps.some(s=>['pushBranch','review'].includes(s.action))) node(panel,'p',L('推工作分支及程式送審需要先提交','Branch push and code review require a commit'));
-        const rmFlow=button(panel,L('移除流程','Remove flow'),async()=>{
-          if(!await removeAsk('移除流程','Remove flow',flow.name)) return;
-          draft.flows=draft.flows.filter(f=>f!==flow);draw();
-        });
-        rmFlow.classList.add('danger-outline','wf-remove'); rmFlow.dataset.wfRemoveFlow='';
+        if (!flow.steps.some(s=>s.action==='commit') && flow.steps.some(s=>s.action==='pushBranch')) node(panel,'p',L('推工作分支需要先提交','Branch push requires a commit'));
+        // 沒有步驟要審、提交又不用人同意：程式沒人看過就會提交，提醒一下（舊流程不變）
+        if (flow.steps.some(s=>s.action==='commit' && !s.approval.required) && !flow.steps.some(s=>s.review)) {
+          const w=node(panel,'p',L('提醒：這個流程沒有步驟要審查，提交也不用人同意，程式沒有人看過就會提交。','Heads-up: no step in this flow needs review and commits need no approval, so code is committed without anyone looking at it.')); w.className='wf-warn'; w.dataset.wfNoCheck='';
+        }
+        removeFlowButton();
       }
-      button(nav,L('＋ 新增流程','＋ Add flow'),()=>{selectedFlow=newId();draft.flows.push({id:selectedFlow,name:L('新流程','New flow'),cardTypes:[],isDefault:false,emergency:false,steps:[]});draw();}).classList.add('add');
+      button(nav,L('＋ 新增流程','＋ Add flow'),()=>{boardSync?.();boardSync=null;selectedFlow=newId();draft.flows.push({id:selectedFlow,name:L('新流程','New flow'),cardTypes:[],isDefault:false,emergency:false,steps:v2Page?window.AigileFlowEdit.toServer(flowV2Templates().at(-1).make(), flowBoardOpts(pj, { emergency: false }, L).typed):[]});draw();}).classList.add('add');
+      wireSave(form);
+      footer.hidden = !editable();
+      form.disabled = workflowDraft.saving;
+      if (!editable()) form.querySelectorAll('button:not([data-navigate])').forEach(el=>el.remove());
+      enhanceUiSelects(form); enhanceUiFolds(form);
+    }
+    function wireSave(form) {
       const error=node(form,'p'); error.className='error'; error.setAttribute('role','alert');
       save.onclick = async () => {
         if (!editable() || workflowDraft.saving || Array.from(form.querySelectorAll('input')).some(input=>!input.reportValidity())) return;
@@ -11527,31 +13010,33 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         save.disabled = true;
         error.textContent = '';
         try {
+          boardSync?.();
+          const stop = boardCheck?.(); // 缺的擋下來，帶到那一條
+          if (typeof stop === 'string') { error.textContent = stop; toast(stop); return; }
           await api(endpoint, {method:'PUT',body:{...draft,baseRevision:draft.revision}});
-          savedSnapshot = snapshot();
-          if (body.isConnected) closeModal();
+          savedSnapshot = snapshot(); flowRemoved = false;
+          if (aiImported) { aiImported = false; api('/api/projects/' + encodeURIComponent(pj) + '/flow-ai/saved', { method: 'POST', body: {} }).catch(() => {}); }
+          if (body.isConnected && !inline) closeModal();
           await reloadProjectSettings(settingsHost);
-          toast(L('流程已儲存','Flow saved'));
+          const idle = flowV2 ? draft.flows.find(f => isFlowV2(f) && (draft.mode !== 'configured' || !(f.emergency || f.isDefault || f.cardTypes.length))) : null;
+          toast(idle ? L(`流程已儲存，但還沒有卡會走「${idle.name}」`, `Saved, but no card follows "${idle.name}" yet`) : L('流程已儲存','Flow saved'));
         } catch (e) {
           const alert = body.querySelector('.workflow-form [role=alert]');
-          if (alert) alert.textContent = e.message;
+          if (alert) { alert.textContent = e.message; if (flowV2) { toast(e.message); alert.scrollIntoView({ block: 'center' }); } } // 存不進去要看得到、帶到那一行
         } finally {
           workflowDraft.saving = false;
           body.querySelector('.workflow-form').disabled = false;
           save.disabled = false;
         }
       };
-      footer.hidden = !editable();
-      form.disabled = workflowDraft.saving;
-      if (!editable()) form.querySelectorAll('button:not([data-navigate])').forEach(el=>el.remove());
-      enhanceUiSelects(form); enhanceUiFolds(form);
+      return error;
     }
     const resized = () => { if (body.isConnected) draw(); else media.removeEventListener('change', resized); };
     media.addEventListener('change', resized);
     draw();
     savedSnapshot = snapshot();
     projectSettings.workflowDraft = workflowDraft;
-    modalGuard = () => !workflowDraft.saving && (!workflowDraft.dirty() || confirmProjectSettingsDiscard());
+    if (!inline) modalGuard = () => !workflowDraft.saving && (!workflowDraft.dirty() || confirmProjectSettingsDiscard());
   }
 
   function openRepoEditor(pj, settingsHost = null) {
@@ -11716,7 +13201,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     // 本專案角色分組；最後「＋ 跟 AI 討論新角色…」（leader／管理員）
     const pjs = [...new Set(roles.filter(r => r.project).map(r => r.project))];
     const mine = pjs.map(pj => `<optgroup label="本專案角色（${esc(projName(pj))}）">${roles.filter(r => r.project === pj).map(opt).join('')}</optgroup>`).join('');
-    const tail = myProjects().some(canMakeRole) ? '<option value="__ai">＋ 跟 AI 討論新角色…</option>' : '<option value="__ai_no" disabled>新角色請 leader 建立</option>';
+    const tail = myProjects().some(canMakeRole) ? '<option value="__ai">＋ 跟 AI 討論新角色…</option>' : '<option value="__ai_no" disabled>新角色請專案負責人建立</option>';
     return common.map(opt).join('') + (other.length ? `<optgroup label="其他角色">${other.map(opt).join('')}</optgroup>` : '') + mine + tail;
   }
   // 新角色建在哪個專案——看表單勾的所屬專案（沒勾或勾的不能建就看全部能建的）；在專案裡用那個專案；
@@ -11754,8 +13239,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   function aiWhereHtml() {
     return `<div class="field ai-where"><span class="field-label" id="where-label">這隻 AI 在哪裡跑</span>
       <div class="where-row" role="radiogroup" aria-labelledby="where-label">
-        <button type="button" class="where-card" data-where="cloud" role="radio" aria-checked="false" disabled><b>☁️ 在平台上（雲端 AI）</b><span>不用開電腦，伺服器幫它跑；只能讀寫群組、卡片、知識庫，不碰程式碼。</span><span class="where-why">載入中…</span></button>
-        <button type="button" class="where-card" data-where="local" role="radio" aria-checked="true"><b>💻 接我的電腦</b><span>Claude Code、Codex 等，在你電腦上跑，可以寫程式。</span></button>
+        <button type="button" class="where-card" data-where="cloud" role="radio" aria-checked="false" disabled><b>在平台上（雲端 AI）</b><span>不用開電腦，伺服器幫它跑；只能讀寫群組、卡片、知識庫，不碰程式碼。</span><span class="where-why">載入中…</span></button>
+        <button type="button" class="where-card" data-where="local" role="radio" aria-checked="true"><b>接我的電腦</b><span>Claude Code、Codex 等，在你電腦上跑，可以寫程式。</span></button>
       </div>
       <input type="hidden" name="runtime" value="local">
       <div class="cloud-fields" hidden>
@@ -11925,7 +13410,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     });
     form.addEventListener('input', () => { counts(); preview(); });
     form.roleKey.addEventListener('change', preview);
-    // 建立／儲存被擋下時，捲到第一個出錯的欄位、游標放進去，錯誤字寫在那一欄底下（平台 PLAT-317）；用中文原文對欄位（英文介面 message 已翻過）
+    // 建立／儲存被擋下時，捲到第一個出錯的欄位、游標放進去，錯誤字寫在那一欄底下；用中文原文對欄位（英文介面 message 已翻過）
     const errAt = err => {
       const m = String(err.raw || err.message || ''), c = err.code;
       if (c === 'NAME_TAKEN' || /^名稱|是保留字/.test(m)) return form.name;
@@ -11971,7 +13456,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
             const d = await api(`/api/my-ais/${ai.participantId}`, { method: 'PATCH', body: { projects: next, dryRun: true } });
             const im = d.impact?.[0];
             if (im?.removed.length && !await confirmDialog({ title: '移出專案？', confirmText: '確定移出', danger: true,
-              message: `${esc(ai.name)} 將移出「${esc(im.removed.map(projName).join('、'))}」${im.returnedCards.length ? `，它負責的 <b>${im.returnedCards.length} 張卡</b>（${esc(im.returnedCards.join('、'))}）會退回待處理、改為未指派` : '，它在那邊沒有負責的卡'}。` })) return;
+              message: `${esc(ai.name)} 將移出「${esc(im.removed.map(projName).join('、'))}」${im.returnedCards.length ? `，它負責的 <b>${im.returnedCards.length} 張卡</b>（${esc(im.returnedCards.join('、'))}）會退回待處理、改為未指派` : '，它在那邊沒有負責的卡'}。之後可以再加回專案，但退回的卡不會自動還給它。` })) return;
           } catch (err) { showErr(err.message, errAt(err)); return; }
           data.projects = next;
         }
@@ -12067,11 +13552,11 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const fileNote = text => { const i = [...text.matchAll(/\n\[文件\] /g)].at(-1)?.index; return i > 0 ? text.slice(0, i).trim() : ''; };
   function fileNoteHtml(m) {
     const note = fileNote(m.text), body = note && hasOptBtns(m) ? stripOptions(note) : note; // 選項只在按鈕區，跟沒附檔一樣
-    return body ? `<div class="msg-text">${renderText(body)}</div>` : '';
+    return body ? `<div class="msg-text">${renderText(body, true)}</div>` : '';
   }
 
   function fileCardHtml(f) {
-    if (!f.available) return '<div class="file-card gone">📄 文件已過期或已刪除</div>';
+    if (!f.available) return '<div class="file-card gone">文件已過期或已刪除</div>';
     return `
       <div class="file-card" data-file="${esc(f.fileId)}">
         <span class="file-icon" aria-hidden="true">${fileIcon(f.ext)}</span>
@@ -12090,7 +13575,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   function filesHtml(m) {
     const fs = m.files?.length > 1 ? m.files : null;
     if (!fs) return fileCardHtml(m.file);
-    if (!fs.some(f => f.available)) return '<div class="file-card gone">📄 文件已過期或已刪除</div>';
+    if (!fs.some(f => f.available)) return '<div class="file-card gone">文件已過期或已刪除</div>';
     const allImg = fs.every(f => !f.available || isImgExt(f.ext));
     const cells = fs.map((f, i) => !f.available
       ? `<div class="fg-cell gone"><span class="muted small">已過期或已刪除</span></div>`
@@ -12218,7 +13703,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     } catch (err) { toast('下載失敗：' + err.message); }
   }
 
-  async function deleteFileById(id, ask = { title: '刪除文件？', confirmText: '刪除', message: '刪除後所有人都無法再下載這個文件。' }) {
+  async function deleteFileById(id, ask = { title: '刪除文件？', confirmText: '刪除這份文件', message: '刪除後所有人都無法再下載這個文件，不能復原。' }) {
     if (!await confirmDialog({ danger: true, ...ask })) return false;
     try {
       await api(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -12321,7 +13806,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       : (allProjects || !project ? L('最近更新的卡 · 你的專案', 'Recently updated cards · your projects') : L(`最近更新的卡 · ${esc(projName(project))}`, `Recently updated cards · ${esc(projName(project))}`));
     const body = items.length
       ? `<li class="mention-grp" role="presentation">${head}</li>` + items.map((c, i) => `<li role="option" class="card-pick-row" data-i="${i}" aria-selected="${i === index}">
-          <span class="cid">${markQ(ckeyOf(c), qLo)}</span><span class="card-pick-title">${markQ(cardTitle(c), qLo)}</span>${allProjects ? projTag(c.project) : ''}<span class="cst" data-st="${esc(c.status)}">${esc(shownName(c.status))}</span>
+          <span class="cid">${markQ(ckeyOf(c), qLo)}</span><span class="card-pick-title">${markQ(cardTitle(c), qLo)}</span>${allProjects ? projTag(c.project) : ''}${stPill(c)}
         </li>`).join('')
       : `<li class="card-pick-empty" role="status"><b>${L(`找不到符合「${esc(q)}」的卡。`, `No cards match “${esc(q)}”.`)}</b><span class="muted small">${L(`試試卡號數字或標題的其他字；按 Esc 照打 #${esc(q)}。`, `Try the card number or other words from the title. Press Esc to keep typing #${esc(q)}.`)}</span></li>`;
     return body + `<li class="mention-grp mention-tip card-pick-tip" role="presentation">${L('↑↓ 選 · Enter 插入 · Esc 關閉（照打 #）', '↑↓ to move · Enter to insert · Esc to close (type # as is)')}</li>`;
@@ -12563,7 +14048,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (d.ttlHours != null) applyFileTtl(d.ttlHours); // 管理員剛改過也跟上
       const pct = Math.min(100, d.usedBytes / d.limitBytes * 100);
       body.querySelector('#files-list').innerHTML = `
-        <p class="muted small">只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg，單檔 2 MB 以內，禁止上傳客戶個資。<br><span class="files-ttl-note">${ttlSpan('note')}</span></p>
+        <p class="muted small">只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg，單檔 2 MB 以內，禁止客戶個資。<br><span class="files-ttl-note">${ttlSpan('note')}</span></p>
         <div class="usage"><div class="usage-bar"><span style="width:${pct.toFixed(1)}%"></span></div>
           <span class="muted small">已用 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}</span></div>
         <div class="file-list">${(d.items = d.items.filter(f => inView(f.project))).length ? d.items.map(f => `
@@ -12576,7 +14061,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
             </div>
             <button class="btn small" type="button" data-download="${esc(f.fileId)}" data-name="${esc(f.name)}">下載</button>
             ${canDeleteFile(f) ? `<button class="btn small danger-outline" type="button" data-delete-file="${esc(f.fileId)}">刪除</button>` : ''}
-          </div>`).join('') : '<p class="muted">目前沒有文件。按右上角「上傳」或輸入框旁的 📎。</p>'}</div>
+          </div>`).join('') : '<p class="muted">目前沒有文件。按右上角「上傳」或輸入框旁的附件鈕。</p>'}</div>
         <details class="ui-fold audit"><summary>稽核紀錄</summary><div id="audit-list" class="muted small">載入中…</div></details>`;
       body.querySelector('details.audit').addEventListener('toggle', async e => {
         if (!e.target.open) return;
@@ -12620,23 +14105,23 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <p class="muted small">專案文件只存檔，AI 不會整理、也搜不到內容；要讓 AI 讀懂，請加入知識庫。</p>
       <div class="docs-bar">
         <nav class="docs-crumbs" aria-label="資料夾位置">${crumbs.join('<span class="crumb-sep" aria-hidden="true">▸</span>')}</nav>
-        <span class="docs-btns">${d.canWrite && d.enabled ? '<button class="btn small primary" type="button" data-doc-act="upload">上傳（可多選）</button>' : ''}${d.canWrite && trail.length < d.maxFolderDepth ? '<button class="btn small" type="button" data-doc-act="mkdir">新資料夾</button>' : ''}</span>
+        <span class="docs-btns">${d.canWrite && d.enabled ? '<button class="btn small primary in-tb" type="button" data-doc-act="upload" title="可以一次選多個檔">上傳</button>' : ''}${d.canWrite && trail.length < d.maxFolderDepth ? '<button class="btn small in-tb" type="button" data-doc-act="mkdir">新資料夾</button>' : ''}</span>
       </div>
       <input type="file" id="docs-input" multiple accept=".pdf,.docx,.xlsx,.pptx,.md,.txt,.png,.jpg,.jpeg" hidden>
       <div class="file-list">
         ${subs.map(f => `<div class="file-row doc-row">
-          <span class="file-icon" aria-hidden="true">📁</span>
+          <span class="file-icon" aria-hidden="true"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h6l2 2h10v11H3z"/></svg></span>
           <button type="button" class="file-info doc-open" data-doc-go="${esc(f.folderId)}"><b class="file-name">${esc(f.name)}</b><span class="muted small">${count(f.folderId)} 項</span></button>
           <span class="doc-acts">${acts('folder', f.folderId, f.name)}</span></div>`).join('')}
         ${docs.map(x => `<div class="file-row doc-row">${pickable ? `<input type="checkbox" class="kb-pick" data-kb-pick="${esc(x.docId)}" aria-label="選 ${esc(x.name)}"${filesUi.pick.has(x.docId) ? ' checked' : ''}>` : ''}
           <span class="file-icon" aria-hidden="true">${fileIcon(x.ext)}</span>
-          <div class="file-info"><b class="file-name">${esc(x.name)}${x.kb?.inKb ? ' <span class="kb-tag" title="這份在知識庫裡，會被整理、被搜尋">📚 知識庫</span>' : ''}</b>
+          <div class="file-info"><b class="file-name">${esc(x.name)}${x.kb?.inKb ? ' <span class="kb-tag" title="這份在知識庫裡，會被整理、被搜尋">知識庫</span>' : ''}</b>
             <span class="muted small">${fmtBytes(x.size)} · ${esc(x.uploader?.name || '?')}${x.uploader?.memberType === 'ai' ? '（AI）' : ''} · ${fmtTime(x.updatedAt)}</span></div>
           <span class="doc-acts"><button class="btn small doc-dl" type="button" data-doc-act="download" data-kind="doc" data-id="${esc(x.docId)}">下載</button>${acts('doc', x.docId, x.name)}</span></div>`).join('')}
-        ${subs.length || docs.length ? '' : `<p class="muted">${cur ? '這個資料夾是空的。' : '還沒有文件。'}${d.canWrite && d.enabled ? '按「上傳（可多選）」一次放多個檔。' : ''}</p>`}
+        ${subs.length || docs.length ? '' : emptyHtml(cur ? '這個資料夾是空的。' : '還沒有文件。', d.canWrite && d.enabled ? '<button type="button" class="btn" data-doc-act="upload">上傳文件</button>' : '')}
       </div>
       ${pickable ? '<div class="kb-selbar" role="region" aria-label="已勾選的文件" hidden></div>' : ''}
-      <p class="muted small">只有本專案成員看得到。單檔 ${fmtBytes(d.maxFileBytes)} 以內，只收 pdf、docx、xlsx、pptx、md、txt、png、jpg，禁止上傳客戶個資；資料夾最多 ${d.maxFolderDepth} 層。這個專案已用 ${fmtBytes(d.projectBytes)}（全部專案 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}）。</p>
+      <p class="muted small">只有本專案成員看得到。單檔 ${fmtBytes(d.maxFileBytes)} 以內，只收 pdf、docx、xlsx、pptx、md、txt、png、jpg，禁止客戶個資；資料夾最多 ${d.maxFolderDepth} 層。這個專案已用 ${fmtBytes(d.projectBytes)}（全部專案 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}）。</p>
       <details class="ui-fold audit"><summary>異動紀錄</summary><div id="docs-log" class="muted small">載入中…</div></details>`;
     box.querySelector('#docs-input').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; if (files.length) uploadDocs(pj, files); });
     const dropFolder = trail.length ? trail[trail.length - 1].name : projName(pj);
@@ -12746,7 +14231,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const sel = filesUi.data.items.filter(x => pick.has(x.docId) && !!x.kb?.inKb !== add);
     if (!sel.length) return;
     if (!add && !await confirmDialog({ title: '移出知識庫？', confirmText: '移出', danger: true,
-      message: `這 ${sel.length} 份會停止被搜尋，抽出來的文字會刪掉；原檔還在專案文件。用到它的知識頁會標「來源已移出知識庫」，要不要刪那頁由你決定。` })) return;
+      message: `這 ${sel.length} 份會停止被搜尋，抽出來的文字會刪掉；原檔還在專案文件。用到它的知識頁會標「來源已移出知識庫」，要不要刪那頁由你決定。之後可以再加入。` })) return;
     let box = null; // 加入前先跳視窗選要不要讓 AI 整理
     if (add) {
       const ask = confirmDialog({ title: `加入知識庫（${sel.length} 份）`, confirmText: '加入知識庫', message: `<p class="muted small">${esc(sel.map(x => x.name).join('、'))}</p>${kbCurateBox()}` });
@@ -12931,7 +14416,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         }
         if (e.target.closest('[data-kb-return]')) return kbReturn(box, pj, p);
         if (e.target.closest('[data-kb-del]')) {
-          if (!await confirmDialog({ title: '刪除知識頁？', confirmText: '刪除', danger: true, message: `刪除「${esc(p.title)}」後，大家和 AI 都看不到、搜不到這頁（原始文件不受影響）。` })) return;
+          if (!await confirmDialog({ title: '刪除知識頁？', confirmText: '刪除這一頁', danger: true, message: `刪除「${esc(p.title)}」後，大家和 AI 都看不到、搜不到這頁，不能復原（原始文件不受影響，可以再整理一次）。` })) return;
           await api(base, { method: 'DELETE' });
           toast('已刪除知識頁');
           kbUi.page = null; return openFiles();
@@ -12995,7 +14480,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const rvShort = v => (/^[0-9a-f]{40}$/.test(v || '') ? v.slice(0, 7) : v || '');
   const rvVer = v => `<code class="rv-ver">${esc(rvShort(v))}</code>`;
   const rvTime = t => esc(shortTime(t));
-  const rvLinks = (r, pj) => [r.diffDocId ? `<button type="button" class="link small" data-rv-diff="${esc(r.diffDocId)}" data-rv-pj="${esc(pj)}">📎 看 diff</button>` : '',
+  const rvLinks = (r, pj) => [r.diffDocId ? `<button type="button" class="link small" data-rv-diff="${esc(r.diffDocId)}" data-rv-pj="${esc(pj)}">看 diff</button>` : '',
     r.comparisons?.length > 1 && r.comparisons.some(item => item.url) ? `<details class="repo-compare"><summary>比較 ▾</summary>${r.comparisons.map(item => {
       const label = `<span data-nt>${esc(item.name)}</span>${item.primary ? ' · <span>主要</span>' : ''}${item.branch ? ' · <span data-nt>' + esc(item.branch) + '</span>' : ''}`;
       return item.url ? `<a class="link" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">${label}</a>` : `<span class="muted">${label}</span>`;
@@ -13254,16 +14739,38 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       esc(batch.id) + ' v' + esc(batch.version) + '</code>' + checks + '</div>' : '';
     return notes + (logs.length ? '<ul class="small" data-release-exceptions>' + logs.join('') + '</ul>' : '');
   }
+  function flowCols(steps) {
+    const depKey = s => JSON.stringify([...(s.dependsOn || [])].sort());
+    const cols = [], placed = new Set();
+    for (const s of steps) {
+      if (placed.has(s.stepId)) continue;
+      const peers = s.dependsOn?.length ? steps.filter(x => !placed.has(x.stepId) && depKey(x) === depKey(s)) : [s];
+      peers.forEach(x => placed.add(x.stepId));
+      cols.push(peers);
+    }
+    return cols;
+  }
+
+  const flowCardSteps = w => w.steps.filter(s => s.scope !== 'batch');
+  const flowBatchSteps = w => w.steps.filter(s => s.scope === 'batch');
   function flowHtml(d) {
     const w = d.workflow;
     if (!w || d.type === '決策' || d.type === NOTE) return '';
+    if (w.manual) return `<section class="flow-bar none" data-flow><b>${uiTxt('不走流程', 'No workflow')}</b><span class="muted small"> · ${uiTxt('狀態由人或負責的 AI 改', 'A person or the assigned AI can change the status')}</span>${w.canAttach ? ` <button type="button" class="btn small" data-act="flow-switch">${uiTxt('掛上流程…', 'Attach workflow…')}</button>` : ''}</section>`;
     const releaseNotes = releaseFlowNotes(w);
     if (!w.flowId) return `<div class="flow-bar none muted small" data-flow>${uiTxt('這張卡沒套流程，照 AI 自己判斷', 'No workflow applies to this card; the AI decides')}${releaseNotes}</div>`;
     // 照定稿：一條分段進度條（綠＝完成、藍＝現在、灰＝還沒到、斜線＝跳過），下面標步驟名稱；再寫「現在」哪一步、誰負責
-    const ST = { done: uiTxt('完成', 'Done'), skipped: uiTxt('跳過', 'Skipped'), ready: uiTxt('現在', 'Now'), pending: uiTxt('還沒到', 'Not yet') };
-    const who = a => a?.name || (a?.names?.length ? a.names.join('、') : a?.role || ''); // 角色換成擔任的人
-    const seg = s => `<li class="flow-step ${s.status}${s.status === 'ready' && s.builtin?.state === 'stale' ? ' warn' : ''}" title="${esc(s.name + ' · ' + ST[s.status] + (s.reason ? '：' + s.reason : '') + (s.revision ? ` · v${s.revision}` : ''))}"><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></li>`;
-    const nx = (w.next || []).map(n => `<b data-nt>${esc(n.name)}</b>（<span data-nt>${esc(who(n.assignee))}</span>${n.approval ? `${uiTxt('，已同意', ', approved')} ${n.approval.have}／${n.approval.need}${!n.approval.done && n.approval.missing?.length ? uiTxt('，還差 ', ', waiting for ') + `<span data-nt>${esc(n.approval.missing.map(p => p.name).join('、'))}</span>` : ''}` : n.needsApproval ? uiTxt('，要人同意', ', needs approval') : ''}）`).join('、');
+    const ST = { done: uiTxt('完成', 'Done'), skipped: uiTxt('跳過', 'Skipped'), ready: uiTxt('現在', 'Now'), pending: uiTxt('還沒到', 'Not yet'), review: uiTxt('等審查', 'Waiting for review'), stuck: uiTxt('卡住', 'Stuck'), notRun: uiTxt('這張不走', 'Not for this card') };
+    const who1 = a => a?.name || (a?.names?.length ? a.names.join('、') : a?.role || ''); // 角色換成擔任的人
+    const who = (a, s) => (s?.assignees?.length > 1 ? s.assignees.map(who1).filter(Boolean).join('、') : who1(a)); // 多位負責人
+    const segAttrs = s => `class="flow-step ${s.status}${s.status === 'ready' && s.builtin?.state === 'stale' ? ' warn' : ''}" title="${esc(s.name + ' · ' + ST[s.status] + (s.reason || s.notRun ? '：' + (s.reason || s.notRun) : '') + (s.revision ? ` · v${s.revision}` : ''))}"`;
+    const seg = s => `<li ${segAttrs(s)}><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></li>`;
+    // 進度條只畫「每張卡」那區；前置相同的（同時進行）疊成上下幾條。一批一起上線的步驟在下面另一行
+    const cols = flowCols(flowCardSteps(w));
+    const batchSteps = flowBatchSteps(w);
+    const batchLine = batchSteps.length ? `<p class="small flow-batch muted" data-flow-batch>${uiTxt('一批一起上線：', 'Released together: ')}<span data-nt>${batchSteps.map(s => esc(s.name) + (s.status === 'done' ? ' ✓' : '')).join(' → ')}</span> · ${batchSteps.every(s => s.status === 'done' || s.status === 'skipped') ? uiTxt('完成', 'Done') : uiTxt('等這批', 'Waits for the batch')}</p>` : '';
+    const col = c => (c.length > 1 ? `<li class="flow-col flow-par" data-flow-par>${c.map(s => `<div ${segAttrs(s)}><span class="flow-cell"></span><span class="flow-lbl" data-nt>${esc(s.name)}</span></div>`).join('')}</li>` : seg(c[0]));
+    const nx = (w.next || []).map(n => `<b data-nt>${esc(n.name)}</b>（<span data-nt>${esc(who(n.assignee, n))}</span>${n.approval ? `${uiTxt('，已同意', ', approved')} ${n.approval.have}／${n.approval.need}${!n.approval.done && n.approval.missing?.length ? uiTxt('，還差 ', ', waiting for ') + `<span data-nt>${esc(n.approval.missing.map(p => p.name).join('、'))}</span>` : ''}` : n.needsApproval ? uiTxt('，要人同意', ', needs approval') : ''}）`).join('、');
     const skipLine = s => `<li><span data-nt>${esc(s.name)}</span>${s.reason ? `：<span data-nt>${esc(s.reason)}</span>` : ''}${s.by?.name ? ` <span class="muted">· <span data-nt>${esc(s.by.name)}</span></span>` : ''}</li>`;
     const skipped = w.steps.filter(s => s.status === 'skipped');
     const removed = w.removed || [];
@@ -13279,13 +14786,909 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       return `<div class="flow-builtin wait small" data-flow-builtin="waiting"><b>⏳ ${uiTxt('等腳本上傳比較', 'Waiting for the script to upload the comparison')}</b><div>${b.target ? `${uiTxt('要比的版本 ', 'Version to compare: ')}<code>${sh(b.target)}</code>${from}` : uiTxt('還沒有要比的版本', 'No version to compare yet')} · <span data-nt>${esc(who(n?.assignee || s.assignee))}</span>${uiTxt(' 跑完 aigile-review.mjs 就自動打勾', ' runs aigile-review.mjs and the step is checked automatically')}</div>${how}</div>`;
     };
     const builtins = w.steps.filter(s => s.builtin && (s.status === 'ready' || s.status === 'done')).map(builtinBox).join('');
-    return `<div class="flow-bar" data-flow><div class="flow-head small"><b>${uiTxt('流程', 'Workflow')}</b> <span data-nt>${esc(w.flowName || '')}</span> <span class="muted">v${w.revision}</span></div>
-      <ol class="flow-steps" style="--flow-n:${w.steps.length}">${w.steps.map(seg).join('')}</ol>
-      ${nx ? `<p class="small flow-next">${uiTxt('現在：', 'Now: ')}${nx}</p>` : `<p class="small flow-next muted">${uiTxt('流程都走完了', 'All steps are complete')}</p>`}
+    // 現在可以做的步驟有說明、自己寫的條件或多位負責人，就畫步驟框；說明與條件是人寫的，只當參考
+    const q = t => uiTxt('「', '“') + `<span data-nt>${esc(t)}</span>` + uiTxt('」', '”');
+    const canMark = myProjects().includes(d.project) && !meRO(d.project);
+    // 要審查的步驟：標完成後變紫色「等審查 · 0/1 位通過」，列附的版本與可以審的人；審查者在這裡按通過／退回…
+    const rvBox = s => {
+      const v = s.review, r = d.review;
+      if (!v || v.state === 'notNeeded') return '';
+      const waiting = s.status === 'review';
+      const sentBack = v.state === 'changes' && v.sentBack;
+      const me = meId();
+      const canAnswer = waiting && r?.state === 'waiting' && (r.reviewers || []).some(x => x.participantId === me && !x.result);
+      const ver = r?.version ? `<div>${uiTxt('附的版本 ', 'Version: ')}${rvVer(r.version)}${r.branch ? ` · ${uiTxt('分支', 'branch')} <span data-nt>${esc(r.branch)}</span>` : ''}${r.roundId ? ' ' + reviewChangesLink(d.cardId) : ''}</div>` : '';
+      const revs = (v.reviewers || []).length ? `<div class="muted">${uiTxt('審查者：', 'Reviewers: ')}${v.reviewers.map(x => `<span data-nt>${esc(x.name)}</span>${x.result === 'pass' ? ' ✓' : x.result === 'changes' ? ' ↩' : ''}`).join('、')}</div>` : '';
+      const who = { any: uiTxt('人或 AI', 'people or AI'), ai: uiTxt('只有 AI', 'AI only'), human: uiTxt('只有人', 'people only'), roles: uiTxt('角色 ', 'roles ') + (v.roles || []).join('、'), members: uiTxt('指定成員', 'chosen members') }[v.who] || '';
+      const head = waiting ? `🔍 ${uiTxt('等審查', 'Waiting for review')} · ${v.passes}/${v.need} ${uiTxt('位通過', 'passed')}` : sentBack ? `↩ ${uiTxt('審查退回', 'Sent back')}` : `🔍 ${uiTxt('要審查', 'Needs review')} · ${v.need} ${uiTxt('位', v.need === 1 ? 'pass' : 'passes')}`;
+      return `<div class="flow-rvbox small${waiting ? ' waiting' : ''}${sentBack ? ' back' : ''}" data-flow-rvbox="${esc(s.stepId)}"><div class="flow-stepbox-h"><b>${head}</b> <span data-nt>${esc(s.name)}</span></div>
+        ${ver}<div class="muted">${uiTxt('可以審：', 'Eligible: ')}${esc(who)}${v.needHuman ? uiTxt('，至少 1 位是人', ', at least 1 person') : ''}</div>${revs}
+        ${sentBack ? `<p class="rv-comment bad"><span data-nt>${esc(v.sentBack.by)}</span>：<span data-nt>${esc(v.sentBack.comment)}</span></p><div class="muted">${uiTxt('步驟回到進行中，改好再送審。', 'The step is back in progress; fix it and send it for review again.')}</div>` : ''}
+        ${!waiting && !sentBack ? `<div class="muted">${uiTxt('這一步標完成後要審過才算完成。', 'After this step is marked done, it must pass review.')}</div>` : ''}
+        ${!waiting && canMark && v.skipWhen !== 'never' ? `<div class="flow-stepbox-acts"><button type="button" class="btn small" data-act="flow-no-review" data-step="${esc(s.stepId)}">${uiTxt('不用審…', 'No review needed…')}</button><span class="muted">${esc({ notCode: uiTxt('不是程式卡', 'not a code card'), noUiChanges: uiTxt('沒有介面變更', 'no UI changes'), noDbChanges: uiTxt('沒有資料庫變更', 'no database changes') }[v.skipWhen] || '')}${uiTxt('時不用審', ' means no review')}</span></div>` : ''}
+        ${canAnswer ? `<div class="flow-stepbox-acts flow-rv-acts"><button type="button" class="btn small primary" data-act="flow-rv-pass" data-step="${esc(s.stepId)}">${uiTxt('通過', 'Pass')}</button><button type="button" class="btn small" data-act="flow-rv-back" data-step="${esc(s.stepId)}">${uiTxt('退回…', 'Send back…')}</button></div>` : ''}</div>`;
+    };
+    const stepBox = n => {
+      const s = w.steps.find(x => x.stepId === n.stepId) || n;
+      const written = s.completion === 'written';
+      const many = (s.assignees?.length || 0) > 1;
+      if (s.version === 2) return s.review ? rvBox(s) : ''; // 新版步驟看條件框
+      if (s.review && s.review.state !== 'notNeeded' && (s.status === 'review' || s.review.state === 'changes')) return rvBox(s);
+      if (!s.notes && !written && !many && s.skipWhen !== 'written') return s.review ? rvBox(s) : '';
+      const markable = canMark && !['reviewPassed', 'acceptancePassed', 'diffUploaded', 'shaReported'].includes(s.completion) && !(n.approval && !n.approval.done) && !n.needsApproval;
+      return `<div class="flow-stepbox small" data-flow-stepbox="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b>${written ? ` <span class="wf-tag written">${uiTxt('自己寫', 'Written')}</span>` : ''}</div>
+        <div class="muted">${uiTxt('負責：', 'Owners: ')}<span data-nt>${esc(who(s.assignee, s))}</span>${many ? uiTxt(' · 其中一位做完就算', ' · Any one of them can finish it') : ''}</div>
+        ${s.notes ? `<div class="flow-notes"><div class="muted">${uiTxt('步驟說明 · 人寫的說明，只當參考', 'Step notes · written by people, for reference only')}</div><div class="flow-notes-body" data-nt>${esc(s.notes)}</div></div>` : ''}
+        ${written ? `<div class="flow-cond"><div class="muted">${uiTxt('完成條件（自己寫）', 'Done when (written)')}</div><div>${q(s.completionText || '')}</div><div class="muted">${uiTxt('平台不檢查，負責人標完成', 'The platform does not check this; the owner marks it done')}</div></div>` : ''}
+        ${s.skipWhen === 'written' ? `<div class="flow-cond"><div class="muted">${uiTxt('跳過條件（自己寫）', 'Skip when (written)')}</div><div>${q(s.skipText || '')}</div></div>` : ''}
+        ${markable ? `<div class="flow-stepbox-acts"><button type="button" class="btn small primary" data-act="flow-done" data-step="${esc(s.stepId)}">${uiTxt('標完成', 'Mark done')}</button>${s.skipWhen && s.skipWhen !== 'never' ? `<button type="button" class="btn small" data-act="flow-skip" data-step="${esc(s.stepId)}">${uiTxt('跳過…', 'Skip…')}</button>` : ''}</div>` : ''}</div>${s.review ? rvBox(s) : ''}`;
+    };
+    const condBox = s => s.kind !== 'decision' && !s.auto && (s.conditions?.length || s.actions?.length || (s.version === 2 && s.status === 'ready' && s.canMark)) && ['ready', 'review', 'stuck'].includes(s.status); // 604：沒有條件的新版步驟輪到時也畫，才有「標完成」
+    // 沒有條件框的步驟，給了人或能改派就另畫一小格（還沒輪到的只畫已經指定給誰的）
+    const doerBox = s => !condBox(s) && s.version === 2 && !s.decision && !s.auto && ((s.status === 'ready' && (s.doer || s.canAssign)) || (s.status === 'pending' && s.doer && !['only', 'owner'].includes(s.doer.how))) ? flowDoerLine(s) : '';
+    const doers = w.steps.map(s => { const x = doerBox(s); return x ? `<div class="flow-stepbox small" data-flow-doerbox="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b>${s.status === 'pending' ? ` <span class="muted">${uiTxt('還沒輪到', 'Not yet')}</span>` : ''}</div>${x}</div>` : ''; }).join('');
+    const boxes = (w.next || []).filter(n => !n.builtin).map(stepBox).join('') + w.steps.filter(condBox).map(s => flowCondBox(s, canMark, flowPrevDocs(w, s, d.project))).join('') + doers
+      + w.steps.filter(s => s.kind === 'decision' && s.decision && (s.decision.open || s.decision.chosen)).map(s => flowChooseBox(s)).join('') + w.steps.filter(s => s.auto && s.status !== 'notRun' && (s.auto.open || s.auto.state !== 'idle')).map(s => flowAutoBox(s)).join('') + flowNotices(w);
+    const together = (w.next || []).length > 1 ? uiTxt('（同時進行，全部過才往下）', ' (in parallel; all must pass)') : '';
+    const paused = w.flowV2?.paused;
+    const closedCard = ['已完成', '已封存'].includes(d.status);
+    const pauseBanner = paused ? `<div class="flow-pause-banner" data-flow-paused><div class="flow-pause-head"><b>⏸ ${uiTxt('已暫停', 'Paused')}</b><span class="muted small">${esc(paused.by?.name || paused.by || '')}${paused.at ? ' · ' + shortTime(paused.at) : ''}</span></div><p class="small" data-nt>${uiTxt('原因：', 'Reason: ')}${esc(paused.reason || '')}。${uiTxt('流程不會往下走。', 'Workflow will not advance.')}</p><div class="flow-stepbox-acts"><button type="button" class="btn small primary" data-act="flow-resume">${uiTxt('繼續', 'Resume')}</button><button type="button" class="btn small" data-act="flow-jump">${uiTxt('跳到某一步…', 'Jump to a step…')}</button></div></div>` : '';
+    const menuHtml = w.flowV2?.canIntervene ? `<div class="flow-menu-wrap"><button type="button" class="btn small flow-more-btn" data-act="flow-menu" aria-expanded="false" aria-haspopup="menu" title="${uiTxt('人工介入', 'Manual intervention')}">⋯</button><div class="flow-menu" role="menu" hidden><button type="button" role="menuitem" class="flow-menu-item" data-act="flow-switch"><b>${uiTxt('換流程…', 'Switch workflow…')}</b><span>${uiTxt('換成專案裡任何一條，同名步驟帶過去', 'Any workflow in the project; same-name steps carry over')}</span></button><button type="button" role="menuitem" class="flow-menu-item" data-act="flow-pause"${closedCard || paused ? ' disabled' : ''}><b>${uiTxt('暫停這張卡', 'Pause this card')}</b><span>${uiTxt('卡片先停住，沒人被叫醒', 'Hold the card without waking anyone')}</span></button><button type="button" role="menuitem" class="flow-menu-item" data-act="flow-close"${closedCard ? ' disabled' : ''}><b>${uiTxt('直接結案…', 'Close now…')}</b><span>${uiTxt('已上線或不做的卡直接收掉', 'For work already shipped or dropped')}</span></button><button type="button" role="menuitem" class="flow-menu-item" data-act="flow-jump"><b>${closedCard ? uiTxt('重新打開（跳到某一步…）', 'Reopen (jump to a step…)') : uiTxt('跳到某一步…', 'Jump to a step…')}</b><span>${uiTxt('改走到別的步驟', 'Move to another step')}</span></button>${w.flowV2?.newer && w.flowV2?.canSwitch ? `<button type="button" role="menuitem" class="flow-menu-item" data-act="flow-switch"><b>${uiTxt('改走新版…', 'Switch to new version…')}</b><span>${uiTxt(`切到 v${w.flowV2.currentRevision}`, `Switch to v${w.flowV2.currentRevision}`)}</span></button>` : ''}</div></div>` : '';
+    const hand = closedCard && w.flowV2?.closedByHand;
+    const handBanner = hand ? `<div class="flow-pause-banner" data-flow-hand-closed><div class="flow-pause-head"><b>✓ ${hand.result === 'dropped' ? uiTxt('人工結案：不做了', 'Closed by hand: dropped') : uiTxt('人工結案：已完成', 'Closed by hand: done')}</b><span class="muted small" data-nt>${esc(hand.by?.name || hand.by || '')}${hand.at ? ' · ' + shortTime(hand.at) : ''}</span></div><p class="small" data-nt>${uiTxt('原因：', 'Reason: ')}${esc(hand.reason || '')}</p></div>` : '';
+    const heldForWake = w.flowV2?.state?.kind === 'manualWaiting';
+    const flowState = w.flowV2?.state;
+    const waitingOwner = flowState?.owner || (flowState?.waits?.length === 1 ? flowState.waits[0] : null);
+    const wake = heldForWake ? `<p class="flow-next small" data-flow-manual-wait>${waitingOwner ? uiTxt('等 ' + esc(waitingOwner.name) + '（沒叫醒）', 'Waiting for ' + esc(waitingOwner.name) + ' (not notified)') : uiTxt('流程已重開，等待指派', 'Workflow reopened and awaiting assignment')}${waitingOwner && state.me?.memberType === 'human' && !meRO(d.project) ? ` <button type="button" class="btn small" data-act="flow-wake">${uiTxt('叫他做', 'Notify assignee')}</button>` : ''}</p>` : '';
+    return `${pauseBanner}${handBanner}${wake}<div class="flow-bar" data-flow><div class="flow-head small"><b>${uiTxt('流程', 'Workflow')}</b> <span data-nt>${esc(w.flowName || '')}</span> <span class="muted">v${w.flowV2?.revision || w.revision}</span>${paused ? ` <span class="wf-tag paused">${uiTxt('已暫停', 'Paused')}</span>` : ''}${flowV2Size(w, canMark)}${menuHtml}</div>
+      ${flowNewer(w)}
+      ${flowStage(w, d)}
+      ${collectionUrgentInfo(w.urgent)}${flowCollection(w.collection)}
+      <ol class="flow-steps" style="--flow-n:${cols.length}">${cols.map(col).join('')}</ol>
+      ${w.steps.filter(s => s.skillsUsed?.length || s.skills?.length && s.status === 'ready').map(flowSkillUseLine).join('')}
+      ${d.flow ? '' : nx ? `<p class="small flow-next">${uiTxt('現在：', 'Now: ')}${nx}${together}</p>` : `<p class="small flow-next muted">${uiTxt('流程都走完了', 'All steps are complete')}</p>`}
       ${releaseNotes}
+      ${w.stage?.revision?.pending ? '' : boxes}
+      ${batchLine}
       ${builtins}
       ${skipped.length ? `<div class="small flow-skips"><b>${uiTxt('跳過的步驟', 'Skipped steps')}</b><ul>${skipped.map(skipLine).join('')}</ul></div>` : ''}
       ${removed.length ? `<div class="small flow-skips flow-removed"><b>${uiTxt('流程已拿掉（之前的紀錄）', 'Removed from the workflow (earlier record)')}</b><ul>${removed.map(s => `<li><span data-nt>${esc(s.name)}</span>：${s.status === 'skipped' ? uiTxt('已跳過', 'skipped') : uiTxt('已完成', 'done')}${s.reason ? `（<span data-nt>${esc(s.reason)}</span>）` : ''}</li>`).join('')}</ul></div>` : ''}</div>`;
+  }
+  // 詳情最上面那一句（跟看板同一句）＋小字：要交什麼、退回原因、AI 判了什麼、補上什麼會往下走
+  function flowSkillUseLine(s) {
+    const used = s.skillsUsed?.length, refs = used ? s.skillsUsed : s.skills;
+    const label = used ? uiTxt('用了 ', 'Used ') : uiTxt('建議用 ', 'Suggested ');
+    const skills = refs.map(x => {
+      const name = `<b data-nt>${esc(x.name)}</b>`;
+      if (x.skipped) return `${name} <span class="muted">${uiTxt('略過', 'skipped')} · <span data-nt>${esc(x.skipped)}</span></span>`;
+      const version = x.version ? uiTxt(` 第 ${x.version} 版`, ` v${x.version}`) : '';
+      const warning = x.mismatch ? uiTxt(`要第 ${x.requestedVersion} 版`, `v${x.requestedVersion} requested`) : x.available === false ? uiTxt('已下架', 'Unavailable') : '';
+      return `${name}${version}${warning ? ` <span class="flow-skill-warn">${warning}</span>` : ''}`;
+    }).join(uiTxt('、', ', '));
+    return `<p class="small flow-skill-use" data-step-skills="${esc(s.stepId)}"><span data-nt>${esc(s.name)}</span> · 🧩 ${label}${skills}</p>`;
+  }
+  function flowTopHtml(d) {
+    if (!d.flow || d.status === '已封存') return '';
+    const f = d.flow, w = flowSay(d), s = d.workflow?.steps?.find(x => x.stepId === f.stepId), conds = s?.conditions || [], nt = t => `<span data-nt>${esc(t)}</span>`, sub = [];
+    if (['notStarted', 'doing', 'redo'].includes(f.kind)) {
+      const give = conds.filter(c => c.type === 'check' && c.state === 'missing').flatMap(c => (c.missing || []).map(m => flowV2Want(c, m)));
+      if (f.kind === 'redo' && f.reason) {
+        const r = (d.workflow?.steps || []).flatMap(x => (x.conditions || []).flatMap(c => c.rejects || [])).filter(x => x.reason === f.reason).sort((a, b) => String(a.at || '').localeCompare(String(b.at || ''))).at(-1);
+        sub.push(`${uiTxt('退回原因', 'Why it went back')}${r?.by?.name ? `（${nt('@' + r.by.name)}${r.at ? ' ' + mdOf(r.at) : ''}）` : ''}${uiTxt('：', ': ')}${nt(f.reason)}`);
+      }
+      if (give.length) sub.push(uiTxt('做完要交：', 'To deliver: ') + nt(give.join(uiTxt('、', ', '))));
+    }
+    if (f.kind === 'tick' && f.ai) {
+      const j = conds.find(c => c.type === 'judge' && c.text === f.item && c.ai);
+      sub.push(`${nt(f.ai.by?.name || 'AI')} ${f.ai.result === 'fail' ? uiTxt('判：不通過', ': fail') : uiTxt('判：通過', ': pass')}${j?.ai?.reason ? ` — ${nt(j.ai.reason)}` : ''}`);
+    }
+    if (f.kind === 'overLimit') sub.push(uiTxt('再給一次／放行（寫原因）／停掉這張卡', 'One more try / release (with a reason) / stop this card') + (f.reason ? `<br>${uiTxt('最後一次退回原因：', 'Last reason: ')}${nt(f.reason)}` : ''));
+    if (f.kind === 'missing') sub.push(uiTxt('補上', 'Once ') + nt((f.items || []).map(flowItem).join(uiTxt('、', ', '))) + uiTxt('就會自動往下走', ' is added it moves on by itself'));
+    if (f.kind === 'stopped' && f.stoppedBy?.name) sub.push(nt('@' + f.stoppedBy.name) + uiTxt(' 停掉的', ' stopped it'));
+    return `<section class="flow-top ${w.cls || ''}" data-flow-top><b data-nt>${esc(f.kind === 'done' ? uiTxt('流程', 'Workflow ') + w.text : w.text)}</b>${sub.map(x => `<p class="muted small">${x}</p>`).join('')}</section>`;
+  }
+  // 新版流程的步驟：等哪一關、缺什麼、等誰點頭、退回原因；能按的（伺服器給 canReport／canDecide／canEscalate）才有按鈕
+  // 卡片大小：決定「只有大改／小改／動資料庫才走」的步驟；往小改只有專案負責人（伺服器擋），要寫原因
+  function flowV2Size(w, canEdit) {
+    const z = w.flowV2?.size;
+    if (!z) return '';
+    const label = (z.size === 'minor' ? uiTxt('小改', 'Small change') : uiTxt('大改', 'Big change')) + (z.touchesDb ? uiTxt('・有動資料庫', ', changes the database') : '');
+    return ` <span class="wf-tag sys" data-flow-size>${esc(label)}</span>${canEdit ? ` <button type="button" class="link small" data-act="flow-v2-size">${uiTxt('改', 'Change')}</button>` : ''}`;
+  }
+  async function flowV2SetSize(d) {
+    const z = d?.workflow?.flowV2?.size;
+    if (!z) return;
+    const body = openModal(uiTxt('卡片大小：', 'Card size: ') + d.cardId, `<form id="flow-v2-size" class="stack">
+        <label><input type="radio" name="size" value="major"${z.size !== 'minor' ? ' checked' : ''}> ${uiTxt('大改', 'Big change')}</label>
+        <label><input type="radio" name="size" value="minor"${z.size === 'minor' ? ' checked' : ''}> ${uiTxt('小改', 'Small change')}</label>
+        <label><input type="checkbox" name="db"${z.touchesDb ? ' checked' : ''}> ${uiTxt('有動資料庫', 'Changes the database')}</label>
+        <label class="field"><span>${uiTxt('原因（改成小改、取消有動資料庫要寫）', 'Reason (required for a smaller size)')}</span><textarea name="reason" rows="2" maxlength="300"></textarea></label>
+        <p class="muted small">${uiTxt('改成小改、取消「有動資料庫」只有專案負責人能改。', 'Only the project lead can make it smaller.')}</p></form>`,
+      { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-v2-size">${uiTxt('儲存', 'Save')}</button>` });
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target;
+      try { await api(`/api/cards/${encodeURIComponent(d.cardId)}/size`, { method: 'PUT', body: { size: f.size.value, touchesDb: f.db.checked, ...(f.reason.value.trim() ? { reason: f.reason.value.trim() } : {}) } }); closeModal(); openCard(d.cardId); } catch (err) { toast(err.message); }
+    });
+  }
+  // 專案流程改過、這張卡還照舊版走：說清楚舊版照樣能標完成；專案負責人可換到新版，選從哪一步重走
+  function flowNewer(w) {
+    const v = w.flowV2;
+    if (!v?.newer) return '';
+    const head = v.gone ? uiTxt('這張卡原本的流程已刪除：可以照鎖定的那一版走完、換流程或封存。', 'This card’s workflow was deleted: finish on the locked version, switch workflow, or archive.') : uiTxt(`流程有新版 v${v.currentRevision}，這張卡照 v${v.revision} 走：舊版照樣能標完成、走完。`, `Workflow v${v.currentRevision} is out; this card still follows v${v.revision} and can be finished on it.`);
+    return `<div class="flow-newer small" data-flow-newer><span>${head}${v.canSwitch ? '' : uiTxt('要改走新版請專案負責人換。', ' Ask a project lead to switch it.')}</span>${v.canSwitch ? ` <button type="button" class="btn small" data-act="flow-switch">${uiTxt('換流程…', 'Switch workflow…')}</button>` : ''}</div>`;
+  }
+  // 階段交接：上方一排階段鏈；新卡寫從哪張來、帶了什麼、可以退回；來源卡寫開了哪張、對方接單了沒
+  function collectionProgress({ count, limit, expectedAt }) {
+    const cards = limit ? `${count}／${limit}` : count;
+    const time = expectedAt ? new Intl.DateTimeFormat(uiTxt('zh-TW', 'en'), {
+      timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(new Date(expectedAt)) : '';
+    return `<b>${uiTxt(`已收 ${cards} 張`, `${cards} cards collected`)}</b>${time ? ` <time class="muted" datetime="${esc(expectedAt)}">${uiTxt('預計開始', 'Expected start')} ${esc(time)}</time>` : ''}`;
+  }
+
+  async function collectionAction(id, action, body, button) {
+    if (button) button.disabled = true;
+    try {
+      await api(`/api/cards/${encodeURIComponent(id)}/collection/${action}`, { method: 'POST', body });
+      if (work.openId === id) await flowRefresh({ cardId: id });
+      toast(action === 'start' ? uiTxt('已開始這一批', 'Batch started') : uiTxt('已改走緊急流程', 'Moved to the emergency workflow'));
+      return true;
+    } catch (err) { toast(err.message); return false; }
+    finally { if (button) button.disabled = false; }
+  }
+
+  function collectionUrgent(d) {
+    const u = d?.workflow?.urgent;
+    if (!u?.canMark) return;
+    const modal = openModal(uiTxt('標成緊急', 'Mark urgent'), `<form id="collection-urgent-form" class="stack">
+      <p>${uiTxt('改走', 'Move to')} <b data-nt>${esc(u.flowName)}</b>${u.parentId ? ` · ${uiTxt('退出', 'Leave')} ${esc(u.parentTitle || ckey(u.parentId))}` : ''}</p>
+      <label class="field"><span>${uiTxt('緊急原因（必填）', 'Urgency reason (required)')}</span><textarea name="reason" required rows="3" maxlength="300"></textarea></label>
+    </form>`, { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="collection-urgent-form">${uiTxt('標成緊急', 'Mark urgent')}</button>` });
+    modal.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const reason = e.target.elements.reason.value.trim();
+      if (reason && await collectionAction(d.cardId, 'urgent', { reason }, e.submitter)) closeModal();
+    });
+  }
+
+  function collectionUrgentInfo(u) {
+    return u?.marked ? `<p class="urgency-summary small"><span class="collection-tag urgent">${uiTxt('緊急', 'Urgent')}</span> <b data-nt>${esc(u.flowName)}</b>${u.parentId ? ` · ${uiTxt('已退出', 'Removed from')} <button type="button" class="link small" data-link-card="${esc(u.parentId)}">${esc(ckey(u.parentId))}</button>` : ''} <span data-nt>${esc(u.by)} · ${esc(u.reason)}</span></p>` : '';
+  }
+
+  function flowCollection(collection) {
+    if (!collection) return '';
+    const { current, waiting, older, writing, step, nextVersion, deployment, verify, collecting, urgentBase } = collection;
+    const link = (id, label = ckey(id)) => `<button type="button" class="link small" data-link-card="${esc(id)}">${esc(label)}</button>`;
+    const row = (x, waitingRow) => {
+      const check = x.check, rejected = check?.result === 'different' || check?.result === 'missing';
+      const passed = check?.result === 'passed';
+      const status = rejected ? `<span class="collection-rejected">✗ ${esc(check.sha ? check.sha.slice(0, 7) + ' ' + uiTxt('不在部署裡', 'not in the deployment') : uiTxt('缺少提交版本', 'Commit version missing'))}</span> ${link(x.cardId, uiTxt('看 ›', 'Open ›'))}`
+        : passed ? `<span class="collection-passed">✓ ${uiTxt('commit 在', 'Commit in')} ${esc(check.deploy.slice(0, 7))}</span>`
+        : waitingRow && collecting ? uiTxt('已收集', 'Collected')
+        : waitingRow && verify === 'commit' && !x.movedTo ? uiTxt('等版本核對', 'Waiting for inclusion check')
+        : waitingRow && !x.movedTo ? uiTxt(`${step}時納入 v${nextVersion}`, `Include in v${nextVersion} at ${step}`) : '—';
+      return `<tr${rejected ? ' class="collection-row-rejected"' : ''}><td>${link(x.cardId)}</td><td data-nt>${esc(x.title)}</td>
+        <td><time datetime="${esc(x.at)}">${esc(shortTime(x.at))}</time></td>
+        <td>${status}${x.movedTo ? ` <span class="muted">→ ${uiTxt('已移到', 'Moved to')} ${link(x.movedTo)}</span>` : ''}</td></tr>`;
+    };
+    const table = (children, pending) => children.length ? `<div class="collection-scroll"><table><thead><tr>
+      <th scope="col">${uiTxt('卡號', 'Card')}</th><th scope="col">${uiTxt('標題', 'Title')}</th>
+      <th scope="col">${uiTxt('掛進來', 'Added')}</th><th scope="col">${verify === 'commit' ? uiTxt('核對', 'Check') : uiTxt('狀態', 'Status')}</th>
+      </tr></thead><tbody>${children.map(x => row(x, pending)).join('')}</tbody></table></div>` : '';
+    const subtitle = (v, count) => `<b>${uiTxt(`${count} 張`, `${count} cards`)}</b> <span class="muted">${v ? `· ${esc(shortTime(v.at))} ${esc(v.by)} · ${esc(v.label)}` : ''}</span>`;
+    const verified = current?.children.find(x => x.check)?.check;
+    const sha = deployment?.sha || verified?.deploy;
+    const versionLabel = deployment?.version || verified?.version;
+    const deploy = sha ? ` <span class="muted">· ${uiTxt('部署 SHA', 'Deployment SHA')} <code title="${esc(sha)}">${esc(sha.slice(0, 7))}</code>${versionLabel ? ' · ' + esc(versionLabel) : ''}</span>` : '';
+    const active = current ? `<section class="collection-group"><header><span class="collection-tag included">${uiTxt('已納入', 'Included in')} v${current.version}</span>
+      ${subtitle(current, current.children.length)}${deploy}</header>${table(current.children, false)}</section>` : '';
+    const pending = waiting.length || !current ? `<section class="collection-group"><header><span class="collection-tag waiting">${collecting ? uiTxt('收集中', 'Collecting') : uiTxt('等下一版', 'Waiting for next version')}</span>
+      ${collecting ? collectionProgress(collecting) : subtitle(null, waiting.length)}${collecting?.canStart ? ` <button type="button" class="btn small primary" data-act="collection-start">${uiTxt('現在開始這一批', 'Start this batch now')}</button>` : ''}</header>${table(waiting, true)}</section>` : '';
+    return `<section class="flow-collection small" data-flow-collection>
+      <h4>${uiTxt('子卡', 'Child cards')}</h4>
+      ${urgentBase ? `<p class="urgency-summary">${uiTxt('整合基礎包含已上線的緊急卡', 'Integration base includes the deployed emergency card')} ${link(urgentBase.cardId)} · <code title="${esc(urgentBase.sha)}">${esc(urgentBase.sha.slice(0, 7))}</code></p>` : ''}
+      ${writing ? pending + active : active + pending}
+      ${older.map(v => `<details class="collection-group"><summary><span class="collection-tag past">${uiTxt('已納入', 'Included in')} v${v.version}</span> ${subtitle(v, v.children.length)}</summary>${table(v.children, false)}</details>`).join('')}
+      ${current ? `<p class="collection-signoff">${uiTxt(`驗收只算已納入的 ${current.children.length} 張`, `Sign-off counts only the ${current.children.length} included cards`)}</p>` : ''}
+    </section>`;
+  }
+
+  function flowStage(w, d) {
+    const st = w.stage;
+    if (!st) return '';
+    const chip = (id, cls, label) => `<button type="button" class="stage-chip ${cls}" data-link-card="${esc(id)}">${esc(ckey(id))}${label ? ' · ' + esc(label) : ''}</button>`;
+    const from = st.from, to = st.to, back = st.back, joined = w.collection ? [] : st.joined || [], over = x => ['已完成', '已封存'].includes(x);
+    const chain = [joined.map(x => chip(x.cardId, 'done', x.flowName)).join('<span class="muted" aria-hidden="true">＋</span>'), from ? chip(from.cardId, from.status === '已完成' ? 'done' : 'wait', from.status === '已完成' ? from.flowName : uiTxt('被退回', 'Sent back')) : '',
+      `<span class="stage-chip cur">${esc(ckey(d.cardId))} · ${esc(w.flowName || '')}${back && from?.status !== '已完成' ? uiTxt(' · 等上游', ' · Waiting upstream') : ''}</span>`,
+      to ? chip(to.cardId, to.joined ? (over(to.status) ? 'done' : 'wait') : to.claimed ? 'done' : 'wait', to.joined ? (over(to.status) ? uiTxt('已結案', 'Closed') : uiTxt('等它結案', 'Waiting to close')) : to.claimed ? '' : uiTxt('等接單', 'Waiting for pickup')) : ''].filter(Boolean).join('<span class="muted" aria-hidden="true">→</span>');
+    const outList = list => (list || []).map(o => `<li><span data-nt>${esc(o.step)}</span>${uiTxt('：', ': ')}<span data-nt>${esc(o.label)}</span> <span data-nt>${esc(o.value)}</span>${o.docs?.length ? ` <span class="muted">${uiTxt('附 ', 'Files: ')}${o.docs.map(x => esc(x.name || x.docId)).join(uiTxt('、', ', '))}</span>` : ''}</li>`).join('');
+    const outs = outList(from?.outputs);
+    const joinBox = joined.length ? `<div class="flow-stage-box" data-flow-stage-joined><b>${uiTxt(`掛進這張的卡（${joined.length}）`, `Cards joined here (${joined.length})`)}</b>
+        <ul class="stage-outs">${joined.map(x => `<li><button type="button" class="link small" data-link-card="${esc(x.cardId)}">${esc(ckey(x.cardId))}</button> <span data-nt>${esc(x.title)}</span>${x.outputs?.length ? `<ul class="stage-outs muted">${outList(x.outputs)}</ul>` : ''}</li>`).join('')}</ul></div>` : '';
+    const backLine = !back || st.revision?.pending ? '' : back.canBack ? `<div class="flow-stepbox-acts"><button type="button" class="btn small" data-act="flow-stage-back">${uiTxt('退回給上一階段…', 'Send back upstream…')}</button><span class="muted">${uiTxt(`已退 ${back.used}／${back.max} 次`, `${back.used}/${back.max} send-backs used`)}</span></div>`
+      : back.canBack === false ? `<div class="muted">${uiTxt(`已退回 ${back.used} 次，到上限；要再退請找專案負責人。`, `Sent back ${back.used} times (the limit); ask a project lead.`)}</div>` : '';
+    const rv = st.revision, kindText = k => k === 'text' ? uiTxt('只改文字', 'Wording only') : uiTxt('內容有改', 'Content changed');
+    const rvBox = rv ? `<div class="flow-stage-box ${rv.pending ? 'warn' : ''}" data-flow-revision><b>${uiTxt('上游改版 ', 'Upstream change ')}v${rv.n} → v${rv.n + 1}（${kindText(rv.kind)}）</b>
+        <div><span class="muted">${esc(ckey(rv.cardId))} · <span data-nt>${esc(rv.by)}</span> ${mdOf(rv.at)}${uiTxt('：', ': ')}</span><span data-nt>${esc(rv.note)}</span></div>
+        ${rv.pending ? `<div class="muted">${uiTxt('這張卡暫停：選好之前不能標完成、交東西、提交。', 'Paused until someone decides: no steps can be completed.')}</div>
+          ${rv.canChoose ? `<div class="flow-stepbox-acts"><button type="button" class="btn small primary" data-act="flow-revise-choose">${uiTxt('選怎麼處理…', 'Decide…')}</button></div>` : ''}` : ''}</div>` : '';
+    const rvActs = to ? `${to.revision ? `<div class="muted">${uiTxt('最近一次改版 ', 'Last change ')}v${to.revision.n + 1}（${kindText(to.revision.kind)}）${uiTxt('：', ': ')}<span data-nt>${esc(to.revision.note)}</span></div>` : ''}
+        ${to.canRevise || to.revision?.canRejudge ? `<div class="flow-stepbox-acts">${to.canRevise ? `<button type="button" class="btn small" data-act="flow-revise">${uiTxt('上游改版…', 'Announce a change…')}</button>` : ''}${to.revision?.canRejudge ? `<button type="button" class="btn small" data-act="flow-revise-kind">${uiTxt('改判…', 'Reclassify…')}</button>` : ''}</div>` : ''}` : '';
+    return `<div class="flow-stage small" data-flow-stage><div class="stage-chain">${chain}</div>
+      ${rvBox}
+      ${from ? `<div class="flow-stage-box" data-flow-stage-from><b>${uiTxt('來自 ', 'From ')}${esc(ckey(from.cardId))}「<span data-nt>${esc(from.flowName)}</span>」</b>
+        ${outs ? `<div class="muted">${uiTxt('帶過來：', 'Brought over:')}</div><ul class="stage-outs">${outs}</ul>` : `<div class="muted">${uiTxt('上一階段沒有交東西', 'Nothing was handed over')}</div>`}
+        <div><button type="button" class="link small" data-link-card="${esc(from.cardId)}">${uiTxt('看原卡 ›', 'Open source card ›')}</button></div>${backLine}</div>` : ''}
+      ${joinBox}
+      ${to?.joined ? `<div class="flow-stage-box ${over(to.status) ? 'ok' : ''}" data-flow-stage-to><b>${uiTxt('掛進 ', 'Joined ')}${esc(ckey(to.cardId))}「<span data-nt>${esc(to.title)}</span>」</b> <span class="muted">${over(to.status) ? uiTxt('· 已結案', '· closed') : uiTxt('· 等下一段：那張結案才算走完', '· waiting for the next stage to close')}</span>
+        <div><button type="button" class="link small" data-link-card="${esc(to.cardId)}">${uiTxt('看 ', 'Open ')}${esc(ckey(to.cardId))} ›</button></div>${rvActs}</div>` : ''}
+      ${to && !to.joined ? `<div class="flow-stage-box ${to.claimed ? 'ok' : ''}" data-flow-stage-to>${to.claimed ? `<b>${uiTxt('✓ 已交出給 ', '✓ Handed over to ')}${esc(ckey(to.cardId))}</b> <span class="muted">${uiTxt('· 對方已接單', '· picked up')}</span>`
+        : `<b>${uiTxt('已開下一階段的卡：', 'Next stage card: ')}${esc(ckey(to.cardId))}「<span data-nt>${esc(to.title)}</span>」</b> <span class="muted">${uiTxt('· 等接單，接了才算交出', '· waiting for pickup; handed over once picked up')}</span>`}
+        <div><button type="button" class="link small" data-link-card="${esc(to.cardId)}">${uiTxt('看 ', 'Open ')}${esc(ckey(to.cardId))} ›</button></div>${rvActs}</div>` : ''}</div>`;
+  }
+  // 發改版、改判、那一棒選怎麼處理；三個都是「選一個＋寫一行」
+  function flowReviseModal(d, { title, legend, options, pick, label, name, ok, path, done }) {
+    const body = openModal(title, `<form id="flow-revise-form" class="stack">
+        <fieldset class="stack"><legend class="small">${legend}</legend>${options.map(([v, t]) => `<label class="radio-card"><input type="radio" name="pick" value="${v}"${v === pick ? ' checked' : ''} required> <span>${t}</span></label>`).join('')}</fieldset>
+        <label class="field"><span>${label}</span><textarea name="note" rows="2" maxlength="300" required></textarea></label></form>`,
+      { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-revise-form">${ok}</button>` });
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target, note = f.note.value.trim(), v = f.querySelector('input[name=pick]:checked')?.value;
+      if (!note || !v) { toast(uiTxt('要選一個、寫一行', 'Pick one and write a line')); return; }
+      try { await api(`/api/cards/${encodeURIComponent(d.cardId)}/${path}`, { method: 'POST', body: { [name[0]]: v, [name[1]]: note } }); closeModal(); toast(done); openCard(d.cardId); } catch (err) { toast(err.message); }
+    });
+  }
+  function flowRevise(d, act) {
+    const st = d?.workflow?.stage;
+    if (!st) return;
+    const kinds = [['content', uiTxt('內容有改（下一段做到一半會暫停）', 'Content changed (pauses work in progress)')], ['text', uiTxt('只改文字（只通知）', 'Wording only (notify)')]];
+    if (act === 'flow-revise' && st.to?.canRevise) flowReviseModal(d, { title: uiTxt('上游改版', 'Announce a change'), legend: uiTxt('改了什麼性質', 'Kind of change'), options: kinds, pick: 'content', label: uiTxt('一行寫改了什麼（下一段會看到）', 'What changed, in one line'), name: ['kind', 'note'], ok: uiTxt('送出改版', 'Send'), path: 'revise', done: uiTxt('已通知下一段', 'Next stage notified') });
+    if (act === 'flow-revise-kind' && st.to?.revision?.canRejudge) flowReviseModal(d, { title: uiTxt('改判這次改版', 'Reclassify the change'), legend: uiTxt('改成', 'Change to'), options: kinds, pick: st.to.revision.kind === 'content' ? 'text' : 'content', label: uiTxt('原因', 'Reason'), name: ['kind', 'reason'], ok: uiTxt('改判', 'Reclassify'), path: 'revise-kind', done: uiTxt('已改判', 'Reclassified') });
+    if (act === 'flow-revise-choose' && st.revision?.canChoose) flowReviseModal(d, { title: uiTxt('上游改版了，怎麼處理', 'Upstream changed: what now'), legend: uiTxt('選一個', 'Pick one'),
+      options: [['continue', uiTxt('繼續（照舊版）', 'Continue with the old version')], ['redo', uiTxt('重做（照新版，從第一步）', 'Redo with the new version, from the first step')], ['back', uiTxt('退回上一段', 'Send back upstream')]], pick: '', label: uiTxt('理由（三種都要寫）', 'Reason (required)'), name: ['choice', 'reason'], ok: uiTxt('確定', 'Confirm'), path: 'revise-choice', done: uiTxt('已處理', 'Done') });
+  }
+  function flowStageBack(d) {
+    const st = d?.workflow?.stage, back = st?.back, from = st?.from;
+    if (!back?.canBack || !from) return;
+    const pick = back.steps.at(-1)?.stepId;
+    const body = openModal(uiTxt('退回給上一階段', 'Send back upstream'), `<form id="flow-stage-back" class="stack">
+        <p class="small">${uiTxt(`${esc(ckey(d.cardId))} 要退回給 ${esc(ckey(from.cardId))}「${esc(from.flowName)}」。那張卡會重新打開，選的那一步和後面重做。`, `${esc(ckey(d.cardId))} goes back to ${esc(ckey(from.cardId))} “${esc(from.flowName)}”. That card reopens; the chosen step and later ones are redone.`)}</p>
+        <fieldset class="stack"><legend class="small">${uiTxt('退回到哪一步', 'Back to step')}</legend>${back.steps.map(x => `<label class="radio-card"><input type="radio" name="step" value="${esc(x.stepId)}"${x.stepId === pick ? ' checked' : ''}> <span>${uiTxt('退回到「', 'Back to “')}<span data-nt>${esc(x.name)}</span>${uiTxt('」', '”')}</span></label>`).join('')}</fieldset>
+        <label class="field"><span>${uiTxt('原因（必填，會寫在兩張卡上）', 'Reason (required; logged on both cards)')}</span><textarea name="reason" rows="3" maxlength="500" required></textarea></label>
+        <p class="flow-note warn small">${uiTxt(`這是第 ${back.used + 1} 次退回，上限 ${back.max} 次；超過會找專案負責人決定。`, `This is send-back ${back.used + 1} of ${back.max}; beyond that a project lead decides.`)}</p></form>`,
+      { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn danger" type="submit" form="flow-stage-back">${uiTxt('退回給上一階段', 'Send back')}</button>` });
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const f = e.target, reason = f.reason.value.trim();
+      if (!reason) { toast(uiTxt('要寫原因', 'A reason is required')); return; }
+      try { await api(`/api/cards/${encodeURIComponent(d.cardId)}/stage-back`, { method: 'POST', body: { reason, stepId: f.step.value } }); closeModal(); toast(uiTxt('已退回上一階段', 'Sent back upstream')); openCard(d.cardId); } catch (err) { toast(err.message); }
+    });
+  }
+  async function flowSwitchVersion(d) { // 換流程，專案裡任何一條都能選；同名步驟帶過去
+    const v = d?.workflow?.flowV2;
+    const attach = d?.workflow?.manual && d.workflow.canAttach;
+    if (!attach && !v?.canIntervene && !v?.canSwitch) return;
+    let def;
+    try { def = await api(`/api/projects/${encodeURIComponent(d.project)}/workflow`); } catch (e) { toast(e.message); return; }
+    const flows = (def.flows || []).filter(f => f.steps?.some(s => s.version === 2));
+    if (!flows.length) return toast(uiTxt('專案裡沒有可以換的流程', 'No workflow to switch to'));
+    const first = flows.find(f => f.id === d.workflow.flowId) || flows.find(f => f.isDefault) || flows[0];
+    const mine = d.workflow.steps || [], curLive = mine.find(s => ['ready', 'review', 'stuck'].includes(s.status));
+    const hadIds = new Set(mine.map(s => s.stepId)), hadNames = new Set(mine.map(s => s.name));
+    const liveOf = flow => curLive ? (flow.steps.find(x => x.id === curLive.stepId) || flow.steps.find(x => x.name === curLive.name)) : null;
+    const stepOpts = flow => { const live = liveOf(flow), pick = live?.id || flow.steps[0].id; return flow.steps.map(x => `<option value="${esc(x.id)}"${x.id === pick ? ' selected' : ''}>${esc(x.name + (x.id === live?.id ? uiTxt('（現在走到這裡）', ' (current step)') : (!hadIds.has(x.id) && !hadNames.has(x.name)) ? uiTxt('（這張卡沒走過）', ' (new to this card)') : ''))}</option>`).join(''); };
+    const body = openModal(attach ? uiTxt('掛上流程', 'Attach workflow') : uiTxt('換流程', 'Switch workflow'), `<form id="flow-switch-form" class="stack">
+        <p class="small">${attach ? uiTxt('從第一步開始走。', 'The workflow starts at its first step.') : `${v?.gone ? uiTxt('這張卡原本的流程已刪除。', 'This card’s workflow was deleted. ') : ''}${uiTxt(`同名步驟的紀錄帶過去。選的那一步和後面都重走：標過的作廢、退回次數歸零；前面沒走過的標「略過」。`, 'Records of steps with the same name carry over. The chosen step and everything after it start over; earlier unvisited steps are skipped.')}`}</p>
+        <label class="field"><span>${uiTxt('換成哪一條', 'Workflow')}</span><select name="flow">${flows.map(f => `<option value="${esc(f.id)}"${f === first ? ' selected' : ''}>${esc(f.name + (f.id === d.workflow.flowId ? uiTxt('（現在這條的新版）', ' (newer version of the current one)') : ''))}</option>`).join('')}</select></label>
+        <label class="field" ${attach ? 'hidden' : ''}><span>${uiTxt('從哪一步開始', 'Start from')}</span><select name="from">${stepOpts(first)}</select></label></form>`,
+      { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-switch-form" data-switch-ok></button>` });
+    const okBtn = document.querySelector('[data-switch-ok]'), flowSel = body.querySelector('select[name=flow]'), fromSel = body.querySelector('select[name=from]');
+    const picked = () => flows.find(f => f.id === flowSel.value);
+    const say = () => { const f = picked(), n = f.steps.find(x => x.id === fromSel.value)?.name || ''; if (okBtn) okBtn.textContent = uiTxt(`換到「${f.name}」，從「${n}」開始`, `Switch to “${f.name}”, start at “${n}”`); }; // UX：按之前再看一次會發生什麼
+    flowSel.addEventListener('change', () => { fromSel.innerHTML = stepOpts(picked()); syncUiSelect(fromSel); say(); });
+    fromSel.addEventListener('change', say);
+    say();
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      try { await api(`/api/cards/${encodeURIComponent(d.cardId)}/flow-version`, { method: 'POST', body: { revision: def.revision, flowId: flowSel.value, fromStepId: fromSel.value } }); closeModal(); toast(uiTxt('已換流程', 'Workflow switched')); work.editing = false; flowRefresh(d); } catch (err) { toast(err.message); }
+    });
+  }
+  async function flowPauseModal(d) {
+    const w = d?.workflow; if (!w) return;
+    const doers = w.steps.filter(s => ['ready', 'review'].includes(s.status) && s.doer).map(s => s.doer.name);
+    const body = openModal(uiTxt('暫停這張卡', 'Pause this card'), `<form id="flow-pause-form" class="stack">
+      <div class="flow-pause-hint small">${uiTxt('暫停後：流程不往下走，不叫醒任何人；已經在做的人可以先把手上的做完，但標完成不會讓流程前進，要等你「繼續」。', 'While paused: the workflow will not advance and nobody is woken up. Anyone already working can finish their step, but marking it done will wait until you resume.')}</div>
+      <label class="field"><span>${uiTxt('原因（必填，會留在卡片紀錄，也告訴現在這一步的人）', 'Reason (required)')}</span><textarea name="reason" rows="3" maxlength="500" required></textarea></label>
+      <div class="field"><span>${uiTxt('要不要通知', 'Notify')}</span><label class="small flow-chk"><input type="checkbox" name="nDoer" checked> <span>${esc(uiTxt('通知現在這一步的人', 'Notify current step doer') + (doers.length ? `（${doers.join('、')}）` : ''))}</span></label><label class="small flow-chk"><input type="checkbox" name="nAll"> <span>${uiTxt('通知專案成員', 'Notify project members')}</span></label></div>
+    </form>`, { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-pause-form" data-pause-ok disabled>${uiTxt('暫停', 'Pause')}</button>` });
+    const ta = body.querySelector('textarea[name=reason]'), go = document.querySelector('[data-pause-ok]');
+    ta.addEventListener('input', () => { if (go) go.disabled = !ta.value.trim(); });
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const reason = ta.value.trim(); if (!reason) return;
+      if (go) go.disabled = true;
+      try {
+        const members = body.querySelector('[name=nAll]')?.checked ? [...state.participants.values()].filter(p => p.status === 'active' && (p.projects || []).includes(d.project)).map(p => p.participantId) : [];
+        const doerIds = body.querySelector('[name=nDoer]')?.checked ? [d.owner?.participantId, ...w.steps.filter(s => ['ready', 'review'].includes(s.status) && s.doer?.participantId).map(s => s.doer.participantId)].filter(Boolean) : [];
+        const notifyIds = [...new Set([...doerIds, ...members])];
+        await api(`/api/cards/${encodeURIComponent(d.cardId)}/flow-pause`, { method: 'POST', body: { paused: true, reason, notifyIds } });
+        closeModal(); toast(uiTxt('已暫停', 'Paused')); openCard(d.cardId); syncCards().catch(() => {});
+      } catch (err) { if (go) go.disabled = false; toast(err.message); }
+    });
+    ta.focus();
+  }
+  async function flowResume(d) {
+    try { await api(`/api/cards/${encodeURIComponent(d.cardId)}/flow-pause`, { method: 'POST', body: { paused: false } }); work.editing = false; toast(uiTxt('已繼續流程', 'Resumed')); openCard(d.cardId); syncCards().catch(() => {}); } catch (err) { toast(err.message); }
+  }
+  function buildFlowJumpOpts(d, flow) {
+    const w = d?.workflow;
+    if (!w || !flow?.steps?.length) return { opts: [], curStep: null };
+    const PROTECT = new Set(['commit', 'pushMain', 'migrate', 'deploy']);
+    const stMap = new Map(w.steps.map(s => [s.stepId, s]));
+    const byId = new Map(flow.steps.map(s => [s.id, s]));
+    const ancOf = id => { const seen = new Set(), q = [...(byId.get(id)?.dependsOn || [])]; while (q.length) { const x = q.pop(); if (!seen.has(x) && byId.has(x)) { seen.add(x); q.push(...(byId.get(x).dependsOn || [])); } } return seen; };
+    const descOf = id => { const seen = new Set(), q = [id]; while (q.length) { const x = q.pop(); for (const s of flow.steps) if ((s.dependsOn || []).includes(x) && !seen.has(s.id)) { seen.add(s.id); q.push(s.id); } } return seen; };
+    const closedCard = ['已完成', '已封存'].includes(d.status);
+    const curStep = w.steps.find(s => ['ready', 'review', 'stuck'].includes(s.status));
+    const opts = flow.steps.map(s => {
+      const cur = stMap.get(s.id), dec = s.kind === 'decision', prot = PROTECT.has(s.action), auto = !!s.auto;
+      const dIds = descOf(s.id), aIds = ancOf(s.id);
+      const hasActiveDesc = [...dIds].some(id => ['ready', 'review', 'stuck', 'done', 'skipped'].includes(stMap.get(id)?.status));
+      const backward = closedCard || ['done', 'skipped', 'ready', 'review', 'stuck'].includes(cur?.status) || hasActiveDesc;
+      const pathBlocked = !backward ? flow.steps.filter(x => aIds.has(x.id) && !['done', 'skipped', 'notRun'].includes(stMap.get(x.id)?.status)).find(x => PROTECT.has(x.action) || x.auto) : null;
+      const disabled = dec || prot || auto || !!pathBlocked || s.id === curStep?.stepId;
+      const decChoices = !backward && !disabled ? flow.steps.filter(x => aIds.has(x.id) && x.kind === 'decision' && !stMap.get(x.id)?.decision?.chosen && stMap.get(x.id)?.status !== 'notRun').map(x => {
+        const viaNode = [s, ...flow.steps.filter(y => aIds.has(y.id))].find(y => y.via?.[x.id]?.length);
+        const optId = viaNode?.via?.[x.id]?.[0] || x.decision?.options?.[0]?.id;
+        const opt = x.decision?.options?.find(o => o.id === optId);
+        return opt ? uiTxt(`「${x.name}」會視為選了「${opt.label}」`, `“${x.name}” will be treated as “${opt.label}”`) : '';
+      }).filter(Boolean) : [];
+      const fwdNote = uiTxt('往前跳，中間步驟標「略過」', 'Jump forward: skips intermediate steps') + (decChoices.length ? uiTxt('；', '; ') + decChoices.join(uiTxt('、', ', ')) : '');
+      const note = prot ? uiTxt('不能跳到：保護動作要人在平台上同意', 'Cannot jump: protected action') : (dec || auto) ? uiTxt('決策點與自動步驟不開放直接跳到', 'Decisions and auto steps cannot be jumped to') : pathBlocked ? uiTxt(`不能跳到：中間有「${pathBlocked.name}」要先經過`, `Blocked: must pass “${pathBlocked.name}” first`) : s.id === curStep?.stepId ? uiTxt('現在就在這一步', 'Current step') : backward ? uiTxt('往回跳，從這裡重走，後面標過的作廢', 'Jump back: restarts here, voids later steps') : fwdNote;
+      const voidNames = backward ? [s.id, ...dIds].filter(id => ['done', 'skipped', 'ready', 'review'].includes(stMap.get(id)?.status)).map(id => byId.get(id)?.name).filter(Boolean) : [];
+      return { id: s.id, name: s.name, disabled, backward, note, voidNames };
+    });
+    if (!closedCard) opts.push({ id: '__close__', name: uiTxt('結案（跳到最後、標完成）', 'Close (skip to the end)'), disabled: false, backward: false, note: uiTxt('還沒做的步驟標「略過」，卡片結案；不會執行任何步驟', 'Remaining steps are skipped and the card closes; nothing is run'), voidNames: [] });
+    return { opts, curStep };
+  }
+  function flowCloseModal(d) {
+    if (!d?.workflow?.flowV2?.canIntervene) return;
+    const body = openModal(uiTxt('直接結案', 'Close now'), `<form id="flow-close-form" class="stack">
+      <p class="small muted">${uiTxt('還沒做的步驟標「略過」，卡片變成已完成。不叫醒任何 AI，也不接下一條流程、不掛進收集卡。', 'Remaining steps are skipped and the card is marked done. No AI is woken, no next workflow starts and nothing is collected.')}</p>
+      <fieldset class="stack"><legend>${uiTxt('結果', 'Outcome')}</legend>
+        <label class="small flow-chk"><input type="radio" name="result" value="done" checked> <span>${uiTxt('已完成', 'Done')}</span></label>
+        <label class="small flow-chk"><input type="radio" name="result" value="dropped"> <span>${uiTxt('不做了', 'Dropped')}</span></label>
+      </fieldset>
+      <label class="field"><span>${uiTxt('原因（必填）', 'Reason (required)')}</span><textarea name="reason" rows="2" maxlength="500" required placeholder="${uiTxt('例：已在 v1.0.19 上線', 'e.g. Already shipped in v1.0.19')}"></textarea></label>
+    </form>`, { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-close-form" data-close-ok disabled>${uiTxt('結案', 'Close card')}</button>` });
+    const go = document.querySelector('[data-close-ok]'), ta = body.querySelector('textarea[name=reason]');
+    ta.addEventListener('input', () => { go.disabled = !ta.value.trim(); });
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const reason = ta.value.trim();
+      if (!reason) return;
+      go.disabled = true;
+      try {
+        await api(`/api/cards/${encodeURIComponent(d.cardId)}/flow-jump`, { method: 'POST', body: { stepId: '__close__', reason, result: body.querySelector('input[name=result]:checked').value } });
+        closeModal(); toast(uiTxt('已結案', 'Card closed')); openCard(d.cardId); syncCards().catch(() => {});
+      } catch (err) { go.disabled = false; toast(err.message); }
+    });
+    ta.focus();
+  }
+  async function flowJumpModal(d) {
+    const w = d?.workflow; if (!w) return;
+    const flow = { steps: w.flowV2?.jumpSteps || [] };
+    if (!flow.steps.length) return toast(uiTxt('這張卡的流程已刪除，可以換流程或封存', 'This workflow was deleted; switch workflow or archive'));
+    const { opts, curStep } = buildFlowJumpOpts(d, flow);
+    const firstOk = opts.find(o => !o.disabled)?.id || '';
+    const body = openModal(uiTxt('跳到某一步', 'Jump to a step'), `<form id="flow-jump-form" class="stack">
+      <p class="small muted">${curStep ? uiTxt(`現在在「${curStep.name}」。選一步，流程改成從那一步重走。`, `Currently at “${curStep.name}”. Pick a step to move to.`) : uiTxt('選一步，流程從那一步開始。', 'Pick a step to jump to.')}</p>
+      <div class="flow-jump-list">${opts.map(o => `<label class="flow-jump-opt${o.disabled ? ' disabled' : ''}"><input type="radio" name="stepId" value="${esc(o.id)}"${o.id === firstOk ? ' checked' : ''}${o.disabled ? ' disabled' : ''}><span><b data-nt>${esc(o.name)}</b><small>${esc(o.note)}</small></span></label>`).join('')}</div>
+      <div class="flow-jump-warn small" data-jump-warn hidden></div>
+      <label class="field"><span>${uiTxt('原因（必填）', 'Reason (required)')}</span><textarea name="reason" rows="2" maxlength="500" required></textarea></label>
+      <label class="small flow-chk"><input type="checkbox" name="notifyMembers"> <span>${uiTxt('同時通知專案成員', 'Also notify project members')}</span></label>
+    </form>`, { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-jump-form" data-jump-ok disabled>${uiTxt('跳到這一步', 'Jump')}</button>` });
+    const go = document.querySelector('[data-jump-ok]'), warn = body.querySelector('[data-jump-warn]'), ta = body.querySelector('textarea[name=reason]');
+    const sync = () => {
+      const sel = body.querySelector('input[name=stepId]:checked')?.value;
+      const o = opts.find(x => x.id === sel);
+      if (go) {
+        go.disabled = !o || !ta.value.trim();
+        go.className = `btn ${o?.backward ? 'danger' : 'primary'}`;
+        go.textContent = o ? (o.backward ? uiTxt(`跳到「${o.name}」重走`, `Jump back to “${o.name}”`) : uiTxt(`跳到「${o.name}」`, `Jump to “${o.name}”`)) : uiTxt('跳到這一步', 'Jump');
+      }
+      if (warn) {
+        warn.hidden = !(o?.backward && o.voidNames.length);
+        if (!warn.hidden) warn.textContent = uiTxt(`往回跳會作廢標過的步驟：${o.voidNames.map(x => `「${x}」`).join('、')}，已標完成的都會取消、退回次數歸零，要重做。`, `Jumping back will void: ${o.voidNames.join(', ')}.`);
+      }
+    };
+    body.querySelectorAll('input[name=stepId]').forEach(r => r.addEventListener('change', sync));
+    ta.addEventListener('input', sync);
+    sync();
+    body.querySelector('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const stepId = body.querySelector('input[name=stepId]:checked')?.value, reason = ta.value.trim();
+      if (!stepId || !reason) return;
+      if (go) go.disabled = true;
+      try {
+        await api(`/api/cards/${encodeURIComponent(d.cardId)}/flow-jump`, { method: 'POST', body: { stepId, reason, notifyMembers: !!body.querySelector('[name=notifyMembers]')?.checked } });
+        closeModal(); toast(uiTxt('已跳轉流程', 'Jumped')); openCard(d.cardId); syncCards().catch(() => {});
+      } catch (err) { if (go) go.disabled = false; toast(err.message); }
+    });
+  }
+  function flowV2Want(c, m) {
+    const ref = m?.ref || m?.key || m, key = m?.key || String(ref).split(':')[0];
+    return m?.label || (c.items || []).find(x => (x.ref || x.key) === ref)?.label || { sha: uiTxt('版本（SHA）', 'Version (SHA)'), diff: uiTxt('程式比較', 'Code diff'), tests: uiTxt('測試報告＋受測版本', 'Test report and tested version'), req: uiTxt('確認過的需求', 'Confirmed request'), spec: uiTxt('規格文件', 'Spec document'), link: uiTxt('連結', 'Link') }[key] || String(key);
+  }
+  // 交東西附的文件：圖片縮圖（點開看大圖），其他檔顯示檔名、點了下載
+  const flowDocUrl = (pj, x) => `/api/projects/${encodeURIComponent(pj)}/docs/${encodeURIComponent(x.docId)}`;
+  function flowDocsHtml(docs, pj) {
+    const imgs = docs.filter(x => isImgExt(x.ext)), others = docs.filter(x => !isImgExt(x.ext)), list = esc(JSON.stringify(imgs.map(x => ({ docPath: flowDocUrl(pj, x), name: x.name, ext: x.ext }))));
+    return `<div class="flow-docs">${imgs.map((x, i) => `<button type="button" class="fg-cell" data-act="flow-doc-open" data-docs="${list}" data-i="${i}" aria-label="${esc(uiTxt(`${x.name}，點開放大`, `${x.name}, open`))}"><img alt="" data-thumb="${esc(flowDocUrl(pj, x))}"></button>`).join('')}${others.map(x => `<button type="button" class="btn small doc-ref" data-act="flow-doc-dl" data-url="${esc(flowDocUrl(pj, x))}" data-name="${esc(x.name)}"><span aria-hidden="true">${fileIcon(x.ext)}</span><span class="doc-ref-name" data-nt>${esc(x.name)}</span></button>`).join('')}</div>`;
+  }
+  // 前一步（這一步等的那幾步）交的文件，放在這一步的框裡
+  function flowPrevDocs(w, s, pj) {
+    const prev = w.steps.filter(x => (s.dependsOn || []).includes(x.stepId));
+    const got = prev.flatMap(x => (x.conditions || []).flatMap(c => (c.reported || []).filter(r => r.docs?.length).map(r => ({ step: x.name, by: r.by?.name || '', docs: r.docs }))));
+    return got.length ? `<div class="flow-prev-docs">${got.map(g => {
+      const label = uiTxt(`「${g.step}」交的`, `From “${g.step}”`);
+      const author = g.by ? uiTxt(`（${g.by}）`, ` (${g.by})`) : '';
+      return `<div class="muted small" data-nt>${esc(label + author)}</div>${flowDocsHtml(g.docs, pj)}`;
+    }).join('')}</div>` : '';
+  }
+  // 要先符合：平台查另一步現在的狀態（審查通過／自動做完成功／外面觸發過關）
+  function flowGateFact(c) {
+    const what = c.kind === 'review' ? uiTxt('審查通過', 'review passed') : c.kind === 'trigger' ? uiTxt('外面觸發過關', 'outside trigger passed') : uiTxt('自動做完成功', 'automatic run succeeded');
+    return `「${c.stepName || ''}」${what}`;
+  }
+  function flowGateLine(s, c) {
+    const ok = c.state === 'passed', rel = c.state === 'released';
+    const tell = ok ? uiTxt('過了', 'Passed') : rel ? uiTxt('放行', 'Released') + (c.released ? ` · <span data-nt>${esc(c.released.by?.name || '')}：${esc(c.released.reason || '')}</span>` : '')
+      : `<span>${c.notRun ? uiTxt('這張卡不走那一步，', 'This card skips that step; ') : ''}${uiTxt('還沒過，沒過不能標完成', 'not yet; the step cannot be marked done')}</span>`;
+    const acts = c.canRelease ? `<div class="flow-stepbox-acts"><button type="button" class="btn small" data-act="flow-v2-release" data-step="${esc(s.stepId)}" data-cond="${esc(c.id)}">${uiTxt('放行…', 'Release…')}</button><span class="muted">${uiTxt('要寫原因，會留紀錄', 'Needs a reason; it is logged')}</span></div>` : '';
+    return `<li class="${ok || rel ? 'ok' : 'now'}" data-flow-cond="${esc(c.id)}" data-flow-gate="${esc(c.state)}"><div><b>${ok || rel ? '✓ ' : '● '}${esc(uiTxt('🔒 要先符合', '🔒 Must pass first'))}：<span data-nt>${esc(flowGateFact(c))}</span></b> ${tell}</div>${acts}</li>`;
+  }
+  function flowCondBox(s, canMark, prevDocs = '') {
+    const who = list => (list || []).map(x => x?.name || x?.id || x).filter(Boolean).join('、');
+    const NAME = { judge: uiTxt('檢查項目', 'Check item'), require: uiTxt('開始前要有', 'Before start'), check: uiTxt('交出檢查', 'Delivery check'), review: uiTxt('要審查', 'Review'), approve: uiTxt('要人點頭', 'Sign-off'), protect: uiTxt('🔒 平台保護', '🔒 Platform protection'), gate: uiTxt('🔒 要先符合', '🔒 Must pass first') };
+    const conds = s.conditions || [], acts2 = s.actions || [], ask = acts2.find(a => a.state !== 'done');
+    const sheet = flowSheet(s); // 同一個人的檢查和同意一張審核單
+    const guard = conds.find(c => c.type === 'protect' && c.open && c.state === 'waiting'); // 平台保護先同意才動手
+    const now = guard || conds.find(c => !['passed', 'released'].includes(c.state));
+    const ready = !guard && s.phase === 'doing' && s.status === 'ready' && !ask && !conds.some(c => ['require', 'check'].includes(c.type) && c.state === 'missing'); // 東西都交齊了，等標完成
+    const gateMiss = conds.filter(c => c.type === 'gate' && c.state === 'missing'), blocked = ready && gateMiss.length > 0, doing = ready && !blocked; // 要先符合沒過：標完成擋住、說缺什麼
+    const signers = c => { const n = (c.eligible || []).map(p => '@' + (p?.name || '')), need = c.need || 1; return !n.length ? uiTxt('指定的人 同意', 'Sign-off') : n.length < 2 ? n[0] + uiTxt(' 同意', ' signs off') : need >= n.length ? n.join('、') + uiTxt(' 都同意', ' all sign off') : need > 1 ? n.join('、') + uiTxt(` ${need} 位同意`, `: ${need} sign off`) : n.join('、') + uiTxt(' 任一位同意', ': any one signs off'); };
+    const nameOf = c => (c.type === 'approve' ? '🔒 ' + signers(c) : NAME[c.type] || c.type);
+    // 平台保護在卡上也能同意（只有一顆，綁這一步交的版本，同時算這一步的點頭）；沒交版本灰掉
+    const PACT = { commit: 'commit', pushMain: 'push', deploy: uiTxt('部署', 'deploy'), migrate: uiTxt('正式庫遷移', 'migration') };
+    const protectOk = c => {
+      if (!(c.eligible || []).some(p => p.participantId === state.me?.participantId)) return '';
+      const sha = c.sha || '', act = PACT[s.action] || s.action; // 版本由伺服器算（部署可沿用推主分支交的）
+      return sha ? `<button type="button" class="btn small primary" data-act="flow-v2-papprove" data-step="${esc(s.stepId)}" data-cond="${esc(c.id)}">${uiTxt('同意 ', 'Approve ')}${esc(act)} <code>${esc(sha.slice(0, 7))}</code></button>`
+        : `<button type="button" class="btn small" disabled title="${esc(uiTxt('做的人交了版本才能同意', 'Waiting for the version'))}">${uiTxt('同意 ', 'Approve ')}${esc(act)}${uiTxt('（還沒交版本）', ' (no version yet)')}</button>`;
+    };
+    const line = c => {
+      if (c.type === 'judge') return flowJudgeLine(s, c, sheet?.checks.includes(c.id));
+      if (c.type === 'gate') return flowGateLine(s, c);
+      const on = (c === now || c.canEscalate) && !doing && !ask, ok = ['passed', 'released'].includes(c.state);
+      const last = (c.rejects || []).at(-1);
+      const miss = (c.missing || []).map(m => esc(flowV2Want(c, m))).join('、');
+      const wait = c.type === 'approve' ? who((c.eligible || []).filter(p => !(c.by || []).some(x => x.participantId === p.participantId))) : who(c.back?.escalate ? [{ name: c.back.escalate.id && (state.participants.get(c.back.escalate.id)?.name || c.back.escalate.id) }] : []);
+      const tell = c.state === 'missing' ? uiTxt('還缺 ', 'Missing ') + `<span data-nt>${miss}</span>`
+        : c.state === 'escalated' ? uiTxt('超過退回次數，等', 'Over the limit, waiting for ') + `<span data-nt>${esc((c.back?.escalate && (state.participants.get(c.back.escalate.id)?.name || c.back.escalate.id)) || uiTxt('專案負責人', 'the project lead'))}</span>` + uiTxt('決定', '')
+        : c.state === 'released' ? uiTxt('放行', 'Released') + (c.released ? ` · <span data-nt>${esc(c.released.by?.name || '')}：${esc(c.released.reason || '')}</span>` : '')
+        : ok && c.type === 'protect' && s.phase === 'doing' ? uiTxt('已同意', 'Approved') + (who(c.approval?.by) ? ` · <span data-nt>${esc(who(c.approval.by))}</span>` : '') + `<div class="flow-note ok">${uiTxt('版本沒變就直接往下走，你不用再按。', 'It moves on with the same version; no need to approve again.')}</div>`
+        : ok ? uiTxt('過了', 'Passed') + (who(c.by) ? ` · <span data-nt>${esc(who(c.by))}</span>` : '')
+        : !on ? (c.type === 'approve' && conds.some(x => x.type === 'judge' && !['passed', 'released'].includes(x.state)) ? uiTxt('檢查項目勾完才能按', 'After the check items') : uiTxt('還沒到', 'Not yet'))
+        : c.type === 'approve' ? `${(c.eligible || []).length < 2 ? '' : `<span data-nt>${esc(uiTxt('還差 ', 'Still needs ') + (wait || uiTxt('指定的人', 'the chosen people')))}</span> · `}${c.have || 0}/${c.need || 1}${c.warning ? ' · ⚠ ' + esc(c.warning) : ''}`
+        : c.held ? uiTxt('先擋著：', 'On hold: ') + `<span data-nt>${esc(c.held.reason || '')}</span> · <span data-nt>${esc(c.held.by?.name || '')}</span>` : c.type === 'protect' ? uiTxt('等人同意，同意才動手', 'Waiting for approval before it runs') + (c.approval && c.approval.asked === false ? uiTxt('（還沒請示）', ' (not asked yet)') : c.approval?.messageId ? ` <button type="button" class="link" data-act="flow-ask-jump" data-mid="${esc(c.approval.messageId)}">${uiTxt('到請示那則同意 ›', 'Go to the request ›')}</button>` : '') : c.type === 'review' ? uiTxt('等審查', 'Waiting for review') : c.state === 'rejected' ? uiTxt('退回後等重做', 'Sent back, waiting for rework') : uiTxt('等交出', 'Waiting for delivery');
+      const attrs = `data-step="${esc(s.stepId)}" data-cond="${esc(c.id)}"`;
+      const acts = !on ? '' : (c.canReport ? `<button type="button" class="btn small primary" data-act="flow-v2-report" ${attrs}>${uiTxt('交東西…', 'Deliver…')}</button>` : '')
+        + (c.type === 'protect' ? (c.canDecide ? protectOk(c) + `<span class="muted">${uiTxt('不同意：', 'To refuse:')}</span> <button type="button" class="btn small" data-act="flow-v2-pback" ${attrs}>${uiTxt('退回前一步…', 'Back one step…')}</button><button type="button" class="btn small" data-act="flow-v2-hold" ${attrs}>${uiTxt('先擋著…', 'Hold…')}</button><button type="button" class="btn small danger-outline" data-act="flow-v2-pstop" ${attrs}>${uiTxt('停掉…', 'Stop…')}</button>` : c.canUnhold ? `<button type="button" class="btn small primary" data-act="flow-v2-unhold" ${attrs}>${uiTxt('解除，回到等同意…', 'Release the hold…')}</button>` : '') : c.canDecide && sheet?.approve !== c.id ? `<button type="button" class="btn small primary" data-act="flow-v2-agree" ${attrs}>${uiTxt('同意', 'Agree')}</button><button type="button" class="btn small" data-act="flow-v2-reject" ${attrs}>${uiTxt('不同意，退回…', 'Send back…')}</button><button type="button" class="btn small" data-act="flow-v2-transfer" ${attrs}>${uiTxt('轉給別人同意…', 'Transfer…')}</button>` : '')
+        + (c.canEscalate ? `<button type="button" class="btn small" data-act="flow-v2-retry" ${attrs}>${uiTxt('再給一次', 'One more try')}</button><button type="button" class="btn small" data-act="flow-v2-release" ${attrs}>${uiTxt('放行…', 'Release…')}</button><button type="button" class="btn small danger-outline" data-act="flow-v2-stop" ${attrs}>${uiTxt('停掉…', 'Stop…')}</button>` : '');
+      const reports = (c.reported || []).length ? `<div class="muted">${c.reported.map(x => `<span data-nt>${esc(flowV2Want(c, x))}：${esc(x.value || '')}</span>${x.by?.name ? ` · <span data-nt>${esc(x.by.name)}</span>` : ''}${x.docs?.length ? flowDocsHtml(x.docs, work.detail?.project || '') : ''}`).join('<br>')}</div>` : '';
+      return `<li class="${ok ? 'ok' : on ? 'now' : ''}" data-flow-cond="${esc(c.id)}"><div><b>${ok ? '✓ ' : on ? '● ' : ''}${c.type === 'approve' ? `<span data-nt>${esc(nameOf(c))}</span>` : esc(nameOf(c))}${c.type === 'approve' && !ok ? (on && c.state !== 'escalated' && c.state !== 'rejected' ? ' ·' : uiTxt('：', ': ')) : ''}</b> ${tell}</div>${reports}${last ? `<p class="rv-comment bad"><b>${uiTxt('退回原因', 'Why it went back')}</b>${uiTxt('（第 ', ' (#')}${last.round || c.rejects.length}${uiTxt(' 次，', ', ')}<span data-nt>${esc(last.by?.name || '')}</span>${uiTxt('）：', '): ')}<span data-nt>${esc(last.reason || '')}</span></p>` : ''}${acts ? `<div class="flow-stepbox-acts">${acts}</div>` : ''}</li>`;
+    };
+    const late = s.timeout?.overdue ? `<p class="flow-late${s.timeout.red ? ' red' : ''}" data-flow-late>⏱ ${s.timeout.red ? uiTxt('提醒 3 次還沒動，請處理', 'No activity after 3 reminders') : uiTxt('太久沒動，已提醒 ', 'Overdue, reminders sent: ') + s.timeout.reminded + uiTxt(' 次', '')}</p>` : '';
+    const pausedNow = !!work.detail?.workflow?.flowV2?.paused;
+    return `<div class="flow-stepbox flow-conds small${s.timeout?.red ? ' late' : ''}" data-flow-conds="${esc(s.stepId)}">${late}<div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span class="muted">${s.held ? uiTxt('先擋著：', 'On hold: ') + `<span data-nt>${esc(s.held.reason || '')}</span>` : s.status === 'stuck' ? uiTxt('整張停掉：', 'Stopped: ') + `<span data-nt>${esc(s.stopped?.reason || '')}</span>` : pausedNow ? uiTxt('暫停中，標完成不會往下走', 'Paused; marking done will wait until resumed') : doing ? (conds.length || acts2.length ? uiTxt('東西齊了，做完標完成', 'Everything is in; mark it done') : uiTxt('做完標完成', 'Mark it done when finished')) : ask ? uiTxt('現在：', 'Now: ') + (ask.type === 'ask' ? uiTxt('先問問題', 'Asking first') : uiTxt('收件整理', 'Intake')) : blocked ? uiTxt('要先符合的還沒過，過了才能標完成', 'Waiting for what must pass first') : now?.state === 'escalated' ? uiTxt('超過退回次數，等決定', 'Over the limit, waiting for a decision') : now ? ({ approve: uiTxt('等人同意', 'Waiting for sign-off'), require: uiTxt('等補齊開始前要有的', 'Waiting for what it needs to start'), check: uiTxt('等交出', 'Waiting for delivery'), review: uiTxt('等審查', 'Waiting for review'), judge: uiTxt('等檢查項目', 'Waiting for check items'), protect: uiTxt('等人同意', 'Waiting for approval') }[now.type] || esc(NAME[now.type] || now.type)) : ''}</span></div>${flowDoerLine(s)}${prevDocs}${s.notes ? `<div class="flow-notes-body" data-nt>${esc(s.notes)}</div>` : ''}${doing && canMark && s.canMark !== false ? `<div class="flow-stepbox-acts"><button type="button" class="btn small${pausedNow ? '' : ' primary'}" data-act="flow-done" data-step="${esc(s.stepId)}">${uiTxt('標完成', 'Mark done')}</button></div>` : ''}${blocked && canMark && s.canMark !== false ? `<div class="flow-stepbox-acts" data-flow-gate-block><button type="button" class="btn small" disabled>${uiTxt('標完成', 'Mark done')}</button><span class="flow-note warn">${uiTxt('要先符合的還沒過：', 'Must pass first: ')}<span data-nt>${esc(gateMiss.map(flowGateFact).join(uiTxt('、', ', ')))}</span></span></div>` : ''}<ol>${acts2.map(a => flowActionLine(s, a)).join('')}${conds.map(line).join('')}</ol>${sheet ? flowSheetHtml(s, sheet) : ''}${flowBackLine(s)}</div>`;
+  }
+  // 退回那行：這步不同意或不符合會退到哪、已退幾次
+  function flowBackLine(s) {
+    if (!s.back || !(s.conditions || []).some(c => ['approve', 'review'].includes(c.type) || (c.type === 'judge' && c.mode !== 'self'))) return ''; // 只有自己確認的步驟沒有人會退回
+    if (s.back.to === 'prev' && work.detail?.workflow?.steps?.[0]?.stepId === s.stepId) return '';
+    const to = s.back.to === 'prev' ? uiTxt('前一步', 'the previous step') : work.detail?.workflow?.steps?.find(x => x.stepId === s.back.to)?.name || s.back.to;
+    return `<p class="muted small" data-flow-back>${uiTxt('不同意就退回 ', 'If rejected, back to ')}<span data-nt>${esc(to)}</span> · ${s.back.max ? uiTxt(`最多 ${s.back.max} 次`, `at most ${s.back.max} times`) : uiTxt('沒有上限', 'no limit')} · ${uiTxt(`這一輪退回 ${s.back.count || 0} 次`, `sent back ${s.back.count || 0} times this round`)}</p>`;
+  }
+  // 審核單：輪到我的檢查＋同意。AI 判過的不預先勾；退回或推翻 AI 要寫原因
+  function flowSheet(s) {
+    const R = window.AigileFlowRules, conds = s.conditions || [];
+    if (!R || state.me?.memberType !== 'human') return null;
+    const x = R.sheetOf(conds, meId());
+    if (x.waitOthers || !(x.checks.length || x.approve)) return null;
+    if (!x.checks.length && !conds.find(c => c.id === x.approve)?.canDecide) return null;
+    if (x.checks.length && !x.checks.every(id => conds.find(c => c.id === id)?.canJudge)) return null;
+    return x;
+  }
+  function flowSheetHtml(s, x) {
+    const conds = s.conditions, list = x.checks.map(id => conds.find(c => c.id === id)), over = list.some(c => c.ai?.result === 'fail' || c.state === 'noJudge'), agree = !!x.approve;
+    return `<form class="flow-sheet" data-flow-sheet="${esc(s.stepId)}"><b>${uiTxt('輪到你審', 'Your review')}</b>${list.map(c => `<label><input type="checkbox" data-ck="${esc(c.id)}"><span><span data-nt>${esc(c.text || '')}</span>${c.ai ? `<small class="${c.ai.result === 'fail' ? 'bad' : ''}">${c.ai.result === 'fail' ? uiTxt('AI 判：不通過', 'AI: fail') : uiTxt('AI 判：通過', 'AI: pass')} · <span data-nt>${esc(c.ai.by?.name || '')}：${esc(c.ai.reason || '')}</span></small>` : c.state === 'noJudge' ? `<small>${uiTxt('沒有別的 AI 可以判，由你決定', 'No other AI can judge; you decide')}</small>` : ''}</span></label>`).join('')}
+      <textarea rows="2" maxlength="500" aria-label="${uiTxt('原因', 'Reason')}" placeholder="${over ? uiTxt('退回，或推翻 AI 的判定，要寫原因', 'Reason to send back or overrule the AI') : uiTxt('退回要寫原因', 'Reason to send back')}"></textarea>
+      <p class="error" role="alert"></p><div class="flow-stepbox-acts"><button type="button" class="btn small primary" data-act="flow-v2-sheet-ok" data-step="${esc(s.stepId)}">${agree ? (list.length ? uiTxt('通過並同意', 'Pass and approve') : uiTxt('同意', 'Approve')) : uiTxt('通過', 'Pass')}</button><button type="button" class="btn small" data-act="flow-v2-sheet-no" data-step="${esc(s.stepId)}">${uiTxt('退回', 'Send back')}</button>${x.approve ? `<button type="button" class="btn small" data-act="flow-v2-transfer" data-step="${esc(s.stepId)}" data-cond="${esc(x.approve)}">${uiTxt('轉給別人同意…', 'Transfer…')}</button>` : ''}</div></form>`;
+  }
+  async function flowSheetSend(d, stepId, ok, btn) {
+    const form = btn.closest('form'), s = d?.workflow?.steps?.find(x => x.stepId === stepId), x = s && flowSheet(s); if (!x) return;
+    const ta = form.querySelector('textarea'), reason = ta.value.trim(), err = t => { form.querySelector('[role=alert]').textContent = t; }, ticked = id => form.querySelector(`[data-ck="${CSS.escape(id)}"]`).checked, of = id => s.conditions.find(c => c.id === id), needWhy = id => of(id).ai?.result === 'fail' || of(id).state === 'noJudge';
+    const left = x.checks.filter(id => !ticked(id));
+    if (ok && left.length) return err(uiTxt(`還有 ${left.length} 項沒勾`, `${left.length} not ticked`));
+    if (!reason && (!ok || x.checks.some(needWhy))) { err(uiTxt('請先寫原因', 'Write a reason first')); return ta.focus(); }
+    const checks = ok ? x.checks.map(id => ({ conditionId: id, result: 'pass', ...(needWhy(id) ? { reason } : {}) })) : x.checks.filter(id => (ticked(id) ? !needWhy(id) : true)).map(id => ({ conditionId: id, result: ticked(id) ? 'pass' : 'fail', ...(ticked(id) ? {} : { reason }) }));
+    btn.disabled = true;
+    try { flowBusy(); await api(`/api/cards/${encodeURIComponent(d.cardId)}/steps/${encodeURIComponent(stepId)}/sheet`, { method: 'POST', body: { result: ok ? 'approve' : 'reject', checks, ...(reason ? { reason } : {}) } }); toast(uiTxt('記下了', 'Saved')); autoAckCardFlowNotes(d.cardId); await flowRefresh(d); document.querySelector('#card-drawer [data-flow-conds]')?.scrollIntoView({ block: 'nearest' }); } catch (e) { flowBusyEnd(e.message); btn.disabled = false; err(e.message); }
+  }
+  function flowJudgeLine(s, c, inSheet = false) {
+    const names = list => (list || []).map(x => x?.name).filter(Boolean).join('、'), done = ['passed', 'released'].includes(c.state);
+    const attrs = `data-step="${esc(s.stepId)}" data-cond="${esc(c.id)}"`, b = (act, text, cls = '') => `<button type="button" class="btn small${cls}" data-act="flow-v2-${act}" ${attrs}>${text}</button>`;
+    const pill = c.state === 'released' ? uiTxt('放行', 'Released') : c.self && done ? uiTxt('自己確認 · ', 'Self-confirmed · ') + esc(c.self.by?.name || '') : done ? uiTxt('通過', 'Passed') : c.canJudge ? uiTxt('輪到你', 'Your turn') : c.state === 'escalated' ? uiTxt('超過上限', 'Over the limit') : c.state === 'noJudge' ? uiTxt('沒有別的 AI 可以判', 'No other AI can judge') : c.state === 'waiting' && c.mode !== 'self' && s.phase === 'doing' ? uiTxt('標完成後才判', 'After the step is marked done') : c.state === 'aiDone' ? uiTxt('等 ', 'Waiting for ') + esc(names(c.judges?.human) || uiTxt('專案負責人', 'the project lead')) + uiTxt(' 勾', '') : c.mode === 'self' ? uiTxt('等做的人自己確認', 'Waiting for self-confirmation') : uiTxt('等 ', 'Waiting for ') + esc(names(c.mode === 'human' ? c.judges?.human : c.judges?.ai) || (c.mode === 'human' ? uiTxt('專案負責人', 'the project lead') : uiTxt('別的 AI', 'another AI'))) + uiTxt(c.mode === 'human' ? ' 勾' : ' 判', '');
+    const over = c.ai && c.human?.overrode; // 被人推翻的 AI 判定收成一行灰字
+    const ai = over ? `<p class="muted small" data-flow-over><span data-nt>${esc(c.ai.by?.name || 'AI')}</span> ${c.ai.result === 'fail' ? uiTxt('判不通過', 'said fail') : uiTxt('判通過', 'said pass')}${uiTxt('，', ', ')}<span data-nt>@${esc(c.human.by?.name || '')}</span> ${c.human.result === 'fail' ? uiTxt('改成不符合', 'changed it to fail') : uiTxt('改成通過', 'changed it to pass')}${c.human.reason ? `${uiTxt('：', ': ')}<span data-nt>${esc(c.human.reason)}</span>` : ''}${c.human.at ? `（${mdOf(c.human.at)}）` : ''}</p>`
+      : c.ai ? `<p class="rv-comment${c.ai.result === 'fail' ? ' bad' : ''}"><b>${c.ai.result === 'fail' ? uiTxt('AI 判：不通過', 'AI: fail') : uiTxt('AI 判：通過', 'AI: pass')}</b> · <span data-nt>${esc(c.ai.by?.name || '')}</span>：<span data-nt>${esc(c.ai.reason || '')}</span></p>` : '';
+    const human = c.human && !over ? `<p class="rv-comment${c.human.result === 'fail' ? ' bad' : ''}"><b>${c.human.overrode ? uiTxt('人推翻：', 'Overridden: ') : uiTxt('人勾：', 'Ticked: ')}${c.human.result === 'fail' ? uiTxt('不符合', 'fail') : uiTxt('通過', 'pass')}</b> · <span data-nt>${esc(c.human.by?.name || '')}</span>${c.human.reason ? `：<span data-nt>${esc(c.human.reason)}</span>` : ''}</p>` : '';
+    const acts = !c.canJudge || inSheet ? '' : c.mode === 'self' ? b('judge-pass', uiTxt('☑ 自己確認', '☑ Self-confirm'), ' primary')
+      : c.mode === 'aiThenHuman' && c.ai?.result === 'fail' ? b('judge-fail', uiTxt('同意 AI：不通過，退回…', 'Agree with AI: send back…'), ' primary') + b('judge-over', uiTxt('我看過，算通過…（要寫原因）', 'I checked it: pass… (reason)'))
+      : c.state === 'noJudge' ? b('judge-over', uiTxt('算通過…（要寫原因）', 'Pass… (reason)')) + b('judge-fail', uiTxt('不符合…', 'Fail…'))
+      : b('judge-pass', uiTxt('☑ 確認', '☑ Confirm'), ' primary') + b('judge-fail', uiTxt('不符合…', 'Fail…'));
+    const esca = c.canEscalate ? b('retry', uiTxt('再給一次', 'One more try')) + b('release', uiTxt('放行…', 'Release…')) + b('stop', uiTxt('停掉…', 'Stop…'), ' danger-outline') : '';
+    return `<li class="${done ? 'ok' : c.canJudge || c.canEscalate ? 'now' : ''}" data-flow-cond="${esc(c.id)}"><div><b>${done ? '✓ ' : ''}${uiTxt('檢查項目：', 'Check: ')}</b><span data-nt>${esc(c.text || '')}</span> <span class="wf-tag${c.canJudge ? ' review' : ''}">${pill}</span></div>${ai}${human}${acts || esca ? `<div class="flow-stepbox-acts">${acts}${esca}</div>` : ''}</li>`;
+  }
+  // 步驟的做法（收件整理、先問問題）：到哪了、誰要回、鎖了哪一版
+  function flowActionLine(s, a) {
+    const names = list => (list || []).map(x => x?.name).filter(Boolean).join('、'), attrs = `data-step="${esc(s.stepId)}" data-qa-action="${esc(a.id)}"`;
+    const done = a.state === 'done', last = (a.rounds || []).at(-1), who = names(a.type === 'ask' ? a.who : a.confirmers || a.confirm);
+    const label = a.type === 'ask' ? uiTxt('先問問題', 'Ask first') : uiTxt('收件整理', 'Intake');
+    const tell = { todo: a.type === 'ask' ? uiTxt('等做的人出題或整理', 'Waiting for questions') : uiTxt('等做的人整理', 'Waiting for the draft'), waiting: uiTxt('等 ', 'Waiting for ') + esc(who) + uiTxt(' 回答', ''), answered: uiTxt('答好了，等整理重點', 'Answered; waiting for the summary'), confirming: uiTxt('等 ', 'Waiting for ') + esc(names(a.confirmers) || who) + uiTxt(' 確認', ''), fix: uiTxt('有人說不對，等再整理', 'Being corrected'), escalated: uiTxt('等專案負責人決定', 'Waiting for the project lead'), done: uiTxt('過了', 'Done') }[a.state] || a.state;
+    const lock = a.locked ? `<div class="qa-lock"><b>${uiTxt('需求第 ', 'Request v')}${a.locked.version}${uiTxt(' 版（已鎖）', ' (locked)')}</b>${a.locked.points ? `<ol>${a.locked.points.map(p => `<li data-nt>${esc(p.text)}${p.assumed ? uiTxt('（假設）', ' (assumed)') : ''}</li>`).join('')}</ol>` : a.locked.text ? `<p data-nt>${esc(a.locked.text)}</p>` : ''}</div>` : '';
+    const fixes = (last?.fixes || []).map(f => `<p class="rv-comment bad"><span data-nt>${esc(f.by?.name || '')}</span>：<span data-nt>${esc(f.reason || '')}</span></p>`).join('');
+    const b = (act, text, cls = '') => `<button type="button" class="btn small${cls}" data-act="flow-qa-${act}" ${attrs}>${text}</button>`;
+    const acts = (a.openId && (a.canAnswer || a.canConfirm) ? `<button type="button" class="btn small primary" data-flow-qa="${esc(a.openId)}">${a.canAnswer ? uiTxt('去回答', 'Answer') : uiTxt('去確認', 'Review')}</button>` : '')
+      + (a.canWrite && ['todo', 'answered', 'fix'].includes(a.state) ? (a.type === 'ask' ? (a.canAsk ? b('ask', uiTxt('出題…', 'Ask…')) : '') + b('restate', uiTxt('整理重點…', 'Summarize…')) : b('draft', uiTxt('寫整理…', 'Write draft…'))) : '')
+      + (a.canEscalate ? b('retry', uiTxt('再給一次', 'One more try')) + b('release', uiTxt('放行…', 'Release…')) + b('stop', uiTxt('停掉…', 'Stop…'), ' danger-outline') : '')
+      + (a.canNewVersion ? b('newversion', uiTxt('開新版…', 'New version…')) : '');
+    return `<li class="${done ? 'ok' : 'now'}" data-flow-action="${esc(a.id)}"><div><b>${done ? '✓ ' : '● '}${label}</b> <span data-nt>${tell}</span>${a.maxRounds ? ` <span class="muted">${uiTxt(`第 ${a.roundsUsed || 0}／${a.maxRounds} 輪`, `${a.roundsUsed || 0}/${a.maxRounds} rounds`)}</span>` : ''}</div>${fixes}${lock}${acts ? `<div class="flow-stepbox-acts">${acts}</div>` : ''}</li>`;
+  }
+  async function flowQaAct(d, stepId, actionId, what) {
+    const a = d?.workflow?.steps?.find(x => x.stepId === stepId)?.actions?.find(x => x.id === actionId); if (!a) return;
+    const url = `/api/cards/${encodeURIComponent(d.cardId)}/steps/${encodeURIComponent(stepId)}/qa`, lines = v => v.split('\n').map(x => x.trim()).filter(Boolean);
+    let path = '', body;
+    if (what === 'ask' || what === 'restate' || what === 'draft') {
+      const got = await flowV2Ask({ ask: uiTxt('出題（一行一題）', 'Questions, one per line'), restate: uiTxt('整理成幾點（一行一點）', 'Points, one per line'), draft: uiTxt('整理成需求', 'Draft the request') }[what], [{ label: uiTxt('內容', 'Content'), long: true, max: 4000 }], uiTxt('送出', 'Send'));
+      if (!got) return;
+      body = { actionId, op: what, ...(what === 'ask' ? { questions: lines(got[0]).slice(0, 10).map(text => ({ text: text.slice(0, 300) })) } : what === 'restate' ? { points: lines(got[0]).slice(0, 20).map(text => ({ text: text.slice(0, 300) })) } : { text: got[0] }) };
+    } else {
+      const got = what === 'retry' ? [''] : await flowV2Ask({ release: uiTxt('放行', 'Release'), stop: uiTxt('停掉', 'Stop'), newversion: uiTxt('開新版（這一步和後面重來）', 'New version: redo this step and what follows') }[what], [{ label: uiTxt('原因（會留在卡片紀錄）', 'Reason (kept in the card log)'), long: true }], uiTxt('確定', 'OK'));
+      if (!got) return;
+      path = what === 'newversion' ? '/new-version' : '/escalation';
+      body = { actionId, ...(what === 'newversion' ? {} : { choice: what }), ...(got[0] ? { reason: got[0] } : {}) };
+    }
+    try { flowBusy(); await api(url + path, { method: 'POST', body }); toast(uiTxt('記下了', 'Saved')); autoAckCardFlowNotes(d.cardId); await flowRefresh(d); document.querySelector('#card-drawer [data-flow-conds]')?.scrollIntoView({ block: 'nearest' }); } catch (err) { flowBusyEnd(err.message); toast(err.message); }
+  }
+  // 小表單（寫原因、交東西）：回填好的值，取消回 null
+  function flowV2Ask(title, fields, okText) {
+    return new Promise(resolve => {
+      const body = openModal(title, `<form id="flow-v2-form" class="stack">${fields.map((f, i) => f.pick ? `<fieldset class="field flow-pick-docs"><legend>${esc(f.label)}</legend>${f.pick.length ? f.pick.map(o => `<label class="small"><input type="checkbox" name="f${i}" value="${esc(o.v)}"> <span data-nt>${esc(o.l)}</span></label>`).join('') : `<span class="muted small">${uiTxt('文件區還沒有檔案', 'No files yet')}</span>`}</fieldset>` : `<label class="field"><span>${esc(f.label)}</span>${f.long ? `<textarea name="f${i}" rows="${f.max > 500 ? 8 : 3}" maxlength="${f.max || 500}" required>${esc(f.value || '')}</textarea>${f.hint ? `<small class="muted">${esc(f.hint)}</small>` : ''}` : `<input name="f${i}" maxlength="500" ${f.optional ? '' : 'required'}>`}</label>`).join('')}</form>`,
+        { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-v2-form">${esc(okText)}</button>` });
+      body.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]')) resolve(null); });
+      body.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const out = fields.map((f, i) => (f.pick ? [...e.target.querySelectorAll(`[name="f${i}"]:checked`)].map(x => x.value) : e.target['f' + i].value.trim()));
+        if (fields.some((f, i) => f.pick && out[i].length > (f.max || 4))) return toast(uiTxt('附的文件最多 4 個', 'Up to 4 files')); if (out.some((v, i) => !v && !fields[i].optional)) return; closeModal(); resolve(out); });
+    });
+  }
+  async function flowV2Act(d, stepId, condId, what) {
+    const s = d?.workflow?.steps?.find(x => x.stepId === stepId), c = s?.conditions?.find(x => x.id === condId);
+    if (!c) return;
+    const url = `/api/cards/${encodeURIComponent(d.cardId)}/steps/${encodeURIComponent(stepId)}/`;
+    const why = (title, ok) => flowV2Ask(title + s.name, [{ label: uiTxt('原因（會留在卡片紀錄）', 'Reason (kept in the card log)'), long: true }], ok);
+    let path, body;
+    // 退回會退到哪、第幾次
+    const back = s.back, backTo = back ? (back.to === 'prev' ? uiTxt('前一步', 'the previous step') : d.workflow.steps.find(x => x.stepId === back.to)?.name || back.to) : '';
+    const backHint = back ? uiTxt(`退回到「${backTo}」，這是第 ${(back.count || 0) + 1} 次${back.max ? `，最多 ${back.max} 次` : ''}。退回後這步要重判。`, `Goes back to "${backTo}" (#${(back.count || 0) + 1}${back.max ? ` of ${back.max}` : ''}).`) : '';
+    if (what.startsWith('judge-')) {
+      const kind = what.slice(6), over = kind === 'over', fail = kind === 'fail';
+      let reason = '';
+      if (over || fail || c.asOverride) {
+        const got = await flowV2Ask(fail ? (backTo ? uiTxt('退回到「', 'Back to “') + backTo + uiTxt('」', '”') : uiTxt('不符合：', 'Fail: ') + c.text) : uiTxt('算通過：', 'Pass: ') + c.text, [{ label: fail ? uiTxt('原因（給重做的人看，必填）', 'Reason (required)') : uiTxt('為什麼算通過（必填）', 'Why it passes (required)'), long: true, value: fail && c.ai?.result === 'fail' ? c.ai.reason : '', hint: fail ? backHint : '' }], fail ? uiTxt('退回', 'Send back') : uiTxt('算通過', 'Pass'));
+        if (!got) return;
+        reason = got[0];
+      }
+      path = 'judge'; body = { conditionId: condId, result: fail ? 'fail' : 'pass', ...(reason ? { reason } : {}) };
+    } else if (what === 'papprove') { path = 'protect'; body = { choice: 'approve' }; // 卡上同意平台保護
+    } else if (['pback', 'hold', 'unhold', 'pstop'].includes(what)) { // 平台保護不同意：都要寫原因
+      const r = await why({ pback: uiTxt('退回前一步：', 'Back one step: '), hold: uiTxt('先擋著：', 'Hold: '), unhold: uiTxt('解除：', 'Release: '), pstop: uiTxt('停掉這張卡：', 'Stop this card: ') }[what], uiTxt('確定', 'OK'));
+      if (!r) return;
+      path = 'protect'; body = { choice: { pback: 'back', hold: 'hold', unhold: 'unhold', pstop: 'stop' }[what], reason: r[0] };
+    } else if (what === 'report') {
+      const need = (c.missing?.length ? c.missing : c.items || []).map(m => ({ key: m?.ref || m?.key || m, label: flowV2Want(c, m) })).filter(m => m.key !== 'diff');
+      if (!need.length) return toast(uiTxt('程式比較由腳本上傳，平台收到就算交了', 'The comparison is uploaded by the script'));
+      const docs = ((await api(`/api/projects/${encodeURIComponent(d.project)}/docs`).catch(() => null))?.items || []).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 12); // 可以附文件區的檔
+      const got = await flowV2Ask(uiTxt('交東西：', 'Deliver: ') + s.name, [...need.map(m => ({ label: m.label, optional: need.length > 1 })), { label: uiTxt('附文件區的檔（選填，最多 4 個，最新的 12 個）', 'Attach project files (optional, up to 4)'), pick: docs.map(x => ({ v: x.docId, l: x.name })), optional: true }], uiTxt('交出', 'Deliver'));
+      if (!got) return;
+      const picked = got.at(-1), items = need.map((m, i) => ({ key: m.key, value: got[i] })).filter(x => x.value);
+      if (picked.length) (items[0] || (items[0] = { key: need[0].key, value: '' })).docIds = picked;
+      path = 'report'; body = { conditionId: condId, items };
+    } else if (what === 'agree') { path = 'decide'; body = { conditionId: condId, result: 'approve' }; }
+    else if (what === 'reject') { const r = await flowV2Ask(uiTxt('不同意，退回：', 'Send back: ') + s.name, [{ label: uiTxt('原因（會留在卡片紀錄）', 'Reason (kept in the card log)'), long: true, hint: backHint }], uiTxt('退回', 'Send back')); if (!r) return; path = 'decide'; body = { conditionId: condId, result: 'reject', reason: r[0] }; }
+    else if (what === 'transfer') {
+      const humans = [...state.participants.values()].filter(p => p.memberType === 'human' && p.status === 'active' && p.participantId !== meId() && (p.projects || []).includes(d.project));
+      if (!humans.length) return toast(uiTxt('這個專案沒有其他在職人類成員可轉', 'No other active human members in this project'));
+      const got = await new Promise(resolve => {
+        const m = openModal(uiTxt('轉給別人同意：', 'Transfer approval: ') + s.name, `<form id="flow-xfer-form" class="stack">
+          <label class="field"><span>${uiTxt('轉給誰（只能是人）', 'Transfer to (human only)')}</span><select name="toId">${humans.map(p => `<option value="${esc(p.participantId)}">${esc(p.name)}</option>`).join('')}</select></label>
+          <label class="field"><span>${uiTxt('原因（必填，會留在卡片紀錄）', 'Reason (required)')}</span><textarea name="reason" rows="3" maxlength="500" required></textarea></label></form>`,
+          { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-xfer-form" disabled>${uiTxt('轉給他', 'Transfer')}</button>` });
+        m.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]')) resolve(null); });
+        const ta = m.querySelector('[name=reason]'), go = m.modal.querySelector('[form=flow-xfer-form]');
+        ta.addEventListener('input', () => { if (go) go.disabled = !ta.value.trim(); });
+        m.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const reason = ta.value.trim(); if (!reason) return; const toId = m.querySelector('[name=toId]').value; closeModal(); resolve({ toId, reason }); });
+        ta.focus();
+      });
+      if (!got) return;
+      path = 'transfer'; body = { conditionId: condId, toId: got.toId, reason: got.reason };
+    }
+    else { const r = what === 'retry' ? [''] : await why(what === 'stop' ? uiTxt('停掉：', 'Stop: ') : uiTxt('放行：', 'Release: '), uiTxt('確定', 'OK')); if (!r) return; path = 'escalation'; body = { conditionId: condId, choice: what, ...(r[0] ? { reason: r[0] } : {}) }; }
+    try { flowBusy(); await api(url + path, { method: 'POST', body }); toast(uiTxt('記下了', 'Saved')); autoAckCardFlowNotes(d.cardId); await flowRefresh(d); document.querySelector('#card-drawer [data-flow-conds]')?.scrollIntoView({ block: 'nearest' }); } catch (err) { flowBusyEnd(err.message); toast(err.message); }
+  }
+  // 決策點：等人選、AI 建議、改選
+  // AI 直接選：理由純文字、超過 3 行收合
+  const mdhmOf = iso => { const t = new Date(iso); return `${mdOf(iso)} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
+  const flowAiReason = t => `<p class="flow-ai-reason"><span class="muted">${uiTxt('理由：', 'Reason: ')}</span><span data-nt>${esc(t || '')}</span></p>${String(t || '').split('\n').length > 3 || String(t || '').length > 120 ? `<button type="button" class="link small" data-act="flow-ai-more">${uiTxt('看全部', 'Show all')}</button>` : ''}`;
+  const cut30 = t => { const c = [...String(t || '').replace(/\s+/g, ' ')]; return c.length > 30 ? c.slice(0, 30).join('') + '…' : c.join(''); }; // 完整的在時間軸
+  const AI_WHY = { none: ['專案裡沒有可選的 AI', 'no AI available'], gone: ['AI 離線或不在專案', 'the AI is offline or left'], token: ['AI 的登入碼過期', 'the AI login expired'], declined: ['AI 說不確定', 'the AI was not sure'], late: ['AI 時間到還沒選', 'the AI did not answer in time'] };
+  function flowChooseBox(s) {
+    const x = s.decision, label = id => x.options.find(o => o.id === id)?.label || id, sug = x.suggestion, who = (x.who || []).map(p => '@' + p.name).join('、') || uiTxt('專案負責人', 'the project lead');
+    const ai = x.ai, aiTag = ' <span class="wf-tag sys">AI</span>', btns = () => x.options.map(o => `<button type="button" class="btn small" data-act="flow-choose" data-step="${esc(s.stepId)}" data-opt="${esc(o.id)}"><span data-nt>${esc(o.label)}</span>${o.end ? ` <span class="flow-endtag">${uiTxt('結束', 'End')}</span>` : ''}</button>`).join('');
+    if (x.chosen?.jump) return `<div class="flow-stepbox flow-choose small done" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span>→ <span data-nt>${esc(x.chosen.label)}</span></span>${x.canChoose ? ` <button type="button" class="link small" data-act="flow-choose-again" data-step="${esc(s.stepId)}">${uiTxt('改選…', 'Change…')}</button>` : ''}</div><p class="muted small" data-nt>${esc(uiTxt(`跳步時視為選了「${x.chosen.label}」`, `Treated as “${x.chosen.label}” on jump`))} · ${esc(x.chosen.by?.name || '')}${x.chosen.at ? ' ' + mdOf(x.chosen.at) : ''}</p></div>`;
+    if (x.chosen?.ai) return `<div class="flow-stepbox flow-choose small done" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span>→ <span data-nt>${esc(x.chosen.label)}</span> · <span data-nt>${esc(x.chosen.by?.name || '')}</span>${aiTag}${x.chosen.at ? ' ' + mdhmOf(x.chosen.at) : ''}</span>${x.canChoose ? ` <button type="button" class="link small flow-rechoose" data-act="flow-choose-again" data-step="${esc(s.stepId)}">${uiTxt('改選…', 'Change…')}</button>` : ''}</div>${flowAiReason(x.chosen.reason)}</div>`;
+    if (x.chosen?.aiWas) return `<div class="flow-stepbox flow-choose small done" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span>→ <span data-nt>${esc(x.chosen.label)}</span></span>${x.canChoose ? ` <button type="button" class="link small flow-rechoose" data-act="flow-choose-again" data-step="${esc(s.stepId)}">${uiTxt('改選…', 'Change…')}</button>` : ''}</div><p class="muted small" data-nt>${esc(uiTxt(`AI ${x.chosen.aiWas.by} 選「${x.chosen.aiWas.label}」（${cut30(x.chosen.aiWas.reason)}），@${x.chosen.by?.name || ''} 改成「${x.chosen.label}」：${x.chosen.reason || ''}`, `AI ${x.chosen.aiWas.by} chose “${x.chosen.aiWas.label}” (${cut30(x.chosen.aiWas.reason)}); @${x.chosen.by?.name || ''} changed it to “${x.chosen.label}”: ${x.chosen.reason || ''}`))}${x.chosen.at ? '（' + mdOf(x.chosen.at) + '）' : ''}</p></div>`;
+    if (x.chosen?.rules) return `<div class="flow-stepbox flow-choose small done" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span>→ <span data-nt>${esc(x.chosen.label)}</span></span>${x.canChoose ? ` <button type="button" class="link small flow-rechoose" data-act="flow-choose-again" data-step="${esc(s.stepId)}">${uiTxt('改選…', 'Change…')}</button>` : ''}</div><p class="muted small" data-nt>${esc(uiTxt(`平台照規則選的：${x.chosen.ruleReason || ''}${x.chosen.ruleIndex ? `（第 ${x.chosen.ruleIndex} 條）` : ''}`, `Chosen by rule${x.chosen.ruleIndex ? ` #${x.chosen.ruleIndex}` : ''}: ${x.chosen.ruleReason || ''}`))}${x.chosen.at ? ' · ' + mdOf(x.chosen.at) : ''}</p></div>`;
+    if (x.chosen?.rulesWas) return `<div class="flow-stepbox flow-choose small done" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span>→ <span data-nt>${esc(x.chosen.label)}</span></span>${x.canChoose ? ` <button type="button" class="link small flow-rechoose" data-act="flow-choose-again" data-step="${esc(s.stepId)}">${uiTxt('改選…', 'Change…')}</button>` : ''}</div><p class="muted small" data-nt>${esc(uiTxt(`平台照規則選「${x.chosen.rulesWas.label}」（${x.chosen.rulesWas.reason}），@${x.chosen.by?.name || ''} 改成「${x.chosen.label}」：${x.chosen.reason || ''}`, `Chosen by rule “${x.chosen.rulesWas.label}” (${x.chosen.rulesWas.reason}); @${x.chosen.by?.name || ''} changed it to “${x.chosen.label}”: ${x.chosen.reason || ''}`))}${x.chosen.at ? '（' + mdOf(x.chosen.at) + '）' : ''}</p></div>`;
+    if (!x.chosen && x.rules?.unmatched) return `<form class="flow-stepbox flow-choose small" data-flow-choose="${esc(s.stepId)}" data-rules-unmatched><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span class="muted" data-nt>${esc(x.canChoose ? uiTxt('平台的規則都不符合，交給你選', 'No rule matched; your choice') : uiTxt(`平台的規則都不符合，等 ${who} 選`, `No rule matched; waiting for ${who}`))}</span></div>${x.canChoose ? `${x.needsReason ? `<textarea rows="2" maxlength="500" aria-label="${uiTxt('原因', 'Reason')}" placeholder="${uiTxt('代選要寫原因', 'Reason for choosing on their behalf')}"></textarea>` : ''}<p class="error" role="alert"></p><div class="flow-stepbox-acts">${btns()}</div>` : ''}</form>`;
+    if (!x.chosen && ai?.turn) { // B 等 AI 選：專案負責人和備援的人可以不等
+      const since = ai.since ? new Date(ai.since).toLocaleTimeString(uiTxt('zh-TW', 'en'), { hour: '2-digit', minute: '2-digit' }) : '';
+      return `<form class="flow-stepbox flow-choose small" data-flow-choose="${esc(s.stepId)}" data-ai-wait><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span class="muted">${uiTxt('等 AI 選', 'Waiting for the AI')}</span></div>
+        <p class="muted small" data-nt>${esc(uiTxt(`${since ? since + ' ' : ''}已叫醒 ${ai.who?.name || 'AI'}，${ai.waitMin} 分鐘沒選會改請 ${who}`, `${since ? since + ': ' : ''}woke ${ai.who?.name || 'the AI'}; asks ${who} after ${ai.waitMin} min`))}</p>
+        ${x.canChoose ? `<details class="flow-ai-takeover"><summary>${uiTxt('不等了，我來選 ›', 'Choose now instead ›')}</summary>${x.needsReason ? `<textarea rows="2" maxlength="500" aria-label="${uiTxt('原因', 'Reason')}" placeholder="${uiTxt('代選要寫原因', 'Reason for choosing on their behalf')}"></textarea>` : ''}<p class="error" role="alert"></p><div class="flow-stepbox-acts">${btns()}</div></details>` : ''}</form>`;
+    }
+    if (!x.chosen && ai?.handoff) { // C／E AI 沒辦法選，改請人：寫原因，這時才進「要你處理」
+      const h = ai.handoff, why = (AI_WHY[h.why] || [h.why, h.why])[uiTxt(0, 1)];
+      return `<form class="flow-stepbox flow-choose small" data-flow-choose="${esc(s.stepId)}" data-ai-handoff="${esc(h.why)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span class="muted" data-nt>${esc(x.canChoose ? uiTxt('AI 沒選，改請你選', 'The AI did not choose; your choice') : uiTxt(`AI 沒選，改等 ${who} 選`, `The AI did not choose; waiting for ${who}`))}</span></div>
+        <p class="rv-comment"><b data-nt>${esc(why)}</b>${h.reason ? `<br><span data-nt>${esc(h.reason)}</span>` : ''}</p>
+        ${x.canChoose ? `${x.needsReason ? `<textarea rows="2" maxlength="500" aria-label="${uiTxt('原因', 'Reason')}" placeholder="${uiTxt('代選要寫原因', 'Reason for choosing on their behalf')}"></textarea>` : ''}<p class="error" role="alert"></p><div class="flow-stepbox-acts">${btns()}</div>` : ''}</form>`;
+    }
+    if (x.chosen) return `<div class="flow-stepbox flow-choose small done" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span>${uiTxt('選了「', 'Chose “')}<span data-nt>${esc(x.chosen.label)}</span>${uiTxt('」', '”')} · <span data-nt>${esc(x.chosen.by?.name || '')}</span>${x.chosen.proxy ? uiTxt('（代選）', ' (on behalf)') : ''}${x.chosen.at ? ' ' + mdOf(x.chosen.at) : ''}</span>${x.canChoose ? ` <button type="button" class="link small" data-act="flow-choose-again" data-step="${esc(s.stepId)}">${uiTxt('改選…', 'Change…')}</button>` : ''}</div>${x.chosen.suggested && x.chosen.suggested !== x.chosen.label ? `<p class="muted small" data-nt>${esc(uiTxt(`AI 建議「${x.chosen.suggested}」`, `AI suggested “${x.chosen.suggested}”`))}</p>` : ''}${x.chosen.reason ? `<p class="muted small" data-nt>${esc(uiTxt('原因：', 'Reason: ') + x.chosen.reason)}</p>` : ''}</div>`;
+    const acts = x.canChoose ? x.options.map(o => `<button type="button" class="btn small" data-act="flow-choose" data-step="${esc(s.stepId)}" data-opt="${esc(o.id)}"><span data-nt>${esc(o.label)}</span>${o.end ? uiTxt('（走完就結束）', ' (then ends)') : ''}${sug?.optionId === o.id ? `<span class="muted"> · ${uiTxt('AI 建議', 'AI suggestion')}</span>` : ''}</button>`).join('') : '';
+    return `<form class="flow-stepbox flow-choose small" data-flow-choose="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span class="muted" data-nt>${esc(x.canChoose ? (x.proxy ? uiTxt(`等 ${who} 選；你是專案負責人，可以代選`, `Waiting for ${who}; you can choose on their behalf`) : uiTxt('等你選', 'Your choice')) : uiTxt(`等 ${who} 選`, `Waiting for ${who}`))}</span></div>
+      ${sug ? `<p class="rv-comment"><b data-nt>${esc(uiTxt(`${sug.by?.name || 'AI'} 建議選「${sug.label}」`, `${sug.by?.name || 'AI'} suggests “${sug.label}”`))}</b><br><span data-nt>${esc(sug.reason || '')}</span></p>` : x.suggester ? `<p class="muted small">${uiTxt('等 AI 先建議；不等也可以直接選。', 'An AI may suggest first; you can choose without it.')}</p>` : ''}
+      ${acts ? `<p class="muted small">${uiTxt('選了就照那條走。', 'The card follows your answer.')}</p>${x.needsReason ? `<textarea rows="2" maxlength="500" aria-label="${uiTxt('原因', 'Reason')}" placeholder="${uiTxt('代選要寫原因', 'Reason for choosing on their behalf')}"></textarea>` : ''}<p class="error" role="alert"></p><div class="flow-stepbox-acts">${acts}</div>` : ''}</form>`;
+  }
+  async function flowChoose(d, stepId, optId, btn) {
+    const s = d?.workflow?.steps?.find(x => x.stepId === stepId); if (!s?.decision) return;
+    const form = btn.closest('form'), ta = form?.querySelector('textarea'), reason = ta?.value.trim() || '', err = t => { const p = form?.querySelector('[role=alert]'); if (p) p.textContent = t; else toast(t); };
+    if (s.decision.needsReason && !reason) { err(uiTxt('請先寫原因', 'Write a reason first')); return ta?.focus(); }
+    flowBusy(); // 一按就顯示處理中
+    const next = await flowChoosePicks(d, s, optId); if (!next) return flowBusyEnd();
+    flowBusy();
+    await flowPostAct(d, stepId, 'choose', { optionId: optId, ...(reason ? { reason } : {}), ...(next.length ? { next } : {}) }, err);
+  }
+  // 選了這個答案後要挑人的步驟，順便挑；不挑由平台挑。讀不到名單就照舊選。取消回 null
+  async function flowChoosePicks(d, s, optId) {
+    const want = ((await api(`/api/cards/${encodeURIComponent(d.cardId)}/steps/${encodeURIComponent(s.stepId)}/people?optionId=${encodeURIComponent(optId)}`).catch(() => null))?.next || []).filter(n => n.candidates?.length);
+    if (!want.length) return [];
+    flowBusyEnd(); // 要跳視窗挑人：先還原按鈕
+    const label = s.decision.options.find(o => o.id === optId)?.label || '';
+    return flowPickNext(s.name + uiTxt(' → ', ' → ') + label, uiTxt('選這個', 'Choose'), want);
+  }
+  async function flowChooseAgain(d, stepId) {
+    const s = d?.workflow?.steps?.find(x => x.stepId === stepId), x = s?.decision; if (!x?.chosen) return;
+    const others = x.options.filter(o => o.id !== x.chosen.optionId);
+    const got = await new Promise(resolve => {
+      const body = openModal(uiTxt('改選：', 'Change: ') + s.name, `<form id="flow-again" class="stack"><p data-nt>${esc(uiTxt(`原本選「${x.chosen.label}」。改了之後，它後面做過的都要重來。`, `It was “${x.chosen.label}”. Everything after it is redone.`))}</p>${x.sentCount ? `<p class="flow-late red">${uiTxt(`已經送出 ${x.sentCount} 筆通知或 API，不會收回。`, `${x.sentCount} already sent; they are not recalled.`)}</p>` : ''}${others.length === 1 ? `<input type="hidden" name="opt" value="${esc(others[0].id)}"><p><b data-nt>${esc(uiTxt(`改成「${others[0].label}」`, `Change to “${others[0].label}”`))}</b></p>` : others.map((o, i) => `<label class="flow-opt"><input type="radio" name="opt" value="${esc(o.id)}"${i ? '' : ' checked'}><span data-nt>${esc(o.label)}</span></label>`).join('')}<label class="field"><span>${uiTxt('原因（會留在卡片紀錄）', 'Reason (kept in the card log)')}</span><textarea name="reason" rows="3" maxlength="500" required></textarea></label></form>`,
+        { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-again" disabled>${uiTxt('改選', 'Change')}</button>` });
+      body.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]')) resolve(null); });
+      body.querySelector('[name=reason]').addEventListener('input', e => { body.modal.querySelector('[form=flow-again]').disabled = !e.target.value.trim(); });
+      body.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const reason = e.target.reason.value.trim(); if (!reason) return; const optionId = e.target.opt.value; closeModal(); resolve({ optionId, reason }); });
+    });
+    if (!got) return;
+    const next = await flowChoosePicks(d, s, got.optionId); if (!next) return;
+    await flowPostAct(d, stepId, 'choose', { ...got, ...(next.length ? { next } : {}) });
+  }
+  // 卡上流程按鈕：送出當下那顆變「處理中…」、那一格都不能再按；成功後卡片、看板、「要你處理」一起更新；失敗在那一格寫原因
+  function flowBusy() {
+    const b = work.flowBtn;
+    if (!b?.isConnected || work.flowBusyAt?.b === b) return; // 已經在處理中
+    const box = b.closest('.flow-stepbox, [data-flow-conds], [data-flow-choose], .flow-rv') || b.parentElement;
+    box.querySelector('.flow-busy-err')?.remove();
+    work.flowBusyAt = { b, box, html: b.innerHTML, dis: [...box.querySelectorAll('button')].filter(x => !x.disabled) };
+    work.flowBusyAt.dis.forEach(x => { x.disabled = true; });
+    b.innerHTML = uiTxt('處理中…', 'Working…');
+    box.classList.add('is-busy'); box.setAttribute('aria-busy', 'true');
+  }
+  function flowBusyEnd(msg) {
+    const x = work.flowBusyAt; work.flowBusyAt = null;
+    if (!x?.b.isConnected) return;
+    x.b.innerHTML = x.html; x.dis.forEach(b => { b.disabled = false; });
+    x.box.classList.remove('is-busy'); x.box.removeAttribute('aria-busy');
+    if (msg && !x.box.querySelector('[role=alert]')) x.box.insertAdjacentHTML('beforeend', `<p class="error small flow-busy-err" role="alert">${esc(uiTxt('沒成功：', 'Failed: ') + msg)}</p>`);
+  }
+  async function flowRefresh(d) {
+    work.flowBusyAt = null;
+    await openCard(d.cardId); // 卡片：重抓整張重畫（處理中的按鈕跟著換掉）
+    work.freshOpen = { id: d.cardId, at: Date.now() }; syncCards().catch(() => {}); // 看板、列表
+    Promise.all([loadTeam(), loadNotes()]).then(() => { updateTodoBadge(); if (state.page === 'inbox') renderWork(); }).catch(() => {}); // 「要你處理」與數字（伺服器已把走過那步的通知標掉）
+  }
+  async function flowPostAct(d, stepId, path, body, err = toast) {
+    try { flowBusy(); await api(`/api/cards/${encodeURIComponent(d.cardId)}/steps/${encodeURIComponent(stepId)}/${path}`, { method: 'POST', body }); toast(uiTxt('記下了', 'Saved')); autoAckCardFlowNotes(d.cardId); await flowRefresh(d); document.querySelector('#card-drawer [data-flow-choose], #card-drawer [data-flow-auto], #card-drawer [data-flow-conds]')?.scrollIntoView({ block: 'nearest' }); } catch (e) { flowBusyEnd(e.message); err(e.message); }
+  }
+  // 自動步驟：在跑、離線、失敗等人決定
+  function flowAutoBox(s) {
+    const a = s.auto, what = (a.type === 'script' ? uiTxt('腳本', 'Script') : a.type === 'trigger' ? uiTxt('等外面觸發', 'Outside trigger') : 'API') + (a.name ? ` <span data-nt>${esc(a.name)}</span>` : ''), b = (act, t, cls = '') => `<button type="button" class="btn small${cls}" data-act="flow-auto-${act}" data-step="${esc(s.stepId)}">${t}</button>`;
+    const at2 = v => v ? shortTime(typeof v === 'number' ? new Date(v).toISOString() : v) : '', off = a.launcher && !a.launcher.online;
+    const say = { idle: uiTxt('還沒開始', 'Not started'), queued: a.nextAt ? uiTxt(`失敗，${at2(a.nextAt)} 左右自動重跑（最多等 10 分鐘）`, `Failed; retrying around ${at2(a.nextAt)}`) : uiTxt('排隊中', 'Queued'), running: off ? uiTxt('等電腦上線', 'Waiting for the computer') : a.type === 'trigger' ? uiTxt('等外面打進來', 'Waiting') : uiTxt('在跑', 'Running'), failed: uiTxt('失敗，等人決定', 'Failed; waiting for a decision'), ok: uiTxt('成功', 'OK'), released: uiTxt('放行', 'Released'), stopped: uiTxt('停掉', 'Stopped'), missing: uiTxt('用的連線或腳本不在了，或這個專案沒打開', 'Its connection or script is missing or off') }[a.state] || a.state;
+    const done = ['ok', 'released'].includes(a.state);
+    return `<div class="flow-stepbox flow-auto small${done ? ' done' : ''}" data-flow-auto="${esc(s.stepId)}"><div class="flow-stepbox-h"><b data-nt>${esc(s.name)}</b> <span class="muted">${uiTxt('自動：', 'Auto: ')}${what}</span> <span class="wf-tag${a.state === 'failed' ? ' review' : ' sys'}">${esc(say)}</span></div>
+      ${a.type === 'trigger' && a.state === 'running' ? flowTriggerUrl(s) : ''}
+      ${a.maxTries > 1 && !done ? `<p class="muted small">${uiTxt(`第 ${a.tries || 0}／${a.maxTries} 次`, `Try ${a.tries || 0}/${a.maxTries}`)}${a.deadline ? uiTxt(`，最晚 ${at2(a.deadline)}`, `, until ${at2(a.deadline)}`) : ''}</p>` : ''}
+      ${a.launcher ? `<p class="${off ? 'flow-late' : 'muted small'}" data-nt>${esc(uiTxt(`在「${a.launcher.name}」跑`, `Runs on "${a.launcher.name}"`) + (off ? uiTxt(`，離線，最後 ${at2(a.launcher.lastSeenAt)}`, `, offline since ${at2(a.launcher.lastSeenAt)}`) : ''))}</p>` : ''}
+      ${a.result || a.lastError ? `<p class="rv-comment${done ? '' : ' bad'}"><b>${done ? uiTxt('結果', 'Result') : uiTxt('失敗原因', 'Why it failed')}</b>：<span data-nt>${esc(a.result || a.lastError)}</span>${a.failKind === 'direct' ? uiTxt('（重跑沒用，直接找人）', ' (a retry will not help)') : ''}</p>` : ''}${a.link ? `<p><a href="${esc(/^https?:/.test(a.link) ? a.link : '#')}" target="_blank" rel="noopener noreferrer" data-nt>${esc(a.link)}</a></p>` : ''}
+      ${a.state === 'failed' || a.state === 'missing' ? (a.canDecide ? `<div class="flow-stepbox-acts">${b('retry', uiTxt('再跑一次', 'Run again'), ' primary')}${b('release', uiTxt('放行…', 'Release…'))}${b('stop', uiTxt('停掉…', 'Stop…'), ' danger-outline')}</div>` : `<p class="muted small" data-nt>${esc(uiTxt('等 ', 'Waiting for ') + ((a.deciders || []).map(p => '@' + (p.name || state.participants.get(p.participantId || p)?.name || '')).join('、') || uiTxt('專案負責人', 'the project lead')) + uiTxt(' 決定', ''))}</p>`) : ''}</div>`;
+  }
+  // 等外面觸發的回報網址：只有專案負責人拿得到；簽章段一律 ••••，按複製才拿完整的
+  function flowTriggerUrl(s) {
+    const a = s.auto, at2 = a.deadline ? shortTime(a.deadline) : '';
+    if (!a.callback) return `<p class="muted small" data-trigger-wait>${uiTxt('等外面的系統打回報網址', 'Waiting for the outside system to call its report URL')}${at2 ? uiTxt(`，最晚 ${at2}`, `, until ${at2}`) : ''}${uiTxt('（網址只有專案負責人看得到）', ' (only project leads can see the URL)')}</p>`;
+    const shown = location.origin + a.callback.replace(/\/[0-9a-f]{64}$/, '/••••');
+    return `<div class="flow-trigger small" data-trigger-url="${esc(s.stepId)}"><div>${uiTxt('回報網址（只能用一次', 'Report URL (one use')}${at2 ? uiTxt(`，最晚 ${at2}`, `, until ${at2}`) : ''}${uiTxt('）：', '):')}</div>
+      <div class="flow-trigger-row"><code data-nt>${esc(shown)}</code> <button type="button" class="btn small" data-act="flow-trigger-copy" data-step="${esc(s.stepId)}">${uiTxt('複製', 'Copy')}</button></div>
+      <p class="muted">${uiTxt('外面的系統用 POST 打這個網址，內容 {"ok": true}（成功）或 {"ok": false, "note": "原因"}（失敗）；可以加 "link": "https://…" 放到卡上。網址不要貼到群組或公開的地方。', 'POST {"ok": true} or {"ok": false, "note": "why"} to it; add "link": "https://…" to show on the card. Do not paste it anywhere public.')}</p></div>`;
+  }
+  async function flowTriggerCopy(d, stepId) {
+    const s = d?.workflow?.steps?.find(x => x.stepId === stepId);
+    if (s?.auto?.callback && await copyText(location.origin + s.auto.callback)) toast(uiTxt('已複製回報網址', 'Report URL copied'));
+  }
+  async function flowAutoAct(d, stepId, what) {
+    const s = d?.workflow?.steps?.find(x => x.stepId === stepId); if (!s) return;
+    const got = what === 'retry' ? [''] : await flowV2Ask((what === 'stop' ? uiTxt('停掉這張卡：', 'Stop this card: ') : uiTxt('放行：', 'Release: ')) + s.name, [{ label: uiTxt('原因（會留在卡片紀錄）', 'Reason (kept in the card log)'), long: true }], uiTxt('確定', 'OK'));
+    if (got) await flowPostAct(d, stepId, 'auto', { choice: what, ...(got[0] ? { reason: got[0] } : {}) });
+  }
+  function flowNotices(w) {
+    const list = w.notices || []; if (!list.length) return '';
+    const toOf = t => t.name || (t.kind === 'group' ? uiTxt('專案群組', 'project group') : t.kind === 'lead' ? uiTxt('專案負責人', 'project lead') : t.kind === 'person' ? '@' + (state.participants.get(t.id)?.name || '') : t.kind === 'role' ? '@' + t.id : '');
+    const name = id => w.steps.find(s => s.stepId === id)?.name || '', EV = { start: uiTxt('開始', 'started'), done: uiTxt('做完', 'done'), back: uiTxt('被退回', 'sent back'), stuck: uiTxt('卡住', 'stuck') }, ST = { queued: uiTxt('等送出', 'queued'), sending: uiTxt('送出中', 'sending'), waiting: uiTxt('等回報', 'waiting'), ok: uiTxt('送到了', 'sent'), failed: uiTxt('沒送到', 'failed') }, bad = list.filter(n => n.state === 'failed').length;
+    return `<details class="flow-notices small" data-flow-notices><summary>${uiTxt(`通知與自動執行 ${list.length} 筆`, `${list.length} notifications and runs`)}${bad ? ` <span class="flow-late red">${uiTxt(`${bad} 筆沒成功`, `${bad} failed`)}</span>` : ''}</summary><ul>${list.map(n => `<li${n.state === 'failed' ? ' class="bad"' : ''}><span class="muted">${n.at ? esc(shortTime(typeof n.at === 'number' ? new Date(n.at).toISOString() : n.at)) : ''}</span> <span data-nt>${esc(`「${name(n.stepId)}」${n.kind === 'notify' ? (EV[n.ev] || n.ev || '') : n.kind === 'script' ? uiTxt('跑腳本', 'script') : n.kind === 'trigger' ? uiTxt('等外面觸發', 'outside trigger') : uiTxt('呼叫 API', 'API')}${n.to ? ' → ' + toOf(n.to) : ''}`)}</span> · ${ST[n.state] || esc(n.state)}${n.tries > 1 ? uiTxt(`（第 ${n.tries} 次）`, ` (try ${n.tries})`) : ''}${n.error ? ` · <span data-nt>${esc(n.error)}</span>` : ''}</li>`).join('')}</ul></details>`;
+  }
+  // 卡片流程框的「標完成」「跳過…」：跳過一定要寫原因（留在卡片紀錄）
+  function flowSkipReason(name, noReview = false) {
+    return new Promise(resolve => {
+      const prev = document.activeElement;
+      const host = document.createElement('div');
+      host.className = 'confirm-root';
+      host.innerHTML = modalFrame({ title: (noReview ? uiTxt('不用審「', 'No review for “') : uiTxt('跳過「', 'Skip “')) + name + uiTxt('」', '”'), size: 'narrow',
+        body: `<label class="field">${noReview ? uiTxt('為什麼不用審（標完成，原因留在卡片紀錄）', 'Why no review is needed (marks it done; kept in the card log)') : uiTxt('跳過的原因（會留在卡片紀錄）', 'Reason for skipping (kept in the card log)')}<textarea data-skip-reason rows="3" maxlength="290"></textarea></label>`,
+        foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="button" data-ok disabled>${noReview ? uiTxt('標完成，不用審', 'Mark done, no review') : uiTxt('跳過', 'Skip')}</button>` });
+      document.body.append(host);
+      const overlay = host.firstElementChild, ta = overlay.querySelector('[data-skip-reason]'), ok = overlay.querySelector('[data-ok]');
+      const done = v => { host.remove(); if (prev?.isConnected) prev.focus(); resolve(v); };
+      holdBackdrop(overlay);
+      ta.addEventListener('input', () => { ok.disabled = !ta.value.trim(); });
+      overlay.addEventListener('click', e => { if (e.target.closest('[data-ok]') && ta.value.trim()) return done(ta.value.trim()); if (e.target.closest('[data-close]')) done(null); });
+      overlay.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); done(null); } });
+      ta.focus();
+    });
+  }
+  // 步驟給誰做：給了誰、怎麼給的；現在做的人和專案負責人有「改給別人…」
+  function flowDoerLine(s) {
+    const x = s.doer;
+    if (!s.canAssign && (!x || ['only', 'owner'].includes(x.how))) return ''; // 只有一位、卡片負責人本來就做：照舊不寫
+    const by = x?.by?.name ? '@' + x.by.name : '';
+    const how = !x ? '' : x.how === 'picked' ? uiTxt(`${by || '前一步'} 指定的`, `picked by ${by || 'the previous step'}`)
+      : x.how === 'reassign' ? uiTxt(`${by} 改派`, `reassigned by ${by}`) + (x.reason ? uiTxt('：', ': ') + x.reason : '')
+      : { default: uiTxt('前一步沒挑，平台預設', 'nobody picked; platform default'), auto: uiTxt('平台挑的', 'picked by the platform'), mine: uiTxt('這張卡是他負責的', 'owns this card'), again: uiTxt('退回重做，原本那位', 'redo; same person'), only: uiTxt('只有這一位', 'the only one'), owner: uiTxt('卡片負責人', 'card owner') }[x.how] || '';
+    return `<div class="muted flow-doer" data-flow-doer="${esc(s.stepId)}">${s.status === 'pending' ? uiTxt('輪到時給：', 'When it starts: ') : uiTxt('誰做：', 'Who: ')}${x ? `<b data-nt>${esc('@' + x.name)}</b>${x.offline ? `<span class="muted" data-doer-offline>${uiTxt('（不在線）', ' (offline)')}</span>` : ''}${how ? ` · <span data-nt>${esc(how)}</span>` : ''}` : uiTxt('還沒給人', 'nobody yet')}${s.canAssign ? ` <button type="button" class="link small" data-act="flow-assign" data-step="${esc(s.stepId)}">${uiTxt('改給別人…', 'Reassign…')}</button>` : ''}</div>`;
+  }
+  // 候選人一行：名字、在不在線、手上幾張、做過這張卡同角色、職責（人寫的，純文字）
+  function flowPersonLine(p, suggested = false) {
+    const t = p.lastSeenAt ? shortTime(p.lastSeenAt) : '';
+    const seen = p.online ? uiTxt('在線', 'online') : t ? uiTxt(`不在線，${t} 上線過`, `offline, last seen ${t}`) : uiTxt('不在線', 'offline');
+    return `<span class="flow-pick-who"><b data-nt>${esc(p.name)}</b>${p.memberType === 'ai' ? ' <span class="wf-tag sys">AI</span>' : ''}${suggested ? ` <span class="wf-tag" data-pick-suggested>${uiTxt('建議', 'Suggested')}</span>` : ''}</span><span class="muted small">${seen} · ${uiTxt(`手上 ${p.busy || 0} 張`, `${p.busy || 0} in progress`)}${p.didSameRole ? uiTxt(' · 做過這張卡同角色的步驟', ' · did this role on this card') : ''}${p.duty ? ` · <span data-nt>${esc(p.duty)}</span>` : ''}</span>`;
+  }
+  const flowPeople = (d, stepId) => api(`/api/cards/${encodeURIComponent(d.cardId)}/steps/${encodeURIComponent(stepId)}/people`);
+  // 標完成前：接下來要挑人的步驟各挑一位，預選沿用的人或平台建議的；回 [{ stepId, to }]，取消回 null
+  function flowPickNext(title, okText, next) {
+    return new Promise(resolve => {
+      const group = (n, i) => {
+        const pre = n.current?.participantId || n.suggested || '';
+        return `<fieldset class="flow-pick" data-pick-step="${esc(n.stepId)}"><legend>${uiTxt('下一步「', 'Next: “')}<span data-nt>${esc(n.name)}</span>${uiTxt('」給誰', '”')}</legend>${n.current ? `<p class="muted small" data-nt>${esc(uiTxt(`現在給 @${n.current.name}，不改就照舊`, `Now @${n.current.name}; keep it or change it`))}</p>` : !pre ? `<p class="muted small">${uiTxt('沒有人在線或 24 小時內上線過；不挑就等專案負責人指定', 'Nobody online in the last 24 hours; leave it and the project lead assigns one')}</p>` : ''}${n.candidates.map(p => `<label class="flow-opt"><input type="radio" name="p${i}" value="${esc(p.participantId)}"${p.participantId === pre ? ' checked' : ''}>${flowPersonLine(p, p.participantId === n.suggested && !n.current)}</label>`).join('')}</fieldset>`;
+      };
+      const body = openModal(title, `<form id="flow-pick-form" class="stack">${next.map(group).join('')}<p class="muted small">${uiTxt('只通知、叫醒挑到的那一位。', 'Only the one you pick is notified.')}</p></form>`,
+        { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-pick-form">${esc(okText)}</button>` });
+      body.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]')) resolve(null); });
+      body.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const out = next.map((n, i) => ({ stepId: n.stepId, to: e.target.querySelector(`[name=p${i}]:checked`)?.value })).filter(x => x.to); closeModal(); resolve(out); });
+    });
+  }
+  // 改派：同角色的別人，原因必填（留在卡片紀錄，也寫進給對方的通知）
+  async function flowAssign(d, stepId) {
+    const s = d?.workflow?.steps?.find(x => x.stepId === stepId); if (!s) return;
+    let ppl; try { ppl = await flowPeople(d, stepId); } catch (e) { return toast(e.message); }
+    const list = (ppl.candidates || []).filter(p => p.participantId !== s.doer?.participantId);
+    if (!list.length) return toast(uiTxt('沒有別人可以給', 'Nobody else can take it'));
+    const got = await new Promise(resolve => {
+      const body = openModal(uiTxt('改給別人：', 'Reassign: ') + s.name, `<form id="flow-assign-form" class="stack">${s.doer ? `<p data-nt>${esc(uiTxt(`現在給 @${s.doer.name}`, `Now @${s.doer.name}`))}</p>` : ''}<fieldset class="flow-pick"><legend>${uiTxt('改給', 'Give it to')}</legend>${list.map((p, i) => `<label class="flow-opt"><input type="radio" name="to" value="${esc(p.participantId)}"${i ? '' : ' checked'}>${flowPersonLine(p)}</label>`).join('')}</fieldset><label class="field"><span>${uiTxt('原因（必填，會留在卡片紀錄，也告訴對方）', 'Reason (required; kept in the card log and sent to them)')}</span><textarea name="reason" rows="3" maxlength="300" required></textarea></label></form>`,
+        { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="flow-assign-form" disabled>${uiTxt('改派', 'Reassign')}</button>` });
+      body.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]')) resolve(null); });
+      body.querySelector('[name=reason]').addEventListener('input', e => { body.modal.querySelector('[form=flow-assign-form]').disabled = !e.target.value.trim(); });
+      body.querySelector('form').addEventListener('submit', e => { e.preventDefault(); const reason = e.target.reason.value.trim(), to = e.target.querySelector('[name=to]:checked')?.value; if (!reason || !to) return; closeModal(); resolve({ to, reason }); });
+    });
+    if (got) await flowPostAct(d, stepId, 'assign', got);
+  }
+  async function markFlowStep(d, stepId, skip, noReview = false) {
+    const step = d?.workflow?.steps?.find(s => s.stepId === stepId);
+    if (!step) return;
+    const reason = skip || noReview ? await flowSkipReason(step.name, noReview) : '';
+    if ((skip || noReview) && !reason) return;
+    const needsCandidate = !skip && ((step.action === 'integrate' && d.workflow.collection?.urgentBase)
+      || (step.action === 'deploy' && d.workflow.urgent?.marked));
+    const reportsSha = step.conditions?.some(c => c.items?.some(i => i.key === 'sha'));
+    const sha = needsCandidate && !reportsSha ? await collectionCandidateSha(step.name) : '';
+    if (sha === null) return;
+    let next; // 下一步要挑人就先挑；讀不到名單照舊標（伺服器用預設）
+    if (!skip && step.version === 2) {
+      flowBusy();
+      const want = ((await flowPeople(d, stepId).catch(() => null))?.next || []).filter(n => n.candidates?.length);
+      flowBusyEnd();
+      if (want.length) { next = await flowPickNext(uiTxt('標完成：', 'Mark done: ') + step.name, noReview ? uiTxt('標完成，不用審', 'Mark done, no review') : uiTxt('標完成', 'Mark done'), want); if (!next) return; }
+    }
+    try {
+      flowBusy(); await api(`/api/cards/${encodeURIComponent(d.cardId)}/steps`, { method: 'POST', body: { stepId, status: skip ? 'skipped' : 'done', ...(sha ? { sha } : {}), ...(skip || noReview ? { reason } : {}), ...(noReview ? { noReview: true } : {}), ...(next?.length ? { next } : {}) } });
+      toast(skip ? uiTxt('已跳過「', 'Skipped “') + step.name + uiTxt('」', '”') : uiTxt('「', '“') + step.name + uiTxt('」已完成', '” is done'));
+      autoAckCardFlowNotes(d.cardId); await flowRefresh(d);
+    } catch (err) { flowBusyEnd(err.message); toast(err.message); }
+  }
+  function collectionCandidateSha(name) {
+    return new Promise(resolve => {
+      const modal = openModal(name, `<form id="collection-sha-form"><label class="field"><span>${uiTxt('完成版本的完整 40 碼 SHA', 'Full 40-character SHA of the completed version')}</span><input name="sha" pattern="[A-Fa-f0-9]{40}" minlength="40" maxlength="40" required spellcheck="false"></label></form>`,
+        { size: 'narrow', foot: `<button type="button" class="btn" data-close>${uiTxt('取消', 'Cancel')}</button><button type="submit" class="btn primary" form="collection-sha-form">${uiTxt('完成', 'Done')}</button>` });
+      modal.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]') || e.target === e.currentTarget) resolve(null); });
+      modal.querySelector('form').addEventListener('submit', e => { e.preventDefault(); resolve(e.target.elements.sha.value.trim().toLowerCase()); closeModal(); });
+    });
+  }
+  // 卡片上審查要審查的步驟：通過（主要）／退回…（要寫原因，步驟回到進行中，通知負責人）
+  async function answerFlowReview(d, pass) {
+    const r = d?.review;
+    if (!r?.version) return;
+    let comment = '';
+    if (!pass) {
+      comment = await new Promise(resolve => {
+        const body = openModal(uiTxt('退回：', 'Send back: ') + d.cardId, `<form id="rv-back-form"><label>${uiTxt('退回的原因', 'Why it goes back')}<textarea name="c" rows="3" maxlength="1000" required></textarea></label><p class="muted small">${uiTxt('步驟會回到進行中，並通知負責人。', 'The step goes back to in progress and the owner is notified.')}</p></form>`,
+          { size: 'narrow', foot: `<button class="btn" type="button" data-close>${uiTxt('取消', 'Cancel')}</button><button class="btn primary" type="submit" form="rv-back-form">${uiTxt('退回', 'Send back')}</button>` });
+        body.modal.closest('.overlay').addEventListener('click', e => { if (e.target.closest('[data-close]')) resolve(''); });
+        body.querySelector('#rv-back-form').addEventListener('submit', e => { e.preventDefault(); const v = e.target.c.value.trim(); if (!v) return; closeModal(); resolve(v); });
+      });
+      if (!comment) return;
+    }
+    try {
+      flowBusy(); const out = await api(`/api/cards/${encodeURIComponent(d.cardId)}/review`, { method: 'POST', body: { version: r.version, roundId: r.roundId, result: pass ? 'pass' : 'changes', ...(comment ? { comment } : {}) } });
+      toast(pass ? (out.state === 'passed' ? uiTxt('已通過', 'Passed') : uiTxt('已通過，還要再 1 位', 'Passed; one more needed')) : uiTxt('已退回', 'Sent back'));
+      await flowRefresh(d);
+    } catch (err) { flowBusyEnd(err.message); toast(err.message); }
+  }
+  // 只上傳（沒送審）的比較：最新一版的檔數與增刪行數、誰傳的，點開看程式變更
+  function changeUploadsHtml(d) {
+    const up = d.changeUploads?.[0];
+    if (!up || d.type === '決策' || d.type === NOTE) return '';
+    const more = d.changeUploads.length - 1;
+    return `<div class="rv-box rv-none" data-change-uploads="${esc(d.cardId)}"><div class="rv-head"><b>${cw('程式變更','Code changes')}</b> <span class="rv-pill">${cw('只上傳比較，沒有送審','Comparison only, not reviewed')}</span></div>
+      <p class="small"><code>${esc(up.version.slice(0, 7))}</code> · ${up.files}${cw(' 檔 ',' files ')}+${up.added}／−${up.removed}${up.by?.name ? ` · <span data-nt>${esc(up.by.name)}</span>` : ''}${up.at ? ' · ' + rvTime(up.at) : ''}${more > 0 ? ` · <span class="muted">${cw(`之前還有 ${more} 版`, `${more} earlier`)}</span>` : ''}</p>
+      ${up.note ? `<p class="small" data-nt>${esc(up.note)}</p>` : ''}${reviewChangesLink(d.cardId, '', up.roundId)}<span class="change-mobile small">${cw('程式變更請在電腦上看','View code changes on a computer')}</span></div>`;
   }
   function reviewHtml(d) {
     const r = d.review;
@@ -13383,8 +15786,26 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     let set;
     try { set = await api(`/api/projects/${encodeURIComponent(pj)}/review-settings`); } catch (err) { return toast(err.message); }
     if (settingsHost && !settingsHost.isConnected) return;
+    // 開了流程的專案：要不要審、誰審、幾位在流程的每個步驟設；這頁只留共用設定
+    const T = settingsText;
+    const flowMode = !!set.flow;
+    const rvWhoName = r => ({ any: T('人或 AI','people or AI'), ai: T('只有 AI','AI only'), human: T('只有人','people only'), roles: T('角色 ','roles ') + (r.roles || []).join(T('、',', ')), members: T('指定成員','chosen members') })[r.who] || '';
+    const flowBox = () => {
+      const steps = set.flow.steps;
+      const list = steps.length ? '<ul class="rv-flow-steps">' + steps.map(x => '<li data-rv-flow-step="' + esc(x.stepId) + '">🔍 <b data-nt>' + esc(x.name) + '</b> <span class="muted small">' + esc((set.flow.steps.some(y => y.flowId !== x.flowId) ? x.flowName + ' · ' : '') + T(rvWhoName(x.review) + ' · ' + x.review.need + ' 位' + (x.review.needHuman ? '，至少 1 位是人' : ''), rvWhoName(x.review) + ' · ' + x.review.need + (x.review.needHuman ? ', at least 1 person' : ''))) + '</span></li>').join('') + '</ul>'
+        : '<p class="muted small" data-rv-flow-none>' + T('現在沒有步驟開審查：都不審。','No step needs review right now, so nothing is reviewed.') + '</p>';
+      return '<div class="rv-flow-box" data-rv-flow-box><b>' + T('要不要審、誰審、幾位：在流程的每個步驟設','Whether to review, who reviews and how many: set on each step of the flow') + '</b>' + list +
+        '<button type="button" class="link" data-rv-to-flow>' + T('到流程看 ›','Open the flow ›') + '</button>' +
+        '<p class="muted small rv-flow-lock">🔒 ' + T('沒有步驟開審查時不審；提交要不要人同意，看流程的「提交」那一步。','With no step set to review, nothing is reviewed. Whether a commit needs approval is set on the flow’s Commit step.') + '</p></div>' +
+        '<div class="rv-moved" data-rv-moved><b>' + T('搬去流程了','Moved to the flow') + '</b><span class="muted small">' + T('哪些卡要審、誰可以審、要幾位通過、要多不一樣','Which cards, eligible reviewers, required passes, how different') + '</span></div>';
+    };
     if (settingsHost && (!set.canEdit || !canEditProjectSettings(pj))) {
       const current = set.settings;
+      if (flowMode) {
+        const yes = value => T(value ? '是' : '否', value ? 'Yes' : 'No');
+        settingsHost.innerHTML = flowBox() + [[T('作者的主人不能審','Exclude author’s owner'), yes(current.notOwner)], [T('本機補傳','Local fallback'), yes(current.localFallback)], [T('送審附 diff','Include a diff'), yes(current.diffUpload)], [T('人審通過時','When a human passes the review'), (RV_HUMAN_PASS_OPTS.find(([id]) => id === current.humanPass) || [])[1]]].map(([label, value]) => settingRow(label, value)).join('');
+        return;
+      }
       const option = (list, key) => list.find(([id]) => id === current[key])?.[1];
       const yes = value => settingsText(value ? '是' : '否', value ? 'Yes' : 'No');
       const audience = current.who === 'roles' ? current.roles.join(settingsText('、', ', ')) :
@@ -13432,13 +15853,19 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       };
     };
     const nowSummary = () => {
-      if (draft.cards === 'off') return L('目前：<b>不審</b>（預設不審，不會多花 token）', 'Now: <b>Off</b> (off by default; saves tokens)');
-      const p1 = L(draft.cards === 'code' ? '只審程式卡' : '審全部的卡', draft.cards === 'code' ? 'code cards only' : 'all cards');
-      const whoRaw = L({ any: '人或 AI', ai: 'AI', human: '人', roles: '指定角色', members: '指定成員' }[draft.who] || '人或 AI', { any: 'person or AI', ai: 'AI', human: 'person', roles: 'selected roles', members: 'selected members' }[draft.who] || 'person or AI');
-      const whoText = whoRaw + (whoRaw.endsWith('AI') && state.lang !== 'en' ? ' ' : '');
-      const p2 = L(`${draft.need} 位${whoText}通過${draft.need === 2 && draft.needHuman ? '，至少 1 位是人' : ''}`, `${draft.need} ${whoText}${draft.need === 2 && draft.needHuman ? ', at least 1 person' : ''}`);
-      const p3 = L({ any: '審查者不是作者就好', model: '審查者要不同模型', vendor: '審查者要不同家' }[draft.differ] || '審查者不是作者就好', { any: 'reviewer: anyone but the author', model: 'reviewer on a different model', vendor: 'reviewer from a different vendor' }[draft.differ] || 'reviewer: anyone but the author');
-      return L(`目前：<b>${p1}</b> · <b>${p2}</b> · <b>${p3}</b>`, `Now: <b>${p1}</b> · <b>${p2}</b> · <b>${p3}</b>`);
+      if (flowMode) return set.flow.steps.length ? T(`目前：<b>${set.flow.steps.length} 個步驟要審</b>（在流程設）`, `Now: <b>${set.flow.steps.length} step${set.flow.steps.length === 1 ? '' : 's'} need review</b> (set in the flow)`) : T('目前：<b>沒有步驟要審</b>（在流程設）', 'Now: <b>no step needs review</b> (set in the flow)');
+      if (draft.cards === 'off') return '目前：<b>不審</b>（預設不審，不會多花 token）';
+      const p1 = draft.cards === 'code' ? '只審程式卡' : '審全部的卡';
+      const whoText = { any: '人或 AI', ai: 'AI', human: '人', roles: '指定角色', members: '指定成員' }[draft.who] || '人或 AI';
+      const p2 = `${draft.need} 位${whoText}${whoText.endsWith('AI') ? ' ' : ''}通過${draft.need === 2 && draft.needHuman ? '，至少 1 位是人' : ''}`;
+      const p3 = { any: '審查者不是作者就好', model: '審查者要不同模型', vendor: '審查者要不同家' }[draft.differ] || '審查者不是作者就好';
+      if (window.aigileI18n?.lang === 'en') {
+        const plural = draft.need !== 1;
+        const audience = { any: plural ? 'people or AIs' : 'person or AI', ai: plural ? 'AIs' : 'AI', human: plural ? 'people' : 'person', roles: 'from selected roles', members: 'from selected members' }[draft.who];
+        const diversity = { any: 'reviewer: anyone but the author', model: 'reviewer on a different model', vendor: 'reviewer from a different vendor' }[draft.differ];
+        return `Now: <b>${draft.cards === 'code' ? 'code cards only' : 'all cards'}</b> · <b>${draft.need} ${audience}${draft.need === 2 && draft.needHuman ? ', at least 1 person' : ''}</b> · <b>${diversity}</b>`;
+      }
+      return `目前：<b>${p1}</b> · <b>${p2}</b> · <b>${p3}</b>`;
     };
     const pickLinkLabel = () => {
       if (draft.who === 'roles') return L(`已指定：${draft.roles.length ? esc(draft.roles.join('、')) : '未選'} ✎`, `Picked: ${draft.roles.length ? esc(draft.roles.join(', ')) : 'None'} ✎`);
@@ -13452,11 +15879,18 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const elFold = body.querySelector('[data-rv-eligible-fold]'), lgFold = body.querySelector('[data-rv-log-fold]');
       if (elFold) eligibleOpen = elFold.open;
       if (lgFold) logOpen = lgFold.open;
-      const on = draft.cards !== 'off';
-      const wc = on ? whoCanData() : null;
+      const on = flowMode || draft.cards !== 'off';
+      const wc = on && !flowMode ? whoCanData() : null;
       const nowEl = body.modal.querySelector('.rv-now');
       if (nowEl) nowEl.innerHTML = nowSummary();
-      body.querySelector('.rv-set').innerHTML = `
+      body.querySelector('.rv-set').innerHTML = flowMode ? `${flowBox()}
+          <div class="rv-grp-h">${T('共用設定','Shared settings')}</div>
+          ${row(T('作者的主人','Author’s owner'), sw('notOwner', T('不能審自己 AI 寫的','Cannot review their own AI’s work'), T('多人團隊用：小明的 AI 寫的，要小華或小華的 AI 審。','For teams: work by one person’s AI is reviewed by someone else or their AI.')))}
+          <p class="rv-lock">🔒 ${T('固定規則：審查者不能是作者，每個專案都一樣。','Fixed rule: the reviewer cannot be the author, in every project.')}</p>
+          ${row(T('本機補傳','Local fallback'), sw('localFallback', T('允許 Git 主機找不到版本時由送審工具補傳','Let the review tool upload when the Git host cannot find the version')))}
+          ${row(T('送審附 diff','Include a diff'), sw('diffUpload', T('允許送審時附 diff 檔','Allow a diff file with review requests')))}
+          ${row(T('人審通過時','When a human passes the review'), optList('humanPass', RV_HUMAN_PASS_OPTS, T('人審通過時','When a human passes the review')))}
+          ${set.log?.length ? `<details class="ui-fold rv-fold rv-log" data-rv-log-fold${logOpen ? ' open' : ''}><summary><span>${T('審查紀錄','Review log')}</span><span class="muted small">${set.log.length}</span></summary><div class="rv-fold-body"><ul>${set.log.map(l => `<li>${rvTime(l.at)} · ${esc(l.byName || '')}${/^把/.test(l.text) ? ' ' : '：'}${esc(l.text)}</li>`).join('')}</ul></div></details>` : ''}` : `
         <div class="rv-grp-h">審哪些卡</div>
         ${row('哪些卡要審', seg('cards'), on ? '程式卡：有附 commit、分支、diff，或有人請同意 commit 的卡。' : '預設不審，不會多花 token。')}
         ${on ? `
@@ -13475,7 +15909,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     };
     const body = projectSettingsFrame(settingsHost, '審查設定', '<div class="rv-set"></div><p class="error" role="alert" hidden></p>', {
       size: 'form',
-      sub: `${esc(projName(pj))} · 只有 leader、管理員能改`,
+      sub: `${esc(projName(pj))} · 只有專案負責人、管理員能改`,
       foot: set.canEdit ? '<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="button" data-rv-save>儲存</button>' : '<button class="btn" type="button" data-close>關閉</button>' });
     if (settingsHost) body.insertAdjacentHTML('afterbegin', '<div class="rv-now"></div>');
     else body.modal.querySelector('.modal-head')?.insertAdjacentHTML('afterend', '<div class="rv-now rv-now-head"></div>');
@@ -13499,6 +15933,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       }
     });
     body.modal.addEventListener('click', async e => {
+      if (e.target.closest('[data-rv-to-flow]')) { // 到流程看
+        if (!settingsHost) closeModal();
+        const tab = document.querySelector('[data-settings-section=workflow]');
+        if (tab) tab.click(); else openWorkflowEditor(pj).catch(err => toast(err.message));
+        return;
+      }
       if (e.target.closest('[data-rv-pick]')) { pickOpen = !pickOpen; return draw(); }
       if (e.target.closest('[data-rv-diff-help]')) { diffHelpOpen = !diffHelpOpen; return draw(); }
       const b = e.target.closest('[data-rv-set]');
@@ -13516,10 +15956,11 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const rolesIn = body.querySelector('[data-rv-roles]');
       if (rolesIn) draft.roles = rolesIn.value.split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean);
       try {
-        const { log, ...send } = draft;
+        const { log, ...all } = draft;
+        const send = flowMode ? Object.fromEntries(set.sharedKeys.map(k => [k, all[k]])) : all; // 開了流程只存共用設定
         await api(`/api/projects/${encodeURIComponent(pj)}/review-settings`, { method: 'PUT', body: send });
         if (settingsHost) await reloadProjectSettings(settingsHost); else closeModal();
-        toast(draft.cards === 'off' ? '已存：不審' : `已存：${{ code: '只有程式卡', all: '全部的卡' }[draft.cards]}要 ${draft.need} 位審查通過`);
+        toast(flowMode ? T('已存審查共用設定','Shared review settings saved') : draft.cards === 'off' ? '已存：不審' : `已存：${{ code: '只有程式卡', all: '全部的卡' }[draft.cards]}要 ${draft.need} 位審查通過`);
       } catch (err) { const el = body.parentElement.querySelector('.error') || body.querySelector('.error'); el.hidden = false; el.textContent = err.message; }
     }
     if (settingsHost) {
@@ -13660,7 +16101,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const host = document.createElement('div');
     host.className = 'confirm-root';
     const opt = (v, title, sub, on) => `<label class="kb-ai-opt${on ? ' on' : ''}"><input type="radio" name="kbai" value="${esc(v)}"${on ? ' checked' : ''}><span><b>${esc(title)}</b> <span class="muted small">${esc(sub)}</span></span></label>`;
-    host.innerHTML = modalFrame({ title: '📚 知識庫整理 AI', size: 'narrow',
+    host.innerHTML = modalFrame({ title: '知識庫整理 AI', size: 'narrow',
       body: `<p class="muted small">文件放進知識庫後，自動開整理卡給這隻 AI，請它寫成知識頁。只能選這個專案裡的 AI。</p><div class="kb-ai-list" role="radiogroup" aria-label="知識庫整理 AI">
         ${set.candidates.map(c => opt(c.participantId, c.name, `${c.role}${c.working ? ` · ${c.working} 張進行中` : c.standby ? ' · 待命' : ''}`, c.participantId === set.aiId)).join('')}
         ${opt('', '不自動整理', '放進知識庫的文件只抽字、可以搜原文，不會整理成知識頁。', !set.aiId)}</div><div class="kb-skill-warn" role="status" aria-live="polite" hidden></div>`,
@@ -13762,8 +16203,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         await api(path, { method: 'PATCH', body: kind === 'folder' ? { parentId: to } : { folderId: to } });
         toast('已搬移');
       } else if (act === 'delete') {
-        if (!await confirmDialog({ title: kind === 'folder' ? '刪除資料夾？' : '刪除文件？', confirmText: '刪除', danger: true,
-          message: kind === 'folder' ? `刪除資料夾「${esc(item.name)}」。資料夾要先清空才能刪。` : `刪除「${esc(item.name)}」後，專案成員都無法再下載（異動紀錄會留著）。` })) return;
+        if (!await confirmDialog({ title: kind === 'folder' ? '刪除資料夾？' : '刪除文件？', confirmText: kind === 'folder' ? '刪除這個資料夾' : '刪除這份文件', danger: true,
+          message: kind === 'folder' ? `刪除空資料夾「${esc(item.name)}」，不能復原。裡面還有東西的話刪不掉，要先清空。` : `刪除「${esc(item.name)}」後，專案成員都無法再下載，不能復原（異動紀錄會留著）。` })) return;
         await api(path, { method: 'DELETE' });
         toast('已刪除');
       }
@@ -13933,7 +16374,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (!selP) { box.innerHTML = '<p class="muted">選一個專案來管理成員。</p>'; return; }
       const list = people(), humans = list.filter(p => p.memberType === 'human'), ais = list.filter(p => p.memberType === 'ai');
       box.innerHTML = `<div class="pa-head"><b>${esc(selP.name)} · 成員</b><span class="muted small">勾選＝可看到並參與此專案</span></div>
-        <div class="pa-group">人類</div>${humans.map(p => memberRow(p, selP.archived)).join('')}
+        <div class="pa-group">人</div>${humans.map(p => memberRow(p, selP.archived)).join('')}
         <div class="pa-group">AI</div>${ais.map(p => memberRow(p, selP.archived)).join('') || '<p class="muted small">沒有 AI</p>'}
         <p class="muted small pa-note">AI 的專案不能超出所屬人類的專案。一般成員在「進階設定」只能看自己的專案，不能自己加入。取消勾選時，該成員在這個專案負責的未結案卡會退回待處理。</p>
         ${selP.archived ? '<p class="muted small">專案已封存，請先還原再調整成員。</p>' : '<div class="pa-save"><button type="button" class="btn primary" data-pa="save">儲存</button></div>'}`;
@@ -13977,7 +16418,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } });
           toast('已改名');
         } else if (act === 'archive') {
-          if (!await confirmDialog({ title: '封存專案？', confirmText: '封存', danger: true, message: `封存「<b>${esc(projName(id))}</b>」後，不能再選它來發訊息或建卡；歷史內容保留，之後可以還原。` })) return;
+          if (!await confirmDialog({ title: '封存專案？', confirmText: '封存這個專案', danger: true, message: `封存「<b>${esc(projName(id))}</b>」後，不能再選它來發訊息或建卡；歷史內容保留，之後可以還原。` })) return;
           await api(`/api/projects/${encodeURIComponent(id)}/archive`, { method: 'POST' });
           toast('已封存');
         } else if (act === 'unarchive') {
@@ -13989,8 +16430,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           const dry = await api(path, { method: 'PUT', body: { memberIds, dryRun: true } });
           if (!dry.impact.length) return toast('沒有變更');
           const back = dry.impact.filter(x => x.returnedCards.length);
-          if (back.length && !await confirmDialog({ title: '移出成員？', confirmText: '儲存', danger: true,
-            message: back.map(x => `<b>${esc(x.name)}</b> 負責的 ${x.returnedCards.length} 張卡（${esc(x.returnedCards.join('、'))}）會退回待處理、改為未指派。`).join('<br>') })) return;
+          if (back.length && !await confirmDialog({ title: '移出成員？', confirmText: '移出並退回卡片', danger: true,
+            message: back.map(x => `<b>${esc(x.name)}</b> 負責的 ${x.returnedCards.length} 張卡（${esc(x.returnedCards.join('、'))}）會退回待處理、改為未指派。`).join('<br>') + '<br>之後可以再加入，但退回的卡不會自動還給他。' })) return;
           await api(path, { method: 'PUT', body: { memberIds } });
           toast(`已更新 ${projName(pm.sel)} 的成員`);
         }
@@ -14296,10 +16737,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const joins = todoItems().filter(x => x.kind === '申請').map(x => (work.joins || []).find(j => 'j:' + j.id === x.key)).filter(Boolean);
     if (joins.length) {
       const by = new Map(); for (const j of joins) by.set(j.projectName, [...(by.get(j.projectName) || []), j.name]);
-      out.push({ k: 'join', ico: '🙋', n: joins.length, t: `加入申請 ${joins.length} 人`, sub: [...by].map(([p, ns]) => `${p}：${ns.join('、')}`).join('；') + (joins.some(j => leadLate(j.project, j.createdAt)) ? `（leader ${[...new Set(joins.filter(j => leadLate(j.project, j.createdAt)).map(j => leadNames(j.project)))].join('、')} 超過 1 天還沒處理）` : ''), go: '去核准' });
+      out.push({ k: 'join', ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>', n: joins.length, t: `加入申請 ${joins.length} 人`, sub: [...by].map(([p, ns]) => `${p}：${ns.join('、')}`).join('；') + (joins.some(j => leadLate(j.project, j.createdAt)) ? `（專案負責人 ${[...new Set(joins.filter(j => leadLate(j.project, j.createdAt)).map(j => leadNames(j.project)))].join('、')} 超過 1 天還沒處理）` : ''), go: '去核准' });
     }
-    const sk = (perm.admSkills || []).filter(x => dueForMe(x.project, x.uploadedAt)); // PLAT-381：有 leader 的專案先給 leader，超過 1 天才算管理員的
-    if (sk.length) out.push({ k: 'skill', ico: '🧩', n: sk.length, t: `技能待核准 ${sk.length} 個`, sub: `${sk.map(x => `${projName(x.project)}：${x.name}${leadLate(x.project, x.uploadedAt) ? `（leader ${leadNames(x.project)} 還沒處理）` : ''}`).join('、')}（含腳本，要核准才上架）`, go: '去看' });
+    const sk = (perm.admSkills || []).filter(x => dueForMe(x.project, x.uploadedAt)); // 有 leader 的專案先給 leader，超過 1 天才算管理員的
+    if (sk.length) out.push({ k: 'skill', ico: '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 9h16v10a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M8 9V6a1 1 0 0 1 1-1h2v4M13 9V5h2a1 1 0 0 1 1 1v3"/></svg>', n: sk.length, t: `技能待核准 ${sk.length} 個`, sub: `${sk.map(x => `${projName(x.project)}：${x.name}${leadLate(x.project, x.uploadedAt) ? `（專案負責人 ${leadNames(x.project)} 還沒處理）` : ''}`).join('、')}（含腳本，要核准才上架）`, go: '去看' });
     const iv = (perm.invites || []).filter(i => i.status === '有效' && Date.parse(i.expiresAt) - now < ADM_SOON);
     if (iv.length) out.push({ k: 'invite', ico: '✉️', n: iv.length, t: `邀請快到期 ${iv.length} 個`, sub: iv.map(i => `${i.name}${i.kind === 'reset' ? '（重設登入）' : ''} 剩 ${invLeftShort(Date.parse(i.expiresAt) - now)}`).join('、'), go: '延長或重發' });
     return out;
@@ -14335,7 +16776,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (!items.length) return '';
       return `<div class="adm-group" data-adm-group="${group}"><div class="adm-group-label">${pageText(zh, en)}</div>${items.map(([key, , title]) => `<button type="button" class="adm-li${key === cur ? ' sel' : ''}" data-adm="${key}"${key === cur ? ' aria-current="page"' : ''}><span class="adm-t"><b>${key === 'roles' ? pageText('角色', 'Roles') : title}</b></span>${side[key] || ''}<span class="adm-go" aria-hidden="true">›</span></button>`).join('')}</div>`;
     }).join('');
-    return `<nav class="adm-nav${list ? ' adm-list' : ' adm-sidebar'}" aria-label="管理員設定的區塊"><button type="button" class="adm-exit" data-adm-group-back>‹ 回到群組</button><div class="adm-directory-title">管理員設定</div>${groups}</nav>`;
+    return `<nav class="adm-nav${list ? ' adm-list' : ' adm-sidebar'}" aria-label="管理員設定的區塊"><button type="button" class="adm-exit" data-adm-group-back>‹ 群組</button><div class="adm-directory-title">管理員設定</div>${groups}</nav>`;
   }
   let renderedAdminSidebar = '';
   function drawAdminSidebar() {
@@ -14357,7 +16798,57 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       ${items.length ? items.map(x => `<div class="adm-row"><span class="adm-rico" aria-hidden="true">${x.ico}</span><div class="adm-rt"><b>${esc(x.t)}</b><span class="muted small">${esc(x.sub)}</span></div><button type="button" class="btn small" data-adm-go="${x.k}">${x.go} ›</button></div>`).join('')
         : '<p class="muted small pm-pad">目前沒有要管理員處理的事。加入申請、要核准的技能、快到期的邀請會出現在這裡。</p>'}</div>`;
   }
-  // 帳號與救援：每人的跨專案角色（跟其他變更一起儲存）、重設登入、停用、交接管理員；已停用的成員；管理員自己登不進來用主機救援指令
+  async function loadGroupSettings() {
+    perm.gsLoading = true;
+    try {
+      const [s, ev, tools] = await Promise.all([api('/api/group/settings'), api('/api/group/events?limit=30').catch(() => ({ items: [] })), api('/api/ai-tools').catch(() => null)]);
+      perm.gs = s; perm.gsEvents = ev.items; perm.aiTools = tools;
+    } catch (err) { perm.gs = { error: err.message }; }
+    perm.gsLoading = false;
+    if (state.page === 'perm' && perm.tab === 'admin' && ['group', 'tools'].includes(perm.adm)) drawPerm();
+  }
+
+  function groupJoinHtml() {
+    const gs = perm.gs;
+    if (!gs) { if (!perm.gsLoading) loadGroupSettings(); return '<div class="pm-card pm-join-set"><span class="muted small">載入加入設定…</span></div>'; }
+    if (gs.error) return `<div class="pm-card pm-join-set"><p class="error">${esc(gs.error)}</p></div>`;
+    const env = k => gs.source?.[k] === 'env' ? '<span class="pm-sub">目前用的是安裝時的設定；在這裡改過就以這裡為準</span>' : '';
+    const log = (perm.gsEvents || []).map(e => `<li><span class="muted small">${esc(fmtTime(e.at))}</span> ${esc(e.text)}</li>`).join('') || '<li class="muted small">還沒有紀錄</li>';
+    return `<div class="pm-card pm-join-set">
+        <div class="pm-gs-row"><div class="pm-gs-t"><b id="pm-oj-t">開放自己註冊</b><span class="pm-sub">${gs.openJoin ? '知道網址的人都能註冊；註冊的人沒有專案，要你指派' : '關閉中：只能用邀請連結加入'}</span>${env('openJoin')}</div>
+          <button type="button" class="switch" role="switch" aria-checked="${gs.openJoin}" aria-labelledby="pm-oj-t" data-pp="openjoin"><span></span></button></div>
+        <div class="pm-gs-row pm-gs-code"><div class="pm-gs-t"><b><label for="pm-room-code">群組密碼</label></b><span class="pm-sub">${gs.roomCodeSet ? '<b>已設定</b>：註冊時要輸入；設好後看不到原文，忘了就重設' : '未設定：註冊不用密碼。公開部署建議設一組'}</span>${env('roomCode')}</div>
+          <div class="pm-gs-ctl"><input id="pm-room-code" type="password" maxlength="64" autocomplete="new-password" placeholder="${gs.roomCodeSet ? '輸入新密碼' : '4～64 字'}"><button type="button" class="btn small primary" data-pp="roomcode">${gs.roomCodeSet ? '更換' : '設定'}</button>${gs.roomCodeSet ? '<button type="button" class="btn small" data-pp="roomclear">清除</button>' : ''}</div></div>
+        <details class="ui-fold audit pm-gs-log"${perm.gsLogOpen ? ' open' : ''}><summary>群組異動紀錄</summary><ul class="pa-log">${log}</ul></details>
+      </div>`;
+  }
+
+  async function saveGroupSettings(body, done) {
+    try { perm.gs = await api('/api/group/settings', { method: 'PUT', body }); toast(done); }
+    catch (err) { toast(err.message); }
+    perm.gsLogOpen = !!$('.pm-gs-log')?.open;
+    await loadGroupSettings();
+  }
+
+  function groupToolsHtml() {
+    if (!perm.gs && !perm.gsLoading) loadGroupSettings();
+    const d = perm.aiTools;
+    if (perm.gs?.error) return `<p class="error pm-pad">${esc(perm.gs.error)}</p>`;
+    if (!d?.tools?.length) return '<p class="muted pm-pad">載入中…</p>';
+    const nOn = d.tools.filter(t => t.on).length;
+    return `<div class="pm-card pm-setrow"><label for="pm-launch-transport">AI 接入模式</label><select data-ui-sel id="pm-launch-transport"><option value="mcp">MCP</option><option value="rest"${d.transport === 'rest' ? ' selected' : ''}>REST</option></select><button type="button" class="btn small primary" data-pp="transport">儲存</button><span class="muted small">套用到全站之後複製的一行啟動指令。</span></div>
+      <div class="pm-card pm-tools"><div class="pm-card-head"><strong>可以用的 AI 工具</strong><span class="grow"></span><button type="button" class="btn small primary" data-pp="aitools">儲存</button></div>
+      <p class="muted small pm-tools-hint">取消勾選的工具不會出現在「我的 AI › 接入」，也拿不到接入文字與一行啟動。已經用它接好的 AI 照常運作。全站一份，不分專案；至少要留一個開著。異動紀錄在群組設定。</p>
+      <div class="pm-tools-list" role="group" aria-label="可以用的 AI 工具">${d.tools.map(t => `<label class="chk"><input type="checkbox" data-pm-tool="${esc(t.key)}"${t.on ? ' checked' : ''}> ${esc(toolName(t.key) || t.name)}${t.key === 'other' ? '<span class="muted small">opencode、Gemini CLI、Cursor 等</span>' : ''}</label>`).join('')}</div>
+      ${nOn <= 1 ? '<p class="muted small pm-tools-hint">只剩一個開著：要關它，先打開另一個。</p>' : ''}</div>`;
+  }
+
+  function permGroupHtml() {
+    return `<div class="pm-projs">
+      <div class="pm-card pm-setrow pm-group-name"><label for="pm-group-name">群組名稱</label><input id="pm-group-name" maxlength="30" value="${esc(BASE_TITLE)}" aria-describedby="pm-gn-hint"><button type="button" class="btn small primary" data-pp="groupname">儲存</button><span class="muted small" id="pm-gn-hint">顯示在登入頁、左上角、分頁標題與 AI 接入設定。</span></div>
+      ${groupJoinHtml()}</div>`;
+  }
+  // 帳號與救援：每人的跨專案角色（跟其他變更一起儲存）、重設登入；管理員自己登不進來用主機救援指令
   function admAccountsHtml() {
     const ppl = permPeople(), crossNow = state.projMeta.crossRoleIds.map(x => state.participants.get(x)?.name).filter(Boolean);
     const row = p => {
@@ -14366,7 +16857,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const acts = p.memberType === 'human' && p.participantId !== meId()
         ? `<button type="button" class="btn small danger-outline" data-pm-reset="${id}">重設登入…</button><button type="button" class="btn small danger-outline" data-pm-disable="${id}">停用…</button><button type="button" class="btn small" data-pm-admin="${id}" title="把群組管理員交給他，你變一般成員">交接管理員…</button>`
         : '<span class="muted">—</span>';
-      return `<tr class="pm-tr${c.cross !== b.cross ? ' chg' : ''}"><td class="c-name"><b>${esc(p.name)}</b>${isAdm ? '<span class="pill-tag blue">管理員</span>' : ''}${p.needsLogin ? '<span class="pill-tag red">要重設登入</span>' : ''}<span class="pm-sub"> · ${esc(sub)}</span></td>
+      return `<tr class="pm-tr${c.cross !== b.cross ? ' chg' : ''}"><td class="c-name"><b data-nt="name">${esc(p.name)}</b>${isAdm ? '<span class="pill-tag blue">管理員</span>' : ''}${p.needsLogin ? '<span class="pill-tag red">要重設登入</span>' : ''}<span class="pm-sub"> · ${esc(sub)}</span></td>
         <td class="c-cross"><span class="adm-lbl" aria-hidden="true">跨專案角色</span>${pmSw(c.cross, `data-pm-cross="${id}"`, c.cross !== b.cross, `${p.name} 跨專案角色`, isAdm && c.cross ? 'aria-disabled="true" title="管理員本人不能關掉自己的跨專案角色（避免沒人能管）"' : '')}</td>
         <td class="c-reset"><span class="adm-acts">${acts}</span></td></tr>`;
     };
@@ -14452,12 +16943,12 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     if (k === 'invite') return openAdmin('invites');
   });
   // 專案卡的 ⚙：管理員有改名、程式庫、成員；該專案 leader 只有成員與本專案角色；封存只在管理員設定 › 專案
-  // PLAT-381：該專案 leader 也能改名、改程式庫，跟管理員一樣；封存不放 ⚙，只在專案管理頁的 ⋯（昱志 11/20、11/21 #6483 都選維持）
+  // 專案負責人和管理員都能改專案名稱與程式庫。封存只放在專案管理頁的 ⋯。
 
   const projectSettingsGroups = [
     ['一般','General',[['basics','基本資料','Basics'],['repositories','程式庫與分支','Repositories & branches']]],
     ['人','People',[['membership','成員名單','Membership'],['roles','成員與角色','Members & roles']]],
-    ['工作方式','How we work',[['workflow','流程','Workflow'],['review','審查','Review'],['templates','卡片範本','Card templates']]],
+    ['工作方式','How we work',[['workflow','流程','Workflow'],['approval-rules','要先問的事','Approval rules'],['review','審查','Review'],['automation','連線與腳本','Connections & scripts'],['templates','卡片範本','Card templates']]],
     ['AI','AI',[['models','模型設定','Model settings'],['knowledge','知識庫整理 AI','Knowledge base AI']]],
   ];
   const projectSettingsSections = projectSettingsGroups.flatMap(group => group[2]);
@@ -14534,6 +17025,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   async function reloadProjectSettings(host) {
     if (!host?.isConnected) return;
     projectSettings.draft = null;
+    projectSettings.counts = null; // 存檔後摘要要重讀
     await renderProjectSettings();
   }
   function settingRow(label, value) {
@@ -14578,7 +17070,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const draw = () => {
       host.innerHTML = '<div class="settings-members">' + people.filter(p => selected(p).included).map(p => {
         const id = esc(p.participantId), ro = selected(p).readOnly;
-        return '<div class="settings-detail"><b>' + esc(p.name) + '</b><span>' + esc(roleIn(p, pj)) +
+        return '<div class="settings-detail"><b data-nt="name">' + esc(p.name) + '</b><span>' + memberRoleHtml(p, pj) +
           (ro ? ' · ' + settingsText('唯讀','View only') : '') + '</span>' +
           (editable && !locked(p) ? '<span class="row">' + (p.memberType === 'human' ? '<label><input type="checkbox" data-membership-ro="' + id + '"' + (ro ? ' checked' : '') + '> ' + settingsText('唯讀','View only') + '</label>' : '') +
           (canRemove(p) ? '<button class="btn small danger-outline" type="button" data-membership-remove="' + id + '">' + settingsText('移除','Remove') + '</button>' : '') + '</span>' : '') + '</div>';
@@ -14613,8 +17105,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const returned = [...new Set([...(dry.impact || []), ...(dry.roChanges || [])].flatMap(x => x.returnedCards || []))];
       if (returned.length && !await confirmDialog({
         title: settingsText('確認更新成員名單','Confirm membership changes'),
-        message: settingsText('這些工作卡會退回待處理：','These cards will return to the queue: ') + esc(returned.join('、')),
-        confirmText: settingsText('儲存','Save'), danger: true,
+        message: settingsText('這些工作卡會退回待處理：','These cards will return to the queue: ') + esc(returned.join('、')) + settingsText('。之後要自己再指派。','. You will need to assign them again.'),
+        confirmText: settingsText('儲存並退回卡片','Save and return cards'), danger: true,
       })) return;
       await api('/api/members/matrix', { method: 'PUT', body: { changes } });
       await Promise.all([loadParticipants(), loadProjectList()]);
@@ -14629,6 +17121,44 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   }
   const settingsCount = (count, zhUnit, enUnit) =>
     settingsText(count + ' ' + zhUnit, count + ' ' + enUnit + (count === 1 ? '' : 's'));
+  // 開了新版流程的專案，設定頁直接看地圖（唯讀，舊格式也畫）；地圖載不進來回 false，改用清單
+  async function settingsFlowMap(pj, host, editable, workflow) {
+    const T = settingsText;
+    const [loaded, ext] = await Promise.all([loadFlowBoard().then(() => true, () => false),
+      workflow.flows.some(f => f.steps.some(s => s.auto || s.hooks?.length)) ? api('/api/projects/' + encodeURIComponent(pj) + '/flow-ext').catch(() => null) : null]);
+    if (!host.isConnected) return true;
+    if (!loaded) return false;
+    const pick = workflow.flows.find(f => flowLast.pj === pj && f.id === flowLast.id) || workflow.flows.find(f => isFlowV2(f) && f.isDefault) || workflow.flows.find(isFlowV2) || workflow.flows.find(f => f.isDefault && !f.emergency) || workflow.flows[0]; // 跟編輯打開的同一條
+    host.innerHTML = '<div class="settings-workflow fe-view" data-workflow-summary><div class="fe-head"><h2>' + T('流程設定','Workflow') + '</h2>' +
+      (workflow.flows.length > 1 ? '<select class="fe-pick" data-ui-sel data-flow-pick aria-label="' + T('哪一條流程','Which workflow') + '">' + workflow.flows.map(f => '<option value="' + esc(f.id) + '"' + (f === pick ? ' selected' : '') + '>' + esc(f.name) + '</option>').join('') + '</select>' : pick ? '<b data-nt>' + esc(pick.name) + '</b>' : '') +
+      '<span class="muted" data-flow-cards></span><span class="grow"></span><div class="fe-tools" data-flow-tools></div>' +
+      (editable ? '<button class="btn primary" type="button" data-settings-edit-workflow>' + T('編輯','Edit') + '</button>' : '') + '</div>' +
+      (workflow.mode === 'configured' ? '' : '<p class="flow-unused" data-flow-unused>' + T('這個專案還沒開始照流程走，現在由 AI 自己判斷。','This project does not use flows yet; AI decides.') + '</p>') +
+      (editable ? '<p class="muted settings-flow-pc">' + T('要改請用電腦','Use a computer to edit') + '</p>' : '') +
+      '<div data-flow-host></div></div>';
+    const box = host.querySelector('[data-flow-host]'), tools = host.querySelector('[data-flow-tools]'), sel = host.querySelector('[data-flow-pick]');
+    const show = flow => {
+      const cards = [...flow.cardTypes.map(t => (t === NOTE ? T('人的紀錄','Notes by people') : t)), ...(flow.isDefault && !flow.emergency ? [T('其他類型的卡','Other card types')] : []), ...(flow.emergency ? [T('緊急的卡','Emergency cards')] : [])];
+      host.querySelector('[data-flow-cards]').textContent = T('走這條的卡：','Cards: ') + (cards.join(T('、',', ')) || T('沒有','None'));
+      const count = host.closest('.project-settings')?.querySelector('[data-settings-count="workflow"]');
+      if (count) count.textContent = settingsCount(flow.steps.length, '步', 'step'); // 跟地圖同一條的步數
+      tools.innerHTML = ''; box.innerHTML = '';
+      if (!flow.steps.length) { box.innerHTML = '<p class="muted">' + T('尚無步驟','No steps yet') + '</p>'; return; }
+      const el = document.createElement('div'); el.dataset.flowBoard = flow.id; box.append(el);
+      try {
+        const opts = flowBoardOpts(pj, flow, T).typed;
+        window.AigileFlowEdit.mount(el, { ...opts, toolbar: tools, flow: { steps: window.AigileFlowEdit.fromServer(flow.steps, opts) }, editable: false, peek: true, tab: matchMedia('(max-width: 767px)').matches ? 'list' : 'map', ...(ext ? { ext } : {}) });
+      } catch (err) {
+        console.error(err); tools.innerHTML = '';
+        box.innerHTML = '<p class="fe-old" role="note">' + T('這條流程畫不成地圖：','This workflow cannot be drawn as a map: ') + esc(err.message) + '</p><ol>' + flow.steps.map(s => '<li data-nt>' + esc(s.name || '') + '</li>').join('') + '</ol>';
+      }
+    };
+    if (pick) show(pick); else box.innerHTML = '<p class="muted">' + T('尚無流程','No flows yet') + '</p>';
+    if (sel) sel.onchange = () => { const f = workflow.flows.find(x => x.id === sel.value); flowLast = { pj, id: f.id }; show(f); };
+    enhanceUiSelects(host);
+    wireWorkflowEdit(pj, host, workflow.flows.some(isFlowV2));
+    return true;
+  }
   async function settingsWorkflow(pj, host, editable, workflowRequest) {
     const workflow = await workflowRequest;
     if (!host.isConnected) return;
@@ -14636,21 +17166,72 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       ? settingsText('照下面設定的流程','Follow the flow below')
       : settingsText('AI 自己判斷','Let AI decide');
     const templates = workflowTemplates(settingsText).map(template => template.name).join(settingsText('、',', '));
-    const flows = workflow.flows.map(flow =>
-      '<section><h4>' + esc(flow.name) + '</h4>' + (flow.steps.length
-        ? '<ol class="settings-workflow-steps">' + flow.steps.map(step => '<li>' + esc(step.name) + '</li>').join('') + '</ol>'
-        : '<p class="muted">' + settingsText('尚無步驟','No steps yet') + '</p>') + '</section>').join('');
+    // 流程摘要（手機只能看這個）：每步三行：名稱、完成條件加標、負責人；有說明的點「📝 看說明」展開；同時進行的縮排、左邊藍線
+    const T = settingsText;
+    const doneName = { manual: T('手動標完成','Marked done'), reviewPassed: T('審查通過','Review passed'), acceptancePassed: T('驗收通過','Check passed'), testsPassed: T('測試通過','All tests pass'), shaReported: T('回報 SHA','Reports SHA'), releaseVerified: T('驗證上線','Live and version checked'), diffUploaded: T('比較已上傳（腳本）','Comparison uploaded (script)') };
+    const locked = new Set(['reviewPassed','acceptancePassed','diffUploaded','shaReported']);
+    const system = new Set(['develop','commit','pushBranch','pushMain','migrate','deploy']);
+    const batchActs = new Set(['integrate','pushMain','migrate','deploy']);
+    const ownerName = o => o.kind === 'role' ? o.id : (state.participants.get(o.id)?.name || o.id);
+    const owners = s => { const l = s.assignees?.length ? s.assignees : [s.assignee]; return l.length > 1 ? T('負責：' + l.map(ownerName).join('、') + ' 其中一位', 'Owners: ' + l.map(ownerName).join(' or ')) : l[0].kind === 'role' ? T('負責：角色 ' + l[0].id, 'Owner: role ' + l[0].id) : T('負責：' + ownerName(l[0]), 'Owner: ' + ownerName(l[0])); };
+    const tag = (text, tone) => '<span class="wf-tag ' + tone + '">' + esc(text) + '</span>';
+    const scopeOf = s => s.action === 'custom' ? (s.scope === 'batch' ? 'batch' : 'card') : batchActs.has(s.action) ? 'batch' : 'card';
+    const depKey = s => JSON.stringify([...s.dependsOn].sort());
+    let num = 0;
+    const stepHtml = (flow, step, par) => {
+      num += 1;
+      const done = step.completion === 'written'
+        ? '<span data-nt>' + esc(T('「' + (step.completionText || '') + '」', '"' + (step.completionText || '') + '"')) + '</span>' + tag(T('自己寫','Written'), 'written')
+        : esc(doneName[step.completion] || step.completion) + (locked.has(step.completion) ? tag('🔒 ' + T('平台判斷','Platform checks'), 'lock') : '');
+      const tags = (system.has(step.action) ? tag(T('系統步驟','System step'), 'sys') : '') + (step.approval?.required ? tag(T('要人同意','Needs approval'), 'approval') : '');
+      // 要審查的步驟多一行紫字：誰審、幾位
+      const rv = step.review;
+      const rvWho = rv ? ({ any: T('人或 AI','people or AI'), ai: T('只有 AI','AI only'), human: T('只有人','people only'), roles: T('角色 ','roles ') + (rv.roles || []).join(T('、',', ')), members: T('指定成員','chosen members') })[rv.who] : '';
+      const rvLine = rv ? '<div class="wf-sum-line wf-sum-review" data-wf-sum-review>🔍 ' + esc(T('要審查 · ' + rvWho + ' 審 · ' + rv.need + ' 位' + (rv.needHuman ? '，至少 1 位是人' : ''), 'Needs review · by ' + rvWho + ' · ' + rv.need + (rv.needHuman ? ', at least 1 person' : ''))) + '</div>' : '';
+      return '<li class="' + (par ? 'par' + (par === 1 ? ' par-first' : '') : '') + '" data-wf-sum-step="' + esc(step.id) + '">' +
+        (par === 1 ? '<span class="wf-par-label">' + T('同時進行','In parallel') + '</span>' : '') +
+        '<div class="wf-sum-name"><b>' + num + ' · <span data-nt>' + esc(step.name) + '</span></b>' + (step.notes ? '<button type="button" class="wf-tag notes" data-wf-notes-toggle aria-expanded="false">📝 ' + T('看說明','Show notes') + '</button>' : '') + '</div>' +
+        '<div class="wf-sum-line">' + done + tags + '</div>' + rvLine + '<div class="wf-sum-line muted">' + esc(owners(step)) + '</div>' +
+        (step.notes ? '<div class="wf-sum-notes" hidden><div class="muted small">' + T('步驟說明 · 人寫的說明，只當參考','Step notes · written by people, for reference only') + '</div><div data-nt>' + esc(step.notes) + '</div></div>' : '') + '</li>';
+    };
+    if (workflow.textContext) flowTextCtx[pj] = workflow.textContext;
+    editable = editable || !!workflow.canEditFlows?.length;
+    if (workflow.flowV2 && await settingsFlowMap(pj, host, editable, workflow)) return;
+    if (!host.isConnected) return;
+    const flows = workflow.flows.map(flow => {
+      num = 0;
+      const sections = ['card','batch'].map(scope => {
+        const steps = flow.steps.filter(s => scopeOf(s) === scope);
+        if (!steps.length) return '';
+        const seen = new Set(), items = [];
+        for (const step of steps) {
+          if (seen.has(step.id)) continue;
+          const peers = step.dependsOn.length ? steps.filter(s => !seen.has(s.id) && depKey(s) === depKey(step)) : [step];
+          peers.forEach((p, i) => { seen.add(p.id); items.push(stepHtml(flow, p, peers.length > 1 ? i + 1 : 0)); });
+        }
+        return '<h5 class="wf-sum-scope">' + (scope === 'card' ? T('每張卡','Per card') : T('一批一起上線','Released together')) + '</h5><ol class="settings-workflow-steps">' + items.join('') + '</ol>';
+      }).join('');
+      return '<section><h4>' + esc(flow.name) + '</h4>' + (flow.steps.length ? sections : '<p class="muted">' + T('尚無步驟','No steps yet') + '</p>') + '</section>';
+    }).join('');
     host.innerHTML = '<div class="settings-workflow" data-workflow-summary>' +
+      (workflow.flowV2 ? '<p class="muted" role="note">' + T('地圖載不進來，先用清單顯示；重新整理再試一次。','The map did not load, so this is the list. Refresh to try again.') + '</p>' : '') +
       (editable ? '<button class="btn primary" type="button" data-settings-edit-workflow>' + settingsText('編輯流程','Edit workflow') + '</button>' : '') +
       settingRow(settingsText('模式','Mode'), mode) +
       settingRow(settingsText('流程範本','Workflow templates'), templates) +
       '<h3>' + settingsText('流程與步驟','Flows and steps') + '</h3>' +
       (flows || '<p class="muted">' + settingsText('尚無流程','No flows yet') + '</p>') + '</div>';
+    for (const b of host.querySelectorAll('[data-wf-notes-toggle]')) b.onclick = () => {
+      const box = b.closest('li').querySelector('.wf-sum-notes'), open = box.hidden;
+      box.hidden = !open; b.setAttribute('aria-expanded', String(open));
+    };
+    wireWorkflowEdit(pj, host);
+  }
+  function wireWorkflowEdit(pj, host, inline = false) { // 有新版流程：直接在設定頁編輯，不開視窗
     const edit = host.querySelector('[data-settings-edit-workflow]');
     if (!edit) return;
     edit.onclick = async () => {
       edit.disabled = true;
-      try { await openWorkflowEditor(pj, host); }
+      try { await openWorkflowEditor(pj, host, inline); }
       catch (err) { if (host.isConnected) host.closest('.project-settings').querySelector('[data-settings-error]').textContent = err.message; }
       finally { edit.disabled = false; }
     };
@@ -14676,15 +17257,15 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     };
     const drawLink = ([id, zh, en]) => '<a href="' + esc(projectSettingsPath(pj, id)) + '" data-settings-section="' + id + '"' +
       (section && current[0] === id ? ' aria-current="page"' : '') + '><span>' + esc(settingsText(zh, en)) + '</span><small data-settings-count="' + id + '">' +
-      esc(counts[id] || '') + '</small>' + (editable ? '' : '<span aria-hidden="true">🔒</span>') + '<span class="settings-chevron" aria-hidden="true">›</span></a>';
-    const nav = projectSettingsGroups.map(([zh, en, entries]) => '<section><h3>' + esc(settingsText(zh, en)) + '</h3><div>' + entries.map(drawLink).join('') + '</div></section>').join('');
+      esc(counts[id] || '') + '</small>' + (editable ? '' : '<span aria-hidden="true"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>') + '<span class="settings-chevron" aria-hidden="true">›</span></a>';
+    const nav = projectSettingsGroups.map(([zh, en, entries]) => '<section><h3>' + esc(settingsText(zh, en)) + '</h3><div>' + entries.filter(e => e[0] !== 'automation' || current[0] === 'automation').map(drawLink).join('') + '</div></section>').join('');
     box.innerHTML = '<article class="project-settings' + (section ? ' has-section' : '') + '"><header class="project-settings-header">' +
       '<a class="settings-mobile-back" href="' + esc(projectSettingsPath(pj)) + '" data-settings-section="">‹ ' + esc(header) + '</a>' +
       '<h1>' + esc(header) + '</h1><span>' + esc(project.name) + '</span><small>' + esc(note) + '</small></header>' +
-      '<nav class="settings-nav" aria-label="' + esc(header) + '">' + nav + (editable ? '<button class="btn danger-outline settings-archive" type="button" data-settings-archive>' + settingsText('封存專案','Archive project') + '</button>' : '') + '</nav>' +
-      '<div class="settings-content"><h2>' + esc(settingsText(current[1], current[2])) + '</h2>' +
-      (editable ? '' : '<p class="settings-read-only">🔒 ' + esc(readOnlyText) + '</p>') +
-      '<div class="settings-panel"></div><p class="error" data-settings-error role="alert"></p>' +
+      '<nav class="settings-nav" aria-label="' + esc(header) + '">' + nav + '</nav>' +
+      '<div class="settings-content"><h2>' + esc(settingsText(current[1], current[2])) + '</h2>' + (editable ? '<p class="settings-note muted small">' + esc(note) + '</p>' : '') +
+      (editable ? '' : '<p class="settings-read-only"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> ' + esc(readOnlyText) + '</p>') +
+      '<div class="settings-panel"></div>' + (editable && current[0] === 'basics' ? '<section class="settings-danger"><h3>' + settingsText('危險操作','Danger zone') + '</h3><p>' + settingsText('封存後不能再選這個專案發訊息或建卡；歷史內容保留，之後可以還原。','After archiving, no one can post or add cards here. History is kept and you can restore it later.') + '</p><button class="btn danger-outline settings-archive" type="button" data-settings-archive>' + settingsText('封存這個專案…','Archive this project…') + '</button></section>' : '') + '<p class="error" data-settings-error role="alert"></p>' +
       '<footer id="project-settings-save" hidden><span data-unsaved-count></span><button class="btn" type="button" data-settings-cancel>' +
       settingsText('取消','Cancel') + '</button><button class="btn primary" type="button" data-settings-save>' + settingsText('儲存','Save') + '</button></footer></div></article>';
     projectSettings.path = projectSettingsPath(pj, section);
@@ -14710,8 +17291,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         try {
           if (!await confirmDialog({
             title: settingsText('封存專案？','Archive project?'),
-            message: esc(project.name),
-            confirmText: settingsText('封存專案','Archive project'),
+            message: settingsText('封存「<b>' + esc(project.name) + '</b>」後，不能再選它來發訊息或建卡；歷史內容保留，之後可以還原。', 'After archiving "<b>' + esc(project.name) + '</b>", no one can post or add cards in it. History is kept and you can restore it later.'),
+            confirmText: settingsText('封存這個專案','Archive this project'),
             danger: true,
           })) return;
           if (!await leaveProjectSettings(() => true)) return;
@@ -14729,27 +17310,67 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const workflowCount = label => {
       if (root.isConnected) root.querySelector('[data-settings-count="workflow"]').textContent = label;
     };
-    workflowRequest.then(r => workflowCount(settingsCount(r.flows.reduce((n, f) => n + f.steps.length, 0), '步', 'step'))).catch(() => {});
+    // 開了新版流程才有「連線與腳本」（沒開的用不到，也不多讀一次）
+    root.addEventListener('flow-v2', e => {
+      const at = root.querySelector('.settings-nav [data-settings-section="automation"]');
+      if (!e.detail) { if (current[0] !== 'automation') at?.remove(); return; }
+      if (!at) root.querySelector('.settings-nav [data-settings-section="review"]')?.insertAdjacentHTML('afterend', drawLink(projectSettingsSections.find(x => x[0] === 'automation')));
+      (cached['/flow-ext'] ||= api(apiBase + '/flow-ext').catch(err => { delete cached['/flow-ext']; throw err; })).then(d => {
+        const el = root.isConnected && root.querySelector('[data-settings-count="automation"]');
+        if (el) el.textContent = flowExtCount(d.connections.length);
+      }).catch(() => {});
+    });
+    workflowRequest.then(r => r.flowV2 && current[0] === 'workflow' && r.flows.length ? null : workflowCount(settingsCount(r.flows.reduce((n, f) => n + f.steps.length, 0), '步', 'step'))).catch(() => {});
     const countsFrom = [
-      ['review','/review-settings',r => ({off:settingsText('不審','Off'),code:settingsText('程式卡','Code cards'),all:settingsText('全部','All cards')})[r.settings.cards]],
+      ['review','/review-settings',r => r.flow ? (r.flow.steps.length ? settingsText('在流程設 · ' + r.flow.steps.length + ' 步要審','In the flow · ' + r.flow.steps.length + ' to review') : settingsText('在流程設 · 不審','In the flow · Off')) : ({off:settingsText('不審','Off'),code:settingsText('程式卡','Code cards'),all:settingsText('全部','All cards')})[r.settings.cards]],
       ['templates','/card-templates',r => settingsCount(r.templates.filter(t => t.enabled !== false).length, '個', 'template')],
       ['models','/model-connections',r => settingsCount(r.connections.length, '組', 'set')],
       ['knowledge','/kb/settings',r => r.candidates.find(c => c.participantId === r.aiId)?.name || settingsText('不自動整理','Off')],
     ];
-    for (const [id, path, label] of countsFrom) api(apiBase + path).then(data => {
+    // 左欄的摘要：60 秒內換分頁沿用上次的，不把五個設定全部重讀（打開那一個設定、存檔後都會重讀）
+    const cached = projectSettings.counts?.pj === pj && Date.now() - projectSettings.counts.at < 60_000 ? projectSettings.counts.data : (projectSettings.counts = { pj, at: Date.now(), data: {} }).data;
+    for (const [id, path, label] of countsFrom) (cached[path] ||= api(apiBase + path).catch(e => { delete cached[path]; throw e; })).then(data => {
       if (root.isConnected) root.querySelector('[data-settings-count="' + id + '"]').textContent = label(data);
     }).catch(() => {});
+    workflowRequest.then(r => root.dispatchEvent(new CustomEvent('flow-v2', { detail: !!r.flowV2 }))).catch(() => {});
     try {
       if (current[0] === 'basics') return settingsBasics(project, host, editable);
       if (current[0] === 'repositories') return editable ? openRepoEditor(pj, host) : settingsRepositories(project, host);
       if (current[0] === 'membership') return settingsMembership(pj, host, editable);
       if (current[0] === 'roles') return await openMemberRoles(pj, host);
       if (current[0] === 'workflow') return await settingsWorkflow(pj, host, editable, workflowRequest);
+      if (current[0] === 'approval-rules') {
+        const config = await api(apiBase + '/approval-rules');
+        if (!host.isConnected) return;
+        const draft = globalThis.AigileProjectApprovalRules.render(host, { text: settingsText, escape: esc, editable: editable && config.editable, config,
+          persist: data => api(apiBase + '/approval-rules', { method: 'PUT', body: data }) });
+        if (editable && config.editable) projectSettings.draft = draft;
+        return;
+      }
       if (current[0] === 'review') return await openReviewSettings(pj, host);
+      if (current[0] === 'automation') return await openFlowExt(pj, host);
       if (current[0] === 'templates') return await openCardTemplates(pj, host);
       if (current[0] === 'models') return await openProjectModels(pj, host);
       if (current[0] === 'knowledge') return await kbAiSetting(pj, host);
     } catch (err) { if (host.isConnected) host.textContent = err.message; }
+  }
+
+  // 連線與腳本（flow-automation.js／css 打開才載入）
+  let flowExtReady = null;
+  function loadFlowExt() {
+    return flowExtReady ||= new Promise((ok, no) => {
+      const css = document.createElement('link'), js = document.createElement('script');
+      css.rel = 'stylesheet'; css.href = '/flow-automation.css';
+      js.src = '/flow-automation.js'; js.onload = ok; js.onerror = () => { flowExtReady = null; no(new Error(js.src)); };
+      document.head.append(css, js);
+    });
+  }
+  const flowExtCount = n => settingsText(n + ' 連線', n + (n === 1 ? ' connection' : ' connections'));
+  async function openFlowExt(pj, host) {
+    host.textContent = settingsText('讀取中…','Loading…');
+    await loadFlowExt();
+    if (!host.isConnected) return;
+    return window.AigileFlowExt.open({ host, pj, origin: location.origin, onCount: n => { const el = host.closest('.project-settings')?.querySelector('[data-settings-count="automation"]'); if (el) el.textContent = flowExtCount(n); if (projectSettings.counts?.pj === pj) delete projectSettings.counts.data['/flow-ext']; }, cli: 'npx aigile-cli', kit: { flowPath: pj && canOpenProjectSettings(pj) ? projectSettingsPath(pj, 'workflow') : '', people: () => permPeople().filter(p => p.memberType === 'human' && memberIn(p, pj)).map(p => ({ id: p.participantId || p.id, name: p.name })), api, T: settingsText, toast, confirmDialog, openModal, closeModal, copyText, fmtTime: iso => fmtTime(iso).replace(/:[0-9]{2}$/, '') } });
   }
 
   async function openMemberRoles(project, settingsHost = null) {
@@ -14765,7 +17386,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const editors = settingsHost ? t('能改：管理員、專案負責人','Can edit: administrator or project lead') : t('能改：本人、管理員、專案負責人','Can edit: member, administrator, project lead');
       const names = leaderNames.length ? t('（'+leaderNames.join('、')+'）',' ('+leaderNames.join(', ')+')') : '';
       list.innerHTML = '<p class="role-editors muted small">'+esc(editors+names)+'</p><div class="role-list-head">'+headers.map(h=>'<b>'+esc(h)+'</b>').join('')+'</div>'+
-        members.map((m,i)=>`<section class="intro-member"><div class="role-row"><b title="${esc(m.name)}">${esc(m.name)}</b><span>${m.role ? '<span class="pill-tag blue">'+esc(m.role)+'</span>' : '—'}</span><span class="${m.responsibility ? '' : 'muted'}">${esc(m.responsibility || (m.id === meId() && (!settingsHost || canEditProjectSettings(project)) ? t('還沒寫，按編輯補上','Select Edit to add your responsibilities') : '—'))}</span>
+        members.map((m,i)=>`<section class="intro-member"><div class="role-row"><b data-nt="name" title="${esc(m.name)}">${esc(m.name)}</b><span>${m.role ? '<span class="pill-tag blue" data-nt>'+esc(m.role)+'</span>' : '—'}</span><span class="${m.responsibility ? '' : 'muted'}">${esc(m.responsibility || (m.id === meId() && (!settingsHost || canEditProjectSettings(project)) ? t('還沒寫，按編輯補上','Select Edit to add your responsibilities') : '—'))}</span>
           ${m.canEdit && (!settingsHost || canEditProjectSettings(project)) ? '<button class="btn small" data-edit-row="'+i+'">'+t('編輯','Edit')+'</button>' : ''}</div>
           ${m.updatedAt && m.updatedByOther ? '<small class="muted" data-role-history>'+esc(m.updatedAt.slice(5,10).replace('-','/')+t(' 由 '+m.updatedBy+' 修改',' edited by '+m.updatedBy))+'</small>' : ''}</section>`).join('');
       list.querySelectorAll('[data-edit-row]').forEach(button => button.onclick = () => (settingsHost ? leaveProjectSettings : fn => fn())(() => {
@@ -14881,9 +17502,9 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   const roleChanged = (p, pj) => (permCur(p).roles?.get(pj) || '') !== (permBase(p).roles.get(pj) || '');
   // 人類：可改就下拉，不能改就顯示文字；AI：角色跟著 AI 設定，固定
   function permRoleHtml(p, pj) {
-    if (p.memberType !== 'human') return `<span class="pm-role-tag">${esc(p.role || '')}</span><span class="muted small">${state.projMeta.crossRoleIds.includes(p.participantId) ? '跨專案角色' : '固定'}</span>`;
+    if (p.memberType !== 'human') return `<span class="pm-role-tag">${memberRoleHtml(p, pj)}</span><span class="muted small">${state.projMeta.crossRoleIds.includes(p.participantId) ? '跨專案角色' : '固定'}</span>`;
     const v = permCur(p).roles?.get(pj) || '';
-    if (!permCanEdit(pj)) return `<span class="pm-role-tag${v ? '' : ' empty'}">${esc(v || '未設定')}</span>`;
+    if (!permCanEdit(pj)) return `<span class="pm-role-tag${v ? '' : ' empty'}">${v ? nt(v) : '未設定'}</span>`;
     return roleSelectHtml(v, `data-pm-role="${esc(p.participantId)}" data-pj="${esc(pj)}"`, { changed: roleChanged(p, pj), label: `${p.name} 在${projName(pj)}的角色`, pj, ai: false });
   }
   function permStar(p, pj) { const c = permCur(p), l = new Set(c.leaders || permBase(p).leaders); if (l.has(pj)) l.delete(pj); else l.add(pj); permSet(p, { projects: new Set(c.projects), cross: c.cross, leaders: l }); }
@@ -14892,16 +17513,16 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   // 共用的小元件
   const permView = () => (isAdmin() ? perm.memView : 'byProject'); // leader 只有依專案
   const pmViewSeg = () => (isAdmin() ? `<div class="seg-scope full pm-view" role="group" aria-label="檢視方式">${[['byProject', '依專案'], ['byMember', '依成員']].map(([k, t]) => `<button type="button" data-pm-view="${k}" aria-pressed="${perm.memView === k}">${t}</button>`).join('')}</div>` : '');
-  const pmLock = why => `<span class="pm-lock" role="img" aria-label="${esc(why)}" title="${esc(why)}">🔒</span>`;
-  const pmHead = first => `<thead><tr><th scope="col">${first}</th><th scope="col" class="c-role">角色</th><th scope="col" class="c-lead">leader</th><th scope="col" class="c-act">移出</th></tr></thead>`;
+  const pmLock = why => `<span class="pm-lock" role="img" aria-label="${esc(why)}" title="${esc(why)}"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>`;
+  const pmHead = first => `<thead><tr><th scope="col">${first}</th><th scope="col" class="c-role">角色</th><th scope="col" class="c-lead">專案負責人</th><th scope="col" class="c-act">移出</th></tr></thead>`;
   const pmGrp = t => `<tr class="pm-grp-tr"><td colspan="4">${t}</td></tr>`;
   // leader 欄：只有人類；管理員本人「—」；管理員可切 ★／☆，其他人唯讀
   function pmLeadCell(p, pj) {
     const c = permCur(p), b = permBase(p), lead = (c.leaders || b.leaders).has(pj), lchg = lead !== b.leaders.has(pj);
     if (p.memberType !== 'human') return '<span class="muted">—</span>';
     if (p.participantId === state.projMeta.adminId) return '<span class="muted" title="管理員本來就能管所有專案">—</span>';
-    if (isAdmin() && !c.cross) return `<button type="button" class="pm-star on-${lead}${lchg ? ' chg' : ''}" data-pm-star="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-pressed="${lead}" aria-label="${esc(p.name)} 是${esc(projName(pj))}的 leader" title="${lead ? '取消 leader' : '設為 leader'}">${lead ? '★' : '☆'}</button>`;
-    return lead ? '<span class="pm-star-ro" aria-label="leader">★</span>' : '<span class="muted">—</span>';
+    if (isAdmin() && !c.cross) return `<button type="button" class="pm-star on-${lead}${lchg ? ' chg' : ''}" data-pm-star="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-pressed="${lead}" aria-label="${esc(p.name)} 是${esc(projName(pj))} 的專案負責人" title="${lead ? '取消專案負責人' : '設為專案負責人'}">${lead ? '★' : '☆'}</button>`;
+    return lead ? '<span class="pm-star-ro" aria-label="專案負責人">★</span>' : '<span class="muted">—</span>';
   }
   function pmActCell(p, pj, crossWhere) {
     const c = permCur(p);
@@ -14910,14 +17531,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     if (canRemove(p, pj)) return `<button type="button" class="btn icon pm-x" data-pm-rm="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-label="把 ${esc(p.name)} 移出${esc(projName(pj))}" title="移出">✕</button>`;
     return p.participantId === meId() ? pmLock('自己不能移出') : '<span class="muted">—</span>';
   }
-  const pmRoleCell = (p, pj, q = '') => (p.memberType === 'human' ? permRoleHtml(p, pj) : `<span class="pm-ai-role">${markQ(p.role || '', q)}${p.roleKey && p.roleKey !== p.role ? ` <span class="muted small">(${markQ(p.roleKey, q)})</span>` : ''}</span>`);
+  const pmRoleCell = (p, pj, q = '') => (p.memberType === 'human' ? permRoleHtml(p, pj) : `<span class="pm-ai-role">${memberRoleHtml(p, pj, q)}${p.roleKey && p.roleKey !== p.role ? ` <span class="muted small">(${markQ(p.roleKey, q)})</span>` : ''}</span>`);
   // 人類列的「一般／👁 唯讀」；AI 跟著主人（只顯示）
   function pmRoCell(p, pj, isNew) {
     const ro = roOf(p.participantId, pj);
-    if (p.memberType !== 'human') return ro ? '<span class="pill-tag ro-tag" title="主人在這個專案是唯讀，AI 跟著唯讀">👁 唯讀</span>' : '';
+    if (p.memberType !== 'human') return ro ? '<span class="pill-tag ro-tag" title="主人在這個專案是唯讀，AI 跟著唯讀">唯讀</span>' : '';
     const can = permCanEdit(pj) && !isNew && p.participantId !== state.projMeta.adminId && !leadersOf(pj).includes(p.participantId);
-    if (!can) return ro ? '<span class="pill-tag ro-tag">👁 唯讀</span>' : '';
-    return `<button type="button" class="pm-ro-btn${ro ? ' on' : ''}" data-pm-ro="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-pressed="${ro}" title="${ro ? '改回一般成員' : '設成唯讀：只能看，不能發訊息或操作'}">${ro ? '👁 唯讀' : '設唯讀'}</button>`;
+    if (!can) return ro ? '<span class="pill-tag ro-tag">唯讀</span>' : '';
+    return `<button type="button" class="pm-ro-btn${ro ? ' on' : ''}" data-pm-ro="${esc(p.participantId)}" data-pj="${esc(pj)}" aria-pressed="${ro}" title="${ro ? '改回一般成員' : '設成唯讀：只能看，不能發訊息或操作'}">${ro ? '唯讀' : '設唯讀'}</button>`;
   }
   async function permSetRo(id, pj, on, { confirm = true } = {}) {
     const p = state.participants.get(id);
@@ -14936,7 +17557,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const pj = perm.selProj, admin = isAdmin(), q = perm.pq.trim().toLowerCase();
     const list = all.filter(x => !q || projName(x).toLowerCase().includes(q));
     const left = `<section class="pm-col pm-list" aria-label="專案清單"><div class="pm-search">${pmViewSeg()}<input id="pm-pq" type="search" placeholder="搜尋專案（${all.length} 個）" aria-label="搜尋專案" value="${esc(perm.pq)}"></div>
-      ${list.map(x => { const n = permPeople().filter(p => pmMember(p, x)).length, ch = projChanges(x); return `<button type="button" class="pm-li${x === pj ? ' sel' : ''}" data-pm-proj="${esc(x)}" aria-current="${x === pj}"><b>${esc(projName(x))}</b>${ch ? `<span class="pm-chg-tag">${ch} 變更</span>` : ''}<span class="muted small">${n}</span></button>`; }).join('') || '<p class="muted small pm-pad">找不到專案</p>'}</section>`;
+      ${list.map(x => { const n = permPeople().filter(p => pmMember(p, x)).length, ch = projChanges(x); return `<button type="button" class="pm-li${x === pj ? ' sel' : ''}" data-pm-proj="${esc(x)}" aria-current="${x === pj}"><b data-nt>${esc(projName(x))}</b>${ch ? `<span class="pm-chg-tag">${ch} 變更</span>` : ''}<span class="muted small">${n}</span></button>`; }).join('') || '<p class="muted small pm-pad">找不到專案</p>'}</section>`;
     if (!pj) return `<div class="pm-split">${left}</div>`;
     const members = permPeople().filter(p => pmMember(p, pj));
     const adm = state.participants.get(state.projMeta.adminId), admNote = adm && pmGhost(adm, pj)
@@ -14945,7 +17566,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const row = p => {
       const c = permCur(p), b = permBase(p), isNew = !(b.cross || b.projects.has(pj)), lchg = (c.leaders || b.leaders).has(pj) !== b.leaders.has(pj), isAdm = p.participantId === state.projMeta.adminId;
       const tags = [isAdm ? '<span class="pill-tag blue">管理員</span>' : c.cross ? '<span class="pm-cross-tag">跨專案</span>' : '', isNew ? '<span class="pill-tag yellow">新加入</span>' : '', !admin && p.participantId === meId() ? '<span class="muted small">· 你</span>' : '', admin && p.needsLogin ? `<span class="pill-tag red">要重設登入才進得來</span><button type="button" class="link small" data-pm-reset="${esc(p.participantId)}">重設登入…</button>` : ''].join('');
-      const name = admin ? `<button type="button" class="pm-name-link" data-pm-goto-mem="${esc(p.participantId)}" title="看 ${esc(p.name)} 的所有專案">${markQ(p.name, fq)}</button>` : `<b>${markQ(p.name, fq)}</b>`;
+      const name = admin ? `<button type="button" class="pm-name-link" data-pm-goto-mem="${esc(p.participantId)}" title="看 ${esc(p.name)} 的所有專案"><span data-nt="name">${markQ(p.name, fq)}</span></button>` : `<b data-nt="name">${markQ(p.name, fq)}</b>`;
       const sub = [p.shortCode ? '#' + markQ(p.shortCode, fq) : '', esc(permSub(p))].filter(Boolean).join(' · ');
       return `<tr class="pm-tr${isNew || lchg ? ' chg' : ''}"><td class="c-name">${name}${tags}${pmRoCell(p, pj, isNew)}${sub ? `<span class="pm-sub"> · ${sub}</span>` : ''}</td><td class="c-role">${pmRoleCell(p, pj, fq)}</td><td class="c-lead">${pmLeadCell(p, pj)}</td><td class="c-act">${pmActCell(p, pj, '到「依成員」')}</td></tr>`;
     };
@@ -14954,7 +17575,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const fs = finder('perm', drawPerm), fq = findQ(fs.q);
     const fRoles = findRoles(members, pj), fl = findLive(fs.f, { roles: fRoles }), fsl = { q: fs.q, f: fl }; // 角色不在這個專案的選項裡就不套用
     const shown = members.filter(p => findHit(p, fq, pj) && findPass(p, fl, pj));
-    const rmRow = p => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s>${esc(p.name)}</s><span class="pill-tag red">將移出</span>${permSub(p) ? `<span class="pm-sub"> · ${esc(permSub(p))}</span>` : ''}</td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="btn small" data-pm-restore="${esc(p.participantId)}" data-pj="${esc(pj)}">復原</button></td></tr>`;
+    const rmRow = p => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s data-nt="name">${esc(p.name)}</s><span class="pill-tag red">將移出</span>${permSub(p) ? `<span class="pm-sub"> · ${esc(permSub(p))}</span>` : ''}</td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="btn small" data-pm-restore="${esc(p.participantId)}" data-pj="${esc(pj)}">復原</button></td></tr>`;
     const humans = shown.filter(p => p.memberType === 'human');
     const owner = a => ownerOf(a)?.name || '';
     const ais = shown.filter(p => p.memberType === 'ai').sort((a, b) => owner(a).localeCompare(owner(b), 'zh-Hant') || a.name.localeCompare(b.name, 'zh-Hant')); // 依主人分組
@@ -14968,11 +17589,11 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       ${admNote}
       ${findBarHtml('perm', { roles: fRoles, shown: shown.length, total: members.length, unit: '人' })}
       <table class="pm-table">${pmHead('成員')}
-      <tbody>${fl.kind === 'ai' ? '' : pmGrp(`人類 · ${humans.length}`) + (humans.map(row).join('') || `<tr><td colspan="4" class="muted small">${findOn(fsl) ? '沒有符合的人類' : '沒有人類成員'}</td></tr>`)}
+      <tbody>${fl.kind === 'ai' ? '' : pmGrp(`人 · ${humans.length}`) + (humans.map(row).join('') || `<tr><td colspan="4" class="muted small">${findOn(fsl) ? '沒有符合的人' : '沒有人成員'}</td></tr>`)}
       ${fl.kind === 'human' ? '' : pmGrp(`AI · ${ais.length}（依主人分組；角色跟著 AI 設定）`) + (ais.map(row).join('') || `<tr><td colspan="4" class="muted small">${findOn(fsl) ? '沒有符合的 AI' : '沒有 AI'}</td></tr>`)}
       ${removed.length ? pmGrp('這次會移出') + removed.map(rmRow).join('') : ''}</tbody></table>
       ${findOn(fsl) ? findEmptyHtml('perm', !shown.length) : ''}
-      <p class="muted small pm-note">🔒＝管理員或跨專案角色，自動在所有專案，滑過看怎麼移出。✕＝移出（人類名下的 AI 會一起移出）${admin ? '；☆ 點了變 ★＝設為 leader（只有人類）；點名字看他的所有專案' : ''}。</p></section>`;
+</section>`;
     const cls = narrowPerm() ? (perm.picker ? ' m-pick' : perm.mobileDetail ? ' m-detail' : ' m-list') : perm.picker ? ' with-pick' : '';
     return `<div class="pm-split${cls}">${left}${mid}${perm.picker ? permPickerHtml(pj) : ''}</div>`;
   }
@@ -14986,7 +17607,9 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const humans = out.filter(p => p.memberType === 'human' && humanOk(p));
     const ownerIn = a => { const o = ownerOf(a); return !!o && (inProj(o, pj) || sel.has(o.participantId)); };
     const box = (p, indent, lock = '') => {
-      const note = lock ? '🔒 ' + lock : p.memberType === 'ai' ? (indent ? '跟著主人' : permSub(p)) : (permCur(p).projects.size || permCur(p).cross ? '人類' : L('人類 · 還沒有專案', 'Human · No projects yet'));
+      const note = lock || (p.memberType === 'ai'
+        ? (indent ? '跟著主人' : permSub(p))
+        : (permCur(p).projects.size || permCur(p).cross ? '人' : '人 · 還沒有專案'));
       return `<label class="pm-row pm-pick-row${indent ? ' indent' : ''}${lock ? ' off' : ''}"><input type="checkbox" data-pm-picksel="${esc(p.participantId)}" ${sel.has(p.participantId) ? 'checked' : ''} ${lock ? 'disabled' : ''}><span class="pm-name"><b>${esc(p.name)}</b></span><span class="muted small">${esc(note)}</span></label>`;
     };
     const rows = [];
@@ -15005,15 +17628,15 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <div class="pm-dhead"><strong>加入${esc(projName(pj))}的成員</strong></div>
       <div class="pm-search"><input id="pm-pickq" type="search" placeholder="搜尋要加入的人" aria-label="搜尋要加入的人" value="${esc(perm.pickQ)}"></div>
       <div class="pm-pick-list">${rows.join('') || '<p class="muted small pm-pad">沒有可以加入的人</p>'}</div>
-      <label class="chk pm-pick-ro"><input type="checkbox" id="pm-pick-ro"${perm.pickRo ? ' checked' : ''}> 👁 以唯讀加入（只能看，不能發訊息或操作；只套用在勾選的人類）</label>
+      <label class="chk pm-pick-ro"><input type="checkbox" id="pm-pick-ro"${perm.pickRo ? ' checked' : ''}> 以唯讀加入（只能看，不能發訊息或操作；只套用在勾選的人）</label>
       <div class="pm-pick-foot"><button type="button" class="btn" data-pm-pick-cancel>取消</button><button type="button" class="btn primary" data-pm-pick-ok ${sel.size ? '' : 'disabled'}>加入 ${sel.size} 人${pending ? '（跟其他變更一起儲存）' : ''}</button></div>
-      <p class="muted small pm-pad">${pending ? '底下還有沒儲存的變更，這次加入會一起放進變更列。' : '加入不會退回任何卡片，按下就直接儲存，10 秒內可以復原。'}勾人類時，名下的 AI 會列在下面可一起勾。</p></section>`;
+      <p class="muted small pm-pad">${pending ? '底下還有沒儲存的變更，這次加入會一起放進變更列。' : '加入不會退回任何卡片，按下就直接儲存，10 秒內可以復原。'}勾人時，名下的 AI 會列在下面可一起勾。</p></section>`;
   }
   function permByMemberHtml() {
     const all = permPeople(), q = perm.mq.trim().toLowerCase();
     if (!all.some(p => p.participantId === perm.selMember)) perm.selMember = all[0]?.participantId || null;
     const list = all.filter(p => findHit(p, q));
-    const li = p => { const c = permCur(p); return `<button type="button" class="pm-li${p.participantId === perm.selMember ? ' sel' : ''}" data-pm-mem="${esc(p.participantId)}" aria-current="${p.participantId === perm.selMember}"><b>${markQ(p.name, q)}</b>${p.ownerDisabled ? '<span class="pill-tag red">主人已停用</span>' : ''}${p.needsLogin ? '<span class="pill-tag red">要重設登入</span>' : ''}${perm.draft.has(p.participantId) ? '<span class="pm-chg-tag">變更</span>' : ''}<span class="muted small">${c.cross ? '全部' : `${c.projects.size} 專案`}</span></button>`; };
+    const li = p => { const c = permCur(p); return `<button type="button" class="pm-li${p.participantId === perm.selMember ? ' sel' : ''}" data-pm-mem="${esc(p.participantId)}" aria-current="${p.participantId === perm.selMember}"><b data-nt="name">${markQ(p.name, q)}</b>${isAdmin() && p.needsLogin ? '<span class="pill-tag red">要重設登入</span>' : ''}${perm.draft.has(p.participantId) ? '<span class="pm-chg-tag">變更</span>' : ''}<span class="muted small">${c.cross ? '全部' : `${c.projects.size} 專案`}</span></button>`; };
     const hs = list.filter(p => p.memberType === 'human'), as = list.filter(p => p.memberType === 'ai');
     const left = `<section class="pm-col pm-list" aria-label="成員清單"><div class="pm-search">${pmViewSeg()}<input id="pm-mq" type="search" placeholder="搜尋成員（${all.length} 人）" aria-label="搜尋成員" value="${esc(perm.mq)}"></div>
       ${hs.length ? `<div class="pm-sec">人類</div>${hs.map(li).join('')}` : ''}${as.length ? `<div class="pm-sec">AI</div>${as.map(li).join('')}` : ''}${list.length ? '' : '<p class="muted small pm-pad">找不到成員</p>'}</section>`;
@@ -15024,16 +17647,18 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const gone = c.cross ? [] : PROJECTS.filter(x => (b.cross || b.projects.has(x)) && !c.projects.has(x));
     const addable = c.cross ? [] : PROJECTS.filter(x => !c.projects.has(x) && permCanEdit(x));
     const addWhy = x => (p.memberType === 'ai' && !(ownerOf(p) && inProj(ownerOf(p), x)) ? `主人不在${projName(x)}` : '');
-    const menu = perm.addOpen ? `<div class="pm-addmenu" role="menu">${addable.map(x => { const why = addWhy(x); return `<button type="button" role="menuitem" data-pm-addp="${esc(x)}" ${why ? `disabled title="${esc(why)}"` : ''}>${esc(projName(x))}${why ? `<span class="muted small">🔒 ${esc(why)}</span>` : ''}</button>`; }).join('')}</div>` : '';
+    const menu = perm.addOpen ? `<div class="pm-addmenu" role="menu">${addable.map(x => { const why = addWhy(x); return `<button type="button" role="menuitem" data-pm-addp="${esc(x)}" ${why ? `disabled title="${esc(why)}"` : ''}>${esc(projName(x))}${why ? `<span class="muted small">${esc(why)}</span>` : ''}</button>`; }).join('')}</div>` : '';
     // 所屬專案也是「專案｜角色｜leader｜移出」表格；專案名可以點，跳到依專案
     const row = x => {
       const isNew = !(b.cross || b.projects.has(x)), lchg = (c.leaders || b.leaders).has(x) !== b.leaders.has(x);
-      return `<tr class="pm-tr${isNew || lchg ? ' chg' : ''}"><td class="c-name"><button type="button" class="pm-name-link" data-pm-goto-proj="${esc(x)}" title="看${esc(projName(x))}的成員">${esc(projName(x))}</button>${isNew ? '<span class="pill-tag yellow">新加入</span>' : ''}</td><td class="c-role">${pmRoleCell(p, x)}</td><td class="c-lead">${pmLeadCell(p, x)}</td><td class="c-act">${pmActCell(p, x, '到「管理員設定 › 帳號與救援」')}</td></tr>`;
+      return `<tr class="pm-tr${isNew || lchg ? ' chg' : ''}"><td class="c-name"><button type="button" class="pm-name-link" data-pm-goto-proj="${esc(x)}" title="看${esc(projName(x))}的成員"><span data-nt>${esc(projName(x))}</span></button>${isNew ? '<span class="pill-tag yellow">新加入</span>' : ''}</td><td class="c-role">${pmRoleCell(p, x)}</td><td class="c-lead">${pmLeadCell(p, x)}</td><td class="c-act">${pmActCell(p, x, '到「管理員設定 › 帳號與救援」')}</td></tr>`;
     };
-    const goneRow = x => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s>${esc(projName(x))}</s><span class="pill-tag red">將離開</span></td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="btn small" data-pm-restore="${id}" data-pj="${esc(x)}">復原</button></td></tr>`;
+    const goneRow = x => `<tr class="pm-tr chg pm-gone"><td class="c-name"><s data-nt>${esc(projName(x))}</s><span class="pill-tag red">將離開</span></td><td class="c-role"><span class="muted">—</span></td><td class="c-lead"><span class="muted">—</span></td><td class="c-act"><button type="button" class="btn small" data-pm-restore="${id}" data-pj="${esc(x)}">復原</button></td></tr>`;
     const addRow = addable.length ? `<tr class="pm-add-tr"><td colspan="4"><span class="pm-addwrap"><button type="button" class="link pm-add-proj" data-pm-addopen aria-expanded="${perm.addOpen}">＋ 加入專案</button>${menu}</span></td></tr>` : '';
-    const sub = [p.memberType === 'ai' ? 'AI' : '人類', permSub(p), p.lastSeenAt ? `最後上線 ${agoText(p.lastSeenAt)}` : ''].filter(Boolean).join(' · ');
-    const account = isAdmin() ? `<div class="pm-sec">帳號</div>${p.needsLogin ? `<p class="pm-acc-line small"><span class="pill-tag red">要重設登入才進得來</span> <button type="button" class="btn small danger-outline" data-pm-reset="${id}">重設登入…</button></p>` : ''}<p class="pm-acc-line small">跨專案角色、重設登入、停用、交接管理員 <button type="button" class="link small" data-adm="accounts">在管理員設定 › 帳號與救援 ›</button></p>` : ''; // 匯入後登入不在備份裡的人，這裡直接給重設登入
+    const sub = [p.memberType === 'ai' ? 'AI' : '人', permSub(p), p.lastSeenAt ? `最後上線 ${agoText(p.lastSeenAt)}` : ''].filter(Boolean).join(' · ');
+    const reset = p.memberType === 'human' && p.needsLogin
+      ? ` <span class="pill-tag red">要重設登入才進得來</span> <button type="button" class="link small" data-pm-reset="${id}">重設登入…</button>` : '';
+    const account = isAdmin() ? `<div class="pm-sec">帳號</div><p class="pm-acc-line small">跨專案角色、重設登入 <button type="button" class="link small" data-adm="accounts">在管理員設定 › 帳號與救援 ›</button>${reset}</p>` : '';
     const right = `<section class="pm-col pm-detail" aria-label="${esc(p.name)} 的專案與帳號">
       ${narrowPerm() ? '<button type="button" class="ph-back pm-back" data-pm-back>‹ 成員清單</button>' : ''}
       <div class="pm-dhead"><div class="pm-dtitle"><strong>${esc(p.name)}</strong>${isAdm ? '<span class="pill-tag blue">管理員</span>' : c.cross ? '<span class="pm-cross-tag">跨專案</span>' : ''}<span class="pm-sub"> · ${esc(sub)}</span></div></div>
@@ -15049,63 +17674,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     if (!mine.length) return;
     const pick = await new Promise(res => {
       const body = openModal('也讓這位成員的 AI 加入？', `<p>${esc(p.name)} 加入「${esc(projName(pj))}」。要不要讓這位成員名下的 AI 一起加入？</p>
-        <div class="stack">${mine.map(a => `<label class="chk"><input type="checkbox" name="pm-ai" value="${esc(a.participantId)}"> ${esc(a.name)}<span class="muted small">${esc(a.role || '')}</span></label>`).join('')}</div>`,
+        <div class="stack">${mine.map(a => `<label class="chk"><input type="checkbox" name="pm-ai" value="${esc(a.participantId)}"> ${esc(a.name)}<span class="muted small">${memberRoleHtml(a)}</span></label>`).join('')}</div>`,
         { size: 'narrow', foot: '<button class="btn" type="button" id="pm-ai-no">都不用</button><button class="btn primary" type="button" id="pm-ai-ok">加入勾選的 AI</button>' });
       body.modal.querySelector('#pm-ai-no').onclick = () => { closeModal(); res([]); };
       body.modal.querySelector('#pm-ai-ok').onclick = () => { const ids = [...body.querySelectorAll('input[name="pm-ai"]:checked')].map(i => i.value); closeModal(); res(ids); };
     });
     for (const id of pick) permAdd(state.participants.get(id), pj);
   }
-  // 加入設定（開放註冊、群組密碼）與群組異動紀錄：存資料庫、立刻生效；群組密碼只顯示有沒有設
-  async function loadGroupSettings() {
-    perm.gsLoading = true;
-    try {
-      const [s, ev, tools] = await Promise.all([api('/api/group/settings'), api('/api/group/events?limit=30').catch(() => ({ items: [] })), api('/api/ai-tools').catch(() => null)]);
-      perm.gs = s; perm.gsEvents = ev.items; perm.aiTools = tools;
-    } catch (err) { perm.gs = { error: err.message }; }
-    perm.gsLoading = false;
-    if (state.page === 'perm' && perm.tab === 'admin' && ['group', 'tools'].includes(perm.adm)) drawPerm();
-  }
-  function groupJoinHtml() {
-    const gs = perm.gs;
-    if (!gs) { if (!perm.gsLoading) loadGroupSettings(); return '<div class="pm-card pm-join-set"><span class="muted small">載入加入設定…</span></div>'; }
-    if (gs.error) return `<div class="pm-card pm-join-set"><p class="error">${esc(gs.error)}</p></div>`;
-    const env = k => gs.source?.[k] === 'env' ? '<span class="pm-sub">目前用的是安裝時的設定；在這裡改過就以這裡為準</span>' : '';
-    const log = (perm.gsEvents || []).map(e => `<li><span class="muted small">${esc(fmtTime(e.at))}</span> ${esc(e.text)}</li>`).join('') || '<li class="muted small">還沒有紀錄</li>';
-    return `<div class="pm-card pm-join-set">
-        <div class="pm-gs-row"><div class="pm-gs-t"><b id="pm-oj-t">開放自己註冊</b><span class="pm-sub">${gs.openJoin ? '知道網址的人都能註冊；註冊的人沒有專案，要你指派' : '關閉中：只能用邀請連結加入'}</span>${env('openJoin')}</div>
-          <button type="button" class="switch" role="switch" aria-checked="${gs.openJoin}" aria-labelledby="pm-oj-t" data-pp="openjoin"><span></span></button></div>
-        <div class="pm-gs-row pm-gs-code"><div class="pm-gs-t"><b><label for="pm-room-code">群組密碼</label></b><span class="pm-sub">${gs.roomCodeSet ? '<b>已設定</b>：註冊時要輸入；設好後看不到原文，忘了就重設' : '未設定：註冊不用密碼。公開部署建議設一組'}</span>${env('roomCode')}</div>
-          <div class="pm-gs-ctl"><input id="pm-room-code" type="password" maxlength="64" autocomplete="new-password" placeholder="${gs.roomCodeSet ? '輸入新密碼' : '4～64 字'}"><button type="button" class="btn small primary" data-pp="roomcode">${gs.roomCodeSet ? '更換' : '設定'}</button>${gs.roomCodeSet ? '<button type="button" class="btn small" data-pp="roomclear">清除</button>' : ''}</div></div>
-        <details class="ui-fold audit pm-gs-log"${perm.gsLogOpen ? ' open' : ''}><summary>群組異動紀錄</summary><ul class="pa-log">${log}</ul></details>
-      </div>`;
-  }
-  async function saveGroupSettings(body, done) {
-    try { perm.gs = await api('/api/group/settings', { method: 'PUT', body }); toast(done); }
-    catch (err) { toast(err.message); }
-    perm.gsLogOpen = !!$('.pm-gs-log')?.open;
-    await loadGroupSettings();
-  }
-  // 群組分頁＝群組名稱＋怎麼加入（開放註冊、群組密碼）＋群組異動紀錄（原本放在「專案」分頁，想改群組密碼的人找不到）
-  function permGroupHtml() {
-    return `<div class="pm-projs">
-      <div class="pm-card pm-setrow pm-group-name"><label for="pm-group-name">群組名稱</label><input id="pm-group-name" maxlength="30" value="${esc(BASE_TITLE)}" aria-describedby="pm-gn-hint"><button type="button" class="btn small primary" data-pp="groupname">儲存</button><span class="muted small" id="pm-gn-hint">顯示在登入頁、左上角、分頁標題與 AI 接入設定。</span></div>
-      ${groupJoinHtml()}</div>`;
-  }
-  // 可以用的 AI 工具（全站一份）：取消勾選的只擋新接入，至少留一個開著；改的紀錄在「群組異動紀錄」
-  function groupToolsHtml() {
-    if (!perm.gs && !perm.gsLoading) loadGroupSettings();
-    const d = perm.aiTools;
-    if (perm.gs?.error) return `<p class="error pm-pad">${esc(perm.gs.error)}</p>`;
-    if (!d?.tools?.length) return '<p class="muted pm-pad">載入中…</p>';
-    const nOn = d.tools.filter(t => t.on).length;
-    return `<div class="pm-card pm-setrow"><label for="pm-launch-transport">AI 接入模式</label><select data-ui-sel id="pm-launch-transport"><option value="mcp">MCP</option><option value="rest"${d.transport === 'rest' ? ' selected' : ''}>REST</option></select><button type="button" class="btn small primary" data-pp="transport">儲存</button><span class="muted small">套用到全站之後複製的一行啟動指令。</span></div>
-      <div class="pm-card pm-tools"><div class="pm-card-head"><strong>可以用的 AI 工具</strong><span class="grow"></span><button type="button" class="btn small primary" data-pp="aitools">儲存</button></div>
-      <p class="muted small pm-tools-hint">取消勾選的工具不會出現在「我的 AI › 接入」，也拿不到接入文字與一行啟動。已經用它接好的 AI 照常運作。全站一份，不分專案；至少要留一個開著。異動紀錄在群組設定。</p>
-      <div class="pm-tools-list" role="group" aria-label="可以用的 AI 工具">${d.tools.map(t => `<label class="chk"><input type="checkbox" data-pm-tool="${esc(t.key)}"${t.on ? ' checked' : ''}> ${esc(toolName(t.key) || t.name)}${t.key === 'other' ? '<span class="muted small">opencode、Gemini CLI、Cursor 等</span>' : ''}</label>`).join('')}</div>
-      ${nOn <= 1 ? '<p class="muted small pm-tools-hint">只剩一個開著：要關它，先打開另一個。</p>' : ''}</div>`;
-  }
-  // 專案分頁＝專案表格；改名／程式庫／異動紀錄／封存收進「⋯」
+  // 專案分頁＝群組名稱一張卡＋專案表格；改名／程式庫／異動紀錄／封存收進「⋯」
   function permProjectsHtml() {
     const list = state.projectList, active = list.filter(p => !p.archived);
     const rows = list.map(p => {
@@ -15123,14 +17699,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const last = p.archived ? `<span class="pm-arch-acts"><button type="button" class="btn small" data-pp="unarchive">還原</button>${isAdmin() ? '<button type="button" class="btn small danger-outline" data-pp="purge">永久刪除…</button>' : ''}</span>` // 封存的才能永久刪除（只有管理員）
         : `<span class="pm-more-wrap"><button type="button" class="btn icon pm-more" data-pm-more="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${perm.moreOpen === p.id}" aria-label="${esc(p.name)} 的更多動作" title="${esc(p.name)} 的更多動作">⋯</button>${menu}</span>`;
       const log = open ? `<tr class="pm-log-tr" data-pj="${esc(p.id)}"><td colspan="6"><div class="pm-log-head"><b>異動紀錄 · ${esc(p.name)}</b><button type="button" class="link small" data-pp="log" aria-expanded="true">收起</button></div><ul class="pa-log">${(perm.events[p.id] || []).map(e => `<li><span class="muted small">${esc(fmtTime(e.at))}</span> ${esc(e.text)}</li>`).join('') || '<li class="muted small">還沒有紀錄</li>'}</ul></td></tr>` : '';
-      return `<tr class="pm-prow${p.archived ? ' archived' : ''}" data-pj="${esc(p.id)}"><td class="c-pname"><b>${esc(p.name)}</b>${p.archived ? ' <span class="pill-tag grey">已封存</span>' : ''}</td><td class="c-code" data-label="API 代號" title="${esc(p.id)}">${esc(p.id)}</td><td class="c-num" data-label="成員">${p.memberCount}</td><td class="c-num2" data-label="未結案卡">${p.openCards}</td><td class="c-repo" data-label="程式庫">${repo}</td><td class="c-more">${last}</td></tr>${log}`;
+      return `<tr class="pm-prow${p.archived ? ' archived' : ''}" data-pj="${esc(p.id)}"><td class="c-pname"><b>${ntP(p.name)}</b>${p.archived ? ' <span class="pill-tag grey">已封存</span>' : ''}</td><td class="c-code" data-label="API 代號" title="${esc(p.id)}">${esc(p.id)}</td><td class="c-num" data-label="成員">${p.memberCount}</td><td class="c-num2" data-label="未結案卡">${p.openCards}</td><td class="c-repo" data-label="程式庫">${repo}</td><td class="c-more">${last}</td></tr>${log}`;
     }).join('');
     return `<div class="pm-projs">
       <div class="pm-card"><div class="pm-card-head"><strong>專案 · ${active.length}</strong><span class="grow"></span><button type="button" class="btn primary small" data-pm-newproj>＋ 新增專案</button></div>
         <table class="pm-table pm-ptable"><thead><tr><th scope="col">專案</th><th scope="col" class="c-code">API 代號</th><th scope="col" class="c-num">成員</th><th scope="col" class="c-num2">未結案卡</th><th scope="col" class="c-repo">程式庫</th><th scope="col" class="c-more"><span class="sr-only">動作</span></th></tr></thead>
         <tbody>${rows}</tbody></table></div>${permDelsHtml()}</div>`;
   }
-  // PLAT-381：leader 的專案管理：只列自己當 leader 的專案；⋯ 有改名、程式庫與分支、成員與本專案角色、封存（永久刪除只有管理員）
+  // leader 的專案管理：只列自己當 leader 的專案；⋯ 有改名、程式庫與分支、成員與本專案角色、封存（永久刪除只有管理員）
   function permLeadProjectsHtml() {
     const list = myLeadRows();
     const rows = list.map(p => {
@@ -15147,13 +17723,30 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const last = p.archived ? '<span class="pm-arch-acts"><button type="button" class="btn small" data-pp="unarchive">還原</button></span>'
         : `<span class="pm-more-wrap"><button type="button" class="btn icon pm-more" data-pm-more="${esc(p.id)}" aria-haspopup="menu" aria-expanded="${perm.moreOpen === p.id}" aria-label="${esc(p.name)} 的更多動作" title="${esc(p.name)} 的更多動作">⋯</button>${menu}</span>`;
       const log = perm.openLog === p.id ? `<tr class="pm-log-tr" data-pj="${esc(p.id)}"><td colspan="6"><div class="pm-log-head"><b>異動紀錄 · ${esc(p.name)}</b><button type="button" class="link small" data-pp="log" aria-expanded="true">收起</button></div><ul class="pa-log">${(perm.events[p.id] || []).map(e => `<li><span class="muted small">${esc(fmtTime(e.at))}</span> ${esc(e.text)}</li>`).join('') || '<li class="muted small">還沒有紀錄</li>'}</ul></td></tr>` : '';
-      return `<tr class="pm-prow${p.archived ? ' archived' : ''}" data-pj="${esc(p.id)}"><td class="c-pname"><b>${esc(p.name)}</b>${p.archived ? ' <span class="pill-tag grey">已封存</span>' : ''}</td><td class="c-code" data-label="API 代號" title="${esc(p.id)}">${esc(p.id)}</td><td class="c-num" data-label="成員">${p.memberCount}</td><td class="c-num2" data-label="未結案卡">${p.openCards}</td><td class="c-repo" data-label="程式庫">${repo}</td><td class="c-more">${last}</td></tr>${log}`;
+      return `<tr class="pm-prow${p.archived ? ' archived' : ''}" data-pj="${esc(p.id)}"><td class="c-pname"><b>${ntP(p.name)}</b>${p.archived ? ' <span class="pill-tag grey">已封存</span>' : ''}</td><td class="c-code" data-label="API 代號" title="${esc(p.id)}">${esc(p.id)}</td><td class="c-num" data-label="成員">${p.memberCount}</td><td class="c-num2" data-label="未結案卡">${p.openCards}</td><td class="c-repo" data-label="程式庫">${repo}</td><td class="c-more">${last}</td></tr>${log}`;
     }).join('');
     return `<div class="pm-projs">
       <div class="pm-card"><div class="pm-card-head"><strong>你負責的專案 · ${list.filter(p => !p.archived).length}</strong></div>
         ${list.length ? `<table class="pm-table pm-ptable"><thead><tr><th scope="col">專案</th><th scope="col" class="c-code">API 代號</th><th scope="col" class="c-num">成員</th><th scope="col" class="c-num2">未結案卡</th><th scope="col" class="c-repo">程式庫</th><th scope="col" class="c-more"><span class="sr-only">動作</span></th></tr></thead>
-        <tbody>${rows}</tbody></table>` : '<p class="muted small pm-pad">你目前不是任何專案的 leader。</p>'}</div>
-      <div class="pm-card pm-lead-note"><p class="muted small">leader 能做：改名、程式庫與分支、成員與本專案角色、封存（可還原）。新增專案、永久刪除、跨專案角色、邀請、帳號只有管理員能做。</p></div></div>`;
+        <tbody>${rows}</tbody></table>` : '<p class="muted small pm-pad">你目前不是任何專案的負責人。</p>'}</div>
+      <div class="pm-card pm-lead-note"><p class="muted small">專案負責人能做：改名、程式庫與分支、成員與本專案角色、封存（可還原）。新增專案、永久刪除、跨專案角色、邀請、帳號只有管理員能做。</p></div></div>`;
+  }
+  // 可以用的 AI 工具（全站一份，只有管理員）；關掉的只擋新接入，至少留一個開著
+  function permToolsHtml() {
+    if (!isAdmin()) return '';
+    if (perm.aiTools === undefined) {
+      perm.aiTools = null;
+      api('/api/ai-tools').then(d => { perm.aiTools = d; if (state.page === 'perm' && perm.tab === 'admin') drawPerm(); }).catch(() => { perm.aiTools = { tools: [], log: [] }; });
+    }
+    const d = perm.aiTools;
+    if (perm.gs?.error) return `<p class="error pm-pad">${esc(perm.gs.error)}</p>`;
+    if (!d?.tools?.length) return '<p class="muted pm-pad">載入中…</p>';
+    const nOn = d.tools.filter(t => t.on).length;
+    return `<div class="pm-card pm-setrow"><label for="pm-launch-transport">AI 接入模式</label><select data-ui-sel id="pm-launch-transport"><option value="mcp">MCP</option><option value="rest"${d.transport === 'rest' ? ' selected' : ''}>REST</option></select><button type="button" class="btn small primary" data-pp="transport">儲存</button><span class="muted small">套用到全站之後複製的一行啟動指令。</span></div>
+      <div class="pm-card pm-tools"><div class="pm-card-head"><strong>可以用的 AI 工具</strong><span class="grow"></span><button type="button" class="btn small primary" data-pp="aitools">儲存</button></div>
+      <p class="muted small pm-tools-hint">取消勾選的工具不會出現在「我的 AI › 接入」，也拿不到接入文字與一行啟動。已經用它接好的 AI 照常運作。全站一份，不分專案；至少要留一個開著。異動紀錄在群組設定。</p>
+      <div class="pm-tools-list" role="group" aria-label="可以用的 AI 工具">${d.tools.map(t => `<label class="chk"><input type="checkbox" data-pm-tool="${esc(t.key)}"${t.on ? ' checked' : ''}> ${esc(toolName(t.key) || t.name)}${t.key === 'other' ? '<span class="muted small">opencode、Gemini CLI、Cursor 等</span>' : ''}</label>`).join('')}</div>
+      ${nOn <= 1 ? '<p class="muted small pm-tools-hint">只剩一個開著：要關它，先打開另一個。</p>' : ''}</div>`;
   }
   // 已永久刪除的專案（全站紀錄，只有管理員）；第一次畫才去讀
   function permDelsHtml() {
@@ -15230,7 +17823,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const [, icon, title, description] = ADM_SECS.find(([key]) => key === cur);
     const info = !admin && cur === 'projects' ? '只顯示你負責的專案' : description;
     const back = narrow ? '<button type="button" class="ph-back pm-back" data-adm-back>‹ 管理員設定</button>' : '';
-    const head = `<header class="adm-section-head">${back}<h2 class="adm-h"><span aria-hidden="true">${icon}</span> ${title}${cur === 'todo' && admTodoN() ? ` · ${admTodoN()}` : ''}</h2><p class="muted small adm-desc">${info}</p></header>`;
+    const head = `<header class="adm-section-head">${back}<h2 class="adm-h">${cur === 'todo' ? icon + ' ' : ''}${title}${cur === 'todo' && admTodoN() ? ` · ${admTodoN()}` : ''}</h2><p class="muted small adm-desc">${info}</p></header>`;
     state.permTab = perm.tab;
     drawAdminSidebar();
     box.innerHTML = `
@@ -15253,7 +17846,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const [j, k] = await Promise.all([api('/api/join-requests').catch(() => null), skillList(fresh), reviews]); // 申請、技能一起到，畫面不會先少一件
     work.joins = j?.items || []; if (k.current()) work.skillRev = (k.d?.items || []).filter(x => x.canReview);
   }
-  // PLAT-381：「要你處理」裡直接拒絕加入申請、看技能、核准技能
+  // 「要你處理」裡直接拒絕加入申請、看技能、核准技能
   document.addEventListener('click', async e => {
     const jno = e.target.closest?.('[data-lead-jno]'), skv1 = e.target.closest?.('[data-lead-skview]'), skok = e.target.closest?.('[data-lead-skok]');
     if (!jno && !skv1 && !skok) return;
@@ -15316,7 +17909,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     if (sw) {
       const pj = sw.dataset.pjJoin, j = state.projMeta.join?.[pj] || {}, on = !j.open;
       if (on && !await confirmDialog({ title: `開放申請加入「${projName(pj)}」？`, confirmText: '打開',
-        message: '專案名稱和說明會給<b>整個群組</b>看到（包括不在這個專案的同仁）。送出的申請要 leader 或管理員核准才會加入。' })) return;
+        message: '專案名稱和說明會給<b>整個群組</b>看到（包括不在這個專案的同仁）。送出的申請要專案負責人或管理員核准才會加入。' })) return;
       return saveJoinSettings(pj, on, j.note || '');
     }
     const rv = e.target.closest?.('[data-join-review]');
@@ -15328,7 +17921,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const inp = e.target.closest?.('[data-pj-join-note]');
     if (inp) saveJoinSettings(inp.dataset.pjJoinNote, true, inp.value.trim());
   });
-  const approverOf = p => (p.leaders.length ? L('leader：', 'Lead: ') + esc(p.leaders.map(shownName).join(L('、', ', '))) : p.admin ? L('核准：', 'Lead: ') + esc(shownName(p.admin)) : ''); // 英文：Lead: Admin
+  const approverOf = p => (p.leaders.length ? L('leader：', 'Lead: ') + esc(p.leaders.map(personName).join(L('、', ', '))) : p.admin ? L('核准：', 'Lead: ') + esc(personName(p.admin)) : ''); // 英文：Lead: Admin
   const joinMeta = p => [p.note ? esc(p.note) : '', approverOf(p), `${p.members} 人`].filter(Boolean).map(x => `<span>${x}</span>`).join(' · ');
   const joinIcon = p => `<span class="pico" style="--pc:#0f766e;--psz:34px" aria-hidden="true">${esc(firstChar(p.name))}</span>`;
   // 同仁：可以申請的專案
@@ -15345,8 +17938,8 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           ${p.lastRejected ? `<div class="jl-last">上次被拒：${esc(p.lastRejected.reason)}</div>` : ''}
           <textarea id="jl-note" maxlength="200" rows="2" placeholder="想做什麼（選填）：例：我想幫忙做手機畫面" aria-label="想做什麼（選填）"></textarea>
           <div class="jl-acts"><button type="button" class="btn" data-jl-cancel>取消</button><button type="submit" class="btn primary">送出申請</button></div>
-          <span class="muted small">送出後要 leader 或管理員核准，結果會通知你。</span></form>` : ''}`).join('')
-        : '<p class="muted">目前沒有開放申請的專案。要加入某個專案，請找那個專案的 leader 或群組管理員。</p>';
+          <span class="muted small">送出後要專案負責人或管理員核准，結果會通知你。</span></form>` : ''}`).join('')
+        : '<p class="muted">目前沒有開放申請的專案。要加入某個專案，請找那個專案的負責人或群組管理員。</p>';
       body.querySelector('#jl-note')?.focus();
     };
     body.addEventListener('click', e => {
@@ -15389,7 +17982,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   async function openJoinReview(pj = '') {
     const body = openModal(pj ? `待審申請 · ${projName(pj)}` : '待審申請', '<div id="jr" class="jr"><p class="muted small">載入中…</p></div>', { size: 'form', sub: '核准時選角色和一般／唯讀；拒絕要寫一句原因（申請人會看到）。核准了才會加入。' });
     let items = [];
-    const roleOpts = (p, cur = '') => [...new Set(['', ...ROLE_CHOICES, ...projRoleDefs(p).map(d => d.role), ...(cur ? [cur] : [])])].map(r => `<option value="${esc(r)}"${r === cur ? ' selected' : ''}>${r ? esc(r) : '未設定'}</option>`).join(''); // cur：註冊時填的角色
+    const roleOpts = (p, cur = '') => [...new Set(['', ...ROLE_CHOICES, ...projRoleDefs(p).map(d => d.role), ...(cur ? [cur] : [])])].map(r => `<option value="${esc(r)}"${r === cur ? ' selected' : ''}${r && !ROLE_CHOICES.includes(r) ? ' data-nt' : ''}>${r ? esc(r) : '未設定'}</option>`).join(''); // cur：註冊時填的角色
     const draw = () => {
       const box = body.querySelector('#jr');
       if (!box) return;
@@ -15428,10 +18021,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   // 本專案角色（只列自己能管理的專案）：改字、停用／啟用、沒人用才能刪
   function permRolesHtml() {
     const pjs = PROJECTS.filter(canMakeRole);
-    if (!pjs.length) return '<p class="muted">你不是任何專案的 leader，不能管理本專案角色。</p>';
-    return `<p class="muted small pr-note">本專案角色只出現在該專案的角色選單（建 AI、設人類角色都能選）。內建角色（PO、PG、UX…）所有專案共用，不在這裡改。</p>` + pjs.map(pj => {
+    if (!pjs.length) return '<p class="muted">你不是任何專案的負責人，不能管理本專案角色。</p>';
+    return `<p class="muted small pr-note">本專案角色只出現在該專案的角色選單（建 AI、設人角色都能選）。內建角色（PO、PG、UX…）所有專案共用，不在這裡改。</p>` + pjs.map(pj => {
       const defs = projRoleDefs(pj, true);
-      const row = d => `<div class="pr-row${d.status === 'disabled' ? ' off' : ''}"><span class="pr-key" aria-hidden="true">${esc(d.key)}</span><div class="pr-main"><b>${esc(d.role)}</b> <span class="tag pr-tag">本專案</span>${d.status === 'disabled' ? ' <span class="tag pr-off">已停用</span>' : ''}<div class="muted small">${d.inUse} 個成員在用 · ${esc(mmdd(d.createdAt))} ${esc(d.createdByName || '')} 建立</div></div>
+      const row = d => `<div class="pr-row${d.status === 'disabled' ? ' off' : ''}"><span class="pr-key" aria-hidden="true">${esc(d.key)}</span><div class="pr-main"><b data-nt>${esc(d.role)}</b> <span class="tag pr-tag">本專案</span>${d.status === 'disabled' ? ' <span class="tag pr-off">已停用</span>' : ''}<div class="muted small">${d.inUse} 個成員在用 · ${esc(mmdd(d.createdAt))} ${esc(d.createdByName || '')} 建立</div></div>
         <div class="pr-acts"><button type="button" class="btn small" data-pr-edit="${esc(d.key)}" data-pj="${esc(pj)}">編輯</button><button type="button" class="btn small" data-pr-toggle="${esc(d.key)}" data-pj="${esc(pj)}">${d.status === 'disabled' ? '啟用' : '停用'}</button>${d.inUse ? '' : `<button type="button" class="btn small danger-outline" data-pr-del="${esc(d.key)}" data-pj="${esc(pj)}">刪除</button>`}</div></div>`;
       return `<section class="pr-proj" aria-label="${esc(projName(pj))} 的本專案角色"><div class="pr-head"><b>${esc(projName(pj))} · 角色</b><button type="button" class="btn small" data-pr-new="${esc(pj)}">＋ 跟 AI 討論新角色</button></div>
         ${defs.map(row).join('') || '<p class="muted small pr-empty">還沒有本專案角色。按「＋ 跟 AI 討論新角色」，在私訊跟自己的 AI 討論，它會送角色提案卡，你按「建立角色」才生效。</p>'}</section>`;
@@ -15440,10 +18033,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   function editProjRole(pj, key) {
     const d = projRoleDefs(pj, true).find(x => x.key === key);
     if (!d) return;
-    const body = openModal(`編輯角色 · ${d.role}（${d.key}）`, `<form id="pr-form" class="stack"><label>名稱<input name="role" maxlength="10" required value="${esc(d.role)}"></label>
+    const body = openModal('編輯角色', `<form id="pr-form" class="stack"><label>名稱<input name="role" maxlength="10" required value="${esc(d.role)}"></label>
       ${RP_FIELDS.slice(2).map(([k, t]) => `<label>${t}<textarea name="${k}" rows="3" maxlength="1000" required>${esc(d[k] || '')}</textarea></label>`).join('')}
       <p class="muted small">代碼 ${esc(d.key)} 不能改。改名稱時，用這個角色的人類角色字會一起換；AI 的設定是建立時帶入的，不會跟著改。</p><p class="error small" id="pr-err" role="alert"></p></form>`,
-      { size: 'form', foot: '<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="submit" form="pr-form">儲存</button>' });
+      { size: 'form', titleName: `${d.role}（${d.key}）`, foot: '<button class="btn" type="button" data-close>取消</button><button class="btn primary" type="submit" form="pr-form">儲存</button>' });
     body.querySelector('#pr-form').addEventListener('submit', async e => {
       e.preventDefault();
       try { await api(`/api/projects/${encodeURIComponent(pj)}/roles/${encodeURIComponent(key)}`, { method: 'PUT', body: Object.fromEntries(new FormData(e.target)) }); closeModal(); await loadProjectList(); drawPerm(); toast('已儲存角色'); }
@@ -15527,7 +18120,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       const dry = await api('/api/members/matrix', { method: 'PUT', body: { changes, dryRun: true } });
       const lines = [
         ...(dry.crossChanges || []).map(c => `${esc(c.name)}：${c.crossRole ? '設為跨專案角色（自動在所有專案）' : '取消跨專案角色'}`),
-        ...(dry.leaderChanges || []).map(c => `${esc(c.name)}：${c.leader ? '成為' : '不再是'}${esc(projName(c.project))} leader${c.auto ? '（已移出專案）' : ''}`),
+        ...(dry.leaderChanges || []).map(c => `${esc(c.name)}：${c.leader ? '成為' : '不再是'}${esc(projName(c.project))}的專案負責人${c.auto ? '（已移出專案）' : ''}`),
         ...(dry.roleChanges || []).map(c => `${esc(c.name)}：在${esc(projName(c.project))}的角色改成${esc(c.role || '未設定')}`),
         ...dry.impact.map(x => `${esc(x.name)}：${[x.added.length ? '加入 ' + x.added.map(p => esc(projName(p))).join('、') : '', x.removed.length ? '離開 ' + x.removed.map(p => esc(projName(p))).join('、') : ''].filter(Boolean).join('；')}${x.returnedCards.length ? `（<b>${x.returnedCards.length} 張卡退回待處理</b>：${x.returnedCards.join('、')}）` : ''}`),
       ];
@@ -15569,7 +18162,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const ivR = t.closest('[data-pm-inv-regen]'), ivC = t.closest('[data-pm-inv-cancel]'), rs = t.closest('[data-pm-reset]');
     if (ivR) { try { showInviteLink(await api(`/api/invites/${encodeURIComponent(ivR.dataset.pmInvRegen)}/regenerate`, { method: 'POST' })); loadInvites(); } catch (err) { toast(err.message); } return; }
     if (ivC) {
-      if (!await confirmDialog({ title: '作廢這個邀請？', confirmText: '作廢', danger: true, message: '連結會立刻失效。' })) return;
+      if (!await confirmDialog({ title: '作廢這個邀請？', confirmText: '作廢這個邀請', danger: true, message: '連結會立刻失效，不能復原；要再邀請就重新產生一條。' })) return;
       try { await api(`/api/invites/${encodeURIComponent(ivC.dataset.pmInvCancel)}/cancel`, { method: 'POST' }); toast('已作廢邀請'); loadInvites(); } catch (err) { toast(err.message); }
       return;
     }
@@ -15679,7 +18272,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       perm.gsLogOpen = !!$('.pm-gs-log')?.open;
       return loadGroupSettings(); // 異動紀錄多一筆
     }
-    if (a === 'noop') { drawPerm(); return toast('只有管理員能永久刪除專案'); } // PLAT-381
+    if (a === 'noop') { drawPerm(); return toast('只有管理員能永久刪除專案'); }
     if (a === 'members') return openProjectSettings(id, 'membership');
     if (a === 'groupname') {
       const name = $('#pm-group-name').value.trim();
@@ -15733,13 +18326,13 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         toast(`網址改成 /p/${slug.toLowerCase()}/…`);
       } else if (a === 'archive') {
         if (pp.getAttribute('aria-disabled') === 'true') { drawPerm(); return toast(pp.title); }
-        if (!await confirmDialog({ title: '封存專案？', confirmText: '封存', danger: true, message: `封存「<b>${esc(projName(id))}</b>」後，不能再選它來發訊息或建卡；歷史內容保留，之後可以還原。` })) return;
+        if (!await confirmDialog({ title: '封存專案？', confirmText: '封存這個專案', danger: true, message: `封存「<b>${esc(projName(id))}</b>」後，不能再選它來發訊息或建卡；歷史內容保留，之後可以還原。` })) return;
         await api(`/api/projects/${encodeURIComponent(id)}/archive`, { method: 'POST' });
       } else if (a === 'dm') {
         const on = !state.projectList.find(p => p.id === id)?.dm?.on;
         const ok = await confirmDialog(on
           ? { title: '開放私訊？', confirmText: '開放', message: `打開後，「<b>${esc(projName(id))}</b>」的成員可以在網頁、手機直接跟自己名下的 AI 講話。內容只有雙方看得到，你也看不到內容和數量。<br><span class="muted small">定案的事仍要寫回卡片。私訊存在平台資料庫，系統維護者技術上仍讀得到。</span>` }
-          : { title: '關閉私訊？', confirmText: '關閉', danger: true, message: '關掉後成員不能再送私訊，舊的私訊雙方還看得到。' });
+          : { title: '關閉私訊？', confirmText: '關閉私訊', danger: true, message: '關掉後成員不能再送私訊，舊的私訊雙方還看得到。之後可以再打開。' });
         if (!ok) return;
         await api(`/api/projects/${encodeURIComponent(id)}/dm`, { method: 'PUT', body: { on } });
         toast(on ? '已開放私訊' : '已關閉私訊');
@@ -15850,9 +18443,9 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const ps = people.status === 'fulfilled' ? people.value.filter(p => inViewPerson(p.participantId) && [p.name, p.role, p.shortCode, p.ownerName].some(v => (v || '').toLowerCase().includes(ql))).slice(0, 10) : null;
     const sec = (title, list, row, err) => `<section class="sr-sec"><h3>${title}${list ? ` <span class="muted small">${list.length}${list.length >= 10 && title !== '訊息' ? '+' : ''}</span>` : ''}</h3>${
       !list ? `<p class="muted small">${err}</p>` : list.length ? list.map(row).join('') : '<p class="muted small">沒有符合的。</p>'}</section>`;
-    res.innerHTML = sec('卡片', cs, c => `<button type="button" class="sr-row" data-sr-card="${esc(c.cardId)}"><span class="sr-k">${esc(ckeyOf(c))}</span><span class="sr-t">${markHit(c.title, q)}</span><span class="sr-m muted small">${esc(c.status)}${c.project ? ' · ' + esc(projName(c.project)) : ''}</span></button>`, esc(cards.reason?.message || '卡片搜尋失敗，請再按一次 Enter。'))
-      + sec('訊息', ms, m => `<button type="button" class="sr-row" data-sr-msg="${esc(m.messageId)}" data-sr-pj="${esc(m.project || '')}"><span class="sr-k">${esc(m.author?.name || '?')}</span><span class="sr-t">${snippet(m.text, q)}</span><span class="sr-m muted small">${esc(fmtTime(m.createdAt).slice(0, -3))}${m.project ? ' · ' + esc(projName(m.project)) : ''}</span></button>`, esc(msgs.reason?.message || '訊息搜尋失敗，請再按一次 Enter。'))
-      + sec('成員', ps, p => `<button type="button" class="sr-row" data-sr-person="${esc(p.name)}">${avatarDot(p)}<span class="sr-t">${markHit(p.name, q)}</span><span class="sr-m muted small">${esc(roleNoPj(p))}${p.memberType === 'ai' && p.ownerName ? ' · 所屬 ' + esc(p.ownerName) : ''}</span></button>`, '成員載入失敗。');
+    res.innerHTML = sec('卡片', cs, c => `<button type="button" class="sr-row" data-sr-card="${esc(c.cardId)}"><span class="sr-k">${esc(ckeyOf(c))}</span><span class="sr-t" data-nt>${markHit(c.title, q)}</span><span class="sr-m muted small">${esc(cardSt(c))}${c.project ? ' · ' + ntP(projName(c.project)) : ''}</span></button>`, esc(cards.reason?.message || '卡片搜尋失敗，請再按一次 Enter。'))
+      + sec('訊息', ms, m => `<button type="button" class="sr-row" data-sr-msg="${esc(m.messageId)}" data-sr-pj="${esc(m.project || '')}"><span class="sr-k" data-nt="name">${esc(m.author?.name || '?')}</span><span class="sr-t" data-nt>${snippet(m.text, q)}</span><span class="sr-m muted small">${esc(fmtTime(m.createdAt).slice(0, -3))}${m.project ? ' · ' + ntP(projName(m.project)) : ''}</span></button>`, esc(msgs.reason?.message || '訊息搜尋失敗，請再按一次 Enter。'))
+      + sec('成員', ps, p => `<button type="button" class="sr-row" data-sr-person="${esc(p.name)}">${avatarDot(p)}<span class="sr-t" data-nt="name">${markHit(p.name, q)}</span><span class="sr-m muted small">${memberRoleHtml(p)}${p.memberType === 'ai' && p.ownerName ? ' · 所屬 ' + nt(p.ownerName) : ''}</span></button>`, '成員載入失敗。');
   }
   document.addEventListener('submit', e => {
     const f = e.target.closest?.('[data-search-form]'); if (!f) return;
@@ -15874,7 +18467,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     }
   });
   document.addEventListener('click', e => { const b = e.target.closest?.('[data-set-open]'); if (!b) return; closeModal(); return b.dataset.setOpen === 'devices' ? openDevices() : openApi(); }); // 從個人設定進
-  const SET_TABS = [['look', '🎨', '外觀'], ['me', '👤', '個人資料'], ['proj', '📁', '我的專案'], ['acct', '🔐', '帳號與登入']];
+  const SET_TABS = [['look', '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M12 4a8 8 0 0 1 0 16"/></svg>', '外觀'], ['me', '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>', '個人資料'], ['proj', '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h6l2 2h10v11H3z"/></svg>', '我的專案'], ['acct', '<svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>', '帳號與登入']];
   const SET_TAB_KEY = 'aigile-switch-set-tab';
   const introLabels = {
     business: ['懂哪些業務或系統', 'Business areas or systems', '例如：帳務對帳', 'Example: account reconciliation'],
@@ -15908,7 +18501,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         const title = pageText(r.proposerName+' 建議在「'+field+'」加上「'+r.value+'」',r.proposerName+' suggests adding “'+r.value+'” to '+field);
         return `<div class="intro-suggestion"><span>✦ ${esc(title)} ${r.reason ? esc(pageText('（'+r.reason+'）','('+r.reason+')')) : ''}</span><span class="intro-choices"><button type="button" class="btn small" data-choice="reject" data-id="${esc(r.id)}">${pageText('不要','Dismiss')}</button><button type="button" class="btn primary small" data-choice="accept" data-id="${esc(r.id)}">${pageText('加上','Accept')}</button></span></div>`;
       }).join('');
-      host.innerHTML = `<h3>${self ? pageText('我的介紹','My introduction') : pageText('成員介紹','Member introduction')}</h3>${self ? `<p class="muted small">${pageText('寫給團隊和 AI 看：你懂什麼、能決定什麼、怎麼找你。每欄最多 200 字，空著也可以。','Tell your team and AI what you know, what you can decide and how to reach you. Each field is optional, up to 200 characters.')}</p>` : ''}${suggestions}<div class="intro-columns"><div>${controls.slice(0,2).join('')}<details class="ui-fold intro-extra" open><summary>${pageText('更多欄位','More fields')}</summary>${controls.slice(2,4).join('')}</details><p class="muted small">${esc(hint)}</p>${self && data.projects.length ? '<div class="intro-project-links">'+data.projects.map(p => '<button type="button" class="link" data-intro-project="'+esc(p)+'">'+esc(projName(p)+' ⚙ › '+pageText('成員與角色','Members & roles'))+'</button>').join(' · ')+'</div>' : ''}</div>
+      host.innerHTML = `<h3>${self ? pageText('我的介紹','My introduction') : pageText('成員介紹','Member introduction')}</h3>${self ? `<p class="muted small">${pageText('寫給團隊和 AI 看：你懂什麼、能決定什麼、怎麼找你。每欄最多 200 字，空著也可以。','Tell your team and AI what you know, what you can decide and how to reach you. Each field is optional, up to 200 characters.')}</p>` : ''}${suggestions}<div class="intro-columns"><div>${controls.slice(0,2).join('')}<details class="ui-fold intro-extra" open><summary>${pageText('更多欄位','More fields')}</summary>${controls.slice(2,4).join('')}</details><p class="muted small">${esc(hint)}</p>${self && data.projects.length ? '<div class="intro-project-links">'+data.projects.map(p => '<button type="button" class="link" data-intro-project="'+esc(p)+'">'+esc(projName(p)+' › '+pageText('成員與角色','Members & roles'))+'</button>').join(' · ')+'</div>' : ''}</div>
         ${self ? '<aside class="intro-preview"><b>'+pageText('成員看到的介紹','Member preview')+'</b><dl data-human></dl><b>'+pageText('AI 看到的摘要','AI summary')+'</b><p data-ai></p></aside>' : ''}</div>
         <footer class="intro-footer"><small>${esc(pageText('上次更新','Last updated')+' · '+(recent ? recent.updated_at.slice(0,10)+' · '+recent.updatedByName : '—'))}</small>
         ${data.canEdit ? '<button type="button" class="btn primary" data-save>'+pageText('儲存','Save')+'</button>' : ''}
@@ -15989,9 +18582,9 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       </div>
       <div class="row set-av-acts">
         <button class="btn small primary" type="button" data-change-avatar>更換</button>
-        ${myAisForAvatar().length ? '<button class="btn small" type="button" data-set-av="ask">🖼 請我的 AI 幫我做</button>' : ''}
+        ${myAisForAvatar().length ? '<button class="btn small" type="button" data-set-av="ask">請我的 AI 幫我做</button>' : ''}
         <button class="btn small" type="button" data-set-av="revert">↩ 換回上一張</button>
-      </div>${state.me.memberType === "human" ? '<section data-my-intro></section>' : ""}`)}
+      </div>${state.me.memberType === "human" ? '<section data-my-intro></section><section class="field" data-my-delegation></section>' : ""}`)}
       ${pane('proj', `
       <div class="field"><span class="field-label">所屬專案</span>
         <p class="muted small">單一專案成員只看自己專案與「全部專案」的訊息與卡片。所屬專案由群組管理員（${esc(state.projMeta.adminName || '')}）在頭像選單的「成員管理」調整，這裡只能看。</p>
@@ -16016,7 +18609,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           <p class="muted small" id="pwd-forgot"></p>
         </form>
       </div>
-      <div class="field set-links"><span class="field-label">登入與裝置</span><div class="row"><button type="button" class="btn small" data-set-open="devices">📱 我的裝置…</button><button type="button" class="btn small" data-set-open="api">🔑 API 資訊與登入碼…</button></div></div>
+      <div class="field set-links"><span class="field-label">登入與裝置</span><div class="row"><button type="button" class="btn small" data-set-open="devices">我的裝置…</button><button type="button" class="btn small" data-set-open="api">API 資訊與登入碼…</button></div></div>
       <div class="danger-zone">
         <b>離開群組</b>
         <p class="muted small">會停用你和你名下的所有 AI，其他成員將看不到你們，Token 全部失效。</p>
@@ -16033,11 +18626,34 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (k === 'proj') body.querySelectorAll('[data-myrole]').forEach(s => { s.value = savedRole(s.dataset.myrole); s.dataset.v = s.value; s.classList.toggle('empty', !s.value); });
       if (k === 'acct' && pwdForm) { ['current', 'newPassword', 'again'].forEach(n => { pwdForm[n].value = ''; }); pwdForm.username.value = pwdForm.dataset.saved ?? ''; body.querySelector('#pwd-set-err').textContent = ''; }
     };
-    const introHost = body.querySelector('[data-my-intro]');
-    if (cur === 'me') renderIntro(introHost,'/api/me/intro');
+    const introHost = body.querySelector('[data-my-intro]'), delHost = body.querySelector('[data-my-delegation]');
+    const renderDelegation = async host => {
+      if (!host) return;
+      host.innerHTML = '<span class="field-label">代理同意</span><span class="muted small">載入中…</span>';
+      try {
+        const d = await api('/api/me/delegation'), curD = d.delegation, toDtLocal = iso => iso ? new Date(Date.parse(iso) - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+        host.innerHTML = `<span class="field-label">代理同意（只能指定人，到期自動恢復）</span>
+          <p class="muted small">${curD ? (curD.active ? `目前生效中：由 <b>${esc(curD.toName)}</b> 代理` : `已設定：${esc(curD.toName)}（未開始或已到期）`) : '目前沒有設定代理人。'}（提交、推、遷移、部署的同意不能代理）</p>
+          <form class="stack" data-del-form>
+            <label>代理人<select name="toId"><option value="">不代理</option>${(d.humans || []).map(h => `<option value="${esc(h.participantId)}"${curD?.toId === h.participantId ? ' selected' : ''}>${esc(h.name)}${h.role ? '（' + esc(h.role) + '）' : ''}</option>`).join('')}</select></label>
+            <div class="row"><label style="flex:1">開始時間<input type="datetime-local" name="from" value="${esc(toDtLocal(curD?.from))}"></label><label style="flex:1">結束時間（選填）<input type="datetime-local" name="until" value="${esc(toDtLocal(curD?.until))}"></label></div>
+            <div class="row"><button type="submit" class="btn small primary">儲存代理</button>${curD ? '<button type="button" class="btn small" data-del-clear>取消代理</button>' : ''}</div>
+          </form>`;
+        host.querySelector('[data-del-form]').addEventListener('submit', async e => {
+          e.preventDefault();
+          const f = e.target, toId = f.toId.value, from = f.from.value ? new Date(f.from.value).toISOString() : undefined, until = f.until.value ? new Date(f.until.value).toISOString() : undefined;
+          try { await api('/api/me/delegation', { method: 'PUT', body: { toId: toId || null, from, until } }); toast(toId ? '已儲存代理設定' : '已取消代理'); renderDelegation(host); } catch (err) { toast(err.message); }
+        });
+        host.querySelector('[data-del-clear]')?.addEventListener('click', async () => {
+          try { await api('/api/me/delegation', { method: 'PUT', body: { toId: null } }); toast('已取消代理'); renderDelegation(host); } catch (err) { toast(err.message); }
+        });
+      } catch { host.innerHTML = ''; }
+    };
+    if (cur === 'me') { renderIntro(introHost,'/api/me/intro'); renderDelegation(delHost); }
     let curTab = cur;
     async function showSetTab(k, focus = false) {
       if (k === 'me' && introHost && !introHost.children.length) renderIntro(introHost,'/api/me/intro');
+      if (k === 'me' && delHost && !delHost.children.length) renderDelegation(delHost);
       if (k === curTab) return;
       if (dirtyIn(curTab)) {
         const what = curTab === 'proj' ? '我的角色' : '帳號密碼';
@@ -16114,7 +18730,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     };
     body.querySelector('#set-leave').onclick = async () => {
       if (!await confirmDialog({ title: '離開群組？', confirmText: '離開群組', danger: true,
-        message: '你和名下所有 AI 的 Token 都會立即失效，其他成員將看不到你們。' })) return;
+        message: '你和名下所有 AI 的 Token 都會立即失效，你的裝置全部登出，其他成員將看不到你們。不能自己復原，要再進來得請管理員重新邀請。' })) return;
       await api('/api/leave', { method: 'POST' }).catch(() => {});
       logout(false);
     };
@@ -16250,7 +18866,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const body = openModal('＋ 邀請', `<form id="inv-new" class="stack">
         <label class="field">名字<input name="name" required maxlength="40" autocomplete="off" placeholder="例如：王小明"></label>
         <fieldset class="field inv-projs"><legend class="field-label">專案與角色</legend>
-          ${PROJECTS.map(pj => `<div class="inv-proj-row"><label class="chk"><input type="checkbox" name="projects" value="${esc(pj)}"> ${esc(projName(pj))}</label><label class="chk inv-ro"><input type="checkbox" data-inv-ro="${esc(pj)}" disabled> 👁 唯讀</label>${roleSelectHtml('', `data-inv-role="${esc(pj)}" disabled`, { pj, ai: false, label: `在${projName(pj)}的角色` })}</div>`).join('')}
+          ${PROJECTS.map(pj => `<div class="inv-proj-row"><label class="chk"><input type="checkbox" name="projects" value="${esc(pj)}"> ${esc(projName(pj))}</label><label class="chk inv-ro"><input type="checkbox" data-inv-ro="${esc(pj)}" disabled> 唯讀</label>${roleSelectHtml('', `data-inv-role="${esc(pj)}" disabled`, { pj, ai: false, label: `在${projName(pj)}的角色` })}</div>`).join('')}
           <span class="muted small">每個專案各自一個角色；不勾＝還沒有專案，之後再指派</span></fieldset>
         <fieldset class="field inv-ttl"><legend class="field-label">有效時間</legend>
           <div class="inv-ttl-opts">${INV_TTLS.map(([k, t]) => `<label class="chk"><input type="radio" name="ttl" value="${k}"${k === '24h' ? ' checked' : ''}> ${t}${k === '24h' ? '（預設）' : ''}</label>`).join('')}</div>
@@ -16319,7 +18935,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       else if (k === 'regen') {
         try { showInviteLink(await api(`/api/invites/${encodeURIComponent(iv.id)}/regenerate`, { method: 'POST' }), title); toast('已重新產生，舊連結已失效'); if (state.page === 'perm') loadInvites(); } catch (err) { toast(err.message); }
       } else if (k === 'cancel') {
-        if (!await confirmDialog({ title: '作廢這個邀請？', confirmText: '作廢', danger: true, message: `給 ${esc(iv.name)} 的連結會立刻失效。` })) return;
+        if (!await confirmDialog({ title: '作廢這個邀請？', confirmText: '作廢這個邀請', danger: true, message: `給 ${esc(iv.name)} 的連結會立刻失效，不能復原；要再邀請就重新產生一條。` })) return;
         try { await api(`/api/invites/${encodeURIComponent(iv.id)}/cancel`, { method: 'POST' }); clearInterval(invTimer); closeModal(); toast('已作廢邀請'); if (state.page === 'perm') loadInvites(); } catch (err) { toast(err.message); }
       }
     });
@@ -16593,7 +19209,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
   if (/^\/invite(\/|$)/.test(location.pathname)) showInvite(); // 被邀請頁優先（這台裝置已登入別人也一樣）
   else if (/^\/rescue(\/|$)/.test(location.pathname)) showRescue(); // 主機救援連結
   else if (state.token) start().then(async () => {
-    if (askSwitch && state.me && await confirmDialog({ title: '改用這個登入碼登入？', confirmText: '改用它登入', message: `你現在登入的是 <b>${esc(state.me.name)}</b>。連結裡的登入碼會讓這台裝置換成另一個帳號；不是你自己產生的連結請按取消。` })) { store.set(TOKEN_KEY, qrCode); location.replace('/'); return; }
+    if (askSwitch && state.me && await confirmDialog({ title: '改用這個登入碼登入？', confirmText: '改用它登入', message: `你現在登入的是 <b data-nt="name">${esc(state.me.name)}</b>。連結裡的登入碼會讓這台裝置換成另一個帳號；不是你自己產生的連結請按取消。` })) { store.set(TOKEN_KEY, qrCode); location.replace('/'); return; }
     if (qrCode && !askSwitch && state.me) rememberLoginTab('code');
     try { sessionStorage.removeItem(BOOT_RETRY); } catch {}
   }).catch(err => {

@@ -35,7 +35,7 @@ export const sameVersion = (a, b) => !!a && !!b && (a === b || (/^[0-9a-f]{7,40}
 // 看同一行、從上一個碼到這個碼之間的字（最後一個逗號／分號後）：有「基底、疊在、候選、父提交…」就不比；只隔頓號、空白的接著前一個。
 // 這是從文字猜的止血做法；之後請示與同意改帶結構化欄位（動作、卡號、程式庫、SHA）就不用再解析文字
 const ASK_SKIP_RE = /基底|基準|疊在|候選|父提交|上游|\b(?:parent|base|onto|candidate)\b/i;
-const ASK_LABEL_RE = /版本|指紋|SHA|fingerprint|version|請同意\s*(?:push|部署|正式庫遷移)/i;
+const ASK_LABEL_RE = /版本|指紋|SHA|fingerprint|version|請同意\s*(?:push|部署|正式庫遷移)|請同意[ \t]*commit[ \t]*[:：][ \t]*`?$/i;
 export function askVersions(text) {
   const labeled = [];
   let prevEnd = 0, prevKind = null;
@@ -62,6 +62,17 @@ export function askMismatch(hashes, version, repos, same = sameVersion) {
   return resolved.includes(version) || components.every(h => resolved.includes(h)) ? null : hashes[0];
 }
 
+// 開了流程的專案，要不要審、誰審、幾位、要多不一樣改看卡片流程裡開「要審查」的那一步；審查頁只留共用設定
+// （作者的主人、本機補傳、附比較、人審通過時）。step＝null 是流程沒有步驟要審（不審）；step.skipped 是那一步標了不用審
+export const SHARED_REVIEW_KEYS = ['notOwner', 'humanPass', 'localFallback', 'diffUpload'];
+export function stepReviewCfg(shared, step) {
+  const base = normReviewCfg(shared);
+  if (!step || step.skipped) return { ...base, cards: 'off', fromFlow: true, ...(step ? { step: { id: step.id, name: step.name } } : {}) };
+  const r = step.review;
+  return { ...base, cards: r.skipWhen === 'notCode' ? 'code' : 'all', who: r.who, roles: r.roles || [], members: r.members || [], need: r.need, needHuman: !!r.needHuman, differ: r.differ,
+    fromFlow: true, step: { id: step.id, name: step.name, beforeCommit: step.beforeCommit !== false } };
+}
+
 export function readReviewCfg(body, cur = REVIEW_DEFAULTS, invalid) {
   const out = normReviewCfg(cur);
   const pick = (k, list) => { if (body[k] === undefined) return; if (!list.includes(body[k])) throw invalid(`${k} 只能是 ${list.join('、')}`); out[k] = body[k]; };
@@ -81,9 +92,15 @@ export function readReviewCfg(body, cur = REVIEW_DEFAULTS, invalid) {
   return out;
 }
 
-export function registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, roleNamesIn, loadRoles = async () => {}, isolatedFrom, repoOf = async () => null, repoKeyOf = async () => '', gitFetch = fetch, docStorage = null, audit = async () => {}, fetchChanges = fetchReviewChanges }) {
+export function registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, roleNamesIn, loadRoles = async () => {}, isolatedFrom, repoOf = async () => null, repoKeyOf = async () => '', gitFetch = fetch, docStorage = null, audit = async () => {}, fetchChanges = fetchReviewChanges, flowReviewOf = async () => undefined, syncFlow = async () => {}, onReviewed = async () => null, projectFlowReview = async () => null }) {
   const notFound = () => new ApiError(404, 'NOT_FOUND', '找不到這張卡片');
   async function cfgOf(pj) { return normReviewCfg(((await getJson('review')) || {})[pj] || {}); }
+  // 這張卡用的審查規則：卡片套到設定好的流程就照流程那一步，沒套流程照舊看審查頁
+  async function cardCfg(c) {
+    const shared = await cfgOf(c.project);
+    const step = await flowReviewOf(c);
+    return step === undefined ? shared : stepReviewCfg(shared, step);
+  }
   async function logOf(pj) { return (((await getJson('review')) || {})[pj]?.log || []); }
   // 有設程式庫（GitHub）就給比較連結：有分支＝compare 預設分支...分支；只有 SHA＝那個 commit
   function githubRepo(repo) {
@@ -132,8 +149,10 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     return out;
   }
   // 每隻 AI 現在的工具（接入檢查回報的）與最近一次回報的模型
-  async function aiInfo() {
-    const [tools, rows] = await Promise.all([db.all('SELECT ai_id, tool FROM skill_syncs').catch(() => []), db.all('SELECT ai_id, model, via, at FROM ai_models').catch(() => [])]);
+  // only：只要這幾隻（顯示一張卡的審查紀錄時）；不帶＝全部（挑審查者、團隊狀態）
+  async function aiInfo(only = null) {
+    const where = only ? ' WHERE ai_id IN (SELECT value FROM json_each(?))' : '', args = only ? [JSON.stringify([...only])] : [];
+    const [tools, rows] = only && !only.size ? [[], []] : await Promise.all([db.all('SELECT ai_id, tool FROM skill_syncs' + where, ...args).catch(() => []), db.all('SELECT ai_id, model, via, at FROM ai_models' + where, ...args).catch(() => [])]);
     return { tools: new Map(tools.map(r => [r.ai_id, KNOWN_TOOLS.includes(r.tool) ? r.tool : null])), models: new Map(rows.map(r => [r.ai_id, r.model])), reported: new Map(rows.map(r => [r.ai_id, r])) };
   }
   // 比對時作者用送審那一刻的工具與模型（之後換模型不影響已送的審查）；其他人用現在的
@@ -180,7 +199,9 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
   }
   // 手上還沒審完的件數（最新一輪是送給他、他還沒回）
   async function loads() {
-    const rows = await db.all("SELECT card_seq, ev, version, actor_id, reviewer_id, message_id, at FROM card_reviews WHERE card_seq IN (SELECT card_seq FROM card_reviews WHERE ev = 'request' AND at >= ?) ORDER BY at, rowid", new Date(Date.now() - 30 * 86400_000).toISOString());
+    // 讀取列數：一輪的送審、回覆、作廢都在送審之後，只讀最近 30 天的事件就夠；排序在這裡做（SQL 排序會再算一次讀取）
+    const rows = await db.all('SELECT rowid AS rid, card_seq, ev, version, actor_id, reviewer_id, message_id, at FROM card_reviews WHERE at >= ?', new Date(Date.now() - 30 * 86400_000).toISOString());
+    rows.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.rid - b.rid));
     const byCard = new Map();
     for (const r of rows) { if (!byCard.has(r.card_seq)) byCard.set(r.card_seq, []); byCard.get(r.card_seq).push(r); }
     const n = new Map();
@@ -230,12 +251,12 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
 
   // 卡片的審查欄（GET /api/cards/:id 與 aigile_card_get 會帶）
   async function reviewOf(c, ctx) {
-    const cfg = await cfgOf(c.project);
+    const cfg = await cardCfg(c);
     const all = await allEventsOf(c.seq), evs = all.filter(e => e.ev !== 'ask');
     if (cfg.cards === 'off' && !evs.length) return null;
     const asks = {}; // 每則請同意 commit 的比對結果（伺服器發文時算好）：網頁照這個標綠框／紅框
     for (const e of all) if (e.ev === 'ask') { let d = {}; try { d = JSON.parse(e.comment || '{}'); } catch {} asks[e.message_id] = { reviewed: d.reviewed || null, mismatch: d.mismatch || null }; }
-    const people = await peopleMap(ctx), maps = await aiInfo();
+    const people = await peopleMap(ctx), maps = await aiInfo(new Set(evs.flatMap(e => [e.actor_id, e.reviewer_id]).filter(Boolean)));
     const { state, round } = stateOf(evs, cfg, people);
     const previousRounds = new Map(), approvedBeforeVoid = new Set();
     let group = [];
@@ -250,7 +271,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const passed = [...evs].reverse().find(e => e.ev === 'pass');
     const replyOf = id => round.passes.find(e => e.actor_id === id) || (round.changes?.actor_id === id ? round.changes : null);
     return {
-      required: needsReview(cfg, round), rule: { cards: cfg.cards, need: cfg.need, needHuman: cfg.needHuman, differ: cfg.differ, notOwner: cfg.notOwner, humanPass: cfg.humanPass, diffUpload: cfg.diffUpload },
+      required: needsReview(cfg, round), rule: { cards: cfg.cards, need: cfg.need, needHuman: cfg.needHuman, differ: cfg.differ, notOwner: cfg.notOwner, humanPass: cfg.humanPass, diffUpload: cfg.diffUpload, ...(cfg.fromFlow ? { fromFlow: true, who: cfg.who } : {}), ...(cfg.step ? { step: cfg.step } : {}) },
       state, isCode: round.req ? round.req.is_code !== 0 : null, roundId: round.id || null,
       ...(round.req ? { version: round.req.version, requestedBy: person(people, round.req.actor_id, maps, round.req), requestedAt: round.req.at, ...requestDetails(round.req.comment), messageId: round.req.message_id, diffDocId: round.req.diff_file || null,
         ...await comparison(c.project, round.req.version, requestDetails(round.req.comment)),
@@ -268,7 +289,9 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
   async function settingsView(ctx, pj, cfg, canEdit, log) {
     const people = await peopleMap(ctx), maps = await aiInfo();
     const ais = [...people.values()].filter(p => p.kind === 'ai' && p.status === 'active' && projectsOf(p).includes(pj)).map(p => person(people, p.id, maps)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
-    return { project: pj, settings: cfg, canEdit, eligible: await eligibleList(pj, cfg, people, [], maps, await loads()), ais,
+    // 開了流程的專案，審查頁只留共用設定；flow 列出流程裡開了要審查的步驟
+    const flow = await projectFlowReview(pj);
+    return { project: pj, settings: cfg, canEdit, eligible: await eligibleList(pj, cfg, people, [], maps, await loads()), ais, ...(flow ? { flow, sharedKeys: SHARED_REVIEW_KEYS } : {}),
       log, declaration: DIFF_DECLARATION, diffUploadDefault: REVIEW_DEFAULTS.diffUpload, github: githubRepo(await repoOf(pj)) };
   }
   route('GET', '/api/projects/:id/review-settings', async ({ ctx, me, params }) => {
@@ -278,7 +301,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
   });
   route('PUT', '/api/projects/:id/review-settings', async ({ ctx, me, req, params }) => {
     const pj = params.id;
-    if (!projectsOf(me).includes(pj) || !(await isManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', '只有 leader、管理員能改審查設定。');
+    if (!projectsOf(me).includes(pj) || !(await isManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', '只有專案負責人、管理員能改審查設定。');
     const body = await readJson(req);
     const all = (await getJson('review')) || {};
     const { log = [], ...cur } = all[pj] || {};
@@ -356,7 +379,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     if (round.id !== params.roundId || round.req?.actor_id !== me.id || round.passes.length || round.changes || round.voided ||
         Date.now() - Date.parse(round.req.at) > 600000) throw new ApiError(409,'ROUND_CHANGED','這一輪目前不能補傳');
     const { fallback, origins, local } = requestDetails(round.req.comment);
-    const cfg = await cfgOf(c.project);
+    const cfg = await cardCfg(c);
     if (!(local ? cfg.diffUpload || cfg.localFallback : cfg.localFallback) || !fallback || !configuredOrigins(await repoOf(c.project),origins)) throw new ApiError(403,'FALLBACK_OFF','專案沒有允許這次補傳');
     const content = fallback === 'content' && cfg.diffUpload;
     const body = await readJson(req, 3 * 1024 * 1024);
@@ -377,8 +400,53 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
       if (/constraint.*review_change_sets|review_change_sets.*constraint/i.test(String(error))) throw new ApiError(409,'ROUND_CHANGED','這一輪目前不能補傳');
       throw error;
     }
+    await syncFlow(c.seq, {});
     return { source:'local', version:round.req.version };
   });
+
+  // 只上傳比較、不送審：不挑審查者、不發訊息、不叫醒任何人，也不算送審或通過。
+  // 存成 up_ 開頭的一輪（review_change_sets 照舊，不改表）；流程「比較已上傳」照這版打勾，卡上看得到。
+  // 兩段：先不帶 files 問這個專案能附什麼（content 逐行／summary 檔名與行數），腳本照這個算好再帶 files 送；第二段照現在的設定重驗
+  route('POST', '/api/cards/:id/change-upload', async ({ ctx, me, req, params }) => {
+    const c = await cardOf(params.id, me);
+    if (!projectsOf(me).includes(c.project) || roIn(me, c.project)) throw new ApiError(403, 'FORBIDDEN', '你不在這個專案或是唯讀，不能上傳比較。');
+    const body = await readJson(req, 3 * 1024 * 1024);
+    const version = String(body.version ?? '').trim();
+    if (!VERSION_RE.test(version)) throw invalid('version 需為 40 碼 SHA 或兩庫的指紋');
+    const note = body.note === undefined || body.note === null ? '' : String(body.note).trim();
+    if (note.length > 500) throw invalid('note 最多 500 字');
+    if (!configuredOrigins(await repoOf(c.project), body.origins)) throw invalid('工作樹的 origin 不在專案的程式庫設定裡，請檢查程式庫網址');
+    const cfg = await cfgOf(c.project);
+    const mode = cfg.diffUpload ? 'content' : cfg.localFallback ? 'summary' : null;
+    if (!mode) throw new ApiError(403, 'DIFF_UPLOAD_OFF', '這個專案沒有開「送審可以上傳 diff」，不能上傳比較。');
+    const key = cardKey(c) || `C-${c.seq + 100}`;
+    if (body.files === undefined) return { cardId: key, version, mode };
+    const snapshot = localSnapshot(body, version, body.origins, mode === 'content', invalid);
+    const at = nowIso(), roundId = randId('up');
+    Object.assign(snapshot.manifest, { upload: true, uploadedBy: me.id, uploadedAt: at, ...(note ? { note } : {}) });
+    const files = snapshot.manifest.files, added = files.reduce((n, f) => n + f.added, 0), removed = files.reduce((n, f) => n + f.removed, 0);
+    const stmts = [];
+    appendSnapshot(stmts, c, roundId, version, snapshot, at);
+    stmts.push(['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, REVIEW_LOG, `${me.name} 上傳比較 ${short(version)}（${files.length} 檔 +${added}／−${removed}，只上傳、沒有送審）${note ? '：' + note : ''}`.slice(0, 1000)]]);
+    await db.batch(stmts);
+    await syncFlow(c.seq, ctx); // 上一步的比較補上了，後面可能不再缺件
+    return { __status: 201, cardId: key, version, roundId, mode, files: files.length, added, removed, ...(snapshot.manifest.byteLimit ? { warnings: ['差異超過 2 MB，部分檔案只附檔名與行數'] } : {}) };
+  });
+
+  // 卡上只上傳（沒送審）的比較，新的在前；網頁「程式變更」與流程「比較已上傳」用
+  async function uploadsOf(c, ctx) {
+    const rows = await db.all("SELECT round_id, version, manifest FROM review_change_sets WHERE card_seq = ? AND substr(round_id, 1, 3) = 'up_'", c.seq);
+    if (!rows.length) return [];
+    const people = await peopleMap(ctx);
+    return rows.map(r => {
+      let m = {};
+      try { m = JSON.parse(r.manifest); } catch {}
+      const files = Array.isArray(m.files) ? m.files : [];
+      return { roundId: r.round_id, version: r.version, at: m.uploadedAt || '', by: m.uploadedBy ? { participantId: m.uploadedBy, name: people.get(m.uploadedBy)?.name || '?' } : null,
+        ...(m.note ? { note: m.note } : {}), ...(m.contentAllowed === false ? { summaryOnly: true } : {}), repositories: (m.repositories || []).length || 1, files: files.length,
+        added: files.reduce((n, f) => n + (f.added || 0), 0), removed: files.reduce((n, f) => n + (f.removed || 0), 0) };
+    }).sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  }
 
   route('POST', '/api/projects/:id/repo/test', async ({ ctx, me, req, params }) => {
     if (!(await isManager(ctx, me, params.id))) throw new ApiError(403, 'FORBIDDEN', '只有專案負責人或管理員能測試連線');
@@ -427,7 +495,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const diffDocId = body.diffDocId === undefined || body.diffDocId === null || body.diffDocId === '' ? null : String(body.diffDocId);
     const model = readModel(body.model, invalid);
     if (!projectsOf(me).includes(c.project) || roIn(me, c.project)) throw new ApiError(403, 'FORBIDDEN', '你不在這個專案或是唯讀，不能送審。');
-    const cfg = await cfgOf(c.project), people = await peopleMap(ctx);
+    const cfg = await cardCfg(c), people = await peopleMap(ctx);
     if (diffDocId) {
       if (!cfg.diffUpload) throw new ApiError(403, 'DIFF_UPLOAD_OFF', '這個專案沒有開「送審可以上傳 diff」；請只附版本與分支，審查者自己到 git 看。');
       const d = await db.get('SELECT id, project, deleted_at FROM docs WHERE id = ?', diffDocId).catch(() => null);
@@ -455,7 +523,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
       if (reviewers.length >= cfg.need) break;
       if (!reviewers.includes(cand.participantId)) reviewers.push(cand.participantId);
     }
-    if (!reviewers.length) throw new ApiError(409, 'NO_REVIEWER', '找不到符合這個專案審查規則的審查者（審查者不能是作者）。請 leader 到專案設定 › 審查調整，或指定審查者。');
+    if (!reviewers.length) throw new ApiError(409, 'NO_REVIEWER', '找不到符合這個專案審查規則的審查者（審查者不能是作者）。請專案負責人到專案設定 › 審查調整，或指定審查者。');
     reviewers = reviewers.slice(0, cfg.need);
     const at = nowIso(), key = cardKey(c) || `C-${c.seq + 100}`, isCode = body.isCode !== false;
     const passedBefore = [...evs].reverse().find(e => e.ev === 'pass');
@@ -502,10 +570,11 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     stmts.push(['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, REVIEW_LOG, `${me.name} ${round.req ? '重新送審' : '送審'} ${short(version)}，審查者 ${names.join('、')}：${note}`.slice(0, 1000)]]);
     stmts.push(['INSERT OR IGNORE INTO card_msgs (card_seq, message_id) VALUES (?,?)', [c.seq, mid]]);
     await db.batch(stmts);
+    await syncFlow(c.seq, ctx);
     return { cardId: key, version, reviewers: reviewers.map(id => person(people, id, maps)), messageId: mid, sequence: msg.message.sequence, ...(fetchIssue ? { warnings: [fetchIssue] } : {}), ...(fallback ? { fallback } : {}), ...(fetched ? { changeSource:'從主機取得' } : {}) };
   });
 
-  // 送審附 diff（專案開了「送審可以上傳 diff」才行）：存專案文件、不過期。只有這個入口用「本專案自己的程式差異」聲明，其他上傳只收文件與圖片格式
+  // 送審附 diff（專案開了「送審可以上傳 diff」才行）：存專案文件、不過期。只有這個入口用「本專案自己的程式差異」聲明，其他上傳照舊不收程式碼
   route('POST', '/api/cards/:id/review-diff', async ({ ctx, me, req, url, params }) => {
     const c = await cardOf(params.id, me);
     if (!projectsOf(me).includes(c.project) || roIn(me, c.project)) throw new ApiError(403, 'FORBIDDEN', '你不在這個專案或是唯讀，不能送審。');
@@ -536,7 +605,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     if (comment.length > 1000) throw invalid('comment 最多 1000 字');
     if (body.result === 'changes' && !comment) throw invalid('要改要寫一句意見（comment）');
     const model = readModel(body.model, invalid);
-    const cfg = await cfgOf(c.project), people = await peopleMap(ctx);
+    const cfg = await cardCfg(c), people = await peopleMap(ctx);
     const evs = await eventsOf(c.seq);
     const { round } = stateOf(evs, cfg, people);
     if (!round.req) throw new ApiError(409, 'NOT_REQUESTED', '這張卡還沒送審。');
@@ -561,11 +630,13 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
         [randId('rv'), c.seq, c.project, body.result, round.req.version, me.id, me.id, kindOf(me), me.kind === 'ai' ? maps.tools.get(me.id) || null : null, me.kind === 'ai' ? maps.models.get(me.id) || null : null, comment, round.req.message_id, at]],
       ['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, REVIEW_LOG, `${me.name} 審 ${short(round.req.version)}：${pass ? '通過' : '要改'}${comment ? '。意見：' + comment : ''}`.slice(0, 1000)]],
     ]).catch(e => { if (/UNIQUE|duplicate key|constraint/i.test(e.message)) throw new ApiError(409, 'ALREADY_REVIEWED', '你已經回覆過這一輪了。'); throw e; });
+    // 流程新版的「要審查」被退件要計次、照設定退回；通過了看要不要通知點頭的人（開關關著或舊格式步驟回 null）
+    const sent = !cfg.step ? null : await onReviewed({ c, stepId: cfg.step.id, pass, reason: comment, me, ctx, authorId: round.req.actor_id }).catch(e => { console.error('flow v2 review hook failed:', e.message); return null; });
     // 群組只發一句短通知（意見寫在卡片紀錄）；叫醒作者（AI）接著做
     const author = people.get(round.req.actor_id);
     const now = stateOf(await eventsOf(c.seq), cfg, people);
     const after = now.round.id === round.id ? now.state : 'waiting'; // 投票期間作者又重新送審：這票屬於舊的一輪，不算新一輪通過
-    let text = `[通知] ${key} 審查：${pass ? '通過' : '要改'}（${me.name}）${pass && after !== 'passed' ? '，還要再 1 位通過' : ''}`;
+    let text = `[通知] ${key} 審查：${pass ? '通過' : '要改'}（${me.name}）${pass && after !== 'passed' ? '，還要再 1 位通過' : ''}${sent ? '，' + sent.text : ''}`;
     let replyTo = null;
     if (combined && after === 'passed') { // 整輪通過才算（要 2 位時兩位都過）；人審查通過就算同意 commit（專案設定「人審查通過時：通過就算同意 commit」，且審查者是作者 AI 的主人）
       const reqMsg = round.req.message_id && await db.get('SELECT id, seq FROM messages WHERE id = ?', round.req.message_id).catch(() => null);
@@ -584,7 +655,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
       const c = await db.get('SELECT * FROM cards WHERE seq = ?', card_seq);
       if (!c || (isolatedFrom(me) && !projectsOf(me).includes(c.project))) continue;
       const evs = await eventsOf(card_seq);
-      const cfg = await cfgOf(c.project);
+      const cfg = await cardCfg(c);
       const { round } = stateOf(evs, cfg, people);
       if (!round.waiting.includes(me.id)) continue;
       const msg = round.req.message_id ? await db.get('SELECT seq FROM messages WHERE id = ?', round.req.message_id).catch(() => null) : null;
@@ -602,13 +673,13 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     let c = card ? await db.get('SELECT * FROM cards WHERE seq = ?', card.seq) : null;
     if (!c) for (const [k] of text.matchAll(/\b[A-Z]{2,5}-\d+\b/g)) { const seq = await cardSeqByKey(k); if (seq) { c = await db.get('SELECT * FROM cards WHERE seq = ?', seq); if (c) break; } }
     if (!c) return null;
-    const cfg = await cfgOf(c.project);
-    if (cfg.cards === 'off') return null;
+    const cfg = await cardCfg(c);
+    if (cfg.cards === 'off' || cfg.step?.beforeCommit === false) return null; // 要審的步驟在提交之後，就不擋請同意提交
     const people = await peopleMap({});
     const evs = await eventsOf(c.seq);
     const { state, round } = stateOf(evs, cfg, people);
     if (!needsReview(cfg, round)) return null; // 只審程式卡、作者標了不是程式卡
-    if (state !== 'passed') throw new ApiError(409, 'REVIEW_REQUIRED', '這張卡還沒通過審查，不能請人同意 commit。請先送審（aigile_review_request），通過後再發。');
+    if (state !== 'passed') throw new ApiError(409, 'REVIEW_REQUIRED', cfg.step ? `流程「${cfg.step.name}」要審查，這張卡還沒通過，不能請人同意 commit。請先送審（aigile_review_request），通過後再發。` : '這張卡還沒通過審查，不能請人同意 commit。請先送審（aigile_review_request），通過後再發。');
     const hexes = askVersions(text);
     const bad = hexes.length ? askMismatch(hexes, round.req.version, requestDetails(round.req.comment).summary?.repositories) : null;
     return { card: c, reviewed: round.req.version, mismatch: bad };
@@ -623,5 +694,5 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     ]);
     return mismatch ? `請示寫的版本 ${short(mismatch)} 跟審過的 ${short(reviewed)} 對不上：畫面已標紅給所屬人類看，審查沒有作廢。程式真的改過就重新送審（aigile_review_request）；沒改過請在請示寫「版本：<審過的完整版本>」。` : null;
   }
-  return { reviewOf, checkCommitAsk, recordCommitAsk, cfgOf, logOf, aiInfo };
+  return { reviewOf, uploadsOf, checkCommitAsk, recordCommitAsk, cfgOf, cardCfg, logOf, aiInfo };
 }

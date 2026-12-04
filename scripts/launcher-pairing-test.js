@@ -84,7 +84,7 @@ try {
   fs.mkdirSync(config);
   fs.writeFileSync(path.join(config, 'config.json'), JSON.stringify({base:kit.BASE, token:device.token}));
   const pkg = path.resolve(process.env.LAUNCHER_CLI_DIR || 'packages/aigile-launcher');
-  execFileSync(process.execPath,[path.join(pkg,'scripts/pack-runtime.mjs')]);
+  execFileSync(process.execPath,[path.join(pkg,'scripts/pack-runtime.mjs'),'--dev']);
   const localJob = poll.jobs.find(j => j.aiId === second.participantId);
   const env = {...process.env,AIGILE_HOME:localRoot,CODEX_HOME:localRoot,AIGILE_LAUNCHER_HOME:config};
   await promisify(execFile)(process.execPath,[path.join(pkg,'bin/aigile-launcher.mjs'),'add'],{cwd:folder,env});
@@ -102,7 +102,7 @@ try {
   const launched = await executeLaunchJob(localJob,{home:config,base:kit.BASE,token:device.token,
     spawnTerminal:async spec => {
       assert.equal(spec.cwd,folder);
-      assert.equal(spec.args[0],path.join(pkg,'runtime/aigile-start.mjs'));
+      assert.equal(spec.args[0],path.join(pkg,'runtime/oss/aigile-start.mjs'));
       await assert.rejects(promisify(execFile)(spec.cmd,[...spec.args,'--no-launch'],{cwd:spec.cwd,env}), err => err.stdout.includes('其他接入身分'));
       fs.writeFileSync(legacyEnv,'AIGILE_BASE='+kit.BASE+'\n');
       output = await promisify(execFile)(spec.cmd,[...spec.args,'--no-launch'],{cwd:spec.cwd,env});
@@ -111,7 +111,7 @@ try {
   assert.ok(output.stdout.includes('--no-launch'));
   assert.ok(fs.readFileSync(path.join(agentRoot,'.token'),'utf8').trim() === second.token,'same-origin legacy credential should be retained');
   assert.doesNotMatch(fs.readFileSync(path.join(agentRoot,'onboarding.md'),'utf8'),/下載 .*aigile-setup\.mjs/);
-  assert.equal(fs.readFileSync(path.join(folder,'.aigile/watcher/poll.mjs'),'utf8'),fs.readFileSync(path.join(pkg,'runtime/poll.mjs'),'utf8'));
+  assert.equal(fs.readFileSync(path.join(folder,'.aigile/watcher/poll.mjs'),'utf8'),fs.readFileSync(path.join(pkg,'runtime/oss/poll.mjs'),'utf8'));
   await call(owner.token,'/api/my-ais/'+second.participantId+'/launcher','DELETE');
   assert.equal((await call(owner.token,'/api/launcher')).ais[first.participantId].registered,true);
   const third = await create('DemoThree');
@@ -140,7 +140,9 @@ try {
   kit.sql("UPDATE launcher_jobs SET status='timeout' WHERE ai_id=? AND status='pending'",first.participantId);
   await openSecond();
   await until(()=>js('!document.querySelector(".ma-launch-dialog [data-offline]").hidden'));
-  assert.equal(await js('document.querySelector('+JSON.stringify('[data-ma="'+first.participantId+'"] .ma-row [data-act="local-launch"]')+').textContent'), 'Computer offline…');
+  const offlineRow = '[data-ma="' + first.participantId + '"] .ma-row';
+  assert.match(await js(`document.querySelector(${JSON.stringify(offlineRow)}).textContent`), /offline/i);
+  assert.equal(await js(`!!document.querySelector(${JSON.stringify(offlineRow + ' [data-act="local-launch"]')})`), false, 'An offline computer cannot start an AI');
   assert.ok(await js('document.querySelector(".ma-launch-dialog [type=submit]").disabled'));
   assert.equal(await js('document.querySelector(".ma-launch-dialog [data-offline] code").textContent'), cli + ' start ' + kit.BASE);
   await screenshot('offline');

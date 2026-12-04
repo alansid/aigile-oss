@@ -390,7 +390,18 @@ async function forward(line) {
       } catch (e) { return reply({ ...text(`失敗：${e.message}`), isError: true }); }
     }
   }
-  let localRepos = [], range = false;
+  let localRepos = [], range = false, upload = null;
+  // 只上傳比較：版本由腳本從提交算（不讓 AI 自己填），repos 不送到伺服器；伺服器回 mode 後在這裡算好差異直接送
+  if (method === 'tools/call' && msg.params?.name === 'aigile_change_upload') {
+    try {
+      const { repos, note, cardId } = msg.params.arguments || {};
+      if (repos === undefined) throw new Error('要帶 repos：[{ worktree, sha（40 碼）, base 選填 }]');
+      const prepared = prepareReview({ repos });
+      const version = collectRangeReview(prepared.repos, false).version;
+      upload = { repos: prepared.repos, version, head: { version, origins: prepared.args.origins, ...(note ? { note } : {}) } };
+      line = JSON.stringify({ ...msg, params: { ...msg.params, arguments: { cardId, ...upload.head } } });
+    } catch (e) { return reply({ ...text('失敗：' + (e.message.startsWith('Command failed') ? 'Git 無法讀取指定版本' : e.message)), isError: true }); }
+  }
   if (method === 'tools/call' && msg.params?.name === 'aigile_review_request') {
     try {
       const prepared = prepareReview(msg.params.arguments || {});
@@ -410,6 +421,29 @@ async function forward(line) {
   let out;
   try { out = await post(AGENT, line); } catch (e) { return fail(e.message); }
   if (out === null) return;
+  if (upload) {
+    const rpc = JSON.parse(out);
+    const entry = rpc.result?.content?.[0];
+    if (entry?.text && !rpc.result.isError) {
+      try {
+        const pre = JSON.parse(entry.text);
+        const packet = collectRangeReview(upload.repos, pre.mode === 'content');
+        if (packet.version !== upload.version) throw new Error('提交在上傳途中改變了，請重跑');
+        const token = fs.readFileSync(path.join(dirOf(AGENT), '.token'), 'utf8').trim();
+        const response = await fetch(baseOf(AGENT) + '/api/cards/' + encodeURIComponent(pre.cardId) + '/change-upload', {
+          method:'POST', redirect:'error', signal:AbortSignal.timeout(30000),
+          headers:{ Authorization:'Bearer ' + token, 'Content-Type':'application/json' }, body:JSON.stringify({ ...upload.head, ...packet })
+        });
+        const res = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(res.error?.message || '上傳未完成（HTTP ' + response.status + '）');
+        entry.text = JSON.stringify({ cardId: res.cardId, version: res.version, uploaded: res.mode === 'content' ? '已附上差異（只上傳、沒有送審）' : '已附上檔名與行數（只上傳、沒有送審）', files: res.files, added: res.added, removed: res.removed, ...(res.warnings ? { warnings: res.warnings } : {}) });
+      } catch (err) {
+        rpc.result.isError = true;
+        entry.text = '失敗：' + (err.message.startsWith('Command failed') ? 'Git 無法讀取指定版本' : err.message);
+      }
+      out = JSON.stringify(rpc);
+    }
+  }
   if (localRepos.length && msg.params?.name === 'aigile_review_request') {
     const rpc = JSON.parse(out);
     const entry = rpc.result?.content?.[0];

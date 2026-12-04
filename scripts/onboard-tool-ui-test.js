@@ -63,7 +63,7 @@ async function runChecks() {
     await setLang(lang);
     await toMyAi();
     // 2. 列上主按鈕；沒選過工具：不複製，展開接入分頁、提示、焦點到工具
-    assert.equal(await js(`${row(A.participantId)}.querySelector('.ma-row .ma-right .btn').textContent`), L('在電腦上跑…', 'Run on a computer…'));
+    assert.equal(await js(`${row(A.participantId)}.querySelector('.ma-row .ma-right .btn').textContent`), L('接上…', 'Connect…'));
     await js(`${row(A.participantId)}.querySelector('[data-act="menu"]').click()`);
     await js(`${row(A.participantId)}.querySelector('.ma-menu [data-act="conn"]').click()`);
     await until(() => js(`!!${row(A.participantId)}?.querySelector('.ma-tool-ask')`), 5000, lang + '：沒選工具提示');

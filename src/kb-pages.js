@@ -15,7 +15,7 @@ export function registerKbPages({ route, db, ApiError, invalid, readJson, randId
   kbManager, findSecret, getJson, setJson, createMessage, cardKey, cardsApi, claimsOf, kbSkillState = async () => new Map() }) {
   const notFound = () => new ApiError(404, 'NOT_FOUND', '找不到這個專案的知識庫');
   const memberOf = (me, pj) => { if (!PROJECTS.includes(pj) || !projectsOf(me).includes(pj)) throw notFound(); };
-  const managerOnly = async (ctx, me, pj, what) => { if (!(await kbManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', `只有專案 leader 或群組管理員能${what}`); };
+  const managerOnly = async (ctx, me, pj, what) => { if (!(await kbManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', `只有專案負責人或群組管理員能${what}`); };
   const js = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
   const at = () => nowIso();
   const enc = encodeURIComponent;
@@ -239,7 +239,7 @@ export function registerKbPages({ route, db, ApiError, invalid, readJson, randId
       if (ids.length > KB_PAGE_LIMITS.notices) throw invalid(`notices 最多 ${KB_PAGE_LIMITS.notices} 則`);
       const ms = ids.length ? await db.all('SELECT id, project FROM messages WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids)) : [];
       const bad = ids.filter(id => ms.find(m => m.id === id)?.project !== pj);
-      if (bad.length) throw invalid(`notices 要是這個專案的訊息 ID（通知 leader 的那則 [需確認]）：${bad.join('、')}`);
+      if (bad.length) throw invalid(`notices 要是這個專案的訊息 ID（通知專案負責人的那則 [需確認]）：${bad.join('、')}`);
       notices = ids;
     }
     if (await findSecret(`${title}\n${summary}\n${text}`)) throw new ApiError(400, 'SECRET_IN_TEXT', '知識頁含疑似密鑰（Token、私鑰、密碼），不能存；請拿掉再寫');

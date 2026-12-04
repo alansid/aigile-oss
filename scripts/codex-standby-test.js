@@ -26,7 +26,7 @@ const call = async (token, p, method = 'GET', body) => {
 };
 let countCalls = 0;
 const server = http.createServer(async (req, res) => {
-  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review)\.mjs$/.exec(req.url);
+  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
   if (f) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(pub(f[0].slice(1)))); }
   if (req.url.startsWith('/api/notifications/count')) countCalls++;
   const chunks = []; for await (const c of req) chunks.push(c);
@@ -93,6 +93,14 @@ try {
   } finally { w.kill(); }
 
   // 8. 接入設定（Codex 版）與規格
+  const reconnect = await fetch(BASE + '/api/me/reconnect?tool=codex', {
+    headers: { Authorization: 'Bearer ' + tok },
+  });
+  assert.equal(reconnect.status, 200, 'Codex 重接設定可讀');
+  const reconnected = await reconnect.text();
+  assert.match(reconnected, /（重新接上）/);
+  assert.match(reconnected, /不要重新簽到/);
+  assert.ok(!reconnected.includes(tok), '重接內容不回傳既有 Token');
   const ob = async q => (await (await app(new Request(`http://localhost/api/my-ais/${ai.participantId}/onboarding${q}`, { headers: { Authorization: `Bearer ${liu.token}` } }), 'http://localhost')).json()).text;
   const cx = await ob('?tool=codex');
   const sec = cx.slice(cx.indexOf('## 五、待命：Codex'), cx.indexOf('## ', cx.indexOf('## 五、待命：Codex') + 5));
@@ -101,7 +109,13 @@ try {
   assert.match(sec, /--tool codex --mode auto/, '預設太長才換新，接入檢查帶 --mode');
   assert.match(sec, /Codex 視窗開著才會處理工作/);
   assert.match(sec, /太長＝同一個對話叫醒滿 10 次，由喚醒腳本數），免得對話越來越長、每次叫醒重讀越來越貴/, '--every 白話說明');
-  assert.match(sec, /前景叫醒依規格 4.2.*本機合併並跑全套.*開了審查先 commit.*請同意 push：<40 碼 SHA>.*所屬人類在群組回覆本則才做/);
+  assert.match(sec, /前景叫醒依規格 4\.2：本機合併並跑全套；開了審查先 commit、推平台工作分支再送審/);
+  assert.match(sec, /核准方式讀取本代號的專案規則檔，並依當前平台檢查/);
+  for (const setup of [cx, reconnected]) {
+    assert.match(setup, /Codex 讀 AGENTS\.md/);
+    assert.match(setup, /未能取得規則時，先在 AI 視窗問所屬人類/);
+    assert.match(setup, /平台對提交、推主分支、部署與正式遷移的檢查仍然有效/);
+  }
 
   assert.match(sec, /codex\.exe 與 node\.exe/, '寫明怎麼確認已停');
   assert.match(sec, /watcher 在跑、日誌有連線或巡檢紀錄才算成功/, '成功判定改成 watcher');

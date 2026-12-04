@@ -10,7 +10,8 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
   const items = askItems(`[需確認] 請同意這批\n請同意 push：${A}（平台版）\n請同意部署：${A}（平台版）\n- 請同意 push：\`${B}\`（https://github.com/x/oss/）`, repos);
   assert.deepEqual(items.map(i => [i.action, i.repoName, i.sha]), [['pushMain', '平台版', A], ['deploy', '平台版', A], ['pushMain', '開源版', B]]);
   assert.deepEqual(repliedItems('[回覆] 同意照辦', items), [], '上線三項只認寫明的同意行，打字的同意照辦不算');
-  assert.deepEqual(repliedItems('[回覆] 同意照辦', askItems('[需確認] 請同意 commit 兩版', repos)).map(i => i.action), ['commit'], 'commit 照舊認同意照辦');
+  assert.deepEqual(repliedItems('[回覆] 同意照辦', askItems(`[需確認] 請看
+請同意 commit：${A}（平台版）`, repos)), [], 'commit 也只認寫明的同意行');
   assert.deepEqual(repliedItems(`[回覆] 同意 push：${A}`, items).map(i => i.action + i.sha), ['pushMain' + A], '只同意寫出的那一行');
   assert.deepEqual(repliedItems('[回覆] 暫緩處理', items), []);
   // 兩庫同一個 SHA：同意行要對到程式庫；沒寫庫名分不出來就不入帳；泛用或不是同意的文字不入帳
@@ -45,12 +46,12 @@ const A = 'a'.repeat(40), B = 'b'.repeat(40), C = 'c'.repeat(40);
 請同意 push：${A}`, repos)[0].repo, '', '專案有兩個庫又沒寫庫名：不猜');
   assert.deepEqual(askItems(`[需確認] 請同意
 請同意 push：${A}`, repos.slice(0, 1))[0].repoName, '平台版', '只有一個庫就是它');
-  assert.deepEqual(askItems('[需確認] 請同意 commit 兩版', repos).map(i => i.action), ['commit']);
+  assert.deepEqual(askItems('[需確認] 請同意 commit 兩版', repos), [], '沒寫版本的不是請示');
   assert.deepEqual(askItems('[需確認] 要不要先 commit？\n選項：\n- 要\n- 不要', repos), [], '選項題不是請同意');
   assert.deepEqual(askItems(`[進度] 請同意 push：${A}`, repos), [], '只認 [需確認]');
 }
 
-const kit = await startKit('plat494');
+const kit = await startKit('project');
 try {
   const pj = '預設專案', P = encodeURIComponent(pj);
   const join = async (name, role) => (await kit.call(null, '/api/join', 'POST', { name, role })).body;
@@ -106,7 +107,7 @@ try {
   const steps = [
     { ...base, id: 'dev', name: '開發', action: 'develop', assignee: { kind: 'role', id: 'PG' }, completion: 'manual' },
     { ...base, id: 'commit', name: '提交', action: 'commit', assignee: { kind: 'role', id: 'PG' }, completion: 'shaReported', dependsOn: ['dev'], approval: { ...base.approval, required: true, eligibleIds: [ownerId] } },
-    { ...base, id: 'check', name: '審查', action: 'review', assignee: { kind: 'role', id: 'UX' }, completion: 'reviewPassed', dependsOn: ['commit'] },
+    { ...base, id: 'check', name: '審查', action: 'custom', assignee: { kind: 'role', id: 'UX' }, completion: 'reviewPassed', dependsOn: ['commit'] },
     { ...base, id: 'ux', name: 'UX 驗收', action: 'ux', assignee: { kind: 'person', id: otherId }, completion: 'acceptancePassed', dependsOn: ['commit'], skipWhen: 'noUiChanges' },
     { ...base, id: 'push', name: 'push main', action: 'pushMain', assignee: { kind: 'role', id: 'PG' }, completion: 'manual', dependsOn: ['check', 'ux'], approval: { ...base.approval, required: true, count: 2 } },
   ];
@@ -153,8 +154,9 @@ try {
   assert.deepEqual([gate.status, gate.body.error?.code], [409, 'APPROVAL_REQUIRED'], '要人同意的步驟：人數不夠不能標完成');
   gate = await mark(ai.token, 'push', 'done');
   assert.deepEqual([gate.status, gate.body.error?.code], [409, 'STEP_NOT_READY'], '前置步驟沒過不能標');
-  const ask3 = await post(ai.token, '[需確認] 請同意 commit 494', { cardId: cid });
-  await reply(owner.token, ask3, '[回覆] 同意照辦');
+  const ask3 = await post(ai.token, `[需確認] 494 好了
+請同意 commit：${A}`, { cardId: cid });
+  await reply(owner.token, ask3, `[回覆] 同意 commit：${A}`);
   w = await flowOf();
   assert.deepEqual(w.next[0].approval.by.map(x => x.name), ['管理員'], '卡片的請示同意了就算進這一步');
   assert.equal((await mark(ai.token, 'commit', 'done')).status, 200);
@@ -209,7 +211,7 @@ try {
     await until(() => js(`!!${m5}?.querySelector('[data-typed-ok]')`), 15000, '打字同意照辦的提示');
     assert.equal(await js(`${m5}.querySelectorAll('[data-typed-ok]').length`), 1, '提示只出現一次');
     assert.equal(await js(`${m5}.querySelector('[data-typed-ok]').dataset.typedOk`), r5.messageId, '提示對到那則回覆');
-    assert.match(await js(`${m5}.querySelector('[data-typed-ok]').innerText`), /打字的同意照辦不算上線同意/);
+    assert.match(await js(`${m5}.querySelector('[data-typed-ok]').innerText`), /打字的「同意照辦」不算同意/);
     assert.ok(await js(`(() => { const b = [...${m5}.querySelectorAll('button')].find(b => b.innerText.includes('同意正式庫遷移 Demo ccccccc')); const h = ${m5}.querySelector('[data-typed-ok]'); return !!b && !!(b.compareDocumentPosition(h) & Node.DOCUMENT_POSITION_FOLLOWING); })()`), '提示在按鈕下面');
     assert.ok(await js(`${m5}.querySelector('[data-answer-of="${r5.messageId}"]').classList.contains('not-counted')`), '那則已回覆框改黃');
     assert.match(await js(`${m5}.querySelector('[data-answer-of="${r5.messageId}"]').innerText`), /已回覆（還沒算同意）/);
@@ -235,7 +237,7 @@ try {
     await js(`document.querySelector('[data-card="${cid}"]').click(); true`);
     await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, 'Workflow bar');
     const barEn = await js("document.querySelector('#card-drawer [data-flow]').innerText");
-    assert.match(barEn, /Workflow 交付 v2/);
+    assert.match(barEn, /Workflow\s+交付 v2/);
     assert.match(barEn, /Now: 審查（設計）/);
     await js("localStorage.removeItem('aigile-lang'); true");
   }
@@ -259,7 +261,7 @@ try {
   const other2 = await kit.call(owner.token, wf, 'PUT', { mode: 'configured', baseRevision: cur3.revision + 1, flows: [{ id: 'main', name: '交付', cardTypes: ['工作'], isDefault: false, emergency: false, steps: dropUx(steps) }], repositories: [] });
   assert.equal(other2.status, 200, JSON.stringify(other2.body));
   assert.match((await kit.call(ai.token, '/api/cards/' + note.cardId)).body.workflow.note, /沒套流程/);
-  console.log('plat494-approvals-test：全部通過');
+  console.log('project-approvals-test：全部通過');
 } finally {
   await kit.stop();
 }

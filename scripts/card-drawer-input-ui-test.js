@@ -22,9 +22,14 @@ try {
   const shot = async name => { if (!shotDir) return; fs.mkdirSync(shotDir, { recursive: true }); const r = await cdp('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(r.result.data, 'base64')); };
   const open = async id => {
     await login(liu.token, '/p/main/work');
+    if (id === note.cardId) {
+      await until(() => js("!!document.querySelector('.wchips [data-filter=人類紀錄]')"), 15000, '人的紀錄篩選');
+      await js("document.querySelector('.wchips [data-filter=人類紀錄]').click(); true");
+    }
     await until(() => js(`!!document.querySelector('[data-card="${id}"]')`), 15000, 'card ' + id);
     await js(`document.querySelector('[data-card="${id}"]').click(); true`);
     await until(() => js("!!document.querySelector('.drawer .dcompose')"), 8000, 'composer');
+    await js("document.querySelector('.dcompose-open')?.click(); true");
   };
   const tabs = () => js("[...document.querySelectorAll('.dcompose [data-cmode]')].map(b => b.textContent + (b.getAttribute('aria-selected') === 'true' ? '*' : ''))");
   const noHScroll = () => js('document.documentElement.scrollWidth <= innerWidth + 1');
@@ -34,7 +39,7 @@ try {
   assert.deepEqual(await tabs(), ['回覆*', '紀錄', '交接'], '工作卡分段鈕（不是驗收的人，沒有退回）');
   assert.equal(await js("[...document.querySelectorAll('.drawer .group-title')].map(x => x.textContent).filter(t => /想法與回覆|相關訊息|發生了什麼/.test(t)).length"), 0, '舊的三個清單合成時間軸');
   assert.ok(await js("!!document.querySelector('.drawer .timeline')"), '有時間軸');
-  assert.ok(await js("!!document.querySelector('.drawer-status .st-menu summary')"), '標題下有「改狀態 ▾」');
+  assert.ok(await js("!!document.querySelector('.drawer-acts .st-menu summary')"), '桌面右上有「改狀態 ▾」');
   assert.equal(await js("!!document.querySelector('.card-files [data-add-file], .card-file-drop')"), false, '附件區只看，不再有自己的上傳框');
   const fixed = await js("(() => { const c = document.querySelector('.dcompose'), d = document.querySelector('.drawer'); return Math.abs(c.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom) < 2; })()");
   assert.ok(fixed, '輸入區固定在抽屜底部');
@@ -125,7 +130,7 @@ try {
   assert.ok(!nt.some(t => t.startsWith('回覆')) && (nt.length === 0 || nt[0] === '紀錄*'), '人類紀錄卡沒有回覆、預設紀錄：' + JSON.stringify(nt));
   assert.ok(await js("!!document.querySelector('#note-text')"), '紀錄輸入框');
   assert.ok(await js("(() => { const c = document.querySelector('.dcompose'), d = document.querySelector('.drawer'); return Math.abs(c.getBoundingClientRect().bottom - d.getBoundingClientRect().bottom) < 2; })()"), '內容少的卡，輸入區也貼在底部');
-  await js("document.querySelector('.drawer-status .st-menu summary').click(); true");
+  await js("document.querySelector('#card-drawer .st-menu summary').click(); true");
   assert.match(await js("document.querySelector('.st-list').innerText"), /已整理/);
   await shot('note-1280');
 
@@ -159,7 +164,7 @@ try {
   await js(`document.querySelector('[data-card="${work.cardId}"]').click(); true`);
   await until(() => js("!!document.querySelector('.drawer .timeline')"), 8000, 'drawer');
   assert.equal(await js("!!document.querySelector('.drawer .dcompose')"), false, '唯讀成員不顯示輸入區');
-  assert.equal(await js("!!document.querySelector('.drawer-status .st-menu')"), false, '唯讀成員沒有改狀態');
+  assert.equal(await js("!!document.querySelector('#card-drawer .st-menu')"), false, '唯讀成員沒有改狀態');
   // 7. 英文介面：分段鈕 Reply／Note／Hand over，輸入區與時間軸沒有殘留中文（另開一張劉昱志負責的卡），且 375 英文提示字不與 Send 重疊
   const enCard = await mk('工作', 'Export currency column');
   await login(liu.token, '/p/main/work');
@@ -168,6 +173,7 @@ try {
   await until(() => js(`!!document.querySelector('[data-card="${enCard.cardId}"]')`), 15000, 'card (en)');
   await js(`document.querySelector('[data-card="${enCard.cardId}"]').click(); true`);
   await until(() => js("!!document.querySelector('.drawer .dcompose')"), 8000, 'composer (en)');
+  await js("document.querySelector('.dcompose-open')?.click(); true");
   assert.deepEqual(await tabs(), ['Reply*', 'Note', 'Hand over'], '英文分段鈕');
   const cjk = await js("[...document.querySelectorAll('.dcompose, .drawer .timeline, .drawer-status')].map(e => e.innerText).join(' ').match(/[\\u3400-\\u9fff]+/g) || []");
   assert.deepEqual(cjk.filter(w => !/^(劉昱志|王小明|報價單匯出加上幣別欄|客戶要的是左邊這版|匯出欄位都好了)$/.test(w) && !/客戶|匯出|劉昱志|王小明/.test(w)), [], '英文介面輸入區、時間軸沒有殘留中文：' + JSON.stringify(cjk));

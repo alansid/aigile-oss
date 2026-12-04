@@ -89,9 +89,9 @@ try {
   await until(() => js("document.querySelector('#topbar-title')?.textContent === '看板' && document.querySelectorAll('.crow, .ctile').length === 3"), 10000, '進看板見 3 張卡');
   await js("document.querySelector('[data-tb-filter]').click(); true");
   await until(() => js("!document.querySelector('#work-flt-drawer').hidden"), 3000, '看板展開');
-  await js("document.querySelector('#work-flt-drawer [data-flt-time-btn]').click(); true");
-  await until(() => js("!document.querySelector('#tb-time-menu').hidden"), 3000, '看板時間選單');
-  await js("document.querySelector('#tb-time-menu [data-tm-val=\"today\"]').click(); true");
+  await js("document.querySelector('#work-flt-drawer [data-wf-open=\"time\"]').click(); true");
+  await until(() => js("!document.querySelector('#work-flt-drawer [data-wf-pop=\"time\"]').hidden"), 3000, '看板時間選單');
+  await js("document.querySelector('#work-flt-drawer input[data-wf=\"time\"][value=\"today\"]').click(); true");
   await until(() => js("document.querySelectorAll('.crow, .ctile').length === 1"), 5000, '看板今天僅剩今天有留言動靜的卡');
   assert.match(await js("document.querySelector('#work-body').innerText"), /10天前但今天留言卡/);
   assert.match(await js("document.querySelector('.crow .crow-time')?.textContent || ''"), /^今天 \d\d:\d\d/, '看板顯示最後動靜時間');

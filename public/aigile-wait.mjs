@@ -40,6 +40,7 @@
 //     watcher 另外登記，watcher 自動重開不會讓等待腳本 SUPERSEDED。
 import fs from 'node:fs';
 import path from 'node:path';
+const projectRules = import('./aigile-project-rules.mjs').then(m => m.syncProjectApprovalRules, () => null);
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
@@ -183,13 +184,22 @@ class Unauthorized extends Error {}
 // 401：Token 無效或過期，一定馬上結束（接入設定的硬規定），先印一行原因再印 UNAUTHORIZED
 const unauthorized = e => { note(`Token 無效或過期（${e.message || '401'}）：停止 watcher 與等待腳本，告訴所屬人類`); finish('UNAUTHORIZED', 20); };
 async function count() {
-  const r = await fetch(`${BASE}/api/notifications/count?wake=1`, { // 只算要叫醒的，知會類不算
-    headers: { Authorization: `Bearer ${TOKEN}`, 'X-Aigile-Source': 'wait' }, signal: AbortSignal.timeout(15_000),
-  });
-  if (r.status === 401) { let code = ''; try { code = (await r.json())?.error?.code || ''; } catch {} throw new Unauthorized(code || 'HTTP 401'); }
-  if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const j = await r.json();
-  return j.wake ?? j.pending; // 舊平台沒有 wake 就照舊看 pending
+  let data;
+  try {
+    const r = await fetch(`${BASE}/api/notifications/count?wake=1`, { // 只算要叫醒的，知會類不算
+      headers: { Authorization: `Bearer ${TOKEN}`, 'X-Aigile-Source': 'wait', 'X-Aigile-Approval-Rules': '1' }, signal: AbortSignal.timeout(15_000),
+    });
+    if (r.status === 401) { let code = ''; try { code = (await r.json())?.error?.code || ''; } catch {} throw new Unauthorized(code || 'HTTP 401'); }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    data = await r.json();
+  } finally {
+    const syncRules = await projectRules;
+    if (syncRules) {
+      try { await syncRules({ agentDir: DIR, base: BASE, token: TOKEN, versions: data?.approvalRuleVersions }); }
+      catch { note('無法更新專案核准規則，受保護事項先在 AI 視窗問人'); }
+    }
+  }
+  return data.wake ?? data.pending; // 舊平台沒有 wake 就照舊看 pending
 }
 const readBell = () => { try { return JSON.parse(fs.readFileSync(BELL, 'utf8')); } catch { return null; } };
 const pidAlive = () => {

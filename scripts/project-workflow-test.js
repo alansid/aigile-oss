@@ -13,9 +13,9 @@ try {
   const get=async()=> (await kit.call(owner.token,url)).body;
   const save=(body,token=owner.token)=>kit.call(token,url,'PUT',body);
   assert.equal((await get()).mode,'auto');
-  const step={id:'check',name:'Review',action:'review',assignee:{kind:'person',id:other.participant.participantId},dependsOn:[],completion:'reviewPassed',skipWhen:'never',approval:{required:false,count:1,allowAuthor:false,eligibleIds:[]}};
+  const step={id:'check',name:'Review',action:'ux',assignee:{kind:'person',id:other.participant.participantId},dependsOn:[],completion:'reviewPassed',skipWhen:'never',approval:{required:false,count:1,allowAuthor:false,eligibleIds:[]}};
   const flow={id:'delivery',name:'Delivery',cardTypes:['工作'],isDefault:true,emergency:false,steps:[step]};
-  const input={mode:'configured',baseRevision:0,flows:[flow],repositories:[]};
+  const input={mode:'configured',confirmProjectName:pj,baseRevision:0,flows:[flow],repositories:[]};
   assert.equal((await save(input,other.token)).status,403);
   const changed=await save(input);
   assert.equal(changed.status,200,JSON.stringify(changed.body));
@@ -50,7 +50,7 @@ try {
   const candidate=(await get()).flows[0];
   const contradictory={...sample,approval:{required:true,count:1,allowAuthor:false,eligibleIds:[aid]}};
   assert.equal((await save({...input,baseRevision:3,flows:[{...candidate,steps:[contradictory]}]})).status,400);
-  assert.equal((await save({...input,baseRevision:3,flows:[{...candidate,steps:[{...sample,action:'deploy'}]}]})).status,400);
+  assert.equal((await save({...input,confirmProjectName:undefined,baseRevision:3,flows:[{...candidate,steps:[{...sample,action:'deploy'}]}]})).status,400);
   assert.equal((await save({...input,baseRevision:3,confirmProjectName:pj,flows:[{...candidate,emergency:true,steps:[{...sample,action:'deploy'}]}]})).status,400);
   const {login,js,cdp}=await kit.browser(1280,900);
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:"try { localStorage.setItem('aigile-lang','en'); } catch {}"});
@@ -113,11 +113,11 @@ try {
   await js("document.querySelector('.confirm-root [data-ok]').click();true");
   await until(()=>js("!document.querySelector('[data-step-id=new-check]')"));
   await js("document.querySelector('[data-step-id=submit]').click();true");
-  assert.equal(await js("const required=document.querySelector('aside input[role=switch]'); required.checked && required.disabled"),true);
+  assert.equal(await js("const required=[...document.querySelectorAll('aside label.wf-switch')].find(l=>/要人同意|approval/i.test(l.textContent)).querySelector('input'); required.checked && !required.disabled"),true);
   await js("document.querySelector('.wf-template-picker').open=true;document.querySelector('.wf-template-picker').scrollIntoView({block:'start'});true");
-  assert.match(await js("document.querySelector('[data-flow-template=platform]').closest('section').querySelector('small').textContent"), /1 則發布請示 · 2 項需同意|1 release request · 2 actions require approval/);
+  assert.match(await js("document.querySelector('[data-flow-template=platform]').closest('section').querySelector('small').textContent"), /提交＋1 則發布請示 · 3 項需同意|Commit plus 1 release request · 3 actions require approval/);
   await snapshot('templates');
-  for (const [template,count] of [['platform',8],['simple',5],['strict',9],['blank',0]]) {
+  for (const [template,count] of [['platform',7],['simple',4],['strict',8],['blank',0]]) {
     await js(`document.querySelector('[data-flow-template="${template}"]').click();true`);
     assert.equal(await js("document.querySelectorAll('[data-step-id]').length"),count);
   }
@@ -125,9 +125,9 @@ try {
   await js("document.querySelector('[data-workflow-save]').click();true");
   const saveOutcome=await until(()=>js("!document.querySelector('#modal-root .workflow-form') ? 'saved' : document.querySelector('.workflow-form [role=alert]')?.textContent"));
   assert.equal(saveOutcome,'saved');
-  await until(()=>js("document.querySelectorAll('.settings-workflow-steps li').length === 26"));
+  await until(()=>js("document.querySelectorAll('.settings-workflow-steps li').length === 23"));
   const persisted=await get();
-  assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,8,5,9,0]);
-  assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,26);
+  assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,7,4,8,0]);
+  assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,23);
   console.log('Project workflow revision, access, validation, routing and responsive editor passed');
 } finally { await kit.stop(); }

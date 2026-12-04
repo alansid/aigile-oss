@@ -19,16 +19,16 @@ if (!findBrowser()) { console.log('cards-pagination-ui-test：略過（找不到
       project: '預設專案', title: '最舊待處理卡', status: '待處理', ownerId: uid, requestId: 'p427-oldest',
     })).body;
     assert.ok(oldest.cardId, '建立最舊卡片失敗');
-    const oldAt = '2026-11-01T00:00:00.000Z', midAt = '2026-11-10T00:00:00.000Z', doneAt = '2026-11-20T00:00:00.000Z';
+    const oldAt = '2026-11-01T00:00:00.000Z', midAt = '2026-11-10T00:00:00.000Z', doneAt = new Date(Date.now() - 86400000).toISOString();
     sql('UPDATE cards SET created_at = ?, updated_at = ? WHERE seq = 1', oldAt, oldAt);
     sql(`WITH RECURSIVE cnt(n) AS (SELECT 2 UNION ALL SELECT n + 1 FROM cnt WHERE n < 20)
       INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at)
       SELECT 'u427_o_' || n, '工作', '較舊待處理 #' || n, ?, '待處理', ?, '預設專案', n, 1, ?, ? FROM cnt`,
       uid, uid, midAt, midAt);
     sql(`WITH RECURSIVE cnt(n) AS (SELECT 21 UNION ALL SELECT n + 1 FROM cnt WHERE n < 250)
-      INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at, done_by, done_at)
-      SELECT 'u427_d_' || n, '工作', '最近已完成 #' || n, NULL, '已完成', ?, '預設專案', n, 1, ?, ?, ?, ? FROM cnt`,
-      uid, doneAt, doneAt, uid, doneAt);
+      INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at, done_by, done_at, verified_by, verified_at)
+      SELECT 'u427_d_' || n, '工作', '最近已完成 #' || n, NULL, '已完成', ?, '預設專案', n, 1, ?, ?, ?, ?, ?, ? FROM cnt`,
+      uid, doneAt, doneAt, uid, doneAt, uid, doneAt);
 
     const { js, login } = await kit.browser(1280, 900);
     await login(liu.token, '/p/main/work');
@@ -61,16 +61,16 @@ process.env.AIGILE_BOARD_LIMIT = '20';
     const first = (await call(liu.token, '/api/cards', 'POST', {
       project: '預設專案', title: '被擠出的待處理卡', status: '待處理', ownerId: uid, requestId: 'p427-cap-1',
     })).body;
-    const oldAt = '2026-11-01T00:00:00.000Z', newAt = '2026-11-15T00:00:00.000Z', doneAt = '2026-11-20T00:00:00.000Z';
+    const oldAt = '2026-11-01T00:00:00.000Z', newAt = '2026-11-15T00:00:00.000Z', doneAt = new Date(Date.now() - 86400000).toISOString();
     sql('UPDATE cards SET created_at = ?, updated_at = ? WHERE seq = 1', oldAt, oldAt);
     sql(`WITH RECURSIVE cnt(n) AS (SELECT 2 UNION ALL SELECT n + 1 FROM cnt WHERE n < 25)
       INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at)
       SELECT 'u427c_o_' || n, '工作', '待處理 #' || n, NULL, '待處理', ?, '預設專案', n, 1, ?, ? FROM cnt`,
       uid, newAt, newAt);
     sql(`WITH RECURSIVE cnt(n) AS (SELECT 26 UNION ALL SELECT n + 1 FROM cnt WHERE n < 30)
-      INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at, done_by, done_at)
-      SELECT 'u427c_d_' || n, '工作', '已完成 #' || n, NULL, '已完成', ?, '預設專案', n, 1, ?, ?, ?, ? FROM cnt`,
-      uid, doneAt, doneAt, uid, doneAt);
+      INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at, done_by, done_at, verified_by, verified_at)
+      SELECT 'u427c_d_' || n, '工作', '已完成 #' || n, NULL, '已完成', ?, '預設專案', n, 1, ?, ?, ?, ?, ?, ? FROM cnt`,
+      uid, doneAt, doneAt, uid, doneAt, uid, doneAt);
 
     const { js, goto, login } = await kit.browser(1280, 900);
     await login(liu.token, '/p/main/work');
@@ -80,7 +80,7 @@ process.env.AIGILE_BOARD_LIMIT = '20';
     assert.equal(await js("document.querySelector('.board-cap').textContent.trim()"), '⚠ 卡片太多，看板只放 20 張。還有 5 張未結案的卡沒顯示，可以用搜尋或篩選找。', '中文上限提示文字正確');
     assert.equal(await js("document.querySelector('.work-title .small').textContent.trim()"), '顯示 20／共 25 張未完成', '中文標題顯示實際總數');
     assert.equal(await js("document.querySelector('.bcol[data-col=\"已完成\"] .bempty')?.textContent.trim()"), '因為上限沒有載入已完成的卡', '中文已完成欄說明因上限未載入');
-    assert.equal(await js("document.querySelector('.bcol[data-col=\"已完成\"] .wcount')?.textContent.trim()"), '—', '中文未載入已完成時欄數字顯示 —');
+    assert.equal(await js("document.querySelector('.bcol[data-col=\"已完成\"] .wcount')?.textContent.trim()"), '5', '中文欄數保留未載入的已完成總數');
     assert.equal(await js("document.querySelectorAll('.bcol[data-col=\"待處理\"] [data-card]').length"), 20, '只載入上限內的 20 張待處理');
     assert.equal(await js("document.querySelectorAll('.bcol[data-col=\"已完成\"] [data-card]').length"), 0, '沒有剩餘名額時不載入已完成');
     assert.equal(await js(`document.querySelector('[data-card="${first.cardId}"]')`), null, '最舊的第 25 張待處理卡未在上限內');
@@ -93,7 +93,7 @@ process.env.AIGILE_BOARD_LIMIT = '20';
     assert.equal(await js("document.querySelector('.board-cap').textContent.trim()"), "⚠ Too many cards; the board shows 20. 5 more open cards aren't shown. Use search or filters to find them.");
     assert.equal(await js("document.querySelector('.work-title .small').textContent.trim()"), 'Showing 20 of 25 open cards');
     assert.equal(await js("document.querySelector('.bcol[data-col=\"已完成\"] .bempty')?.textContent.trim()"), 'Done cards not loaded (board limit)');
-    assert.equal(await js("document.querySelector('.bcol[data-col=\"已完成\"] .wcount')?.textContent.trim()"), '—');
+    assert.equal(await js("document.querySelector('.bcol[data-col=\"已完成\"] .wcount')?.textContent.trim()"), '5');
   } finally {
     delete process.env.AIGILE_BOARD_LIMIT;
     await kit.stop();
@@ -133,7 +133,7 @@ process.env.CARD_STALE_HOURS = '0';
       INSERT INTO cards (uid, type, title, owner_id, status, created_by, project, proj_no, version, created_at, updated_at)
       SELECT 'u427s_' || n, '工作', '同步變動卡 #' || n, NULL, '進行中', ?, '預設專案', n, 1, ?, ? FROM cnt`,
       uid, newAt, newAt);
-    assert.equal((await call(liu.token, `/api/cards/${trig.cardId}`, 'PATCH', { next: 'server-bump', version: trig.version })).status, 200, 'server-bump 更新成功');
+    assert.equal((await call(liu.token, `/api/cards/${trig.cardId}`, 'PATCH', { title: 'server-bump', next: 'server-bump', version: trig.version })).status, 200, 'server-bump 更新成功');
 
     // bump 的即時通知觸發 syncCards()：分頁讀完所有變動＋過時卡，看板上的觸發卡也換成新 version
     await until(() => js("document.querySelectorAll('.bcol[data-col=\"進行中\"] [data-card]').length === 206"), 15000, 'since 超過 200 張變動＋過時卡全部同步到（共 206 張進行中）');

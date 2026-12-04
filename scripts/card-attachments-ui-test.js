@@ -23,11 +23,16 @@ try {
     for (const width of [1280,375]) {
       await cdp('Emulation.setDeviceMetricsOverride',{width,height:width===375?812:900,deviceScaleFactor:1,mobile:width===375});
       await login(user.token, '/p/'+slug+'/work');
+      if (type === '人類紀錄') {
+        await until(() => js("!!document.querySelector('.wchips [data-filter=人類紀錄]')"), 15000, '人的紀錄篩選');
+        await js("document.querySelector('.wchips [data-filter=人類紀錄]').click(); true");
+      }
       const target = JSON.stringify('[data-card="'+card.cardId+'"]');
       await until(()=>js(`!!document.querySelector(${target})`),15000,'fixture card');
       await js(`document.querySelector(${target}).click(); true`);
       await until(()=>js("!!document.querySelector('.drawer .dcompose')"),8000,'composer'); // 上傳改在底部輸入區的 📎（附件區只看）
       if (width === 1280) {
+        await js("document.querySelector('.dcompose-open')?.click(); true");
         await js("document.querySelector('.dcompose [data-cmode=\"note\"]')?.click(); true");
         await until(()=>js("!!document.querySelector('#note-text')"),5000,'note mode');
         await js(`(()=>{
@@ -50,7 +55,7 @@ try {
       assert.ok(await js("document.documentElement.scrollWidth <= innerWidth+1"));
       await saveShot([language,width,type==='工作'?'work':'note'].join('-'));
       {
-        assert.match(await js("document.querySelector('.tl-note [data-note-file]')?.parentElement.textContent || ''"),/🖼 sample.png/);
+        assert.deepEqual(await js("[...document.querySelectorAll('.tl-note [data-note-file]')].map(e => e.textContent.trim())"), ['sample.png', 'agenda.txt']);
         await js("document.querySelector('.tl-note').scrollIntoView({block:'center'});true");
         await saveShot(language+'-'+width+'-note-tag');
       }

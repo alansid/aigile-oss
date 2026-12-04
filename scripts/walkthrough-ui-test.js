@@ -120,7 +120,7 @@ try {
   assert.equal(await js("[...document.querySelectorAll('.jr-lab > span')].map(s => s.textContent).join(',')"), '角色,權限', '兩個下拉都有標籤');
   console.log('✓ 審核視窗帶入角色、下拉有標籤');
 
-  // 5. 工作總覽：「要你處理」是 0 但有自己負責的待整理卡要說；決策按鈕緊接在問題下面；手機空的統計框不佔位
+  // 5. 工作總覽：待整理卡顯示在待處理；決策按鈕緊接在問題下面；手機空的統計框不佔位
   const bossId = (await kit.call(boss, '/api/me')).body.participantId;
   const todo = await kit.call(boss, '/api/cards', 'POST', { requestId: 'walk-todo', project: pj, title: '還沒整理的卡', ownerId: bossId });
   assert.ok(todo.status < 300 && todo.body.status === '待整理' && todo.body.owner?.participantId === bossId, JSON.stringify(todo.body));
@@ -129,21 +129,22 @@ try {
   const slug = (await kit.call(boss, '/api/projects')).body.items[0].slug || pj;
   await cdp('Page.navigate', { url: `${kit.BASE}/p/${encodeURIComponent(slug)}/work` });
   await until(() => js("!!document.querySelector('.wpanel.mine') && !!document.querySelector('.dcard')"), 20000, '工作總覽');
-  assert.match(await js("document.querySelector('.wpanel.mine').textContent"), /有 1 張你負責的卡還在待整理，還不用動手。/, '空狀態說有待整理的卡');
-  assert.equal(await js("!!document.querySelector('.wpanel.mine [data-filter=\"待整理\"]')"), true, '可以直接看待整理的卡');
+  await js("document.querySelector('[data-filter=\"待處理\"]').click(); true");
+  assert.ok(await js(`!!document.querySelector('.crow[data-card="${todo.body.cardId}"]')`), '待整理的舊卡仍可在待處理找到');
+  await js("document.querySelector('[data-filter=\"open\"]').click(); true");
   const order = await js("[...document.querySelector('.dcard').children].map(e => e.tagName === 'H4' ? 'q' : e.matches('.dbox') ? 'box' : e.querySelector('button') && !e.matches('.dcard-top') ? 'act' : '').filter(Boolean).join(',')");
   assert.match(order, /^q,act,box/, '決策卡：問題 → 按鈕 → 建議方案：' + order);
-  assert.equal(await js("document.querySelector('.crow-wait.me')?.textContent"), '等你', '卡片列表「等誰」寫「等你」，中間沒有空格');
+  assert.equal(await js("document.querySelector('.crow-wait.me > span:last-child')?.textContent"), '等你決定', '卡片列表說明等你做什麼');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
   await js('window.__staleReload = 1; true');
   await cdp('Page.reload'); // 手機寬度下重新打開（行內回覆是否收起在畫的時候決定）
   await until(() => js('!window.__staleReload'), 20000, '重新整理後換成新頁面');
   await until(() => js("!!document.querySelector('.wpanel.mine') && !!document.querySelector('.dcard')"), 20000, '手機工作總覽');
-  // 工作總覽會隨卡片、通知陸續回來重畫好幾次，等到畫面穩定成只剩「要你處理」，逾時才算失敗
+  // 決策已在上方「等你決定」，空的統計框不另佔位置
   const shownNow = () => js("[...document.querySelectorAll('.wpanel')].filter(e => e.offsetParent).map(e => e.classList[1]).join(',')");
-  await until(async () => (await shownNow()) === 'mine', 5000, '手機工作總覽只剩「要你處理」').catch(() => {});
+  await until(async () => (await shownNow()) === '', 5000, '手機空的統計框不佔位置');
   const shown = await shownNow();
-  assert.equal(shown, 'mine', '手機：空的「受阻」「最近完成」不佔位，有提示的「要你處理」留著');
+  assert.equal(shown, '', '手機：空的統計框不佔位');
   await until(() => js("[...document.querySelectorAll('.dcard [data-inl-act=\"decide\"][data-result]')].filter(b => b.offsetParent).length === 2"), 5000, '手機：決策選項不用先按「回覆…」就看得到');
   assert.equal(await js("document.querySelector('.dcard [data-inl-open]')?.textContent"), '其他回覆…', '其他回覆收起來');
   assert.ok(await js("document.querySelector('.dcard [data-inl-act=\"decide\"]').getBoundingClientRect().bottom <= innerHeight"), '手機：決策按鈕在第一屏');

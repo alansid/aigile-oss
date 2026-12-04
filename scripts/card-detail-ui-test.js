@@ -36,6 +36,10 @@ try {
   const text = sel => until(() => js(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (e && !e.getClientRects().length) return null; return [(e?.innerText || '').replace(/\\s+/g, ' ').trim()]; })()`), 5000, '畫出來 ' + sel).then(v => v[0]);
   const open = async (key, tok = boss.token) => {
     await login(tok, '/p/main/work');
+    if (key === empty.cardId || key === full.cardId) {
+      await until(() => js("!!document.querySelector('.wchips [data-filter=人類紀錄]')"), 15000, '人的紀錄篩選');
+      await js("document.querySelector('.wchips [data-filter=人類紀錄]').click(); true");
+    }
     await until(() => js(`!!document.querySelector('[data-card="${key}"]')`), 15000, '工作頁卡片 ' + key);
     await js(`document.querySelector('[data-card="${key}"]').click(); true`);
     await until(() => js("!!document.querySelector('#card-drawer .drawer-body')?.getClientRects().length && !document.documentElement.classList.contains('i18n-wait')"), 8000, '卡片詳情');
@@ -56,7 +60,7 @@ try {
     assert.equal(await js(`document.querySelector('${D} .lock-more').getClientRects().length`), 1, `B ${tag} 「說明」不拆成兩行`);
     assert.equal(await js(`document.querySelectorAll('${D} .lockbar').length`), 0, `B ${tag} 不再有大框`);
     // C 一列＋還沒填
-    assert.equal(await text(`${D} .dmeta`), '阻塞 沒有', `C ${tag} 人類紀錄卡負責人只放在狀態那行，一列不重複（專案在右欄資訊）`);
+    assert.equal(await text(`${D} .dmeta`), '卡住 沒有', `C ${tag} 人類紀錄卡負責人只放在狀態那行，一列不重複（專案在右欄資訊）`);
     assert.equal(await blankText(), '還沒填：內容、下一步、完成條件 ＋ 補上', `C ${tag} 空的欄位收成一行`);
     assert.equal(await js(`document.querySelectorAll('${D} .dstack').length`), 0, `C ${tag} 沒有填的就沒有欄位`);
     // D 相關訊息 0 不顯示；紀錄輸入框在底部輸入區；建卡等變更在時間軸
@@ -88,12 +92,14 @@ try {
 
     // ---------- 一般工作卡：負責人在狀態那行，一列只放專案、阻塞；⋯ 其他動作沒有編輯 ----------
     await open(work.cardId);
-    assert.equal(await text(`${D} .dmeta`), '阻塞 沒有', `C ${tag} 工作卡一列不重複放負責人（專案在右欄資訊）`);
+    assert.equal(await text(`${D} .dmeta`), '卡住 沒有', `C ${tag} 工作卡一列不重複放負責人（專案在右欄資訊）`);
     assert.equal(await blankText(), '還沒填：背景／緣由、完成條件 ＋ 補上', `C ${tag} 工作卡的空欄位`);
     assert.equal(await js(`document.querySelectorAll('${D} .more-acts [data-act="edit"]').length`), 0, `A ${tag} ⋯ 其他動作不再有編輯`);
     assert.ok(await js(`!!document.querySelector('${D} .drawer-acts [data-act="edit"]')`), `A ${tag} 工作卡也是右上角編輯`);
     assert.equal(await js(`document.querySelectorAll('${D} .lock-line').length`), 0, `B ${tag} 只有人類紀錄有鎖頭這行`);
-    assert.equal(await js(`[...document.querySelectorAll('${D} .inl-open, ${D} .inl')].filter(e => e.getClientRects().length).length`), 1, `G ${tag} 一般成員照樣有回覆（1280 輸入框、375「決定或回覆…」）`);
+    assert.equal(await js(`document.querySelector('${D} .dcompose-open')?.getAttribute('aria-expanded')`), 'false', `G ${tag} 工作卡輸入區先收起`);
+    await js(`document.querySelector('${D} .dcompose-open').click(); true`);
+    assert.equal(await js(`[...document.querySelectorAll('${D} .inl-open, ${D} .inl')].filter(e => e.getClientRects().length).length`), 1, `G ${tag} 展開後照樣能回覆`);
     assert.ok(!(await hscroll()), `E ${tag} 不橫向捲動`);
     await shot(`03-${tag}-工作卡`);
   }

@@ -21,7 +21,7 @@ const safeDetails = new Set(['illegal_request', 'illegal_action', 'illegal_paylo
   'folder missing', 'launcher_update_required', 'tool not allowed', 'spawn_failed', '電腦沒回應', '電腦已停用', '電腦不在線']);
 const safeDetail = value => safeDetails.has(value) ? value : value ? 'launch_failed' : '';
 
-export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, writeDm = null, projectsOf = () => [], savedAt = async () => 0, live = null, notifyLauncher = null }) {
+export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, writeDm = null, projectsOf = () => [], savedAt = async () => 0, live = null, notifyLauncher = null, flowRuns = null, aliveMs = 20 * 60_000, reissuedAt = async () => 0 }) {
   const isLauncherOnline = (row, now = Date.now()) => !!row && !row.revoked_at && (row.last_seen_at || 0) > 0 && now - row.last_seen_at < ONLINE_WINDOW_MS;
 
   async function expireOldJobs(ownerId = null, now = Date.now()) {
@@ -120,12 +120,15 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     for (const j of pendingRows) if (!pendingByAi.has(j.ai_id)) pendingByAi.set(j.ai_id, { id: j.id, status: j.status, createdAt: new Date(j.created_at).toISOString() });
 
     const closed = await db.all(
-      `SELECT j.ai_id, j.launcher_id, j.folder, j.window_closed_at, j.wrap_requested_at, j.wrap_done_at, j.wrap_saved FROM launcher_jobs j WHERE j.owner_id = ? AND j.window_closed_at IS NOT NULL
+      `SELECT j.ai_id, j.launcher_id, j.folder, j.created_at, j.window_closed_at, j.wrap_requested_at, j.wrap_done_at, j.wrap_saved FROM launcher_jobs j WHERE j.owner_id = ? AND j.window_closed_at IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM launcher_jobs newer WHERE newer.ai_id = j.ai_id
          AND newer.status IN ('opened','pending') AND newer.created_at > j.created_at)`, me.id);
     // 最近一次是從網頁停的：停好了、有沒有收尾（收到 AI 的收尾回報才算）
-    const stopped = new Map();
-    for (const j of closed) if (j.wrap_requested_at && j.window_closed_at > (stopped.get(j.ai_id)?.window_closed_at || 0)) stopped.set(j.ai_id, j);
+    const stopped = new Map(), lastClosed = new Map();
+    for (const j of closed) {
+      if (j.wrap_requested_at && j.window_closed_at > (stopped.get(j.ai_id)?.window_closed_at || 0)) stopped.set(j.ai_id, j);
+      if (j.window_closed_at > (lastClosed.get(j.ai_id)?.window_closed_at || 0)) lastClosed.set(j.ai_id, j);
+    }
     for (const [launcherId, rows] of aisByLauncher) for (const item of rows) {
       item.windowClosed = closed.some(j => j.ai_id === item.aiId && j.folder === item.folder && j.launcher_id === launcherId);
     }
@@ -134,6 +137,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       const sessions = openWindows.filter(w => w.ai_id === ai.id && isLauncherOnline(compMap.get(w.launcher_id), now));
       const r = regByAi.get(ai.id);
       const comp = r ? compMap.get(r.launcher_id) : null;
+      const last = lastClosed.get(ai.id);
       ais[ai.id] = {
         registered: !!r && !!comp,
         launcherId: comp?.id || null,
@@ -147,6 +151,8 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         // 視窗還開著、而且那台電腦的啟動器在線，才算「已在執行」（重開機後舊視窗不算）
         running: sessions.length > 0,
         ...stopStateOf(ai.id, compMap, openWindows, stopped, now),
+        lastClosed: last ? { at: new Date(last.window_closed_at).toISOString(), createdAt: new Date(last.created_at).toISOString(), short: last.window_closed_at - last.created_at < 3 * 60_000, byWeb: last.wrap_requested_at != null } : null,
+        computerRemoved: !r && closed.some(j => j.ai_id === ai.id && !compMap.has(j.launcher_id)),
         runningSince: sessions.length ? new Date(Math.min(...sessions.map(w => w.created_at))).toISOString() : null,
       };
     }
@@ -200,6 +206,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const w = list[0], comp = compMap.get(w.launcher_id), until = list.map(x => x.wrap_until).filter(Boolean);
     return { stopped: null, window: {
       jobIds: list.map(x => x.id), launcherName: comp.name, folder: w.folder, tool: w.tool, online: online(w),
+      windows: list.map(x => ({ launcherName: compMap.get(x.launcher_id).name, folder: x.folder })),
       canStop: list.every(x => !!x.stop_hash),
       stopping: list.some(x => x.wrap_requested_at != null),
       now: list.some(x => x.stop_requested_at != null && x.wrap_done_at == null), // 已經按了立刻關
@@ -458,6 +465,11 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       throw new ApiError(409, 'LAUNCHER_OFFLINE', `「${reg.l_name || '電腦'}」目前離線，無法啟動`, { jobId });
     }
 
+    const beat = await db.get('SELECT last_seen_at AS seen FROM participants WHERE id = ?', ai.id);
+    const closedAt = (await db.get('SELECT MAX(window_closed_at) AS at FROM launcher_jobs WHERE owner_id = ? AND ai_id = ?', me.id, ai.id))?.at || 0;
+    if (beat?.seen && now - beat.seen < aliveMs && beat.seen > Number(closedAt) + 5000 && beat.seen > await reissuedAt(ai.id)) {
+      throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已經在線，可能是你自己開的視窗。關閉後最多等 20 分鐘，即可在這裡啟動。');
+    }
     await expireOldJobs(me.id, now);
     const pending = await db.get("SELECT id FROM launcher_jobs WHERE ai_id = ? AND status = 'pending'", ai.id);
     if (pending) throw new ApiError(409, 'ALREADY_PENDING', '這隻 AI 正在啟動');
@@ -630,11 +642,14 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       ln.id, now - JOB_MAX_POLL_AGE_MS,
     );
     const transport = await launchTransport();
+    const capabilities = (req.headers.get('x-aigile-launcher-caps') || '').split(',').map(cap => cap.trim());
+    const runs = capabilities.includes('script') && flowRuns ? await flowRuns(ln) : null;
     return {
       launcherId: ln.id,
       live: !!live,
       removals: await db.all('SELECT id, folder, generation FROM launcher_folder_removals WHERE launcher_id = ? AND completed_at IS NOT NULL AND synced_at IS NULL ORDER BY requested_at LIMIT 50', ln.id),
       jobs: jobs.map(j => ({ id: j.id, action: 'launch', transport, aiId: j.ai_id, agent: j.agent, folder: j.folder, tool: j.tool, createdAt: j.created_at })),
+      ...(runs ? { runs } : {}),
     };
   }, { open: true });
 
@@ -709,6 +724,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
 
   return {
     wrapDone,
+    requireLauncher,
     cleanupAi: aiId => db.run('DELETE FROM launcher_regs WHERE ai_id = ?', aiId),
     revokeOwner: (ownerId, now = Date.now()) => db.run('UPDATE launchers SET revoked_at = ? WHERE owner_id = ? AND revoked_at IS NULL', now, ownerId),
   };

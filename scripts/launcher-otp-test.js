@@ -81,7 +81,11 @@ try {
   assert.equal((await call(owner.token, '/api/launcher')).launchers.length, 1);
 
   // A：主人按啟動 → 啟動器開了視窗 → 已在執行；再按回 AI_ALREADY_ONLINE
-  const launch = await call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', { launcherId: cfg.launcherId, folder: work, tool: 'claude' });
+  const target = { launcherId: cfg.launcherId, folder: work, tool: 'claude' };
+  const online = await kit.call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', target);
+  assert.equal(online.body.error.code, 'AI_ALREADY_ONLINE', '近期有心跳時不能另開視窗');
+  kit.sql('UPDATE participants SET last_seen_at = 0 WHERE id = ?', ai.participantId);
+  const launch = await call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', target);
   await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/ack', 'POST', { status: 'opened' });
   kit.sql("UPDATE launcher_jobs SET setup_claimed_at = ?, stop_hash = 'fixture' WHERE id = ?", Date.now(), launch.job.id);
   state = await call(owner.token, '/api/launcher');

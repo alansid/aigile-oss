@@ -63,8 +63,8 @@ try {
     await size(w, h); await online();
     await login(owner.token, '/my-ai');
     await until(() => js(`!!${q(fresh.participantId, '.ma-row')}`), 10000, '我的 AI');
-    // B 還沒接上：兩顆並排，打開看接入
-    assert.deepEqual(await mainBtns(fresh.participantId), ['在電腦上跑…', '手動接入'], `B ${w} 右上兩顆`);
+    // B 還沒接上：每列一顆接入按鈕。
+    assert.deepEqual(await mainBtns(fresh.participantId), ['接上…'], `B ${w} 右上只有接上`);
     assert.match(await js(`${q(fresh.participantId, '.ma-st')}.textContent`), /還沒接上/);
     assert.ok(!(await hscroll()), `E ${w} 列表不橫向捲動`);
     await shot(`${w}-列表`);
@@ -85,12 +85,13 @@ try {
     assert.equal(await js(`document.querySelector('.ma-launch-dialog [name=tool]').value`), 'codex', `B ${w} 視窗工具預設`);
     await js(`document.querySelector('.ma-launch-dialog').close(); true`);
     await closeRow(fresh.participantId);
-    // 右上兩顆：都打開接入、停在對應那張卡
+    // 主按鈕開推薦接法，選單開手動接法。
     await click(q(fresh.participantId, '.ma-row [data-way="run"]'), '右上在電腦上跑');
     assert.equal(await cur(fresh.participantId), 'conn'); await inView(`[data-ma="${fresh.participantId}"] .ma-way[data-way="run"]`, `B ${w} 停在在電腦上跑`);
     assert.equal(await js(`document.activeElement.closest('.ma-way')?.dataset.way`), 'run', `B ${w} 焦點在那張卡`);
     await closeRow(fresh.participantId);
-    await click(q(fresh.participantId, '.ma-row [data-way="line"]'), '右上手動接入');
+    await click(q(fresh.participantId, '.ma-more'), '⋯');
+    await click(q(fresh.participantId, '.ma-menu [data-way="line"]'), '手動接入');
     await inView(`[data-ma="${fresh.participantId}"] .ma-way[data-way="line"]`, `B ${w} 停在自己貼一行`);
     assert.equal(await js(`document.activeElement.closest('.ma-way')?.dataset.way`), 'line', `B ${w} 焦點在那張卡`);
     await closeRow(fresh.participantId);
@@ -101,8 +102,9 @@ try {
     await closeRow(none.participantId);
     // Copilot、其他：只有手動接入、只有一張卡
     for (const [x, label] of [[oth, '其他'], [cop, 'Copilot']]) {
-      assert.deepEqual(await mainBtns(x.participantId), ['手動接入'], `B ${w} ${label} 只有手動接入`);
-      await click(q(x.participantId, '.ma-row [data-way="line"]'), label);
+      assert.deepEqual(await mainBtns(x.participantId), [x === cop ? '怎麼停？' : '接上…'], `B ${w} ${label} 每列只有一顆`);
+      await click(q(x.participantId, '.ma-more'), '⋯');
+      await click(q(x.participantId, '.ma-menu [data-way="line"]'), label);
       assert.equal(await cur(x.participantId), 'conn');
       assert.deepEqual(await J(`[...document.querySelectorAll('[data-ma="${x.participantId}"] .ma-way')].map(e => e.dataset.way)`), ['line'], `B ${w} ${label} 只有一張卡`);
       assert.ok(!(await js(`!!${q(x.participantId, '[data-act="local-launch"], [data-act="local-change"]')}`)), `B ${w} ${label} 沒有在電腦上跑`);
@@ -112,7 +114,7 @@ try {
     }
     assert.match(await js(`${q(cop.participantId, '.ma-row')}.textContent`), /在線|閒置|待命/);
     // C 已接好：打開看技能，接入先寫現況
-    assert.deepEqual(await mainBtns(runner.participantId), ['停止…'], `C ${w} 只剩一顆`);
+    assert.deepEqual(await mainBtns(runner.participantId), ['停止'], `C ${w} 只剩一顆`);
     await openRow(runner.participantId);
     assert.equal(await cur(runner.participantId), 'skills', `C ${w} 打開看技能`);
     assert.equal(await names(runner.participantId), 'conn,skills,set', `A ${w} 已接好也是三個`);
@@ -141,7 +143,7 @@ try {
     await click(q(manual.participantId, '.ma-row .ma-nm b'), '自己貼'); await click(q(manual.participantId, '.ma-tabs [data-tab="conn"]'), '接入');
     const m = await js(`${q(manual.participantId, '.ma-now')}.textContent`);
     assert.ok(m.includes('用 Claude Code') && m.includes('你自己接上的') && !m.includes('在電腦上跑…'), `C ${w} 自己貼：${m}`);
-    assert.deepEqual(await mainBtns(manual.participantId), [], `C ${w} 自己接上、已在線：不出「在電腦上跑…」（會多開一個視窗搶 Token）`);
+    assert.deepEqual(await mainBtns(manual.participantId), ['怎麼停？'], `C ${w} 自己接上、已在線：只提供停止說明`);
     await shot(`${w}-接入-自己接上的`);
     await closeRow(manual.participantId);
     // A 停用、雲端

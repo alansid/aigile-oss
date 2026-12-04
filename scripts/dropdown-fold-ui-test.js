@@ -6,7 +6,7 @@ import { startKit, findBrowser, until, sleep } from './browser-kit.js';
 
 if (!findBrowser()) { console.log('dropdown-fold-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
 
-const SHOTS = process.env.PLAT490_SHOTS ? path.resolve(process.env.PLAT490_SHOTS) : '';
+const SHOTS = process.env.DROPDOWN_SHOTS ? path.resolve(process.env.DROPDOWN_SHOTS) : '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 
 const kit = await startKit('dfold');
@@ -146,11 +146,14 @@ try {
 
   // 3. 卡片編輯與人類紀錄鎖頭行
   await js('document.querySelector(\'[data-nav="work"]\').click(); true');
+  await until(() => js("!!document.querySelector('.wchips [data-filter=人類紀錄]')"), 5000, '人的紀錄篩選');
+  await js("document.querySelector('.wchips [data-filter=人類紀錄]').click(); true");
   await until(() => js(`!!document.querySelector('[data-card="${noteCard.cardId}"]')`), 5000, '工作頁');
   await js(`document.querySelector('[data-card="${noteCard.cardId}"]').click(); true`);
   await until(() => js('!!document.querySelector("#card-drawer .lock-line")'), 5000, '人類紀錄');
   assert.ok(await js('document.querySelector("#card-drawer .lock-line").classList.contains("ui-fold") && !!document.querySelector("#card-drawer .lock-line > summary > .ui-chev")'));
   await js('document.querySelector("#card-drawer [data-close-drawer]")?.click(); true');
+  await js("document.querySelector('.wchips [data-filter=受阻]').click(); true");
   await js(`document.querySelector('[data-card="${editCard.cardId}"]').click(); true`);
   await until(() => js('!!document.querySelector("#card-drawer [data-act=\\"edit\\"]")'), 5000, '開工作卡');
   await js('document.querySelector("#card-drawer [data-act=\\"edit\\"]").click(); true');

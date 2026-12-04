@@ -1,7 +1,7 @@
 // 聚光燈導覽（二）：說明第 1 章路線 B「讓你的 AI 加入」＋新手上路「帶我走」（真的瀏覽器，中文、英文介面都驗）
 // 第 1 章章首有入口，選「不會帶 AI」時變灰、寫「不帶 AI 可跳過」；路線 B 四步：頭像選單「我的 AI」→「＋ 新增 AI」→
 //   最新那隻接入分頁的「工具」（Claude Code｜Codex｜其他）→「複製」那一列（「複製接入文字」）；
-//   第 2 步「下一步」一律停用、有 AI 時給「已經有 AI 了，跳過這步」連結（平台 PLAT-319）；自己開新增表單就進表單小步（細節在 tour-form-ui-test）；
+//   第 2 步「下一步」一律停用、有 AI 時給「已經有 AI 了，跳過這步」連結；自己開新增表單就進表單小步（細節在 tour-form-ui-test）；
 //   其他彈窗（例：編輯 AI）蓋住時暫停，灰底只寫「表單關掉後就能繼續。」；沒有 AI 時寫「建好 AI 後就能繼續」；
 //   Token 過期改框「重發 Token」，標題「先重發 Token」、灰底「重發要你自己按…」
 // 新手上路第 1、2 項加「帶我走」（寬 ≥1000），直接開始那一章；結束回總覽、焦點回「帶我走」；導覽不碰 Token、不替人按「複製」、走完不算完成
@@ -64,12 +64,13 @@ try {
   p = await stepIs(2, '第 2 步');
   assert.match(p.page, /my-ai/, '帶到我的 AI');
   assert.equal(await js("document.querySelector('#av-menu').hidden"), true, '選單收起來');
-  assert.ok(await covers(p.hole, "document.querySelector('#ai-new')"), '框「＋ 新增 AI」');
+  const newAiButton = '[data-tb-go="#ai-new"], #ai-new';
+  assert.ok(await covers(p.hole, `[...document.querySelectorAll(${JSON.stringify(newAiButton)})].find(e => e.getClientRects().length)`), '框「＋ 新增 AI」');
   assert.equal(p.title, '按「＋ 新增 AI」建一隻');
   assert.deepEqual([p.block, p.tip], ['建好 AI 後就能繼續', ''], '還沒有 AI：寫「建好 AI 後就能繼續」，不同時寫「可以直接按下一步」');
   assert.deepEqual(p.btns, ['上一步', '結束', '下一步(停用)'], '下一步不能按、可以結束');
   // 平台 用真的滑鼠（CDP）按「上一步」，會觸發頁面上「點選單外就關選單」；回第 1 步後頭像選單要開著、1 秒後還停在第 1 步
-  const mouse = async sel => { const r = await J(`(() => { const b = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
+  const mouse = async sel => { const r = await J(`(() => { const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(e => e.getClientRects().length).getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x: r.x, y: r.y, button: 'left', clickCount: 1 }); };
   await mouse('.tour-foot [data-tour="prev"]');
   await stepIs(1, '滑鼠按上一步回第 1 步'); await sleep(1000);
@@ -81,7 +82,7 @@ try {
   await key('ArrowRight'); await sleep(400);
   assert.ok((await pop()).meta.endsWith('2 / 4'), '方向鍵也不會往下');
   assert.ok(await js("!document.querySelector('.tour-skipline')"), '還沒有 AI：不給跳過連結');
-  await mouse('#ai-new'); // 自己開新增表單：進表單小步
+  await mouse(newAiButton); // 自己開新增表單：進表單小步
   await until(async () => { const q = await pop(); return q && !q.loading && q.meta === '第 1 章 · 第 2 步 › 表單 · 1 / 4'; }, 8000, '表單打開進表單 1/4');
   assert.ok(await js("!!document.querySelector('#modal-root .modal')"), '表單真的打開了（導覽沒有擋）');
   await esc(); // Esc 給表單
@@ -187,7 +188,7 @@ try {
   p = await stepIs(2, '英文第 2 步');
   assert.deepEqual([p.title, p.tip, p.btns], ['Click "+ Add AI" to create one', 'Click "+ Add AI" to start; if you already have an AI, use the link below to skip.', ['Back', 'Next(停用)']], '英文第 2 步');
   assert.equal(await js("document.querySelector('.tour-skipline [data-tour=\"skip\"]')?.textContent || ''"), 'I already have an AI, skip this step', '英文跳過連結');
-  await mouse('#ai-new');
+  await mouse(newAiButton);
   await until(async () => { const q = await pop(); return q && !q.loading && q.meta === 'Chapter 1 · Step 2 › Form · 1 / 4'; }, 8000, '英文：表單 1/4');
   p = await pop();
   assert.deepEqual([p.title, p.tip], ['Pick a role template first', 'You can leave "Role display name" and "Avatar" as they are for now.'], '英文表單 1/4：' + JSON.stringify(p));

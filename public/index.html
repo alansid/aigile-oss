@@ -122,7 +122,7 @@
       <div id="admin-directory" hidden></div>
       <div id="desktop-projects" class="proj-switch" aria-label="專案"></div>
       <nav id="desktop-navigation" class="side-nav" aria-label="主要功能">
-        <button type="button" data-nav="overview" data-proj-only data-no-cross><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>概觀</button>
+        <button type="button" data-nav="overview" data-proj-only data-no-cross><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>專案首頁</button>
         <button type="button" data-nav="messages" data-proj-only aria-current="page"><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 012-2h10a2 2 0 012 2v7a2 2 0 01-2 2H9l-4 3v-3a2 2 0 01-2-2V5z"/></svg>訊息</button>
         <button type="button" data-nav="work" data-proj-only data-no-cross><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="14" rx="1.5"/><rect x="11" y="3" width="6" height="9" rx="1.5"/></svg>看板</button>
         <button type="button" data-nav="inbox" data-proj-only><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l2-6h10l2 6v5H3v-5zm0 0h4l1 2h4l1-2h4"/></svg>要你處理 <span class="badge inbox-badge" hidden></span></button>
@@ -136,10 +136,11 @@
       <div class="topbar">
         <h1 id="topbar-title" class="tb-title">訊息</h1>
         <div id="tb-page" class="tb-page"></div>
+        <div id="tb-act" class="tb-act"></div>
         <div class="tb-right">
           <form class="tb-search" data-search-form role="search">
-            <button type="button" class="tb-ico-btn tb-search-toggle" data-tb-search-toggle aria-label="搜尋卡片、訊息、成員" aria-expanded="false" data-tb-tip="搜尋"><span class="tb-ico" aria-hidden="true">🔍</span></button>
-            <span class="tb-search-box" hidden><span class="tb-search-ico" aria-hidden="true">🔍</span><input type="search" name="q" maxlength="50" enterkeyhint="search" autocomplete="off" placeholder="搜尋卡片、訊息、成員" aria-label="搜尋卡片、訊息、成員（按 Enter 搜尋）"></span>
+            <button type="button" class="tb-ico-btn tb-search-toggle" data-tb-search-toggle aria-label="搜尋卡片、訊息、成員" aria-expanded="false" data-tb-tip="搜尋"><span class="tb-ico" aria-hidden="true"><svg class="ui-ico" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span></button>
+            <span class="tb-search-box" hidden><span class="tb-search-ico" aria-hidden="true"><svg class="ui-ico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg></span><input type="search" name="q" maxlength="50" enterkeyhint="search" autocomplete="off" placeholder="搜尋卡片、訊息、成員" aria-label="搜尋卡片、訊息、成員（按 Enter 搜尋）"></span>
           </form>
           <a href="/help" class="dm-btn help-btn" data-help-open data-nt data-tb-tip="說明" aria-label="說明"><span class="dm-ico help-q" aria-hidden="true">？</span><span class="dm-btn-t" aria-hidden="true">說明</span></a>
           <button type="button" class="dm-btn" data-dm-toggle data-tb-tip="私訊" aria-controls="dm-panel" aria-expanded="false" aria-label="私訊" hidden><svg class="dm-ico" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 012-2h10a2 2 0 012 2v7a2 2 0 01-2 2H8l-4 3v-3a2 2 0 01-1-1.7V5z"/><circle cx="7" cy="8.5" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="8.5" r=".9" fill="currentColor" stroke="none"/><circle cx="13" cy="8.5" r=".9" fill="currentColor" stroke="none"/></svg><span class="dm-btn-t" aria-hidden="true">私訊</span><span class="badge" hidden></span></button>
@@ -168,7 +169,7 @@
 
       <div id="page-messages" class="page page-messages">
       <div id="filter-bar" class="filter-bar" aria-label="篩選訊息">
-        <input class="flt-q msg-q m-msg-q" type="search" data-flt-msg-q maxlength="50" enterkeyhint="search" autocomplete="off" placeholder="搜尋這個專案的訊息" aria-label="搜尋這個專案的訊息">
+        <input class="flt-q msg-q m-msg-q" type="search" data-flt-msg-q maxlength="50" enterkeyhint="search" autocomplete="off" placeholder="找這個專案的訊息" aria-label="找這個專案的訊息">
         <div class="seg-scope" role="group" aria-label="範圍">
           <button type="button" data-scope="all" aria-pressed="true">全部</button>
           <button type="button" data-scope="mine" aria-pressed="false">給我的</button>
@@ -197,7 +198,7 @@
       <button type="button" id="new-pill" class="new-pill" hidden></button>
       <button type="button" id="latest-btn" class="latest-btn" aria-label="回到最新訊息" hidden><span class="np-long">回到最新 ↓</span><span class="np-short" aria-hidden="true">↓</span></button>
 
-      <div id="ro-note" class="ro-note" role="status" hidden>👁 你在這個專案是<b>唯讀</b>：看得到全部內容，但不能發訊息、回覆或操作卡片。</div>
+      <div id="ro-note" class="ro-note" role="status" hidden>你在這個專案是<b>唯讀</b>：看得到全部內容，但不能發訊息、回覆或操作卡片。</div>
       <footer class="composer">
         <div id="reply-bar" class="reply-bar" hidden>
           <span>回覆 <b id="reply-to-name"></b>：<span id="reply-to-preview"></span></span>
@@ -212,7 +213,8 @@
           </div>
           <!-- 輸入框下一列：📎 · 類型小膠囊 · 發到 · 送出靠右 -->
           <div class="composer-tools">
-            <button id="attach" class="btn attach" type="button" title="上傳文件" aria-label="上傳文件">📎</button>
+            <button id="attach" class="btn attach" type="button" title="上傳文件" aria-label="上傳文件"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.4a1.6 1.6 0 0 1-2.3-2.3L14.5 7"/></svg></button>
+            <button id="at-btn" class="btn attach" type="button" title="＠ 提及成員" aria-label="＠ 提及成員">@</button>
             <button id="tag-btn" class="btn tag-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="tag-menu" aria-label="訊息類型：一般">類型：一般 ▾</button>
             <span id="send-to" class="send-to"></span>
             <input id="file-input" type="file" accept=".pdf,.docx,.xlsx,.pptx,.md,.txt,.png,.jpg,.jpeg" multiple hidden>
@@ -220,6 +222,7 @@
           </div>
         </div>
         <div id="ask-row" class="ask-row" role="group" aria-label="誰要回覆" hidden></div>
+        <div id="mine-row" class="mine-row" role="status" hidden></div>
         <div id="composer-ambig" class="mention-ambig" role="region" aria-label="選擇要叫哪一位" hidden></div>
         <p id="mention-warn" class="mention-warn" role="status" hidden></p>
         <p id="composer-error" class="error small composer-error" role="alert" hidden></p>
@@ -230,7 +233,7 @@
     </div>
     <!-- 私訊面板（每頁都能開；手機全螢幕） -->
     <aside id="dm-panel" class="dm-panel" aria-label="私訊" hidden>
-      <div class="dmp-head"><b>🔒 私訊</b><button type="button" class="icon-btn" data-dm-close aria-label="收起私訊">×</button></div>
+      <div class="dmp-head"><b>私訊</b><button type="button" class="icon-btn" data-dm-close aria-label="收起私訊">×</button></div>
       <div id="dm-box" class="dmp-body"></div>
     </aside>
 
@@ -242,14 +245,18 @@
         <div class="proj-switch sheet-proj" aria-label="專案"></div>
         <button type="button" class="m-todo" id="m-todo" hidden><svg class="ni-ico" width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h.01M3 10h.01M3 15h.01"/></svg>各專案要你處理 <span class="badge m-todo-n" hidden></span></button>
         <button type="button" class="m-todo m-newproj" id="m-newproj" data-hub-newproj hidden><span class="ni-ico m-plus" aria-hidden="true">＋</span>新增專案</button>
-        <button type="button" data-nav="overview" data-proj-only data-no-cross><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>概觀</button>
+        <button type="button" data-nav="overview" data-proj-only data-no-cross><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 16h14M5 13V9m5 4V4m5 9V7"/></svg>專案首頁</button>
         <button type="button" data-nav="messages" data-proj-only><svg class="ni-ico" width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 012-2h10a2 2 0 012 2v7a2 2 0 01-2 2H9l-4 3v-3a2 2 0 01-2-2V5z"/></svg>訊息</button>
         <button type="button" data-nav="work" data-proj-only data-no-cross><svg class="ni-ico" width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="14" rx="1.5"/><rect x="11" y="3" width="6" height="9" rx="1.5"/></svg>看板</button>
         <button type="button" data-nav="inbox" data-proj-only><svg class="ni-ico" width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l2-6h10l2 6v5H3v-5zm0 0h4l1 2h4l1-2h4"/></svg>要你處理 <span class="badge inbox-badge" hidden></span></button>
         <button type="button" data-nav="team" data-proj-only><svg class="ni-ico" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="3"/><circle cx="14" cy="8" r="2"/><path d="M2 16c0-3 2-5 5-5s5 2 5 5m0-4c2-2 5-1 6 2"/></svg>團隊</button>
         <button type="button" data-nav="files" data-proj-only><svg class="ni-ico" width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h7l4 4v12H5V2zm7 0v4h4"/></svg>文件</button>
-        <!-- 說明與教學（桌機在右上角「？ 說明」） -->
-        <a href="/help" class="sheet-help" data-help-open><span class="ni-ico sheet-emoji help-q" aria-hidden="true">？</span>說明與教學</a>
+        <hr class="nav-sep" data-pset-only hidden>
+        <button type="button" data-nav-pset data-pset-only hidden><svg class="ni-ico" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.16" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>設定<span class="nav-ro" hidden>只能看</span></button>
+        <hr class="nav-sep" data-pset-only hidden>
+        <!-- （UX 第 10 點）：手機私訊從上方列搬進選單，上方列只留搜尋、選單、頭像 -->
+        <button type="button" class="sheet-dm" data-dm-toggle data-dm-fixed aria-controls="dm-panel" aria-expanded="false" aria-label="私訊" hidden><span class="ni-ico sheet-emoji" aria-hidden="true"><svg class="ui-ico" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v11H9l-5 4z"/></svg></span>私訊<span class="badge" hidden></span></button>
+        <a href="/help" class="sheet-fb sheet-help" data-help-open><span class="ni-ico sheet-emoji help-q" aria-hidden="true">？</span>說明與教學</a>
       </div>
     </div>
   </section>
@@ -257,6 +264,7 @@
   <div id="modal-root"></div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/tour.js"></script>
+  <script src="/project-approval-rules.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

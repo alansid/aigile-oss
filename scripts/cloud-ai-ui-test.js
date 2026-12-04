@@ -219,7 +219,7 @@ try {
   await js(`[...document.querySelectorAll('.ma-item')].find(x => x.innerText.includes('示範助理')).querySelector('[data-act="tab"][data-tab="cloud"]').click(); true`);
   await until(() => js("!!document.querySelector('.cl-panel')"), 5000, '英文雲端分頁');
   const enRow = await js("[...document.querySelectorAll('.ma-item')].find(x => x.innerText.includes('示範助理')).innerText");
-  assert.match(enRow, /Ready anytime/);
+  assert.match(enRow, /Cloud · ready to wake/i);
   assert.match(enRow, /☁️ Cloud · 🏠 Private model "公司地端" · qwen2\.5:14b/);
   assert.match(enRow, /Per-turn limit: up to 20 tool calls/);
   await shot('myai-cloud-en-1280');

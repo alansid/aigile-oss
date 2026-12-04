@@ -68,7 +68,7 @@ const sections = t => [...t.matchAll(/^## ([零一二三四五六七八九十]+)
     // 2. 長期授權：只有所屬人類能改；每隻 AI 都能設
     let g = (await call(boss.token, `/api/my-ais/${pg.participantId}/grants`)).body;
     assert.equal(g.grantable, true); assert.deepEqual(g.items, []); assert.deepEqual(g.choices.map(c => c.key), ['deploy'], '使用者選 C：只有部署');
-    assert.match(g.alwaysAsk, /git commit（沒開審查時）、push、merge、正式資料庫遷移/);
+    assert.match(g.alwaysAsk, /git commit（未開審查且流程未免核准時）、push、merge、正式資料庫遷移/);
     assert.match(g.never, /刪除資料、對外發布、付費、上傳客戶個資、改別人的卡/);
     assert.equal((await call(mate.token, `/api/my-ais/${pg.participantId}/grants`, 'PUT', { items: ['deploy'], until: 'quarter' })).status, 404, '別人不能改');
     assert.equal((await call(pg.token, `/api/my-ais/${pg.participantId}/grants`, 'PUT', { items: ['deploy'] })).status, 403, 'AI 自己不能改');
@@ -132,7 +132,13 @@ const sections = t => [...t.matchAll(/^## ([零一二三四五六七八九十]+)
     assert.match(obPg, /- 第二專案（第二專案）\n  - 沒有填程式庫：需要時問 林志明，不要自己猜。/, '7. 沒填寫問所屬人類');
     assert.match(obPg, /每則都帶 project（預設專案、第二專案，或 "all"/);
     assert.match(obPg, /林志明 已長期授權（到 \d{4}\/\d\d\/\d\d 為止，到期自動失效）：\n  - 部署到正式環境（自測全過才部署；不含資料庫遷移）\n- 最新授權/, '8. 列出長期授權與到期日');
-    assert.match(obPg, /- git commit（沒開審查時）、push、merge、正式資料庫遷移，以及沒有長期授權（或已到期）的部署，一律先在本機對話取得 林志明 明確同意；每次 push 都要重新取得授權/);
+    const checkApprovalRules = text => {
+      assert.ok(text.includes('前景讀取以此 AI 代號標記的專案核准規則'), '前景讀取本代號的專案核准規則');
+      assert.ok(text.includes('未能取得規則時，先在 AI 視窗問所屬人類'), '缺規則時問所屬人類');
+      assert.ok(text.includes('平台對提交、推主分支、部署與正式遷移的檢查仍然有效'), '平台保護照常適用');
+      assert.ok(text.includes('一般回合若要本機合併，先取得 林志明 明確同意'), '一般回合本機合併須取得同意');
+    };
+    checkApprovalRules(obPg);
     assert.match(obPg, /最新授權以 GET \/api\/me 的 grants 為準/);
     assert.match(obPg, /刪除資料、對外發布、付費、上傳客戶個資、改別人的卡：不能長期授權/);
     assert.match(obPg, /＞ 本設定與群組規格 ＞/, '規則優先順序');
@@ -140,6 +146,7 @@ const sections = t => [...t.matchAll(/^## ([零一二三四五六七八九十]+)
     assert.match(obKai, /目前沒有長期授權/);
     // 10. 沒設長期授權的 AI：寫「目前沒有長期授權」，章節一樣不跳號
     assert.match(obOther, /目前沒有長期授權/);
+    checkApprovalRules(obOther);
     assert.deepEqual(sections(obOther), nums, '沒設授權的 AI 章節一樣不跳號');
     // 有工作記憶 → 重接版第二節寫從工作記憶讀回位置
     assert.equal((await call(pg.token, '/api/me/state', 'PUT', { currentTask: { title: 'x' } })).status, 200);
@@ -147,6 +154,7 @@ const sections = t => [...t.matchAll(/^## ([零一二三四五六七八九十]+)
     assert.ok(obRe.includes('（重新接上）') && obRe.includes('## 二、這次要做什麼：重新接上'), '有工作記憶：重接版');
     assert.match(obRe, /游標沿用 \.aigile\/PG_[A-Z0-9]{4}\/state\.json 的 messagesCursor；換了電腦、本機沒有就用 GET \/api\/me\/state 的 messagesCursor、cardsSince/, '重接版寫從工作記憶讀回位置');
     assert.match(obRe, /Token 跟 \.aigile\/PG_[A-Z0-9]{4}\/\.token 不同才換/);
+    checkApprovalRules(obRe);
     assert.deepEqual(sections(obRe), nums, '重接版章節一樣不跳號');
     console.log('setup-test 全部通過');
   } catch (e) {

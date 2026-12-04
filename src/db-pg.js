@@ -9,6 +9,7 @@ import { queryToPg, ddlToPg, NOCASE_COLLATION } from './sql-pg.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 const SCHEMA_FILE = new URL('./schema.sql', import.meta.url);
+const FLOW_DELIVERY_TRIGGERS = new URL('./flow-delivery-pg.sql', import.meta.url);
 const LOCK_ID = 4_236_900; // 同時啟動兩個程式時，只讓一個做資料庫升級
 
 async function loadPg() {
@@ -156,6 +157,10 @@ export async function migratePg(pool, { schema, dir }) {
       }
       current = 'schema.sql';
       await c.query(ddlToPg(schema)); // 補新的表與索引（全部 IF NOT EXISTS）
+    }
+    const deliveryMigration = '029_flow_deliveries.sql';
+    if (plan.mark.includes(deliveryMigration) || plan.apply.some(f => f.name === deliveryMigration)) {
+      await c.query(fs.readFileSync(FLOW_DELIVERY_TRIGGERS, 'utf8'));
     }
     await c.query('COMMIT');
     return plan.fresh

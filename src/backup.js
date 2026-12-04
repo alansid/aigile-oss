@@ -13,18 +13,21 @@ export const BACKUP_FORMAT_VERSION = 1;
 export const EXPORT_TABLES = ['projects', 'project_descriptions', 'project_events', 'app_settings', 'participants', 'project_preferences', 'ai_state', 'messages', 'message_recipients', 'notifications', 'dms',
   'decision_resolutions', 'cards', 'card_log', 'card_msgs', 'card_links', 'suggestions', 'avatars', 'avatar_proposals',
   'skills', 'skill_allows', 'skill_installs', 'skill_syncs', 'join_requests', 'doc_folders', 'docs', 'card_attachments', 'files', 'file_audit', 'file_chunks',
-  'kb_chunks', 'kb_pages', 'human_intro_fields', 'human_intro_suggestions', 'human_intro_notices', 'human_intro_profile_notices', 'card_reviews', 'review_change_sets', 'ai_models', 'model_connections', 'cloud_agents', 'approvals', 'card_steps', 'batches', 'batch_versions', 'card_exceptions']; // approvals／card_steps：每人同意紀錄與每卡流程進度；batches／batch_versions／card_exceptions：上線批次與每卡例外；雲端 AI：模型設定與每隻的設定帶走，金鑰與 Token 不帶（見 DROP_COLS）； card_reviews：審查紀錄；ai_models：每隻 AI 最近回報的模型；知識庫：kb_chunks 是文件抽出的文字（跟著文件走），kb_pages 是 AI 寫的知識頁（一定帶）
+  'kb_chunks', 'kb_pages', 'human_intro_fields', 'human_intro_suggestions', 'human_intro_notices', 'human_intro_profile_notices', 'card_reviews', 'review_change_sets', 'ai_models', 'model_connections', 'cloud_agents', 'approvals', 'card_steps', 'batches', 'batch_versions', 'card_exceptions',
+  'card_flows', 'card_step_events', 'card_sizes'];
 // 不匯出：登入用的（Token、密碼雜湊、裝置、登入碼、邀請、救援連結、登入通知、失敗次數）
 // schema_migrations：每個站自己套過哪些資料庫升級，不跟著備份搬
 // Review manifests are durable. Keep the expiring source-code cache out of backups.
-export const SKIP_TABLES = ['review_change_parts', 'devices', 'invites', 'pair_codes', 'credentials', 'login_fails', 'rescue_links', 'account_notices', 'schema_migrations', 'cloud_runs', 'launchers', 'launcher_pair_codes', 'launcher_regs', 'launcher_jobs', 'launcher_pair_failures', 'launcher_browser_requests', 'launcher_folders', 'launcher_pair_workspaces', 'launcher_folder_removals']; // cloud_runs：雲端 AI 每輪用量，只是紀錄
+export const SKIP_TABLES = ['review_change_parts', 'devices', 'invites', 'pair_codes', 'credentials', 'login_fails', 'rescue_links', 'account_notices', 'schema_migrations', 'cloud_runs', 'launchers', 'launcher_pair_codes', 'launcher_regs', 'launcher_jobs', 'launcher_pair_failures', 'launcher_browser_requests', 'launcher_folders', 'launcher_pair_workspaces', 'launcher_folder_removals',
+  'flow_runs', 'flow_deliveries']; // 執行佇列只在原站運作，不由備份在另一站重送。
 const FILE_TABLES = ['docs', 'card_attachments', 'files', 'kb_chunks']; // 不含附件時整張不帶（kb_chunks 是文件內容，沒文件就不帶）
 const BLOB_COLS = { avatars: ['data'], avatar_proposals: ['data'], file_chunks: ['data'] };
 const DROP_COLS = { participants: ['token', 'token_expires_at'], // 匯入時換新：Token 隨機、已過期
   // 雲端 AI：金鑰用舊站的主密鑰加密，新站解不開，管理員要重貼（狀態回到「還沒測試」）；Token 由雲端 AI 第一次跑時自己重發
   model_connections: ['key_enc', 'key_last4', 'status', 'last_test', 'last_test_at', 'notified_at'], cloud_agents: ['token_enc'] };
 // app_settings 不帶的：AI 接入連結（一次性密鑰的雜湊）、程式庫讀取金鑰（用舊站主密鑰加密，新站解不開，要重填）、預設管理員要改帳密的標記、快取用的版本、匯入中的標記、更新檢查的快取、卡片關聯的鎖與還沒送出的「前置卡都完成」通知
-const skipSetting = k => k.startsWith('olink:') || k.startsWith('repokeys:') || k.startsWith('must_change_cred:') || k.startsWith('relogin:') || k.startsWith('unblockq:') || k.startsWith('lock:') || ['people_ver', 'restore_state', 'update_check'].includes(k);
+const LOCAL_SETTINGS = ['olink:', 'repokeys:', 'must_change_cred:', 'relogin:', 'unblockq:', 'lock:', 'flowExt:', 'flowExtStat:', 'launcherScripts:'];
+const skipSetting = k => LOCAL_SETTINGS.some(prefix => k.startsWith(prefix)) || ['people_ver', 'restore_state', 'update_check'].includes(k);
 // 每頁幾列：一般 500；大欄位的表少一點（技能一列最多 1 MB、file_chunks 一列 512 KB、頭像是圖片）
 const PAGES = { file_chunks: 1, skills: 4, avatar_proposals: 5, avatars: 20, kb_pages: 50 }; // 知識頁一頁最多 2 萬字
 const pageOf = t => PAGES[t] || 500;

@@ -27,7 +27,7 @@ try {
   // 名字一行：每個名字的文字只佔一行；看得到的欄名不互相重疊；沒有橫向捲動
   const check = async label => {
     const r = JSON.parse(await js(`JSON.stringify((() => {
-      const names = [...document.querySelectorAll('.pm-detail .c-name .pm-name-link')].map(e => { const g = document.createRange(); g.selectNodeContents(e); const lines = new Set([...g.getClientRects()].map(x => Math.round(x.top))).size; return { t: e.textContent, lines, ok: lines === 1 }; });
+      const names = [...document.querySelectorAll('.pm-detail .c-name .pm-name-link')].map(e => { const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), tops = new Set(); for (let t; (t = w.nextNode());) { const g = document.createRange(); g.selectNodeContents(t); for (const x of g.getClientRects()) tops.add(Math.round(x.top)); } const lines = tops.size; /* 只量文字：名字外面包 span時，span 的框和文字差 1px 會被算成兩行 */ return { t: e.textContent, lines, ok: lines === 1 }; });
       const th = [...document.querySelectorAll('.pm-detail .pm-table thead th')].filter(e => e.offsetParent).map(e => e.getBoundingClientRect());
       const overlap = th.some((a, i) => th.slice(i + 1).some(b => a.right > b.left + 1 && b.right > a.left + 1));
       const textOk = [...document.querySelectorAll('.pm-detail .pm-table thead th')].filter(e => e.offsetParent).every(e => e.scrollWidth <= e.clientWidth + 1);

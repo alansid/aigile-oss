@@ -44,7 +44,7 @@ try {
   await size(1280, 900);
   await login(liu.token, '/');
   await until(() => js("!!document.querySelector('.topbar .av-btn')"), 10000, '登入');
-  await until(() => js("/管理員設定2/.test(document.querySelector('#av-menu [data-av=\"admin\"]')?.textContent || '')"), 10000, '頭像選單的待處理數到 2（技能在有 leader 的預設專案，先給 leader，PLAT-381）');
+  await until(() => js("/管理員設定2/.test(document.querySelector('#av-menu [data-av=\"admin\"]')?.textContent || '')"), 10000, '頭像選單的待處理數到 2（技能在有 leader 的預設專案，先給 leader）');
   const av = await avItems();
   assert.match(av, /admin=⚙️管理員設定2/, 'A 管理員設定帶待處理 2：' + av);
   assert.doesNotMatch(av, /(?:admin-projects|pm-projects|lead-projects|perm)=/, '頭像只留管理員設定入口');
@@ -57,7 +57,7 @@ try {
   assert.match(await js("document.querySelector('#topbar-title').textContent"), /管理員設定/, '頂欄頁名：管理員設定');
   assert.equal(await js("document.querySelector('.adm-nav [data-adm=\"todo\"] .adm-n')?.textContent"), '2', 'B 待處理 2');
   const todo = await J("[...document.querySelectorAll('.adm-todo .adm-row')].map(r => r.innerText.replace(/\\s+/g, ' '))");
-  assert.equal(todo.length, 2, '待處理兩列（預設專案的技能先給 leader 王小明，PLAT-381）：' + todo.join(' / '));
+  assert.equal(todo.length, 2, '待處理兩列（預設專案的技能先給 leader 王小明）：' + todo.join(' / '));
   assert.equal(await js("document.querySelector('.adm-main .adm-h').textContent.trim()"), '📋 待處理 · 2', '數字在大標題');
   assert.equal(await js("document.querySelectorAll('.adm-todo .pm-card-head').length"), 0, '卡片不再寫一次「待處理」');
   assert.match(await js("document.querySelector('.adm-todo-note').textContent"), /加入申請也會出現在左側「要你處理」；技能核准和邀請到期只在這裡/, '說明哪些也在左側');
@@ -70,7 +70,7 @@ try {
   await click('[data-adm-go="join"]');
   await until(() => js("/陳大文/.test(document.querySelector('#modal-root')?.textContent || '')"), 8000, '去核准開待審申請');
   await js("document.querySelector('#modal-root [data-close]')?.click(); true"); await sleep(200);
-  // 技能核准先給預設專案 leader（王小明），1 天內不在管理員待處理（PLAT-381，plat381-ui-test 驗）
+  // 技能核准先給預設專案 leader（王小明），1 天內不在管理員待處理（見 project-leader-ui-test）
   await login(liu.token, '/admin');
   await until(() => js("!!document.querySelector('[data-adm-go=\"invite\"]')"), 10000, '待處理');
   await click('[data-adm-go="invite"]');
@@ -214,7 +214,7 @@ try {
   await size(375, 812);
   await until(() => js("!!document.querySelector('[data-adm-back]')"), 8000, 'mobile section back button');
   await click('[data-adm-back]');
-  await until(() => js("document.documentElement.lang === 'en' && document.querySelector('.adm-list')?.innerText.includes('Back to workspace')"), 15000, '375 English settings');
+  await until(() => js("document.documentElement.lang === 'en' && document.querySelector('.adm-list [data-adm-group-back]')?.innerText.includes('Workspace')"), 15000, '375 English settings');
   assert.match(await js("document.querySelector('.adm-list').innerText"), /People[\s\S]*AI and system/, '375 English groups');
   assert.ok(!(await hscroll()), '375 English has no horizontal scroll');
   await shot('12-english-mobile');

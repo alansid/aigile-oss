@@ -18,11 +18,19 @@ try {
   const P2 = p2Res.body.id;
   assert.equal((await call(boss.token, `/api/participants/${boss.participant.participantId}/projects`, 'PUT', { projects: [...(boss.participant.projects || ['預設專案']), P2] })).status, 200, '加入第二專案');
   assert.equal((await call(boss.token, '/api/projects/' + encodeURIComponent('預設專案') + '/dm', 'PUT', { on: true })).status, 200, '開啟預設專案私訊');
+  const workflowSwitch = '/api/projects/' + encodeURIComponent('預設專案') + '/flow-v2';
+  assert.equal((await call(boss.token, workflowSwitch, 'PUT', { on: false })).status, 200, '四模式的測試卡走舊版人工驗收');
 
   const c1 = (await call(boss.token, '/api/cards', 'POST', { requestId: 'c1', project: '預設專案', title: 'Login failure unclear', reason: 'r1' })).body;
   await call(boss.token, `/api/cards/${c1.cardId}`, 'PATCH', { status: '進行中', version: c1.version });
   const c2 = (await call(boss.token, '/api/cards', 'POST', { requestId: 'c2', project: '預設專案', title: '拖曳上傳', reason: 'r2', ownerId: ai.participantId })).body;
   assert.equal((await call(boss.token, `/api/cards/${c2.cardId}`, 'PATCH', { status: '待確認', waitForId: boss.participant.participantId, version: c2.version })).status, 200, 'c2 改成待確認、等我驗收');
+  const verifyingCard = await call(boss.token, `/api/cards/${c2.cardId}`);
+  assert.equal(verifyingCard.status, 200);
+  assert.equal(verifyingCard.body.status, '待確認');
+  assert.equal(verifyingCard.body.owner?.participantId, ai.participantId);
+  assert.equal(verifyingCard.body.waitFor?.participantId, boss.participant.participantId);
+  assert.equal(verifyingCard.body.flow, undefined);
   const cArch = (await call(boss.token, '/api/cards', 'POST', { requestId: 'c3', project: '預設專案', title: 'Archived item', reason: 'r3' })).body;
   await call(boss.token, `/api/cards/${cArch.cardId}`, 'PATCH', { status: '已封存', version: cArch.version });
   const cOtherRes = await call(boss.token, '/api/cards', 'POST', { requestId: 'c4', project: P2, title: 'Other project task', reason: 'r4' });
@@ -102,11 +110,19 @@ try {
   await js(`document.querySelector('#messages .cg-head[data-cap="${cardKey}"]')?.click(); true`);
   await until(() => js(`!!document.querySelector('#messages .cap[data-cap="${cardKey}"]')`), 5000, '展開群組卡片膠囊');
 
-  // 卡片抽屜四模式
+  // 先定位看板上的卡並確認抽屜是 c2，避免背景重繪時讀到別張卡的輸入區。
   await js("document.querySelector('[data-nav=\"work\"]').click(); true");
-  await until(() => js(`!!document.querySelector('[data-card="${c2.cardId}"]')`), 8000, '看 c2');
-  await js(`document.querySelector('[data-card="${c2.cardId}"]').click(); true`);
-  await until(() => js("!!document.querySelector('#card-drawer .dcompose [data-cmode=\"back\"]')"), 8000, 'c2 四模式');
+  const boardCard = JSON.stringify(`#work-body[data-wb-page="work"] [data-card="${c2.cardId}"]`);
+  await until(() => js(`!!document.querySelector(${boardCard})`), 8000, '看板上出現 c2');
+  await js(`document.querySelector(${boardCard}).click(); true`);
+  const expectedModes = ['reply', 'note', 'handover', 'back'];
+  await until(() => js(`(() => {
+    const drawer = document.querySelector('#card-drawer');
+    if (drawer?.querySelector('#drawer-title')?.textContent !== ${JSON.stringify(c2.title)}) return false;
+    if (!drawer.querySelector('.dcompose-fold')) drawer.querySelector('.dcompose-open')?.click();
+    const modes = Array.from(document.querySelectorAll('#card-drawer .dcompose [data-cmode]'), button => button.dataset.cmode);
+    return modes.join(',') === ${JSON.stringify(expectedModes.join(','))};
+  })()`), 10000, 'c2 待確認時四種輸入模式就緒');
   for (const [mode, sel] of [
     ['reply', `#card-drawer [data-inl-text="k:${c2.cardId}"]`],
     ['note', '#note-text'],
@@ -134,7 +150,7 @@ try {
   const enOpen = await J("({ head: document.querySelector('#mention-list .mention-grp')?.textContent, tip: document.querySelector('#mention-list .card-pick-tip')?.textContent, st: document.querySelector('#mention-list .card-pick-row .cst')?.textContent })");
   assert.match(enOpen.head, /^Recently updated cards · /, '英文標題：' + enOpen.head);
   assert.equal(enOpen.tip, '↑↓ to move · Enter to insert · Esc to close (type # as is)', '英文按鍵提示');
-  assert.ok(['In progress', 'Done', 'To do', 'Triage', 'Awaiting confirmation'].includes(enOpen.st), '英文狀態籤：' + enOpen.st);
+  assert.ok(['In progress', 'Done', 'To do', 'Blocked', 'In review', 'Archived'].includes(enOpen.st), '英文狀態籤：' + enOpen.st);
   await shot('card-ref-en-1280');
 
   await typeIn('#input', '#xyz');

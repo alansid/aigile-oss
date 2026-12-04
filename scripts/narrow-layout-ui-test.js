@@ -61,7 +61,7 @@ try {
     return { t: b.textContent, inTools: !!b.closest('.board-tools'), pos: getComputedStyle(b).position, hit };
   })())`));
   assert.ok(/還有 \d+ 欄 →/.test(more.t) && more.inTools && more.pos === 'static' && more.hit === 0, '還有 N 欄不蓋卡片：' + JSON.stringify(more));
-  assert.equal(await js("document.querySelector('.bcol[data-col=\"待確認\"] .bcol-head b').textContent"), '待驗收／決定', '欄名改「待驗收／決定」，狀態值不變');
+  assert.equal(await js("document.querySelector('.bcol[data-col=\"待確認\"] .bcol-head b').textContent"), '等確認', '欄名改「等確認」，狀態值不變');
 
   // 團隊頁：桌機欄名與手機單欄版，未讀、醒來次數及 Token 都在詳情內。
   for (const width of [1280, 375]) {

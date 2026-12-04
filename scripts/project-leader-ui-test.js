@@ -1,17 +1,17 @@
-// PLAT-381：專案 leader 管自己的專案，日常待處理先給 leader（UX #6431，昱志兩題都選 A）
+// 專案 leader 管自己的專案，日常待處理先給 leader
 // A. 後端：改名、封存、還原放給「管理員或這個專案的 leader」；新增、永久刪除、邀請仍限管理員；不是 leader 的打 API 被擋
 // B. 頭像選單：leader 有「📁 專案管理 · 你負責的 N 個專案」；管理員照舊（管理員設定、專案管理捷徑）；一般成員沒有「管理」區
 // C. leader 的專案管理頁（/projects）：只列自己當 leader 的專案，沒有新增；⋯ 有改名、程式庫、成員、封存，永久刪除灰掉
 // D. 專案旁 ⚙：leader 跟管理員一樣有改名、程式庫與分支、成員與本專案角色；封存不放 ⚙（昱志 11/21 選 A），只在專案管理頁
 // E. 要你處理：leader 最上面「👑 你負責的專案」放加入申請、技能核准；管理員 1 天內看不到，超過 1 天才出現並註明「leader 還沒處理」
 // F. 1280、375 不橫向捲動
-// 本機暫存資料庫＋無頭 Chrome／Edge，不連正式站。設 PLAT381_SHOTS=資料夾 會另外截圖。用法：node scripts/plat381-ui-test.js
+// 本機暫存資料庫＋無頭 Chrome／Edge，不連正式站。設 PROJECT_LEADER_SHOTS=資料夾 會另外截圖。用法：node scripts/project-leader-ui-test.js
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert';
 import { startKit, findBrowser, until, sleep } from './browser-kit.js';
 
-if (!findBrowser()) { console.log('plat381-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
+if (!findBrowser()) { console.log('project-leader-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
 const kit = await startKit('o381');
 try {
   const { call } = kit;
@@ -59,12 +59,25 @@ try {
   const click = sel => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) return false; el.click(); return true; })()`);
   const size = (w, h) => cdp('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 700 });
   const hscroll = () => js('document.documentElement.scrollWidth > innerWidth + 1');
-  const shot = async name => { if (!process.env.PLAT381_SHOTS) return; await sleep(250); fs.mkdirSync(process.env.PLAT381_SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.PLAT381_SHOTS, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')); };
+  const shot = async name => { if (!process.env.PROJECT_LEADER_SHOTS) return; await sleep(250); fs.mkdirSync(process.env.PROJECT_LEADER_SHOTS, { recursive: true }); fs.writeFileSync(path.join(process.env.PROJECT_LEADER_SHOTS, name + '.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).result.data, 'base64')); };
   const avItems = async () => {
     await until(() => js("(() => { const m = document.querySelector('#av-menu'); if (m.hidden) document.querySelector('.topbar .av-btn')?.click(); return !m.hidden && !!m.querySelector('[data-av=\"logout\"]'); })()"), 8000, '頭像選單');
     return js("[...document.querySelectorAll('#av-menu [data-av]')].map(b => b.dataset.av + '=' + b.textContent.trim()).join('|')");
   };
   const avClose = () => js("(() => { const m = document.querySelector('#av-menu'); if (!m.hidden) document.querySelector('.topbar .av-btn')?.click(); return true; })()");
+
+  const settingsSections = ['basics', 'repositories', 'membership', 'roles', 'workflow', 'approval-rules', 'review', 'templates', 'models', 'knowledge'];
+  const readSettingsSections = () => J("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection)");
+  const checkApprovalRules = async (editable, label) => {
+    const tab = '.settings-nav [data-settings-section="approval-rules"]';
+    assert.match(await txt(tab), /要先問的事/, label + '入口名稱');
+    assert.equal(await click(tab), true);
+    await until(() => js("!!document.querySelector('[data-rule-method]')"), 8000, label + '規則頁');
+    const methods = await J("Array.from(document.querySelectorAll('[data-rule-method]'), select => select.disabled)");
+    assert.ok(methods.length > 0, label + '規則已載入');
+    assert.ok(methods.every(disabled => disabled === !editable), label + '規則編輯權限');
+    assert.equal(await js("!!document.querySelector('[data-rule-add]')"), editable, label + '新增規則權限');
+  };
 
   for (const w of [1280, 375]) {
     const L = w + ' ', tag = w === 1280 ? '電腦' : '手機';
@@ -92,16 +105,16 @@ try {
     assert.equal(await js("document.querySelector('.pm-more-menu [data-pp=\"archive\"]').classList.contains('danger')"), false, L + '封存可還原，用一般色（UX #6479）');
     assert.equal(await js("document.querySelector('.pm-more-menu [data-pp=\"noop\"]').getAttribute('aria-disabled')"), 'true', L + '永久刪除灰掉');
     assert.ok(!(await hscroll()), L + '專案管理頁不橫向捲動');
-    await shot(`PLAT-381-2-${tag}-leader-專案管理頁`);
+    await shot(`project-leader-2-${tag}-leader-專案管理頁`);
     await js("document.body.click(); true");
     // ---------- D 專案旁 ⚙ ----------
     await login(wang.token, '/p/main/messages');
     await until(() => js("!!document.querySelector('[data-pset=\"預設專案\"]')"), 10000, L + '專案 ⚙');
     await js("(() => { const b = document.querySelector('[data-pset=\"預設專案\"]'); b.scrollIntoView(); b.click(); return true; })()");
     await until(() => js("!!document.querySelector('.project-settings')"), 5000, L + '⚙ 選單');
-    const ps = await J("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection + '=' + b.innerText.replace(/\\s+/g, ' ').trim())");
-    assert.deepEqual(ps.map(x => x.split('=')[0]), ['basics', 'repositories', 'membership', 'roles', 'workflow', 'review', 'templates', 'models', 'knowledge'], L + 'leader 的 ⚙（沒有封存）：' + ps.join(' / '));
-    await shot(`PLAT-381-3-${tag}-leader-專案齒輪`);
+    assert.deepEqual(await readSettingsSections(), settingsSections, L + 'leader 的專案設定選單（沒有封存）');
+    await shot(`project-leader-3-${tag}-leader-專案齒輪`);
+    await checkApprovalRules(true, L + 'leader ');
     await js("document.body.click(); true");
     // ---------- E leader 的要你處理 ----------
     await login(wang.token, '/p/main/inbox');
@@ -116,21 +129,23 @@ try {
     assert.equal(await js("[...document.querySelectorAll('.sec-note')].some(n => n.textContent.includes('申請加入'))"), false, L + '同一筆申請不再出現在「給你知道的」（UX #6479）');
     assert.equal(await js("!!document.querySelector('.inbox-block-title')"), false, L + '「給你知道的」不再重複兩次');
     assert.ok(!(await hscroll()), L + '要你處理不橫向捲動');
-    await shot(`PLAT-381-4-${tag}-leader-要你處理`);
+    await shot(`project-leader-4-${tag}-leader-要你處理`);
     // ---------- 管理員：1 天內看不到預設專案的；沒有 leader 的第二專案直接給管理員；超過 1 天才出現 ----------
     await login(liu.token, '/');
     await until(() => js("!!document.querySelector('.topbar .av-btn')"), 10000, L + '管理員登入');
     const lav = await avItems();
     assert.match(lav, /admin=⚙️管理員設定/, L + '管理員有設定入口');
     assert.doesNotMatch(lav, /(?:admin-projects|pm-projects|lead-projects|perm)=/);
-    await shot(`PLAT-381-5-${tag}-管理員-頭像選單`);
+    await shot(`project-leader-5-${tag}-管理員-頭像選單`);
     await avClose();
     await login(liu.token, '/p/main/messages');
     await until(() => js("!!document.querySelector('[data-pset=\"預設專案\"]')"), 10000, L + '管理員的專案 ⚙');
     await js("(() => { const b = document.querySelector('[data-pset=\"預設專案\"]'); b.scrollIntoView(); b.click(); return true; })()");
     await until(() => js("!!document.querySelector('.project-settings')"), 5000, L + '管理員 ⚙ 選單');
-    assert.equal(await js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection).join(',')"), 'basics,repositories,membership,roles,workflow,review,templates,models,knowledge', L + '管理員的 ⚙ 跟 leader 一樣、沒有封存');
-    await shot(`PLAT-381-5b-${tag}-管理員-專案齒輪`);
+    const adminSections = await readSettingsSections();
+    assert.deepEqual(adminSections, settingsSections, L + '管理員的專案設定選單（沒有封存）：' + adminSections.join(', '));
+    await shot(`project-leader-5b-${tag}-管理員-專案齒輪`);
+    await checkApprovalRules(true, L + '管理員 ');
     await js("document.body.click(); true");
     await login(liu.token, '/p/main/inbox');
     await until(() => js("document.querySelector('.work-title') && !document.querySelector('.wlead')"), 10000, L + '管理員的預設專案要你處理沒有 leader 那區');
@@ -144,8 +159,8 @@ try {
     await js("(() => { const n = Date.now.bind(Date); Date.now = () => n() + 25 * 3600 * 1000; document.querySelector('[data-nav=\"inbox\"]').click(); return true; })()");
     await until(() => js("!!document.querySelector('.wlead')"), 10000, L + '超過 1 天出現在管理員的要你處理');
     const late = await txt('.wlead');
-    assert.match(late, /🛡 專案待處理\s*2.*加入申請：李小華.*leader 王小明 還沒處理.*技能待核准：deploy-check.*leader 王小明 還沒處理/, L + '註明 leader 還沒處理：' + late);
-    await shot(`PLAT-381-6-${tag}-管理員-超過1天`);
+    assert.match(late, /🛡 專案待處理\s*2.*加入申請：李小華.*專案負責人 王小明 還沒處理.*技能待核准：deploy-check.*專案負責人 王小明 還沒處理/, L + '註明專案負責人還沒處理：' + late);
+    await shot(`project-leader-6-${tag}-管理員-超過1天`);
     // ---------- 一般成員 ----------
     await login(chen.token, '/p/main/messages');
     await until(() => js("!!document.querySelector('.topbar .av-btn')"), 10000, L + '一般成員');
@@ -155,9 +170,10 @@ try {
     await until(() => js("!!document.querySelector('[data-pset]')"), 10000, L + '一般成員的專案 ⚙');
     await click('[data-pset]');
     await until(() => js("!!document.querySelector('.settings-nav [data-settings-section]')"), 5000, L + '⚙ 選單');
-    assert.deepEqual(await js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection)"), ['basics', 'repositories', 'membership', 'roles', 'workflow', 'review', 'templates', 'models', 'knowledge'], L + '一般成員可檢視流程與模型設定');
+    assert.deepEqual(await readSettingsSections(), settingsSections, L + '一般成員的專案設定選單');
+    await checkApprovalRules(false, L + '一般成員 ');
     await js("document.body.click(); true");
-    await shot(`PLAT-381-7-${tag}-一般成員-頭像選單`);
+    await shot(`project-leader-7-${tag}-一般成員-頭像選單`);
     await avClose();
     assert.equal((await call(chen.token, '/api/projects/預設專案', 'PATCH', { name: 'x' })).status, 403);
   }
@@ -177,14 +193,14 @@ try {
   const enM = await txt('.pm-more-menu');
   assert.match(enM, /Rename[\s\S]*Repository and branch[\s\S]*Members and project roles[\s\S]*Change log[\s\S]*Archive project[\s\S]*Can be restored[\s\S]*Delete permanently[\s\S]*Admins only/, '英文 ⋯：' + enM);
   assert.deepEqual(zhLeft(enTitle + ' ' + enSub + ' ' + enP + ' ' + enM), [], '專案管理頁沒有中文殘留');
-  await shot('PLAT-381-8-電腦-英文-leader-專案管理頁');
+  await shot('project-leader-8-電腦-英文-leader-專案管理頁');
   await js("document.body.click(); true");
   await login(wang.token, '/p/main/inbox');
   await until(() => js("document.querySelectorAll('.wlead .lead-row').length === 2"), 10000, '英文要你處理');
   const enL = await txt('.wlead');
   assert.match(enL, /👑 Projects you lead\s*2[\s\S]*You're the project lead of "Default project"[\s\S]*Join request: 李小華\s*wants to join "Default project" · Just now[\s\S]*Reject\s*Approve[\s\S]*Skill awaiting approval: deploy-check\s*Default project · 1 script · uploaded by 陳大文 · Just now\s*View\s*Approve/, '英文「你負責的專案」：' + enL);
   assert.deepEqual(zhLeft(enL), [], '「你負責的專案」沒有中文殘留：' + enL);
-  await shot('PLAT-381-9-電腦-英文-leader-要你處理');
+  await shot('project-leader-9-電腦-英文-leader-要你處理');
   await login(wang.token, '/');
   await js("localStorage.setItem('aigile-lang', 'zh'); true");
 
@@ -202,9 +218,9 @@ try {
   await js("(() => { const t = document.querySelector('#jr-reason'); t.value = '名額滿了'; t.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-jx=\"1\"]').click(); return true; })()");
   await until(async () => !(await call(wang.token, '/api/join-requests')).body.items.length, 8000, 'leader 拒絕申請');
   await until(() => js("!document.querySelector('.wlead')"), 8000, '處理完那區收起');
-  console.log('plat381-ui-test：全部通過');
+  console.log('project-leader-ui-test：全部通過');
 } catch (e) {
-  console.error('plat381-ui-test 失敗：', e.message);
+  console.error('project-leader-ui-test 失敗：', e.message);
   process.exitCode = 1;
 } finally {
   await kit.stop();

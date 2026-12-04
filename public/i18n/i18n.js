@@ -12,7 +12,7 @@
   document.addEventListener('click', e => { const b = e.target.closest?.('[data-lang]'); if (b && b.dataset.lang !== lang) setLang(b.dataset.lang); });
   const fill = (s, v) => (v ? String(s).replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)) : String(s));
   let readyDone; const ready = new Promise(r => { readyDone = r; }); // 英文字典載好（中文直接好了）；app.js 畫第一個畫面前等它
-  const api = { lang, setLang, t: fill, tr: () => null, err: (code, msg) => msg, autoMsg: s => s, ready };
+  const api = { lang, setLang, keep: () => {}, t: fill, tr: () => null, err: (code, msg) => msg, autoMsg: s => s, ready };
   window.aigileI18n = api;
   if (lang !== 'en') { readyDone(); return; }
 
@@ -48,21 +48,58 @@
   const plural = s => String(s).replace(/(^|[^\d.,:/])1 ([A-Za-z]+)(?: ([A-Za-z]+))?/g, (m, pre, a, b) =>
     SING[a] ? `${pre}1 ${SING[a]}${b ? ' ' + b : ''}` : b && SING[b] ? `${pre}1 ${a} ${SING[b]}` : m);
   api.plural = plural;
+  // 使用者打的字剛好符合句型（例：卡片叫「等我回」的同類字）時，整段先換成一個私用字元再翻，翻完換回來，原字一個都不動
+  // 只記「會被句型翻到」的；跟字典整句一樣的不在這裡處理（那些靠畫面上的 data-nt），免得系統自己的字也跟著不翻
+  const seen = new Set(); let keep = [];
+  const PUA = 0xE100;
+  const own = new Set(); // 卡片標題、人名、專案名剛好跟字典整句一樣的：當句子的變數、或當提示（五個字以上）時照原文
+  api.keep = (list, mine = []) => {
+    let added = false;
+    for (const v of mine) { const k = norm(String(v)); if (k in exact) own.add(k); }
+    for (const v of list) {
+      const k = norm(String(v));
+      if (k.length < 3 || k.length > 300 || !HAN.test(k) || seen.has(k)) continue;
+      seen.add(k);
+      if (seen.size > 20000) seen.clear();
+      if (!(k in exact) && trRaw(k) != null) { keep.push(k); added = true; }
+    }
+    if (added) keep = keep.sort((a, b) => b.length - a.length).slice(0, 2000);
+  };
+  function mask(k) {
+    const used = [];
+    for (const v of keep) {
+      if (!k.includes(v)) continue;
+      // 很短的字要前後不是中文才算，免得把系統句子裡剛好一樣的字也遮掉
+      const re = new RegExp((v.length < 5 ? '(?<!' + HAN.source + ')' : '') + v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (v.length < 5 ? '(?!' + HAN.source + ')' : ''), 'g');
+      k = k.replace(re, () => { used.push(v); return String.fromCharCode(PUA + used.length - 1); });
+    }
+    return [k, used];
+  }
   // 整段比對；回 null＝沒翻到
   function tr(s) {
+    if (!keep.length) return trRaw(s);
+    const k = norm(String(s || ''));
+    if (!k || !HAN.test(k)) return null;
+    if (k in exact) return exact[k];
+    const [m, used] = mask(k);
+    if (!used.length) return trRaw(k);
+    const r = trRaw(m);
+    return r == null ? null : r.replace(/[\uE100-\uF8FF]/g, c => used[c.charCodeAt(0) - PUA] ?? c);
+  }
+  function trRaw(s) {
     const k = norm(String(s || ''));
     if (!k || !HAN.test(k)) return null;
     if (k in exact) return exact[k];
     // 前面是符號／表情（例：「🔍 找名字」「＋ 新增專案」）：留著符號，翻後面
     const sym = /^([^\p{L}]+?)(\p{Script=Han}[\s\S]*)$/u.exec(k); // 也含「1. 群組名稱」這種編號
     const count = sym && /^\d+\s+$/.test(sym[1]); // 「1 待命」「2 還沒接入」：數量開頭的先比樣板（{0} 待命 → 1 on standby），比不到才只翻後面
-    if (sym && !count) { const r = tr(sym[2]); if (r != null) return sym[1] + r; }
+    if (sym && !count) { const r = trRaw(sym[2]); if (r != null) return sym[1] + r; }
     for (const p of pats) {
       if (!k.includes(p.probe)) continue;
       const m = p.re.exec(k);
-      if (m) return plural(p.v.replace(/\{(\d+)\}/g, (x, i) => { const pos = p.idx.indexOf(+i); return pos >= 0 ? (tr(m[pos + 1]) ?? m[pos + 1]) : x; }));
+      if (m) return plural(p.v.replace(/\{(\d+)\}/g, (x, i) => { const pos = p.idx.indexOf(+i); return pos >= 0 ? (own.has(norm(m[pos + 1])) ? m[pos + 1] : trRaw(m[pos + 1]) ?? m[pos + 1]) : x; }));
     }
-    if (count) { const r = tr(sym[2]); if (r != null) return sym[1] + r; }
+    if (count) { const r = trRaw(sym[2]); if (r != null) return plural(sym[1] + r); } // 「1 件」→ 1 item
     return null;
   }
   api.tr = tr;
@@ -88,10 +125,13 @@
     return h[1] + (h[2] === '【全部專案】' ? `【${exact['全部專案'] || 'All projects'}】` : h[2] || '') + plural(out);
   };
   api.t = (s, v) => fill(tr(s) ?? s, v);
-  const skipped = el => !!el?.closest?.(SKIP);
+  // 人名標 data-nt="name"：照原文，只有系統建的預設帳號「管理員」照樣翻
+  const builtin = el => el.getAttribute('data-nt') === 'name' && el.textContent.trim() === '管理員';
+  const skipped = el => { const x = el?.closest?.(SKIP); return !!x && !builtin(x); };
   function fixText(n) {
     const v = n.nodeValue;
     if (!v || !HAN.test(v) || skipped(n.parentElement)) return;
+    if (own.has(norm(v)) && n.parentElement?.closest('option,.ui-sel-opt')) return; // 下拉裡的人、專案
     const t = tr(v);
     if (t == null) return;
     n.nodeValue = v.match(/^\s*/)[0] + t + v.match(/\s*$/)[0];
@@ -99,7 +139,7 @@
   function fixEl(el) {
     for (const a of ATTRS) {
       const v = el.getAttribute(a);
-      if (v && HAN.test(v)) { const t = tr(v); if (t != null) el.setAttribute(a, t); }
+      if (v && HAN.test(v) && !(v.length > 4 && own.has(norm(v)))) { const t = tr(v); if (t != null) el.setAttribute(a, t); }
     }
   }
   function walk(root) {
@@ -112,7 +152,7 @@
     const w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, { acceptNode: n => {
       if (n.nodeType !== 1) return NodeFilter.FILTER_ACCEPT;
       if (n.tagName === 'TEXTAREA' && !n.parentElement?.closest(SKIP)) { fixEl(n); return NodeFilter.FILTER_REJECT; }
-      return n.matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      return n.matches(SKIP) && !builtin(n) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
     } });
     for (let n = w.nextNode(); n; n = w.nextNode()) (n.nodeType === 3 ? fixText(n) : fixEl(n));
   }

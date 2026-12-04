@@ -9,12 +9,16 @@ import assert from 'node:assert';
 
 const js = fs.readFileSync(process.argv[2] || new URL('../public/app.js', import.meta.url), 'utf8');
 const a = js.indexOf('  // 我的 AI（UX 稿 v75）'), b = js.indexOf('  async function openMyAi(');
-const src = js.slice(a, b);
+const roleStart = js.indexOf('  const roleIn = ');
+const roleHtml = js.indexOf('  const memberRoleHtml = ', roleStart);
+const roleEnd = js.indexOf('\n', roleHtml);
+assert.ok(roleStart >= 0 && roleHtml > roleStart && roleEnd > roleHtml, '找得到共用角色標籤');
+const src = js.slice(roleStart, roleEnd) + '\n' + js.slice(a, b);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const avatar = p => `<span class="avatar">${esc(p.avatar || p.role)}</span>`;
-const env = { esc, avatar, tokenLevel: () => '', fmtTime: x => x, mmdd: () => '10/28', state: { projMeta: { crossRoleIds: [] } }, PROJECTS: ['預設專案'],
+const env = { window: {}, esc, avatar, tokenLevel: () => '', fmtTime: x => x, mmdd: () => '10/28', state: { participants: new Map(), projMeta: { crossRoleIds: [] } }, PROJECTS: ['預設專案'],
   projTag: p => `<span class="ptag">${p}</span>`, CONVO_OPTS: [['', '預設：太長才換新（建議）']], CONVO_HINT: { '': '', auto: '', keep: '' }, grantsBlock: () => '', markQ: t => esc(t), innerHeight: 700, innerWidth: 1200,
-  maTool: () => '', maToolClosed: () => '' }; // 工具沒被管理員關掉
+  maTool: () => '', maToolClosed: () => '', toolName: () => '', uiTxt: zh => zh, pageText: zh => zh, L: zh => zh }; // 工具沒被管理員關掉
 const fn = new Function(...Object.keys(env), `${src}; return { myAiRowHtml: typeof myAiRowHtml === 'function' ? myAiRowHtml : null, maPlaceMenu: typeof maPlaceMenu === 'function' ? maPlaceMenu : null };`);
 const { myAiRowHtml, maPlaceMenu } = fn(...Object.values(env));
 
@@ -30,13 +34,13 @@ try {
   assert.ok(!/^\s*(<span[^>]*>)?\s*·/.test(meta), '第二行開頭沒有「·」：' + meta);
   // 4. 有角色＋專案標籤：標籤前不留「·」；兩段非空文字間保留「·」
   const roleMeta = /<div class="ma-meta">([\s\S]*?)<\/div>/.exec(myAiRowHtml(ai({ roleKey: 'PG', role: '程式開發', projects: ['預設專案'] })))[1];
-  assert.equal(roleMeta, '程式開發<span class="ma-pjs"><span class="ptag">預設專案</span></span><span class="ma-mtok">Token 到 10/28</span>', '角色與專案標籤之間沒有多餘「·」');
+  assert.equal(roleMeta, '<span data-nt>程式開發</span><span class="ma-pjs"><span class="ptag">預設專案</span></span>', '角色與專案標籤之間沒有多餘「·」');
   const cloudMeta = /<div class="ma-meta">([\s\S]*?)<\/div>/.exec(myAiRowHtml(ai({ roleKey: 'PG', role: '程式開發', cloud: { kindLabel: 'OpenAI', model: 'gpt-5' }, projects: ['預設專案'] })))[1];
-  assert.equal(cloudMeta, '程式開發 · <span class="ma-cloud">☁️ 雲端 · OpenAI · gpt-5</span><span class="ma-pjs"><span class="ptag">預設專案</span></span><span class="ma-mtok">Token 到 10/28</span>', '非空文字間保留「·」，專案標籤前不留「·」');
+  assert.equal(cloudMeta, '<span data-nt>程式開發</span> · <span class="ma-cloud">☁️ 雲端 · OpenAI · gpt-5</span><span class="ma-pjs"><span class="ptag">預設專案</span></span>', '非空文字間保留「·」，專案標籤前不留「·」');
   // 1. 選單用浮層：最下面一列（按鈕在視窗底部）往上開；上面一列往下開
   assert.ok(maPlaceMenu, '有放選單位置的函式');
-  const place = btnTop => {
-    const m = { offsetHeight: 260, style: {} };
+  const place = (btnTop, offsetHeight = 260) => {
+    const m = { offsetHeight, style: {} };
     const btn = { getBoundingClientRect: () => ({ top: btnTop, bottom: btnTop + 34, right: 1100 }) };
     m.parentElement = { querySelector: () => btn };
     maPlaceMenu({ querySelector: () => m });
@@ -47,6 +51,9 @@ try {
   assert.equal(st.top, `${640 - 260 - 4}px`, '底部那列往上開');
   st = place(100);
   assert.equal(st.top, `${100 + 34 + 4}px`, '上面那列往下開');
+  st = place(360, 600);
+  assert.equal(st.maxHeight, '348px', '高選單在可用高度內捲動');
+  assert.equal(st.top, '8px', '高選單往較寬的一側展開，不蓋住觸發按鈕');
   assert.equal(st.right, '100px', '貼著按鈕右邊');
   console.log('myai-page-test：全部通過');
 } catch (e) {

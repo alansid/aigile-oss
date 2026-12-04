@@ -29,6 +29,7 @@ const people = [
 ];
 const mem = new Map();
 const env = {
+  window: {},
   state: { participants: new Map(people.map(p => [p.participantId, p])), projMeta: { adminId: 'me' } },
   PROJECTS: ['預設專案', '第二專案'],
   store: { get: k => mem.get(k) ?? null, set: (k, v) => mem.set(k, v) },
@@ -38,7 +39,7 @@ const env = {
   meId: () => 'me', myProjects: () => ['預設專案'], projName: x => x, projectView: () => '預設專案', roOf: () => false,
   sendTarget: () => '預設專案',
 };
-const names = ['roleIn', 'ghostAdmin', 'memberIn', 'findQ', 'findHit', 'markQ', 'NO_FIND', 'findPrefs', 'saveFindPrefs', 'findPass', 'mentionScope', 'inScope', 'recentAt', 'noteRecentAt', 'mentionCandidates', 'mentionItemsHtml'];
+const names = ['roleIn', 'roleNoPj', 'memberRoleText', 'memberRoleHtml', 'ghostAdmin', 'memberIn', 'findQ', 'findHit', 'markQ', 'NO_FIND', 'findPrefs', 'saveFindPrefs', 'findPass', 'mentionScope', 'inScope', 'recentAt', 'noteRecentAt', 'mentionCandidates', 'mentionItemsHtml'];
 const fns = new Function(...Object.keys(env), `${names.map(fnSrc).join('\n')}\nreturn { ${names.join(', ')} };`)(...Object.values(env));
 const ids = list => list.map(p => p.participantId);
 
@@ -67,6 +68,7 @@ try {
   assert.ok(c.every(p => p._grp === 'AI'));
   const html = fns.mentionItemsHtml(c, 0, '預設專案');
   assert.ok(html.includes('AI · 符合 2') && html.includes('#<mark>AB</mark>12'), '分組標題與標黃');
+  assert.ok(html.includes('<span data-nt>程式開發</span>'), '角色名稱用共用角色標籤');
   assert.ok(html.includes('↑↓ 選、Enter 選定、Esc 關'), '鍵盤提示');
   // 沒打字：最近 @ 過的在前（最多 5 位），再來人類、AI
   fns.noteRecentAt(people[3]);

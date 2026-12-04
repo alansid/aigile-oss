@@ -8,7 +8,9 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import { startKit, findBrowser, until, sleep } from './browser-kit.js';
 
-assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /<script src="\/tour\.js"><\/script>\s*<script src="\/app\.js">/, 'index.html 先載 tour.js 再載 app.js');
+const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+const scripts = [...html.matchAll(/<script src="\/(tour|app)\.js(?:\?v=[\w-]{4,64})?"><\/script>/g)];
+assert.deepEqual(scripts.map(match => match[1]), ['tour', 'app'], 'index.html 先載 tour.js 再載 app.js');
 if (!findBrowser()) { console.log('tour-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
 
 const kit = await startKit('tourA');

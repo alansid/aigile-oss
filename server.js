@@ -32,6 +32,8 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 // 資料庫：沒設 DATABASE_URL＝SQLite（DATA_DIR/switch.db，照舊）；設了 postgres://…＝Postgres（要先 npm install）
 // 測試：AIGILE_TEST_PG_URL（只准本機）＋測試模式＝每個 DATA_DIR 用自己的 schema，SQLite 與 Postgres 跑同一套測試
 const legacyProjects = process.env.AIGILE_TEST_PROJECTS === '1'; // 測試才先建兩個專案
+const flowNet = ['cloud', 'strict'].includes(process.env.FLOW_NET) ? process.env.FLOW_NET : 'lan';
+const flowTestOrigin = legacyProjects ? process.env.FLOW_EXT_TEST_ORIGIN : '';
 const usePg = !!(process.env.DATABASE_URL || process.env.AIGILE_TEST_PG_URL);
 let db;
 try {
@@ -75,6 +77,9 @@ const handle = createApp({
     rateLimitPerMin: process.env.RATE_LIMIT_PER_MIN, // 只給本機測試用；正式環境固定每分鐘 120
     aiTokenTtlHours: process.env.AI_TOKEN_TTL_HOURS,
     cloudFetch: nodeModelFetch({ hosted: false }),
+    flowNet,
+    flowTestOrigin,
+    flowFetch: nodeModelFetch({ hosted: flowNet !== 'lan', stream: true }),
     masterKey: process.env.AIGILE_MASTER_KEY, // 雲端 AI 的金鑰加密用；沒設就自動產生，存在 DATA_DIR/docs/_secrets（不在資料庫裡）
     humanTokenTtlHours: process.env.HUMAN_TOKEN_TTL_HOURS,
     fileTtlHours: process.env.FILE_TTL_HOURS,
@@ -101,12 +106,13 @@ const handle = createApp({
 // 每 10 分鐘：清除過期文件、Token 到期提醒
 const scheduled = () => handle.runScheduled().catch(e => console.error('scheduled', e));
 scheduled();
-setInterval(scheduled, 10 * 60_000).unref();
+const scheduleMs = legacyProjects ? Number(process.env.SCHEDULE_EVERY_MS) : 0;
+setInterval(scheduled, scheduleMs > 0 ? scheduleMs : 10 * 60_000).unref();
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.webp': 'image/webp' }; // .json、.webp：說明頁的內容與畫面圖
 
-const loadStatic = createStaticCache(); // PLAT-460：gzip＋ETag／304＋Cache-Control
+const loadStatic = createStaticCache(); // gzip＋ETag／304＋Cache-Control
 const sendStatic = (res, r) => { res.writeHead(r.status, r.headers); res.end(r.body || undefined); };
 
 // 長快取（跟正式站一樣）：網頁裡的 app.js、tour.js、style.css、early.js、i18n.js 網址帶內容版本（靜態檔快取算好的 ETag，檔案改了就變）；

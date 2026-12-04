@@ -5,9 +5,10 @@
 import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
+import { Readable } from 'node:stream';
 import { addrRestricted, classifyHost, ModelError } from './cloud-ai.js';
 
-export function nodeModelFetch({ hosted = false, resolve = dns.lookup } = {}) {
+export function nodeModelFetch({ hosted = false, resolve = dns.lookup, stream = false } = {}) {
   const lookup = (host, opts, cb) => {
     resolve(host, { ...opts, all: true }, (err, list) => {
       if (err) return cb(err);
@@ -25,12 +26,18 @@ export function nodeModelFetch({ hosted = false, resolve = dns.lookup } = {}) {
     const mod = u.protocol === 'https:' ? https : http;
     // agent: false：不共用連線池，每次都重新查 DNS、重新檢查（共用的話會沿用別次檢查過的連線）
     const req = mod.request(u, { method: init.method || 'GET', headers: init.headers || {}, lookup, agent: false, signal: init.signal }, res => {
+      const noBody = [101, 204, 205, 304].includes(res.statusCode);
+      const headers = Object.entries(res.headers).filter(([, value]) => typeof value === 'string');
+      if (stream) {
+        if (noBody) res.resume();
+        ok(new Response(noBody ? null : Readable.toWeb(res), { status: res.statusCode, headers }));
+        return;
+      }
       const chunks = [];
       res.on('data', d => chunks.push(d));
       res.on('error', fail);
       res.on('end', () => {
-        const noBody = [101, 204, 205, 304].includes(res.statusCode);
-        ok(new Response(noBody ? null : Buffer.concat(chunks), { status: res.statusCode, headers: Object.entries(res.headers).filter(([, v]) => typeof v === 'string') }));
+        ok(new Response(noBody ? null : Buffer.concat(chunks), { status: res.statusCode, headers }));
       });
     });
     req.on('error', e => fail(e.code === 'EBLOCKED_ADDRESS' ? new ModelError('blocked', 0, e.message) : e));

@@ -76,19 +76,25 @@ try {
 
   // 4、5 網頁：視窗標題跳脫、權限確認清單跳脫、游標只顯示整數
   const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.ok(appJs.includes('<h2 id="modal-title">${esc(title)}</h2>'), '視窗標題一律跳脫');
   assert.ok(!/title: `[^`]*\$\{esc\(/.test(appJs), '標題不再自己跳脫（避免兩次）');
   for (const k of ['dry.crossChanges || []).map(c => `${esc(c.name)}', 'dry.roleChanges || []).map(c => `${esc(c.name)}', 'dry.impact.map(x => `${esc(x.name)}']) assert.ok(appJs.includes(k), '權限確認清單跳脫：' + k);
   const curSrc = /const curSeq = (c => \{[^\n]*\});/.exec(appJs)[1];
   const curSeq = new Function('atob', `return ${curSrc}`)(s => Buffer.from(s, 'base64').toString('binary'));
   assert.equal(curSeq(evil), null, '游標不是整數就不顯示');
   assert.equal(curSeq(good), JSON.parse(Buffer.from(good.slice(4), 'base64url').toString()).s, '正常游標照顯示');
-  // modalFrame 實際跑一次：名字含 HTML 的標題變成純文字
-  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const mfSrc = /function modalFrame\(\{[\s\S]*?\n  \}/.exec(appJs)[0];
-  const modalFrame = new Function('esc', `${mfSrc}; return modalFrame;`)(esc);
-  const html = modalFrame({ title: '把 <img/src=x/onerror=alert(1)> 設成唯讀？', body: '' });
-  assert.ok(!html.includes('<img') && html.includes('&lt;img'), '標題裡的 HTML 變成文字');
+  // 用正式的 HTML 產生器驗證主標與附加名稱都會以純文字呈現。
+  const escSrc = /^  const esc = [^\n]+/m.exec(appJs)?.[0];
+  const ntSrc = /^  const nt = [^\n]+/m.exec(appJs)?.[0];
+  const mfSrc = /^  function modalFrame\(\{[\s\S]*?\n  \}/m.exec(appJs)?.[0];
+  assert.ok(escSrc && ntSrc && mfSrc, '找到視窗標題的正式實作');
+  const modalFrame = new Function([escSrc, ntSrc, mfSrc, 'return modalFrame;'].join('\n'))();
+  const heading = html => /<h2 id="modal-title">([\s\S]*?)<\/h2>/.exec(html)?.[1];
+  const title = '把 <b>測試 & "A"</b> 設成唯讀？';
+  const safeTitle = '把 &lt;b&gt;測試 &amp; &quot;A&quot;&lt;/b&gt; 設成唯讀？';
+  assert.equal(heading(modalFrame({ title })), safeTitle, '一般視窗標題以純文字呈現');
+  const titleName = "<i>名稱 & 'B'</i>";
+  assert.equal(heading(modalFrame({ title, titleName })),
+    safeTitle + ' · <span data-nt>&lt;i&gt;名稱 &amp; &#39;B&#39;&lt;/i&gt;</span>', '附加名稱也以純文字呈現，並保留原文');
   console.log('security-isolation-test：全部通過');
 } catch (e) {
   console.error('security-isolation-test 失敗：', e.stack || e.message);
