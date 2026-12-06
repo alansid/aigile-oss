@@ -17,6 +17,7 @@ const LOCK_MS = 15 * 60_000;           // 鎖 15 分鐘
 const NOTICE_MS = 30 * 86_400_000;     // 安全通知留 30 天
 const PWD_DEVICE = '帳號密碼登入';
 const RESCUE_DEVICE = '救援登入';
+const REAUTH_MS = 10 * 60_000;
 
 // 由 User-Agent 推出「瀏覽器 · 系統」，只用來在「我的裝置」辨認
 export function deviceLabel(ua = '') {
@@ -32,10 +33,13 @@ export function deviceLabelAs(prefix, ua = '') {
   return `${prefix} · ${b}${os ? `（${os}）` : ''}`;
 }
 
+import { RESCUE_SCOPE_SQL } from './restore-write-guard.js';
+
 export function registerLogin(d) {
   const { route, db, ApiError, invalid, readJson, randId, newToken, tokenKey, randomBytes, sha256, nowIso, iso, peopleMap, invalidatePeople, readRole, setInitialRoles, setInitialReadOnly,
     adminOf, requireAdmin, requireHuman, validateName, assertNameFree, newCode, PROJECTS, nameOf, createMessage, publicParticipant,
-    groupName, humanTtlMs, failLimit = 10, captcha = { on: false } } = d;
+    groupName, humanTtlMs, directoryEnabled, directoryVerify, directoryAdmission, workspaceOf, inviteBatch, inviteProjectSettings, withWorkspaceWrite, restoreSession,
+    failLimit = 10, captcha = { on: false } } = d;
 
   // ---------- 嘗試失敗的限流（配對碼只有 6 位數，要擋猜測） ----------
   const fails = new Map();
@@ -60,13 +64,19 @@ export function registerLogin(d) {
   }
 
   // ---------- 裝置 ----------
-  async function issueDevice(participantId, req, label = deviceLabel(req.headers.get('user-agent') || '')) {
-    await db.run('DELETE FROM app_settings WHERE key = ?', 'relogin:' + participantId); // 登入成功：不再標「要重設登入」
+  async function prepareDevice(participantId, req, label = deviceLabel(req.headers.get('user-agent') || ''), provider = 'local') {
     const token = DEVICE_PREFIX + newToken();
     const now = Date.now();
-    await db.run('INSERT INTO devices (id, participant_id, token_hash, label, created_at, last_used_at, expires_at) VALUES (?,?,?,?,?,?,?)',
-      randId('dev'), participantId, await sha256(token), label, now, now, now + humanTtlMs);
-    return token;
+    return { token, statements: [
+      ['DELETE FROM app_settings WHERE key = ?', ['relogin:' + participantId]],
+      ['INSERT INTO devices (id, participant_id, token_hash, label, created_at, last_used_at, expires_at, login_provider) VALUES (?,?,?,?,?,?,?,?)',
+        [randId('dev'), participantId, await sha256(token), label, now, now, now + humanTtlMs, provider]],
+    ] };
+  }
+  async function issueDevice(participantId, req, label, provider) {
+    const device = await prepareDevice(participantId, req, label, provider);
+    await db.batch(device.statements);
+    return device.token;
   }
 
   // ---------- 帳號密碼 ----------
@@ -235,11 +245,11 @@ export function registerLogin(d) {
   }
   async function resolve(token) {
     if (!token.startsWith(DEVICE_PREFIX)) return { p: await byToken(token), dev: null };
-    const row = await db.get('SELECT p.*, d.id AS dv_id, d.revoked_at AS dv_revoked, d.expires_at AS dv_expires, d.last_used_at AS dv_last FROM devices d LEFT JOIN participants p ON p.id = d.participant_id WHERE d.token_hash = ?', await sha256(token));
+    const row = await db.get('SELECT p.*, d.id AS dv_id, d.revoked_at AS dv_revoked, d.expires_at AS dv_expires, d.last_used_at AS dv_last, d.login_provider AS dv_provider FROM devices d LEFT JOIN participants p ON p.id = d.participant_id WHERE d.token_hash = ?', await sha256(token));
     if (!row || row.dv_revoked) throw new ApiError(401, 'INVALID_TOKEN', '這台裝置已登出，請重新配對或用登入碼登入');
     if (row.dv_expires < Date.now()) throw new ApiError(401, 'TOKEN_EXPIRED', '這台裝置太久沒使用，登入已過期，請重新配對');
-    const { dv_id, dv_revoked, dv_expires, dv_last, ...p } = row;
-    return { p: p.id ? p : null, dev: { id: dv_id, last_used_at: dv_last } };
+    const { dv_id, dv_revoked, dv_expires, dv_last, dv_provider, ...p } = row;
+    return { p: p.id ? p : null, dev: { id: dv_id, last_used_at: dv_last, provider: dv_provider } };
   }
   // 使用中自動展延；每 20 秒最多寫一次（回傳要執行的語句，讓呼叫端跟其他更新一起送）
   function touchStmt(dev, now = Date.now(), gap = 20_000) { // 間隔跟在線時間一致
@@ -251,8 +261,13 @@ export function registerLogin(d) {
   // ---------- 邀請 ----------
   const listOf = s => String(s || '').split(',').map(x => x.trim()).filter(x => PROJECTS.includes(x));
   const inviteStatus = (iv, now = Date.now()) => (iv.used_at ? '已使用' : iv.revoked_at ? '已取消' : iv.expires_at <= now ? '已過期' : '有效');
+  const admissionOf = iv => iv.admission ? JSON.parse(iv.admission) : null;
+  const presetsOf = iv => admissionOf(iv)?.presets ?? listOf(iv.projects).map(project => ({
+    project, role: roOf(iv.role).includes(project) ? 'viewer' : 'member', title: rolesOf(iv.role)?.[project] ?? roleText(iv.role),
+  }));
+  const kindOf = iv => admissionOf(iv)?.directory ? 'directory' : admissionOf(iv)?.rejoinId ? 'rejoin' : iv.participant_id ? 'reset' : 'new';
   const inviteView = (iv, people) => ({
-    id: iv.id, kind: iv.participant_id ? 'reset' : 'new', name: iv.name, role: roleText(iv.role), roles: rolesOf(iv.role), readOnly: roOf(iv.role), projects: listOf(iv.projects),
+    id: iv.id, kind: kindOf(iv), name: iv.name, role: roleText(iv.role), roles: rolesOf(iv.role), readOnly: roOf(iv.role), projects: listOf(iv.projects), presets: presetsOf(iv),
     status: inviteStatus(iv), createdAt: iso(iv.created_at), expiresAt: iso(iv.expires_at), usedAt: iso(iv.used_at),
     ttl: Object.keys(INVITE_TTLS).find(k => INVITE_TTLS[k] === iv.expires_at - iv.created_at) || null,
     usedByName: iv.used_by ? people.get(iv.used_by)?.name ?? null : null, createdByName: people.get(iv.created_by)?.name ?? null,
@@ -270,6 +285,45 @@ export function registerLogin(d) {
     if (list.some(x => !PROJECTS.includes(x))) throw invalid(`projects 只能是（專案編號）：${PROJECTS.join('、')}`);
     return PROJECTS.filter(x => list.includes(x));
   }
+  async function readPresets(body, workspace) {
+    const options = await db.all('SELECT id FROM projects WHERE workspace_id = ? AND archived = 0 AND deleted_at IS NULL', workspace);
+    const ids = new Set(options.map(row => row.id)), presets = new Map();
+    if (body.projects != null && !Array.isArray(body.projects)) throw invalid('projects 需為陣列');
+    for (const value of body.projects || []) {
+      const entry = typeof value === 'string' ? { project: value.trim() } : value;
+      const project = entry?.project;
+      if (typeof project !== 'string' || !ids.has(project) || presets.has(project)) throw invalid('請選擇這個工作區的專案，每個專案只能選一次');
+      const role = entry.role ?? (body.readOnly?.includes(project) ? 'viewer' : 'member');
+      if (!['member', 'viewer', 'admin'].includes(role)) throw invalid('專案角色須為 member、viewer 或 admin');
+      presets.set(project, { project, role, title: readRole(entry.title ?? body.roles?.[project] ?? body.role) });
+    }
+    for (const project of [...Object.keys(body.roles || {}), ...(Array.isArray(body.readOnly) ? body.readOnly : [])]) {
+      if (!presets.has(project)) throw invalid('設定角色的專案必須先勾選');
+    }
+    return [...presets.values()];
+  }
+  const collision = `SELECT 1 FROM participants p LEFT JOIN workspace_members m ON m.workspace_id = ? AND m.participant_id = p.id
+      WHERE p.id <> ? AND p.status = 'active' AND p.kind <> 'system'
+      AND (LOWER(p.name) = LOWER(?) OR (m.role <> 'removed' AND LOWER(m.display_name) = LOWER(?))) LIMIT 1`;
+  function nameCollision(name, workspace, exceptId = '') {
+    return db.get(collision, workspace, exceptId, name, name);
+  }
+  async function assertAdmissionName(name, workspace, exceptId) {
+    if (!await nameCollision(name, workspace, exceptId)) return;
+    let suggestion;
+    for (let index = 2; index <= 99; index++) {
+      const suffix = '-' + index, candidate = name.slice(0, 40 - suffix.length) + suffix;
+      if (!await nameCollision(candidate, workspace, exceptId)) { suggestion = candidate; break; }
+    }
+    throw new ApiError(409, 'NAME_TAKEN', `「${name}」已有人使用，請換一個名稱`, { field: 'name', suggestion });
+  }
+  async function removedMember(workspace, name) {
+    if (workspace === 'default') return db.get(`SELECT id FROM participants WHERE workspace_id = 'default'
+      AND kind = 'human' AND status = 'active' AND workspace_removed_at IS NOT NULL AND LOWER(name) = LOWER(?)`, name);
+    return db.get(`SELECT p.id FROM participants p JOIN workspace_members m ON p.id = m.participant_id
+      WHERE m.workspace_id = ? AND m.role = 'removed' AND p.kind = 'human' AND p.status = 'active'
+      AND LOWER(COALESCE(m.display_name, p.name)) = LOWER(?)`, workspace, name);
+  }
   async function validInvite(token) {
     if (!token || typeof token !== 'string') return null;
     const iv = await db.get('SELECT * FROM invites WHERE token_hash = ?', await sha256(token));
@@ -283,7 +337,9 @@ export function registerLogin(d) {
   }
   async function newInviteToken(ivId, ttlMs) {
     const token = newToken(), now = Date.now();
-    await db.run('UPDATE invites SET token_hash = ?, created_at = ?, expires_at = ?, revoked_at = NULL WHERE id = ?', await sha256(token), now, now + ttlMs, ivId);
+    const { changes } = await db.run('UPDATE invites SET token_hash = ?, created_at = ?, expires_at = ?, revoked_at = NULL WHERE id = ? AND used_at IS NULL',
+      await sha256(token), now, now + ttlMs, ivId);
+    if (!changes) throw new ApiError(400, 'INVITE_USED', '這個邀請已經用過了');
     return token;
   }
   async function inviteOut(ctx, base, id, token) {
@@ -296,10 +352,29 @@ export function registerLogin(d) {
     await requireAdmin(ctx, me, '邀請新成員');
     const body = await readJson(req);
     const name = validateName(body.name);
+    const workspace = workspaceOf(me), removed = await removedMember(workspace, name);
+    if (workspace !== 'default' || removed || body.directoryLogin != null || (Array.isArray(body.projects) && body.projects.some(p => typeof p === 'object'))) {
+      const directory = body.directoryLogin == null ? null : await directoryAdmission.inviteRecipient(body.directoryLogin, req);
+      if (removed && !directory) await assertAdmissionName(name, workspace, removed.id);
+      else if (!directory) await assertAdmissionName(name, workspace);
+      const presets = await readPresets(body, workspace), ttlMs = readTtl(body.ttl);
+      const id = randId('inv'), token = newToken(), now = Date.now();
+      const invitation = { presets, ...(directory ? { directory } : removed ? { rejoinId: removed.id } : {}) };
+      const params = [workspace, name, now];
+      const available = `NOT EXISTS (SELECT 1 FROM invites WHERE workspace_id = ? AND LOWER(name) = LOWER(?)
+        AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?)`;
+      if (!await db.get('SELECT 1 WHERE ' + available, ...params)) throw new ApiError(409, 'INVITE_EXISTS', `已經有給「${name}」的有效邀請`);
+      await inviteBatch(me, workspace, id, 'workspace.invite_create', { condition: available, args: params }, [
+        ['INSERT INTO invites (id, token_hash, name, role, projects, created_by, created_at, expires_at, workspace_id, admission) VALUES (?,?,?,?,?,?,?,?,?,?)',
+          [id, await sha256(token), name, JSON.stringify(Object.fromEntries(presets.map(p => [p.project, p.title]))),
+            presets.map(p => p.project).join(','), me.id, now, now + ttlMs, workspace, JSON.stringify(invitation)]],
+      ], true);
+      return { __status: 201, ...(await inviteOut(ctx, base, id, token)) };
+    }
     const projects = readInviteProjects(body.projects);
     await assertNameFree(name, { projects });
     const now = Date.now();
-    const invs = await db.all('SELECT id, projects FROM invites WHERE name = ? COLLATE NOCASE AND participant_id IS NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?', name, now);
+    const invs = await db.all("SELECT id, projects FROM invites WHERE workspace_id = 'default' AND name = ? COLLATE NOCASE AND participant_id IS NULL AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?", name, now);
     const dup = invs.find(x => { const xp = listOf(x.projects); return !xp.length || !projects.length || projects.some(pj => xp.includes(pj)); });
     if (dup) throw new ApiError(409, 'INVITE_EXISTS', `已經有給「${name}」的有效邀請，可以在「邀請」清單重新產生`);
     const ttlMs = readTtl(body.ttl);
@@ -324,15 +399,15 @@ export function registerLogin(d) {
       id, await sha256(token), name, role, projects.join(','), null, me.id, now, now + ttlMs);
     return { __status: 201, ...(await inviteOut(ctx, base, id, token)) };
   });
-  route('GET', '/api/invites', async ({ me, ctx }) => {
+  route('GET', '/api/invites', async ({ me, ctx, url }) => {
     await requireAdmin(ctx, me, '查看邀請');
-    const rows = await db.all('SELECT * FROM invites WHERE created_at > ? ORDER BY created_at DESC LIMIT 100', Date.now() - INVITE_LIST_MS);
+    const rows = await db.all('SELECT * FROM invites WHERE workspace_id = ? AND created_at > ? ORDER BY created_at DESC LIMIT 100', workspaceOf(me), Date.now() - INVITE_LIST_MS);
     const people = await peopleMap(ctx);
-    return { items: rows.map(iv => inviteView(iv, people)) };
+    return { items: rows.filter(iv => url.searchParams.get('status') !== 'pending' || (!iv.participant_id && inviteStatus(iv) === '有效')).map(iv => inviteView(iv, people)) };
   });
   async function myInvite(ctx, me, id) {
     await requireAdmin(ctx, me, '管理邀請');
-    const iv = await db.get('SELECT * FROM invites WHERE id = ?', id);
+    const iv = await db.get('SELECT * FROM invites WHERE id = ? AND workspace_id = ?', id, workspaceOf(me));
     if (!iv) throw new ApiError(404, 'NOT_FOUND', '找不到這個邀請');
     return iv;
   }
@@ -342,7 +417,7 @@ export function registerLogin(d) {
     const prevTtl = Object.values(INVITE_TTLS).find(v => v === iv.expires_at - iv.created_at) || INVITE_TTLS[INVITE_TTL_DEFAULT];
     const ttlMs = readTtl((await readJson(req).catch(() => ({}))).ttl, prevTtl);
     if (iv.used_at) throw new ApiError(400, 'INVITE_USED', `${iv.name} 已經用這個邀請加入，不需要重發`);
-    if (!iv.participant_id) {
+    if (!iv.participant_id && !iv.admission) {
       await assertNameFree(iv.name, { projects: listOf(iv.projects) });
     }
     return inviteOut(ctx, base, iv.id, await newInviteToken(iv.id, ttlMs));
@@ -350,7 +425,10 @@ export function registerLogin(d) {
   route('POST', '/api/invites/:id/cancel', async ({ me, ctx, params }) => {
     const iv = await myInvite(ctx, me, params.id);
     if (iv.used_at) throw new ApiError(400, 'INVITE_USED', '這個邀請已經用過了');
-    if (!iv.revoked_at) await db.run('UPDATE invites SET revoked_at = ? WHERE id = ?', Date.now(), iv.id);
+    if (!iv.revoked_at) {
+      const { changes } = await db.run('UPDATE invites SET revoked_at = ? WHERE id = ? AND used_at IS NULL', Date.now(), iv.id);
+      if (!changes) throw new ApiError(400, 'INVITE_USED', '這個邀請已經用過了');
+    }
     return { invite: inviteView(await db.get('SELECT * FROM invites WHERE id = ?', iv.id), await peopleMap(ctx)) };
   });
 
@@ -362,9 +440,15 @@ export function registerLogin(d) {
     const people = await peopleMap(ctx);
     const admin = adminOf(people);
     if (!iv) { failed(req); return { valid: false }; } // 失效連結不回管理員姓名
-    return { valid: true, kind: iv.participant_id ? 'reset' : 'new', inviterName: people.get(iv.created_by)?.name || admin?.name || null,
-      groupName: await groupName(), name: iv.participant_id ? people.get(iv.participant_id)?.name ?? iv.name : iv.name,
-      role: roleText(iv.role), projects: listOf(iv.projects).map(id => ({ id, name: nameOf(id) })), expiresAt: iso(iv.expires_at) };
+    const workspace = await inviteWorkspace(iv), kind = kindOf(iv);
+    if (!workspace) return { valid: false };
+    const presets = presetsOf(iv);
+    return { valid: true, kind, inviterName: people.get(iv.created_by)?.name || (workspace.id === 'default' ? admin?.name ?? null : null),
+      groupName: workspace.name, workspace, name: iv.participant_id ? people.get(iv.participant_id)?.name ?? iv.name : iv.name,
+      role: roleText(iv.role), projects: presets.map(({ project }) => ({ id: project, name: nameOf(project) })),
+      presets: presets.map(preset => ({ ...preset, name: nameOf(preset.project) })),
+      ...(kind === 'directory' ? { directorySession: !!await inviteDirectorySession(req, admissionOf(iv).directory) } : {}),
+      expiresAt: iso(iv.expires_at) };
   }, { open: true });
 
   // 管理員「重設登入」：作廢舊登入碼、登出該人所有裝置，產生給他的新邀請連結
@@ -443,13 +527,132 @@ export function registerLogin(d) {
 
   // ---------- 身分來源（可替換的一層） ----------
   const gone = (msg = '這個邀請連結已失效') => new ApiError(400, 'INVITE_INVALID', msg);
+  async function inviteWorkspace(iv) {
+    const workspace = await db.get('SELECT id, name FROM workspaces WHERE id = ?', iv.workspace_id || 'default');
+    return workspace?.id === 'default' ? { ...workspace, name: await groupName() } : workspace;
+  }
+  async function inviteDirectorySession(req, recipient) {
+    const token = req.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) return null;
+    try {
+      const { p, dev } = await resolve(token);
+      if (p?.status !== 'active' || p.kind !== 'human' || dev?.provider !== 'directory') return null;
+      await directoryAdmission.checkActor(p, dev.provider);
+      const identity = await directoryAdmission.linked(p.id);
+      return identity?.scope === recipient.scope && identity.directory_id === recipient.id ? p : null;
+    } catch (error) {
+      if (error instanceof ApiError) return null;
+      throw error;
+    }
+  }
+  async function acceptWorkspaceInvite(iv, body, ctx, req) {
+    const workspace = await inviteWorkspace(iv);
+    if (!workspace) throw gone();
+    return withWorkspaceWrite(workspace.id, () => acceptWorkspaceInviteIn(workspace, iv, body, ctx, req));
+  }
+  async function acceptWorkspaceInviteIn(workspace, iv, body, ctx, req) {
+    const ws = workspace.id, home = ws === 'default', { presets, directory, rejoinId } = admissionOf(iv);
+    let actor = null, identity = null;
+    if (directory) {
+      if (directory.scope !== directoryAdmission.scope) throw gone();
+      if (body.directorySession === true) {
+        actor = await inviteDirectorySession(req, directory);
+      } else {
+        identity = await directoryAdmission.verifyIdentity(body, req);
+        if (!identity) {
+          failed(req);
+          throw new ApiError(400, 'LOGIN_FAILED', FAIL_MSG.directory, { captchaRequired: needCaptcha(req) });
+        }
+        if (identity.id === directory.id) actor = await db.get(`SELECT p.* FROM directory_identities d
+          JOIN participants p ON p.id = d.participant_id WHERE d.scope = ? AND d.directory_id = ?`, directory.scope, identity.id);
+      }
+      if (body.directorySession === true ? !actor : identity.id !== directory.id) {
+        throw new ApiError(403, 'INVITE_WRONG_RECIPIENT', '請使用受邀的公司帳號接受邀請');
+      }
+    } else if (rejoinId || body.account === true) {
+      actor = body.code ? await PROVIDERS.code.verify(body) : await PROVIDERS.password.verify(body);
+      if (!actor || (rejoinId && actor.id !== rejoinId)) {
+        failed(req);
+        throw new ApiError(400, 'LOGIN_FAILED', '請使用原本的帳號密碼或登入碼接受邀請', { captchaRequired: needCaptcha(req) });
+      }
+      await directoryAdmission.checkActor(actor, 'local');
+    }
+    if (actor && (actor.status !== 'active' || actor.kind !== 'human')) throw new ApiError(403, 'ACCOUNT_DISABLED', '這個帳號無法接受邀請');
+    const existing = actor && (home
+      ? (actor.workspace_id === 'default' ? { role: actor.workspace_removed_at ? 'removed' : 'member' } : null)
+      : await db.get('SELECT role, display_name FROM workspace_members WHERE workspace_id = ? AND participant_id = ?', ws, actor.id));
+    if (existing && existing.role !== 'removed') throw new ApiError(409, 'ALREADY_MEMBER', '此帳號已是工作區成員');
+    if ((rejoinId && !existing) || (home && actor && !existing)) throw gone();
+    const name = home && actor ? actor.name : validateName(body.name || existing?.display_name || actor?.name || iv.name);
+    await assertAdmissionName(name, ws, actor?.id ?? '');
+    const anyPassword = [body.username, body.password, body.passwordAgain].some(value => value != null && value !== '');
+    const cred = !directory && !actor && anyPassword ? await newCred(body) : null;
+    const id = actor?.id || randId('p'), selected = presets.map(p => p.project);
+    const projects = [...new Set([...(actor?.projects || '').split(',').filter(Boolean), ...selected])].join(',');
+    const at = nowIso(), device = await prepareDevice(id, req, undefined, directory ? 'directory' : 'local');
+    const preferences = await inviteProjectSettings(id, presets);
+    const conditions = ['EXISTS (SELECT 1 FROM invites WHERE id = ? AND token_hash = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?)',
+      `NOT EXISTS (${collision})`];
+    const args = [iv.id, iv.token_hash, Date.now(), ws, actor?.id ?? '', name, name];
+    if (selected.length) {
+      conditions.push(`(SELECT COUNT(*) FROM projects WHERE workspace_id = ? AND archived = 0 AND deleted_at IS NULL
+        AND id IN (${selected.map(() => '?').join(',')})) = ?`);
+      args.push(ws, ...selected, selected.length);
+    }
+    if (actor) {
+      conditions.push(`EXISTS (SELECT 1 FROM participants WHERE id = ? AND kind = 'human' AND status = 'active' AND projects = ?${home ? ' AND workspace_removed_at IS NOT NULL' : ''})`);
+      args.push(actor.id, actor.projects);
+    }
+    if (!home) {
+      conditions.push("NOT EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = ? AND participant_id = ? AND role <> 'removed')");
+      args.push(ws, id);
+    }
+    const statements = [
+      ['UPDATE invites SET used_at = ?, used_by = ? WHERE id = ?', [Date.now(), id, iv.id]],
+      actor ? [`UPDATE participants SET projects = ?, updated_at = ?, version = version + 1${home ? ', workspace_removed_at = NULL' : ''} WHERE id = ?`,
+        [projects, at, id]]
+        : [`INSERT INTO participants (id, kind, name, code, token, workspace_id, created_at, updated_at, last_seen_at, projects)
+          VALUES (?,'human',?,?,?,?,?,?,?,?)`, [id, name, await newCode(), await tokenKey(newToken()), ws, at, at, Date.now(), projects]],
+      ...(!home ? [[`INSERT INTO workspace_members (workspace_id, participant_id, role, display_name) VALUES (?,?,'member',?)
+        ON CONFLICT(workspace_id, participant_id) DO UPDATE SET role = 'member', display_name = excluded.display_name`, [ws, id, name]]] : []),
+      ...preferences.statements,
+      ...device.statements,
+    ];
+    if (cred) statements.push(['INSERT INTO credentials (participant_id, username, pwd_hash, updated_at) VALUES (?,?,?,?)',
+      [id, cred.username, await hashPassword(cred.password), Date.now()]]);
+    if (directory && actor) {
+      conditions.push(`EXISTS (SELECT 1 FROM directory_identities WHERE participant_id = ? AND scope = ? AND directory_id = ?${identity ? '' : ' AND disabled_at IS NULL'})`);
+      args.push(id, directory.scope, directory.id);
+      if (identity) statements.push(['UPDATE directory_identities SET confirmed_at = ?, disabled_at = NULL WHERE participant_id = ?', [Date.now(), id]]);
+    } else if (directory) {
+      statements.push(['INSERT INTO directory_identities (scope, directory_id, participant_id, display_name, confirmed_at) VALUES (?,?,?,?,?)',
+        [directory.scope, directory.id, id, identity.displayName, Date.now()]]);
+    }
+    try {
+      await inviteBatch(actor, ws, iv.id, 'workspace.invite_accept',
+        { condition: [...conditions, ...preferences.conditions].join(' AND '), args: [...args, ...preferences.args] },
+        statements, false, id);
+    } catch (error) {
+      if (cred && (error.code === '23505' || /unique constraint/i.test(error.message))) await assertUsernameFree(cred.username, id);
+      if (error.status === 409) {
+        if (!await validInvite(body.token)) throw gone();
+        await assertAdmissionName(name, ws, actor?.id ?? '');
+      }
+      throw error;
+    }
+    invalidatePeople();
+    ctx.people = null;
+    const person = (await peopleMap(ctx)).get(id);
+    return { participant: { ...person, name, selectedWorkspaceId: ws }, token: device.token, workspace };
+  }
   const PROVIDERS = {
     // 邀請連結：新成員加入，或「重設登入」後回到原本的身分
     invite: {
       label: '邀請連結',
-      async verify(body, ctx) {
+      async verify(body, ctx, req) {
         const iv = await validInvite(body.token);
         if (!iv) return null;
+        if (iv.admission) return acceptWorkspaceInvite(iv, body, ctx, req);
         const now = Date.now();
         let pid = iv.participant_id, name = iv.name, created = false;
         const proj = listOf(iv.projects);
@@ -562,9 +765,12 @@ export function registerLogin(d) {
         const now = Date.now();
         const row = await db.get('SELECT * FROM rescue_links WHERE token_hash = ?', await sha256(body.token));
         if (!row || row.used_at || row.expires_at <= now) return null;
-        const admin = adminOf(await peopleMap(ctx));
-        if (!admin || admin.id !== row.participant_id) return null;
-        const r = await db.run('UPDATE rescue_links SET used_at = ?, used_device = ? WHERE id = ? AND used_at IS NULL', now, deviceLabelAs(RESCUE_DEVICE, req.headers.get('user-agent') || ''), row.id);
+        const restoring = await restoreSession();
+        const eligible = restoring?.by ?? adminOf(await peopleMap(ctx))?.id;
+        if (eligible !== row.participant_id) return null;
+        const r = await db.run(`UPDATE rescue_links SET used_at = ?, used_device = ? WHERE id = ? AND used_at IS NULL
+          AND COALESCE((SELECT value FROM app_settings WHERE key = ?), 'generation:') = ${RESCUE_SCOPE_SQL}`,
+        now, deviceLabelAs(RESCUE_DEVICE, req.headers.get('user-agent') || ''), row.id, 'rescue_scope:' + row.id);
         if (!r.changes) return null;
         return db.get("SELECT * FROM participants WHERE id = ? AND kind = 'human' AND status = 'active'", row.participant_id);
       },
@@ -576,21 +782,70 @@ export function registerLogin(d) {
     invite: '這個邀請連結已失效',
     pair: '配對碼不對或已過期，請在已登入的裝置重新產生',
     code: '登入碼無效。請確認是從同一個網站（網址相同）複製的。',
+    directory: '公司帳號或密碼不對。',
   };
+  async function reauthCredential(me) {
+    if (me.loginProvider === 'directory') return null;
+    const credential = await credOf(me.id);
+    if (!credential) throw new ApiError(403, 'PASSWORD_REQUIRED', '請先設定登入密碼');
+    return credential;
+  }
+  function requireReauthDevice(me) {
+    if (!me.deviceId) throw new ApiError(403, 'DEVICE_REQUIRED', '請在已登入的瀏覽器再次驗證');
+  }
+  async function requireReauth(me) {
+    requireHuman(me);
+    await reauthCredential(me);
+    requireReauthDevice(me);
+    const now = Date.now();
+    if (!(await db.get(`SELECT 1 FROM devices WHERE id = ? AND participant_id = ? AND revoked_at IS NULL
+      AND expires_at > ? AND reauth_at > ?`, me.deviceId, me.id, now, now - REAUTH_MS))) {
+      throw new ApiError(403, 'REAUTH_REQUIRED', '請先在這台裝置再次驗證身分');
+    }
+  }
+  route('POST', '/api/auth/reauth', async ({ me, ctx, req }) => {
+    requireHuman(me);
+    const cred = await reauthCredential(me);
+    requireReauthDevice(me);
+    guard(req);
+    const body = await readJson(req);
+    if (needCaptcha(req)) await captcha.verify(body.turnstileToken, req);
+    const actor = me.loginProvider === 'directory'
+      ? await directoryVerify(body, req)
+      : await PROVIDERS.password.verify({ username: cred.username, password: body.password }, ctx, req);
+    if (actor?.id !== me.id) {
+      failed(req);
+      throw new ApiError(400, 'WRONG_PASSWORD', FAIL_MSG.password, { captchaRequired: needCaptcha(req) });
+    }
+    const now = Date.now();
+    const { changes } = await db.run('UPDATE devices SET reauth_at = ? WHERE id = ? AND participant_id = ? AND revoked_at IS NULL AND expires_at > ?',
+      now, me.deviceId, me.id, now);
+    if (!changes) throw new ApiError(403, 'DEVICE_REQUIRED', '裝置登入已失效');
+    return { ok: true, reauthUntil: iso(now + REAUTH_MS) };
+  });
   route('POST', '/api/auth/:method', async ({ req, params, ctx }) => {
-    const prov = Object.hasOwn(PROVIDERS, params.method) ? PROVIDERS[params.method] : null; // 不讓 constructor、toString 這類內建屬性當成登入方式
+    const restoring = await restoreSession();
+    const suspended = () => new ApiError(503, 'RESTORE_IN_PROGRESS', '資料還原中，僅匯入的操作者能登入');
+    if (restoring && !['password', 'directory', 'rescue'].includes(params.method)) throw suspended();
+    const prov = Object.hasOwn(PROVIDERS, params.method) ? PROVIDERS[params.method]
+      : params.method === 'directory' && directoryEnabled ? { verify: (body, _ctx, request) => directoryVerify(body, request, restoring?.by), device: '公司登入' } : null;
     if (!prov) throw new ApiError(404, 'NOT_FOUND', '沒有這種登入方式');
     guard(req);
     const body = await readJson(req);
     if (needCaptcha(req)) await captcha.verify(body.turnstileToken, req);
-    const p = await prov.verify(body, ctx, req);
+    const verified = await prov.verify(body, ctx, req);
+    if (params.method === 'invite' && verified?.workspace) {
+      return { token: verified.token, participant: publicParticipant(verified.participant, await peopleMap(ctx)), workspace: verified.workspace };
+    }
+    const p = verified;
     if (!p) { failed(req); throw new ApiError(400, params.method === 'invite' ? 'INVITE_INVALID' : params.method === 'rescue' ? 'RESCUE_INVALID' : 'LOGIN_FAILED', FAIL_MSG[params.method], { captchaRequired: needCaptcha(req) }); }
+    if (restoring && p.id !== restoring.by) throw suspended();
     if (params.method === 'rescue') await signOutOthers(p.id, null); // 救援＝帳號可能被別人拿走：先把別人的登入全部收掉
     const label = prov.device ? deviceLabelAs(prov.device, req.headers.get('user-agent') || '') : undefined;
-    const token = await issueDevice(p.id, req, label);
+    const token = await issueDevice(p.id, req, label, params.method === 'directory' ? 'directory' : 'local');
     if (prov.notice) await notice(p.id, prov.notice, label).catch(e => console.error('notice failed:', e.message));
     return { token, participant: publicParticipant(p, await peopleMap(ctx)) };
   }, { open: true });
 
-  return { resolve, touch, touchStmt, methods: Object.keys(PROVIDERS), newCred, saveCred };
+  return { resolve, touch, touchStmt, methods: Object.keys(PROVIDERS), newCred, saveCred, requireReauth };
 }

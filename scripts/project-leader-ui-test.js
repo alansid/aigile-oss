@@ -66,7 +66,7 @@ try {
   };
   const avClose = () => js("(() => { const m = document.querySelector('#av-menu'); if (!m.hidden) document.querySelector('.topbar .av-btn')?.click(); return true; })()");
 
-  const settingsSections = ['basics', 'repositories', 'membership', 'roles', 'workflow', 'approval-rules', 'review', 'templates', 'models', 'knowledge'];
+  const settingsSections = ['basics', 'repositories', 'membership', 'roles', 'workflow', 'approval-rules', 'review', 'templates', 'card-timing', 'models', 'knowledge'];
   const readSettingsSections = () => J("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection)");
   const checkApprovalRules = async (editable, label) => {
     const tab = '.settings-nav [data-settings-section="approval-rules"]';
@@ -100,7 +100,7 @@ try {
     await click('[data-pm-more="預設專案"]');
     await until(() => js("!!document.querySelector('.pm-more-menu')"), 5000, L + '⋯ 選單');
     const mi = await J("[...document.querySelectorAll('.pm-more-menu [role=menuitem]')].map(b => b.innerText.replace(/\\s+/g, ' ').trim())");
-    assert.deepEqual(mi.map(x => x.replace(/^\S+\s*/, '').split(' ')[0]), ['改名', '程式庫與分支', '成員與本專案角色', '異動紀錄', '封存專案', '永久刪除'], L + '⋯ 選單：' + mi.join(' / '));
+    assert.deepEqual(mi.map(x => x.split(' ')[0]), ['改名', '程式庫與分支', '成員與本專案角色', '異動紀錄', '封存專案', '永久刪除'], L + '⋯ 選單：' + mi.join(' / '));
     assert.match(mi[5], /只有管理員/, L + '永久刪除寫只有管理員');
     assert.equal(await js("document.querySelector('.pm-more-menu [data-pp=\"archive\"]').classList.contains('danger')"), false, L + '封存可還原，用一般色（UX #6479）');
     assert.equal(await js("document.querySelector('.pm-more-menu [data-pp=\"noop\"]').getAttribute('aria-disabled')"), 'true', L + '永久刪除灰掉');
@@ -191,7 +191,7 @@ try {
   await click('[data-pm-more="預設專案"]');
   await until(() => js("!!document.querySelector('.pm-more-menu')"), 5000, '英文 ⋯ 選單');
   const enM = await txt('.pm-more-menu');
-  assert.match(enM, /Rename[\s\S]*Repository and branch[\s\S]*Members and project roles[\s\S]*Change log[\s\S]*Archive project[\s\S]*Can be restored[\s\S]*Delete permanently[\s\S]*Admins only/, '英文 ⋯：' + enM);
+  assert.match(enM, /Rename[\s\S]*Repository and branch[\s\S]*Members and roles in this project[\s\S]*Change log[\s\S]*Archive project[\s\S]*Can be restored[\s\S]*Delete permanently[\s\S]*Admins only/, '英文 ⋯：' + enM);
   assert.deepEqual(zhLeft(enTitle + ' ' + enSub + ' ' + enP + ' ' + enM), [], '專案管理頁沒有中文殘留');
   await shot('project-leader-8-電腦-英文-leader-專案管理頁');
   await js("document.body.click(); true");

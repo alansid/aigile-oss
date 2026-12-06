@@ -41,7 +41,7 @@ try {
   const hub = await js("[...document.querySelectorAll('.hub-needs .ht-row')].map(r => r.textContent.replace(/\\s+/g, ' ').trim())");
   const hubSys = hub.filter(t => t.includes('平台通知'));
   assert.equal(hubSys.length, 2, '總覽兩則平台通知：' + JSON.stringify(hub));
-  assert.ok(hubSys.some(t => t.includes('平台通知：🧩 技能「pg-rules」有第 1 版，1 隻 AI 要同步')), JSON.stringify(hubSys));
+  assert.ok(hubSys.some(t => t.includes('平台通知：技能「pg-rules」有第 1 版，1 隻 AI 要同步')), JSON.stringify(hubSys));
   assert.ok(hubSys.some(t => t.includes('平台通知：⚠ PG一號 同步技能失敗：技能：pg-rules 下載失敗')), JSON.stringify(hubSys));
   assert.ok(hubSys.every(t => !bad(t)), '總覽不寫回你了、不露網址：' + JSON.stringify(hubSys));
   // 收件匣頁的私訊區
@@ -55,7 +55,7 @@ try {
   await js("document.querySelector('[data-dm-toggle]:not([hidden])').click(); true");
   await until(() => js("!!document.querySelector('#dm-panel .dm-row .dm-prev')"), 10000, '私訊面板清單');
   const prev = await js("document.querySelector('#dm-panel .dm-row .dm-prev').textContent");
-  assert.equal(prev, '你：🧩 已請 AI 同步技能，結果會自動顯示在同步清單', '私訊面板預覽：' + prev);
+  assert.equal(prev, '你：已請 AI 同步技能，結果會自動顯示在同步清單', '私訊面板預覽：' + prev);
   // 點開對話：看得到全文（給 AI 的指令）
   await js("document.querySelector('#dm-panel .dm-row').click(); true");
   await until(() => js("(document.querySelector('#dm-panel').textContent || '').includes('node .aigile/watcher/aigile-setup.mjs')"), 10000, '點開看得到全文');

@@ -1,9 +1,6 @@
-// 永久刪除已封存的專案（POST /api/projects/:id/delete）
-// - 只有群組管理員；沒封存的擋（409）；要輸入專案名稱；只屬於這個專案的 AI 一起刪（跟「刪除 AI」一樣）
-// - 預覽（delete-preview）列出訊息、卡片、文件、上傳檔、技能、成員數
-// - 刪掉：卡片與紀錄、訊息與通知、決策、上傳檔與文件（含本體）、技能、加入申請、私訊、專案事件與設定；人和 AI 留著、不再屬於這個專案
-// - 跨專案頻道（project=all）與其他專案的資料不動；留一筆全站紀錄（GET /api/project-deletions）
-// 修正前：只能封存／還原，沒有真正刪除
+// 已封存專案刪除後進復原區，且只有近期身分驗證的管理員能刪除。
+// 驗證專案資料、流程證據、照片與文件本體保留，專案及其單專案 AI 暫停存取。
+// 復原回到封存並恢復 AI。其他專案資料不受影響，刪除與復原都有管理稽核。
 // 本機暫存資料庫，不連正式站。用法：node scripts/project-delete-test.js
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,11 +75,11 @@ try {
   // 2. 只有管理員
   assert.equal((await call(wang.token, `/api/projects/${enc}/delete-preview`)).status, 403, '非管理員看不到預覽');
   assert.equal((await call(wang.token, `/api/projects/${enc}/delete`, 'POST', { confirmName: '要刪的專案' })).status, 403, '非管理員不能刪（leader 也不行）');
-  // 3. 預覽：數量；只屬於這個專案的 AI 列出來（會一起刪），不算在留下的成員裡
+  // 3. 預覽：數量；只屬於這個專案的 AI 會暫停，不算在留下的成員裡
   r = await flagWin();
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.deepEqual({ ...r.body.counts }, { messages: 2, cards: 1, docs: 1, files: 1, skills: 1, members: 3 }, '預覽數量：' + JSON.stringify(r.body.counts));
-  assert.deepEqual(r.body.aisToDelete, ['只在這裡的AI'], '列出會一起刪的 AI');
+  assert.deepEqual(r.body.aisToDelete, ['只在這裡的AI'], '列出會暫停的 AI');
   const aiOnlyTok = await testToken(db, aiOnly.participantId);
   assert.equal((await call(aiOnlyTok, '/api/me')).status, 200, '刪之前 AI 能用');
   r = await flagWin();
@@ -91,60 +88,51 @@ try {
   r = await call(liu.token, `/api/projects/${enc}/delete`, 'POST', { confirmName: '要刪的' });
   assert.equal(r.status, 400, '名稱不對'); assert.match(r.body.error.message, /要刪的專案/);
 
-  // 5. 刪除
-  r = await call(liu.token, `/api/projects/${enc}/delete`, 'POST', { confirmName: ' 要刪的專案 ' });
+  const password = 'recoverable-test-password';
+  const profile = await call(liu.token, '/api/me/password', 'PUT', { username: 'project-owner', newPassword: password, newPasswordAgain: password });
+  assert.equal(profile.status, 200);
+  const session = (await call(null, '/api/auth/password', 'POST', { username: 'project-owner', password })).body.token;
+  assert.equal((await call(session, `/api/projects/${enc}/delete`, 'POST', { confirmName: '要刪的專案' })).status, 403);
+  assert.equal((await call(session, '/api/auth/reauth', 'POST', { password })).status, 200);
+  r = await call(session, `/api/projects/${enc}/delete`, 'POST', { confirmName: ' 要刪的專案 ' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  assert.ok(!r.body.items.some(p => p.id === pid), '專案清單沒有它了');
-  assert.equal(r.body.deleted.name, '要刪的專案'); assert.equal(r.body.deleted.counts.messages, 2);
-  const left = {};
-  for (const [t, sql] of Object.entries({
-    messages: 'SELECT COUNT(*) AS n FROM messages WHERE project = ?', cards: 'SELECT COUNT(*) AS n FROM cards WHERE project = ?',
-    docs: 'SELECT COUNT(*) AS n FROM docs WHERE project = ?', doc_folders: 'SELECT COUNT(*) AS n FROM doc_folders WHERE project = ?',
-    skills: 'SELECT COUNT(*) AS n FROM skills WHERE project = ?', dms: 'SELECT COUNT(*) AS n FROM dms WHERE project = ?',
-    join_requests: 'SELECT COUNT(*) AS n FROM join_requests WHERE project = ?', project_events: 'SELECT COUNT(*) AS n FROM project_events WHERE project_id = ?',
-    projects: 'SELECT COUNT(*) AS n FROM projects WHERE id = ?',
-    settings: "SELECT COUNT(*) AS n FROM app_settings WHERE key IN ('pcode:' || ?1, 'slug:' || ?1, 'repo:' || ?1, 'roles:' || ?1, 'pnomax:' || ?1, 'dm:' || ?1)",
-  })) left[t] = await n(sql, pid);
-  assert.ok(Object.values(left).every(v => v === 0), '這個專案的資料都刪了：' + JSON.stringify(left));
-  assert.equal(await n('SELECT COUNT(*) AS n FROM notifications WHERE message_id = ?', m1.messageId), 0, '通知刪了');
-  assert.equal(await n('SELECT COUNT(*) AS n FROM message_recipients WHERE message_id = ?', m1.messageId), 0, '收件人刪了');
-  assert.equal(await n('SELECT COUNT(*) AS n FROM decision_resolutions WHERE message_id = ?', m1.messageId), 0, '決策紀錄刪了');
-  assert.equal(await n('SELECT COUNT(*) AS n FROM card_log WHERE card_seq = ?', cardSeq), 0, '卡片紀錄刪了');
-  assert.equal(await n("SELECT COUNT(*) AS n FROM files WHERE id = 'fil_del'"), 0, '上傳檔刪了');
-  assert.equal(await n("SELECT COUNT(*) AS n FROM file_chunks WHERE file_id = 'fil_del'"), 0, '上傳檔本體刪了');
-  assert.equal(await n("SELECT COUNT(*) AS n FROM skill_installs WHERE skill_id = 'sk_del'"), 0, '技能安裝紀錄刪了');
-  assert.ok(!docs.map.has('docs/doc_del') && docs.map.has('docs/doc_keep'), '文件本體刪了、別人的留著');
-  assert.equal(await n("SELECT COUNT(*) AS n FROM app_settings WHERE key LIKE 'pcodeold:%' AND value = ?", pid), 0);
-  // 其他專案與跨專案頻道不動
-  assert.equal(await n('SELECT COUNT(*) AS n FROM messages WHERE id IN (?, ?)', keepPlat.messageId, keepAll.messageId), 2, '另一個專案與跨專案頻道的訊息留著');
-  assert.equal(await n("SELECT COUNT(*) AS n FROM files WHERE id = 'fil_keep'"), 1, '另一個專案的上傳檔留著');
-  assert.equal(await n("SELECT COUNT(*) AS n FROM cards WHERE project = '預設專案'"), 1, '另一個專案的卡留著');
-  // 人和 AI 留著、不再屬於這個專案；設定裡也拿掉
-  for (const p of [id(liu), id(wang), aiBoth.participantId]) {
-    const row = await db.get('SELECT projects, status FROM participants WHERE id = ?', p);
-    assert.ok(row && row.status === 'active' && !row.projects.split(',').includes(pid), '帳號留著、拿掉專案：' + JSON.stringify(row));
-  }
-  // 只屬於這個專案的 AI：跟「刪除 AI」一樣（狀態 deleted、Token 失效、工作記憶清掉）
-  const gone = await db.get('SELECT status, projects FROM participants WHERE id = ?', aiOnly.participantId);
-  assert.deepEqual({ ...gone }, { status: 'deleted', projects: '' }, '只屬於它的 AI 刪了：' + JSON.stringify(gone));
-  assert.equal((await call(aiOnlyTok, '/api/me')).status, 401, '那隻 AI 的 Token 失效');
-  assert.ok(!(await call(liu.token, '/api/my-ais')).body.items.some(a => a.participantId === aiOnly.participantId), '我的 AI 清單沒有它');
-  assert.deepEqual(r.body.deleted.aisDeleted, ['只在這裡的AI'], '紀錄寫了一起刪的 AI');
-  for (const key of ['project_leaders', 'read_only', 'project_roles', 'join_settings']) {
-    const v = (await db.get('SELECT value FROM app_settings WHERE key = ?', key))?.value || '';
-    assert.ok(!v.includes(pid), `${key} 沒有殘留：${v}`);
-  }
-  assert.equal((await call(wang.token, '/api/me')).status, 200, '成員照常登入');
-  // 6. 全站紀錄
-  r = await call(liu.token, '/api/project-deletions');
-  assert.equal(r.status, 200);
-  assert.equal(r.body.items[0].name, '要刪的專案'); assert.equal(r.body.items[0].byName, '林志明'); assert.equal(r.body.items[0].code, 'DEL');
-  assert.equal(r.body.items[0].counts.cards, 1);
-  assert.equal((await call(wang.token, '/api/project-deletions')).status, 403, '只有管理員看得到刪除紀錄');
-  // 7. 刪掉的專案再呼叫：404；同名可以再建
-  assert.equal((await call(liu.token, `/api/projects/${enc}/delete-preview`)).status, 404);
-  r = await call(liu.token, '/api/projects', 'POST', { name: '要刪的專案', code: 'DEL' });
-  assert.ok(r.status < 300 && r.body.items.some(p => p.name === '要刪的專案' && p.code === 'DEL'), '同名同代號可以再建：' + JSON.stringify(r.body).slice(0, 200));
+  assert.equal(r.body.projectId, pid);
+  assert.equal(r.body.counts.messages, 2);
+  assert.ok(r.body.purgeAt);
+  assert.ok(!(await call(session, '/api/projects')).body.items.some(project => project.id === pid));
+  assert.equal((await call(session, `/api/messages/${m1.messageId}`)).status, 404);
+  assert.equal((await call(session, `/api/cards/${card.cardId}`)).status, 404);
+  assert.equal((await call(aiOnlyTok, '/api/me')).status, 401);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM participants WHERE id = ? AND status = 'paused'", aiOnly.participantId), 1);
+  assert.equal(await n('SELECT COUNT(*) AS n FROM decision_resolutions WHERE message_id = ?', m1.messageId), 1);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM file_chunks WHERE file_id = 'fil_del'"), 1);
+  assert.ok(docs.map.has('docs/doc_del') && docs.map.has('docs/doc_keep'));
+  assert.equal(await n('SELECT COUNT(*) AS n FROM messages WHERE id IN (?, ?)', keepPlat.messageId, keepAll.messageId), 2);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM files WHERE id = 'fil_keep'"), 1);
+  assert.equal((await call(session, '/api/projects/deleted')).body.items[0].projectId, pid);
+  const recovered = await call(session, `/api/projects/${enc}/restore`, 'POST');
+  assert.equal(recovered.status, 200, JSON.stringify(recovered.body));
+  assert.equal((await call(session, '/api/projects')).body.items.find(project => project.id === pid).archived, true);
+  assert.equal((await call(aiOnlyTok, '/api/me')).status, 200);
+  const events = (await call(session, '/api/audit-log')).body.items.filter(item => item.targetId === pid);
+  assert.deepEqual(events.map(item => item.action), ['project.restore', 'project.delete']);
+  assert.equal((await call(wang.token, '/api/audit-log')).status, 403);
+
+  const policy = await call(session, '/api/workspace/delete-policy', 'PUT', { recoveryDays: 0 });
+  assert.equal(policy.status, 200, JSON.stringify(policy.body));
+  await db.run("INSERT INTO card_msgs (card_seq, message_id) VALUES (?, ?)", cardSeq, m1.messageId);
+  const purged = await call(session, `/api/projects/${enc}/delete`, 'POST', { confirmName: '要刪的專案' });
+  assert.equal(purged.body.purged, true);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM messages WHERE id = ? AND purged_at IS NOT NULL AND text = ''", m1.messageId), 1);
+  assert.equal(await n('SELECT COUNT(*) AS n FROM card_msgs WHERE card_seq = ? AND message_id = ?', cardSeq, m1.messageId), 1);
+  assert.equal(await n('SELECT COUNT(*) AS n FROM decision_resolutions WHERE message_id = ?', m1.messageId), 1);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM card_attachments WHERE doc_id = 'doc_del'"), 1);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM file_chunks WHERE file_id = 'fil_del'"), 0);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM files WHERE id = 'fil_keep' AND deleted_at IS NULL"), 1);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM dms WHERE id = 'dm_del'"), 0);
+  assert.equal(await n("SELECT COUNT(*) AS n FROM skills WHERE id = 'sk_del'"), 0);
+  assert.ok(!docs.map.has('docs/doc_del') && docs.map.has('docs/doc_keep'));
+  assert.equal((await call(session, `/api/projects/${enc}/restore`, 'POST')).body.error.code, 'RECOVERY_EXPIRED');
   console.log('project-delete-test：全部通過');
 } catch (e) {
   console.error('project-delete-test 失敗：', e.message, (e.stack || '').split('\n').slice(1, 3).join(' | '));

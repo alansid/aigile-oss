@@ -27,3 +27,7 @@ docs/*
 !docs/api-reference.md
 !docs/flows.md
 !docs/releases-notes.json
+# React 建置產物由映像自己建，測試輸出不放
+dist/
+web/test-results/
+web/e2e/

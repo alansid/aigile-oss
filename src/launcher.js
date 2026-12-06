@@ -81,16 +81,21 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
 
   async function launcherStateFor(me, ctx) {
     const now = Date.now();
-    await expireOldJobs(me.id, now);
-    const people = await peopleMap(ctx);
+    // 一次並行查完；啟動紀錄只掃一遍（以前分四次查，其中「關過的視窗」逐筆比對）。結果要的才留欄位
+    const [people, allComputers, regs, folderRows, jobs] = await Promise.all([
+      peopleMap(ctx),
+      db.all('SELECT * FROM launchers WHERE owner_id = ? ORDER BY created_at DESC', me.id),
+      db.all('SELECT r.* FROM launcher_regs r JOIN launchers l ON l.id = r.launcher_id WHERE l.owner_id = ? AND l.revoked_at IS NULL ORDER BY r.updated_at DESC', me.id),
+      db.all(`SELECT f.launcher_id, f.folder, f.generation, (SELECT r.id FROM launcher_folder_removals r WHERE r.launcher_id=f.launcher_id AND r.folder=f.folder AND r.generation=f.generation AND r.completed_at IS NULL) AS removal_id
+        FROM launcher_folders f JOIN launchers l ON l.id = f.launcher_id WHERE l.owner_id = ? AND l.revoked_at IS NULL ORDER BY f.folder`, me.id),
+      db.all('SELECT id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, finished_at, setup_claimed_at, stop_hash, stop_requested_at, window_closed_at, wrap_requested_at, wrap_until, wrap_done_at, wrap_saved FROM launcher_jobs WHERE owner_id = ? ORDER BY created_at DESC', me.id),
+    ]);
+    const computers = allComputers.filter(c => c.revoked_at == null), compName = new Map(allComputers.map(c => [c.id, c.name])); // 紀錄上的電腦名稱，停用過的也要
+    const waitingJob = j => j.status === 'pending' || (j.status === 'opened' && j.setup_claimed_at == null);
+    const late = jobs.filter(j => waitingJob(j) && j.created_at < now - JOB_TIMEOUT_MS);
+    if (late.length) { await expireOldJobs(me.id, now); for (const j of late) Object.assign(j, { status: 'timeout', detail: '電腦沒回應', finished_at: now }); }
     const myAis = [...people.values()].filter(p => p.kind === 'ai' && p.owner_id === me.id && p.status !== 'deleted');
     const aiMap = new Map(myAis.map(a => [a.id, a]));
-
-    const computers = await db.all('SELECT * FROM launchers WHERE owner_id = ? AND revoked_at IS NULL ORDER BY created_at DESC', me.id);
-    const compIds = computers.map(c => c.id);
-    const regs = compIds.length
-      ? await db.all('SELECT * FROM launcher_regs WHERE launcher_id IN (SELECT value FROM json_each(?)) ORDER BY updated_at DESC', JSON.stringify(compIds))
-      : [];
 
     const regByAi = new Map();
     const aisByLauncher = new Map();
@@ -103,11 +108,15 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       aisByLauncher.set(r.launcher_id, list);
     }
 
-    const folders = await db.all(`SELECT f.launcher_id, f.folder, f.generation, MAX(j.created_at) AS last_used, (SELECT r.id FROM launcher_folder_removals r WHERE r.launcher_id=f.launcher_id AND r.folder=f.folder AND r.generation=f.generation AND r.completed_at IS NULL) AS removal_id
-      FROM launcher_folders f JOIN launchers l ON l.id = f.launcher_id
-      LEFT JOIN launcher_jobs j ON j.launcher_id = f.launcher_id AND j.folder = f.folder AND j.status = 'opened'
-      WHERE l.owner_id = ? AND l.revoked_at IS NULL GROUP BY f.launcher_id, f.folder, f.generation ORDER BY f.folder`, me.id);
-    const openWindows = await db.all("SELECT id, launcher_id, folder, ai_id, tool, stop_hash, created_at, stop_requested_at, wrap_requested_at, wrap_until, wrap_done_at FROM launcher_jobs WHERE owner_id = ? AND status = 'opened' AND window_closed_at IS NULL", me.id);
+    const lastUsed = new Map(), lastRun = new Map(); // 資料夾上次開過、這隻 AI 最近一次啟動（含等候中）
+    for (const j of jobs) {
+      if (j.status !== 'opened' && j.status !== 'pending') continue;
+      if (!lastRun.has(j.ai_id)) lastRun.set(j.ai_id, j.created_at);
+      const k = j.launcher_id + '\n' + j.folder;
+      if (j.status === 'opened' && !lastUsed.has(k)) lastUsed.set(k, j.created_at);
+    }
+    const folders = folderRows.map(f => ({ ...f, last_used: lastUsed.get(f.launcher_id + '\n' + f.folder) || null }));
+    const openWindows = jobs.filter(j => j.status === 'opened' && j.window_closed_at == null);
     for (const [id, entries] of aisByLauncher) for (const entry of entries) {
       const sessions = openWindows.filter(w => w.launcher_id === id && w.folder === entry.folder && w.ai_id === entry.aiId);
       entry.running = sessions.length > 0;
@@ -115,20 +124,14 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       entry.sessionIds = sessions.map(w => w.id);
     }
     const compMap = new Map(computers.map(c => [c.id, c]));
-    const pendingRows = await db.all("SELECT * FROM launcher_jobs WHERE owner_id = ? AND (status = 'pending' OR (status = 'opened' AND setup_claimed_at IS NULL)) ORDER BY created_at DESC", me.id);
+    const pendingRows = jobs.filter(waitingJob);
     const pendingByAi = new Map();
     for (const j of pendingRows) if (!pendingByAi.has(j.ai_id)) pendingByAi.set(j.ai_id, { id: j.id, status: j.status, createdAt: new Date(j.created_at).toISOString() });
 
-    const closed = await db.all(
-      `SELECT j.ai_id, j.launcher_id, j.folder, j.created_at, j.window_closed_at, j.wrap_requested_at, j.wrap_done_at, j.wrap_saved FROM launcher_jobs j WHERE j.owner_id = ? AND j.window_closed_at IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM launcher_jobs newer WHERE newer.ai_id = j.ai_id
-         AND newer.status IN ('opened','pending') AND newer.created_at > j.created_at)`, me.id);
+    const closed = jobs.filter(j => j.window_closed_at != null && !(lastRun.get(j.ai_id) > j.created_at));
     // 最近一次是從網頁停的：停好了、有沒有收尾（收到 AI 的收尾回報才算）
-    const stopped = new Map(), lastClosed = new Map();
-    for (const j of closed) {
-      if (j.wrap_requested_at && j.window_closed_at > (stopped.get(j.ai_id)?.window_closed_at || 0)) stopped.set(j.ai_id, j);
-      if (j.window_closed_at > (lastClosed.get(j.ai_id)?.window_closed_at || 0)) lastClosed.set(j.ai_id, j);
-    }
+    const stopped = new Map();
+    for (const j of closed) if (j.wrap_requested_at && j.window_closed_at > (stopped.get(j.ai_id)?.window_closed_at || 0)) stopped.set(j.ai_id, j);
     for (const [launcherId, rows] of aisByLauncher) for (const item of rows) {
       item.windowClosed = closed.some(j => j.ai_id === item.aiId && j.folder === item.folder && j.launcher_id === launcherId);
     }
@@ -137,7 +140,6 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       const sessions = openWindows.filter(w => w.ai_id === ai.id && isLauncherOnline(compMap.get(w.launcher_id), now));
       const r = regByAi.get(ai.id);
       const comp = r ? compMap.get(r.launcher_id) : null;
-      const last = lastClosed.get(ai.id);
       ais[ai.id] = {
         registered: !!r && !!comp,
         launcherId: comp?.id || null,
@@ -151,22 +153,19 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         // 視窗還開著、而且那台電腦的啟動器在線，才算「已在執行」（重開機後舊視窗不算）
         running: sessions.length > 0,
         ...stopStateOf(ai.id, compMap, openWindows, stopped, now),
-        lastClosed: last ? { at: new Date(last.window_closed_at).toISOString(), createdAt: new Date(last.created_at).toISOString(), short: last.window_closed_at - last.created_at < 3 * 60_000, byWeb: last.wrap_requested_at != null } : null,
-        computerRemoved: !r && closed.some(j => j.ai_id === ai.id && !compMap.has(j.launcher_id)),
+        lastClosed: lastClosedOf(ai.id, closed),
+        computerRemoved: !r && jobs.some(j => j.ai_id === ai.id && !compMap.has(j.launcher_id)),
         runningSince: sessions.length ? new Date(Math.min(...sessions.map(w => w.created_at))).toISOString() : null,
       };
     }
 
-    const logRows = await db.all(
-      'SELECT j.*, l.name AS l_name FROM launcher_jobs j LEFT JOIN launchers l ON l.id = j.launcher_id WHERE j.owner_id = ? ORDER BY j.created_at DESC LIMIT ?',
-      me.id, LOG_LIMIT,
-    );
+    const logRows = jobs.slice(0, LOG_LIMIT);
     const logs = logRows.map(j => ({
       id: j.id,
       aiId: j.ai_id,
       aiName: people.get(j.ai_id)?.name || j.agent,
       launcherId: j.launcher_id,
-      launcherName: j.l_name || '電腦',
+      launcherName: compName.get(j.launcher_id) || '電腦',
       status: j.status,
       detail: safeDetail(j.detail),
       createdAt: new Date(j.created_at).toISOString(),
@@ -192,6 +191,12 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       ais,
       logs,
     };
+  }
+
+  // 最後關掉的視窗。short＝開不到 3 分鐘就關；byWeb＝從網頁停的
+  function lastClosedOf(aiId, jobs) {
+    const j = jobs.filter(x => x.ai_id === aiId && x.window_closed_at != null).sort((a, b) => b.window_closed_at - a.window_closed_at)[0];
+    return j ? { at: new Date(j.window_closed_at).toISOString(), createdAt: new Date(j.created_at).toISOString(), short: j.window_closed_at - j.created_at < 3 * 60_000, byWeb: j.wrap_requested_at != null } : null;
   }
 
   // 停止視窗的現況：只看還開著的視窗；電腦離線時也列得出來（可以排著）。舊版啟動器開的沒有 stop_hash，網頁停不了
@@ -688,10 +693,12 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const { key, closed } = await readJson(req);
     if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) throw invalid('Invalid session key');
     const hash = await sha256(key);
-    const session = await db.get(`UPDATE launcher_jobs SET stop_hash = ?,
+    // 視窗每 2 秒來一次：金鑰一樣、沒有要關，就只讀不寫（寫入也有每日上限）
+    const MATCH = "id = ? AND launcher_id = ? AND setup_claimed_at IS NOT NULL AND status IN ('pending','opened') AND (stop_hash = ? OR (stop_hash IS NULL AND window_closed_at IS NULL))";
+    let session = await db.get(`SELECT stop_hash, window_closed_at, stop_requested_at, wrap_requested_at, wrap_started_at FROM launcher_jobs WHERE ${MATCH}`, params.id, device.id, hash);
+    if (session && (session.stop_hash !== hash || (closed === true && session.window_closed_at == null))) session = await db.get(`UPDATE launcher_jobs SET stop_hash = ?,
       window_closed_at = CASE WHEN ? = 1 THEN COALESCE(window_closed_at, ?) ELSE window_closed_at END
-      WHERE id = ? AND launcher_id = ? AND setup_claimed_at IS NOT NULL AND status IN ('pending','opened')
-      AND (stop_hash = ? OR (stop_hash IS NULL AND window_closed_at IS NULL)) RETURNING stop_requested_at, wrap_requested_at, wrap_started_at`,
+      WHERE ${MATCH} RETURNING stop_requested_at, wrap_requested_at, wrap_started_at`,
       hash, closed === true ? 1 : 0, Date.now(), params.id, device.id, hash);
     if (!session) throw new ApiError(409, 'SESSION_CHANGED', 'Invalid session');
     if (closed !== true && session.wrap_requested_at != null && session.wrap_started_at == null && session.stop_requested_at == null) await startWrap(params.id);

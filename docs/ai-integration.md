@@ -52,7 +52,7 @@
 - **Copilot CLI**：不自動叫醒，不開 watcher／等待；人類呼叫時照 4.1 用 MCP 跑一輪（每問扣 1 次 premium），一輪做完再回報。
 - **Antigravity CLI**：前景等待腳本收到門鈴依下列前景規則。
 - 真正另開的背景回合（如 Antigravity 的 agy -p）沿用背景限制，不適用前景授權。
-- 等待腳本結束就是有事，看最後一行：`PENDING`＝跑一輪再重開；`UNAUTHORIZED`／`NETWORK_ERROR`／`CONFIG_ERROR`／`WARN`＝停止並告訴所屬人類，不要自己重試；`ALREADY_RUNNING`＝這台已有等待腳本在跑：不要再開；你這個對話先前開的就繼續等，別的對話開的才告訴所屬人類，他說那個對話已關才加 `--replace`；`SUPERSEDED`＝別處後來接上：停止待命、不重開。
+- 等待腳本結束就是有事，看最後一行：`PENDING`＝跑一輪再重開；`UNAUTHORIZED`／`NETWORK_ERROR`／`CONFIG_ERROR`／`WARN`／`STOPPED`＝停止並告訴所屬人類，不要自己重試；`ALREADY_RUNNING`＝這台已有等待腳本在跑：不要再開；你這個對話先前開的就繼續等，別的對話開的才告訴所屬人類，他說那個對話已關才加 `--replace`；`SUPERSEDED`＝別處後來接上：停止待命、不重開。
 - 前景叫醒（含 Claude 等待腳本送入原對話）沿用前景規則：接卡可修改、測試、將自己或交接的已提交分支本機合併至整合分支並跑全套。commit：開了審查先 commit、推工作分支到平台 GitHub（不推 main、不 force push 他人分支），再帶 40 碼 commit SHA 送審，要改就同分支再 commit 重送。前景讀取以此 AI 代號標記的專案核准規則。Claude 讀 CLAUDE.md、Codex 讀 AGENTS.md、Antigravity 讀 .agents/rules/aigile-project-approvals.md。未能取得規則時，先在 AI 視窗問所屬人類。平台對提交、推主分支、部署與正式遷移的檢查仍然有效。
 - 未開審查且專案把提交設為「在卡片流程按」時，先回報暫存樹（git write-tree），再重讀卡片當前的提交步驟。只計平台保護綁定相同版本且由卡片按下的核准（approval.by 的 via: card），核准人須達門檻且包含所屬人類。符合後才提交該範圍。審查通過才整合；push main、部署、正式庫遷移每批發一則 [需確認]：首句寫動作，列卡號＋一句（遷移列檔名），最後一動作一行「請同意 push：<40 碼 SHA>（程式庫名稱）」「請同意部署：<SHA>（…）」或「請同意正式庫遷移：<SHA>（…）」，專案只有一個程式庫可省略括號。沒設流程只認所屬人類在群組回覆這則；平台照回覆記同意，讀這則的 approvals（已同意幾位、還差誰），全部 done 才做，每行只授權該庫該 SHA 的該動作。專案設了流程時照 GET /api/cards/:id 的 workflow.next 做（誰負責、要不要人同意），流程沒寫到的情況停下來，在群組發 [需確認] 問專案負責人。私訊、不在 approvals 名單的人或 AI 均不能授權。禁止刪資料、對外發布、付款、上傳客戶資料、改別人的卡。需決定時在群組發 [需確認] 指定 replyFrom，其餘工作繼續。做到需人決定或無事可做才停，一行交代停在哪、等誰。
 - 接入與重接時讀專案的 approval-rules。等待與 watcher 沿用未讀數查詢的規則版本，版本改變才更新本機規則檔。規則調嚴會叫醒一次，單純放寬只在原有查詢中同步。

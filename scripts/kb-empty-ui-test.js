@@ -35,24 +35,48 @@ try {
     await size(w, h);
     // ---------- A、C leader／管理員 ----------
     await openKb(liu.token);
-    assert.equal(await text('.kb-empty'), `📚 ${intro} ⬆ 上傳到知識庫 從專案文件挑 第一次用？看教學：知識庫怎麼設定 ›`, 'A 空畫面：' + await text('.kb-empty'));
+    assert.equal(await text('.kb-empty'), `${intro} 上傳到知識庫 從專案文件挑 第一次用？看教學：知識庫怎麼設定 ›`, 'A 空畫面：' + await text('.kb-empty'));
     assert.equal(await js("document.querySelectorAll('[data-kb-up]').length"), 1, 'A 空的時候頁頂不重複放上傳按鈕');
     assert.equal(await js("document.querySelector('.kb-empty a').getAttribute('href')"), '/help/6', 'A 教學連結到第 6 章');
     assert.ok(!(await hscroll()), `D ${tag} 不橫向捲動`);
     await shot(`01-${tag}-知識庫還是空的-leader`);
     // ---------- B 一般成員 ----------
     await openKb(chen.token);
-    assert.equal(await text('.kb-empty'), `📚 ${intro} 請 leader 把文件放進來。 第一次用？看教學：知識庫怎麼設定 ›`, 'B 一般成員：' + await text('.kb-empty'));
+    assert.equal(await text('.kb-empty'), `${intro} 請專案負責人把文件放進來。 第一次用？看教學：知識庫怎麼設定 ›`, 'B 一般成員：' + await text('.kb-empty'));
     assert.equal(await js("document.querySelectorAll('[data-kb-up], [data-kb-go-docs]').length"), 0, 'B 一般成員沒有按鈕');
     await shot(`02-${tag}-知識庫還是空的-一般成員`);
   }
   // C：從專案文件挑 → 切到專案文件分頁
+  const other = await call(liu.token, '/api/projects', 'POST', { name: '容量測試' });
+  assert.equal(other.status, 201);
+  const upload = await fetch(kit.BASE + '/api/projects/' + encodeURIComponent(other.body.id) + '/docs?name=usage.txt&declared=true', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + liu.token }, body: 'other project document'
+  });
+  assert.equal(upload.status, 201);
+  const usage = (await call(liu.token, '/api/projects/' + encodeURIComponent('預設專案') + '/docs')).body;
+  assert.ok(usage.workspaceUsedBytes > usage.projectBytes && usage.workspaceUsedBytes < 1024);
   await size(1280, 900);
   await openKb(liu.token);
   await js("document.querySelector('[data-kb-go-docs]').click(); true");
   await until(() => js("document.querySelector('[data-files-tab=\"docs\"]').getAttribute('aria-selected') === 'true' && !!document.querySelector('[data-kb-pick]')"), 8000, 'C 切到專案文件、有勾選框');
 
-  console.log('kb-empty-ui-test：全部通過（空的知識庫：leader 兩顆按鈕與教學連結、一般成員一行說明、從專案文件挑、1280／375 不橫向捲動）');
+  assert.equal(await text('[data-workspace-doc-usage]'), '此工作區的專案文件已用 ' + usage.workspaceUsedBytes + ' B');
+  // 舊版 API 只有專案與全站容量。
+  await js(`(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (url, options) => {
+      const response = await original(url, options);
+      if (!new URL(url, location.origin).pathname.endsWith('/docs')) return response;
+      const data = await response.json();
+      delete data.workspaceUsedBytes;
+      return new Response(JSON.stringify(data), {status:response.status, headers:{'Content-Type':'application/json'}});
+    };
+    document.querySelector('[data-files-tab=docs]').click();
+    return true;
+  })()`);
+  await until(() => js("!!document.querySelector('#docs-log') && !document.querySelector('[data-workspace-doc-usage]')"), 8000, '舊版容量欄位');
+  assert.ok((await text('#files-list')).includes('這個專案已用 ' + usage.projectBytes + ' B（全部專案 ' + usage.usedBytes + ' B'));
+  console.log('kb-empty-ui-test：全部通過（空知識庫、專案文件、工作區容量、舊版容量、1280／375）');
 } finally {
   await kit.stop();
 }

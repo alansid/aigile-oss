@@ -5,11 +5,18 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { migrateNode } from './migrations.js';
 
-export function openNodeDb(file, { legacyProjects = true } = {}) { // legacyProjects：測試用，先建「預設專案」「第二專案」（代號固定）
+export function openNodeDb(file, { legacyProjects = true, exclusive = false } = {}) { // legacyProjects：測試用，先建「預設專案」「第二專案」（代號固定）
   fs.mkdirSync(path.dirname(file), { recursive: true });
   let closed = false;
-  const db = new DatabaseSync(file);
-  db.exec('PRAGMA journal_mode = WAL;');
+  const db = new DatabaseSync(file, exclusive ? { timeout: 2000 } : {});
+  try {
+    if (exclusive) db.exec('PRAGMA locking_mode = EXCLUSIVE;');
+    db.exec('PRAGMA journal_mode = WAL;');
+    if (exclusive) db.exec('BEGIN EXCLUSIVE; COMMIT;');
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   const schema = fs.readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
   // 資料庫升級：全新的站用最新 schema.sql 建表；舊站照編號套 migrations/ 還沒套的（失敗丟 MigrationError，server.js 印出原因後停止）
   const up = migrateNode(db, { schema, dir: fileURLToPath(new URL('../migrations/', import.meta.url)) });
@@ -19,6 +26,7 @@ export function openNodeDb(file, { legacyProjects = true } = {}) { // legacyProj
   startupFixes(db);
 
   return {
+    get exclusive() { return exclusive && !closed; },
     async get(sql, ...args) { return db.prepare(sql).get(...args) ?? null; },
     async all(sql, ...args) { return db.prepare(sql).all(...args); },
     async run(sql, ...args) { return { changes: Number(db.prepare(sql).run(...args).changes) }; },

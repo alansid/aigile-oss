@@ -15,8 +15,13 @@ enabled = true
 [observability.logs]
 invocation_logs = false
 
+# 網頁是 React 版：部署與 wrangler dev 前先建置到 dist/（public/ 的檔會原樣複製進去）
+[build]
+command = "npm run web:build"
+watch_dir = ["web/src", "web/index.html", "public"]
+
 [assets]
-directory = "./public"
+directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 # 網頁頁面先經過 Worker（換上群組名與連結預覽）；有副檔名的靜態檔照舊直接送

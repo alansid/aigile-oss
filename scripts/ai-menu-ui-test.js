@@ -66,7 +66,7 @@ try {
 
   // 1. 本機 AI
   await openMenu(A);
-  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能+2 等你允許', '換電腦或資料夾…', '看最近 20 筆紀錄', '|', '#進階', '重發 Token', '只複製 Token', '手動接入', '從這台電腦移除', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '本機 AI 三組');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能+2 等你允許', '換電腦或資料夾…', '強制停止', '看最近 20 筆紀錄', '|', '#進階', '重發 Token', '只複製 Token', '手動接入', '從這台電腦移除', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '本機 AI 三組');
   const la = await look();
   assert.equal(la.details, false, '沒有 <details>');
   assert.equal(la.emoji, false, '沒有 emoji');
@@ -80,7 +80,7 @@ try {
 
   // 2. 其他工具＋Token 過期
   await openMenu(B);
-  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能', '|', '#進階', '重發 Token', '手動接入', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '其他工具、過期：沒有換電腦、移除、只複製 Token，有手動接入');
+  assert.deepEqual(await layout(), ['#常用', '編輯名稱、角色、專案', '技能', '強制停止', '|', '#進階', '重發 Token', '手動接入', '|', '#停用與刪除', '停用這隻 AI', '刪除這隻 AI'], '其他工具、過期：沒有換電腦、移除、只複製 Token，有手動接入');
   await shot('2-其他工具過期-1280');
   await js(`document.querySelector('${M} [data-act="conn"]').click(); true`);
   await until(() => js(`document.querySelector('${P(B)} .ma-tabs [data-tab="conn"]')?.getAttribute('aria-selected') === 'true'`), 5000, '其他工具：手動接入開接入分頁');
@@ -119,7 +119,7 @@ try {
   await shot('5-本機AI-375');
 
   // 7. 英文
-  const EN = ['#Common', 'Edit name, role, projects', 'Skills+2 waiting', 'Change computer or folder…', 'Last 20 launches', '|', '#Advanced', 'Reissue token', 'Copy token only', 'Manual setup', 'Remove from this computer', '|', '#Disable and delete', 'Disable this AI', 'Delete this AI'];
+  const EN = ['#Common', 'Edit name, role, projects', 'Skills+2 waiting', 'Change computer or folder…', 'Force stop', 'Last 20 launches', '|', '#Advanced', 'Reissue token', 'Copy token only', 'Manual setup', 'Remove from this computer', '|', '#Disable and delete', 'Disable this AI', 'Delete this AI'];
   const cjk = () => js(`(document.querySelector('${M}').innerText.match(/[\u3400-\u9fff]+/g) || [])`);
   await cdp('Emulation.clearDeviceMetricsOverride', {});
   await goto('/', '首頁');

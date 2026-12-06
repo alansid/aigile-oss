@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const here = fileURLToPath(new URL('..', import.meta.url));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-editions-')));
 const sha = b => createHash('sha256').update(b).digest('hex');
-const NAMES = ['aigile-start.mjs', 'aigile-setup.mjs', 'watcher.mjs', 'aigile-wait.mjs', 'aigile-codex.mjs', 'aigile-codex-ui.mjs', 'aigile-antigravity.mjs', 'aigile-hook.mjs', 'aigile-opencode.mjs', 'aigile-mcp.mjs', 'poll.mjs', 'aigile-review.mjs', 'aigile-project-rules.mjs'];
+const NAMES = ['aigile-start.mjs', 'aigile-setup.mjs', 'watcher.mjs', 'aigile-wait.mjs', 'aigile-codex.mjs', 'aigile-codex-ui.mjs', 'aigile-antigravity.mjs', 'aigile-hook.mjs', 'aigile-opencode.mjs', 'aigile-mcp.mjs', 'poll.mjs', 'aigile-review.mjs', 'aigile-project-rules.mjs', 'aigile-doctor.mjs'];
 const SITE = 'https://site.example';
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'core.autocrlf=false', ...a], { stdio: 'pipe' }).toString().trim();
 

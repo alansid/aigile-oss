@@ -82,3 +82,15 @@ button.fa-logrow { cursor: pointer; }
   .fa-logrow { grid-template-columns: auto minmax(0, 1fr); }
   .fa-logrow time { grid-column: 2; }
 }
+.fa-template-table { overflow-x: auto; margin: .75rem 0; }
+.fa-template-table table { width: auto; min-width: min(100%, 640px); max-width: 100%; border-collapse: collapse; }
+.fa-template-table th, .fa-template-table td { text-align: left; padding: .65rem .55rem; border-bottom: 1px solid var(--border); }
+.fa-template-table th { background: var(--surface-2); }
+.fa-template-table th.fa-acts, .fa-template-table td.fa-acts { text-align: right; }
+.fa-template-table td.fa-acts .btn { white-space: nowrap; }
+.fa-template-table td.fa-acts .btn:disabled { opacity: .5; cursor: not-allowed; }
+.fa-template-update { color: var(--warn, #8a5900); font-size: .8rem; }
+.fa-template-form.stack { gap: 10px; }
+.fa-template-form p { margin: 0; }
+.fa-template-form [hidden] { display: none; }
+.fa-dlg [data-fa-url-preview] { background: var(--surface-2); }

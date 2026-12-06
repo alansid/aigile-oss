@@ -97,12 +97,12 @@ try {
   assert.match(w.log(), /喚醒指令跑超過 [\d.]+ 分鐘，停掉它/);
   await until(async () => (await dmsTo(b)).some(t => /跑超過/.test(t)), 5000, '超時私訊');
 
-  // 4) 預設值：每小時 3、每天 15、單次 10 分鐘；規格寫明
+  // 4) 預設值：背景跑模型每小時 3、每天 15、單次 10 分鐘；Codex 前景 30／180；規格寫明
   const src = fs.readFileSync(WATCHER, 'utf8');
-  // 會跑模型的接法（這裡的 WAKE_CMD 是 node）維持 3／15；Claude Code（echo）12／60 見 wake-fyi-test
-  assert.match(src, /num\(env\.WAKE_MAX_PER_HOUR, BELL_ONLY \? 12 : 3\)/); assert.match(src, /num\(env\.WAKE_MAX_PER_DAY, BELL_ONLY \? 60 : 15\)/); assert.match(src, /num\(env\.WAKE_TIMEOUT_MIN, 10\)/);
+  // 背景跑模型的接法（這裡的 WAKE_CMD 是 node）維持 3／15；Codex 前景 30／180；Claude Code（echo）12／60 見 wake-fyi-test
+  assert.match(src, /WAKE_DEFAULTS = \{ bell: \[12, 60\], codex: \[30, 180\], run: \[3, 15\] \}/); assert.match(src, /num\(env\.WAKE_TIMEOUT_MIN, 10\)/);
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
-  assert.match(spec, /會跑模型的（opencode、Codex）每小時 3、每天 15 次、每次最多跑 10 分鐘，超時停掉[^\n]*都只私訊所屬人類/, '規格寫明上限');
+  assert.match(spec, /在背景跑模型的（opencode 等）每小時 3、每天 15 次、每次最多跑 10 分鐘，超時停掉；Codex 前景（送進已開著的視窗）每小時 30、每天 180 次[^\n]*都只私訊所屬人類/, '規格寫明上限');
   console.log('watcher-limit-test：全部通過');
 } catch (e) {
   console.error('watcher-limit-test 失敗：', e.message);

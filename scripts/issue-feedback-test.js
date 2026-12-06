@@ -87,7 +87,7 @@ async function checkSite(env, expectedRepo, testForm) {
       } else {
         assert.equal(url.searchParams.get('steps'), 'Short text');
         assert.match(url.searchParams.get('extra'), /1280 px/);
-        assert.match(url.searchParams.get('version'), /^\d+\.\d+\.\d+$/);
+        assert.match(url.searchParams.get('version'), /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
       }
     }
   } finally { await kit.stop(); }

@@ -1,9 +1,11 @@
-// 打字版流程的檢查項目（條件 type: judge）與「打的字 → 條件」
+// PLAT-559：打字版流程的檢查項目（條件 type: judge）與「打的字 → 條件」
 // 純函式，不碰資料庫。判定記在 card_step_events（ev: judge），退回、換版的作廢沿用 resetsOf。
 // 打的字、AI 的理由、人的原因只當資料。「人最後勾」「同意」只算人；做的 AI 不能判自己做的。
 import '../public/flow-text.js';
 export const JUDGE_MODES = ['human', 'ai', 'aiThenHuman', 'self'];
 export const TEXT_MAX = { lines: 40, text: 200 };
+export const JUDGE_ONLINE_MS = 10 * 60_000;
+export const JUDGE_WAIT_MS = 30 * 60_000;
 const LINE_ID = /^[A-Za-z0-9_-]{1,32}$/;
 const parse = v => { try { return JSON.parse(v) || {}; } catch { return {}; } };
 
@@ -55,17 +57,49 @@ export function validateJudge(x, { check, members, humans, roles }) {
   return { text: x.text.trim(), judge: { mode: j.mode, ...(ai.length ? { ai } : {}), ...(human.length ? { human } : {}) } };
 }
 
+// 舊版的 ask 也算曾叫過；新版用獨立事件記目前判定人，退回與換版沿用 live。
+function judgeSchedule({ step, cond, events, live, aiPool, presence, now, who }) {
+  const calls = events.filter(e => e.step_id === step.id && e.condition_id === cond.id && live(e) &&
+    (e.ev === 'judgeDispatch' || (e.ev === 'ask' && aiPool.includes(parse(e.value).to))))
+    .map(e => ({ ...parse(e.value), seq: e.seq, at: e.at, legacy: e.ev === 'ask' }));
+  const last = calls.at(-1);
+  const called = [...new Set(calls.map(c => c.to).filter(Boolean))];
+  const usable = aiPool.map(id => ({ id, ...presence(id) })).filter(p => p.usable);
+  const open = usable.filter(p => !called.includes(p.id));
+  const online = open.filter(p => p.online).sort((a, b) => b.seen - a.seen || a.calls - b.calls || a.lastCalled - b.lastCalled || a.id.localeCompare(b.id));
+  const current = last?.to && usable.find(p => p.id === last.to);
+  let next = null;
+  if (!last || (last.to && (!current || now - Date.parse(last.at) >= JUDGE_WAIT_MS))) {
+    const firstOffline = !last && cond.judge.ai?.length ? open[0] : null;
+    const to = online[0]?.id || firstOffline?.id || null;
+    const reason = last ? (current ? 'timeout' : 'unavailable') : to ? (online.length ? 'online' : 'specifiedOffline') : 'noOnline';
+    next = { to, reason, after: last?.seq || 0 };
+  }
+  const active = next ? next.to : last?.to ?? null;
+  const before = next ? last : calls.at(-2);
+  const displayed = next || last;
+  return {
+    allowed: active ? [...new Set([...called, active])].filter(id => usable.some(p => p.id === id)) : [],
+    active, ...(next ? { next } : {}),
+    calls: calls.filter(c => c.to).map(c => ({ participantId: c.to, legacy: c.legacy, seq: c.seq, requestId: c.requestId })),
+    detail: { ...(active ? { who: who(active) } : {}), ...(!next && last ? { at: last.at } : {}),
+      reason: displayed?.reason || 'online', ...(before?.to ? { previous: { who: who(before.to), at: before.at } } : {}) },
+  };
+}
+
 // 一個 judge 條件現在的狀態
 // events：這張卡的事件（seq 順序）；live(e)：沒被作廢；aiPool／humanPool：能判的人（已扣掉做的 AI）；doers：做的人（self 用）
 // open：輪到判（前置、要交都過、步驟標完成）；selfOpen：自己確認可以先勾；esc：升級處理；manager：我是不是專案負責人（人）
-export function computeJudge({ step, cond, events, live, aiPool, humanPool, doers, open, selfOpen, who, me, manager, esc }) {
+export function computeJudge({ step, cond, events, live, aiPool, humanPool, doers, open, selfOpen, who, me, manager, esc, presence, now }) {
   const mode = cond.judge.mode;
   const votes = events.filter(e => e.ev === 'judge' && e.step_id === step.id && e.condition_id === cond.id && live(e)).map(e => ({ ...parse(e.value), reason: e.reason || '', by_id: e.by_id, at: e.at, seq: e.seq }));
   const last = stage => votes.filter(v => v.stage === stage).at(-1) || null;
   const show = v => v && { result: v.result, reason: v.reason, by: who(v.by_id), at: v.at, ...(v.overrode ? { overrode: true } : {}) };
   const ai = last('ai'), human = last('human'), self = last('self');
   const needAi = mode === 'ai' || mode === 'aiThenHuman';
-  const noJudge = needAi && !ai && !human && !aiPool.length;
+  const schedule = needAi && open && !ai && !human && !esc && presence
+    ? judgeSchedule({ step, cond, events, live, aiPool, presence, now, who }) : null;
+  const noJudge = needAi && !ai && !human && (schedule ? !schedule.active : !aiPool.length);
   const final = mode === 'ai' ? (human || ai) : mode === 'self' ? self : human; // mode ai 的 human：沒有 AI 可判時負責人代勾
   const state = esc?.ev === 'release' ? 'released' : esc?.ev === 'escalate' ? 'escalated'
     : final ? (final.result === 'pass' ? 'passed' : 'failed') : noJudge ? 'noJudge' : mode === 'aiThenHuman' && ai ? 'aiDone' : 'waiting';
@@ -74,10 +108,11 @@ export function computeJudge({ step, cond, events, live, aiPool, humanPool, doer
     : !open ? false
     : state === 'noJudge' ? manager
     : state === 'aiDone' || (mode === 'human' && state === 'waiting') ? me.kind === 'human' && humanPool.includes(me.id)
-    : needAi && state === 'waiting' ? me.kind === 'ai' && aiPool.includes(me.id) : false);
+    : needAi && state === 'waiting' ? me.kind === 'ai' && (schedule?.allowed || aiPool).includes(me.id) : false);
   const turn = state === 'noJudge' ? 'lead' : state === 'aiDone' || (mode === 'human' && state === 'waiting') ? 'human' : needAi && state === 'waiting' ? 'ai' : mode === 'self' && state === 'waiting' ? 'self' : null;
   return { id: cond.id, type: 'judge', text: cond.text, mode, state, ...(ai ? { ai: show(ai) } : {}), ...(human ? { human: show(human) } : {}), ...(self ? { self: { by: who(self.by_id), at: self.at } } : {}),
-    judges: { ai: needAi ? aiPool.map(who) : [], human: mode === 'human' || mode === 'aiThenHuman' ? humanPool.map(who) : [] },
+    judges: { ai: needAi ? (schedule ? (schedule.active ? [who(schedule.active)] : []) : aiPool.map(who)) : [], human: mode === 'human' || mode === 'aiThenHuman' ? humanPool.map(who) : [] },
+    ...(schedule ? { judgeAssignment: schedule.detail, judgeCalls: schedule.calls, ...(schedule.next ? { judgeNext: schedule.next } : {}) } : {}),
     open: open && ['waiting', 'aiDone', 'noJudge'].includes(state) && mode !== 'self', turn: open || mode === 'self' ? turn : null, canJudge: !!mine && ['waiting', 'aiDone', 'noJudge'].includes(state) };
 }
 

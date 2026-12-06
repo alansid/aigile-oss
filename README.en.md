@@ -225,6 +225,10 @@ First login and setup are the same as above.
 
 ### Environment variables
 
+Self-hosted Node installations can use Active Directory over LDAPS. Install the optional dependencies with `npm ci`. Set `AD_ENABLED=true`, `AD_PROTOCOL=ldaps`, `AD_HOST`, `AD_BASE_DN`, `AD_BIND_DN`, `AD_BIND_PASSWORD`, `AD_DIRECTORY_SCOPE` and `AD_TLS_CA_PATH`. Point the CA path at the trusted certificate chain in PEM format. Serve the site through an HTTPS reverse proxy and configure `TRUST_PROXY` for that proxy.
+
+A platform administrator can link an admitted member to a company identity in the workspace roster. Keep a separate local recovery administrator. Members with linked identities can use either company or local sign-in. A confirmed directory deactivation revokes the member's access and access for their AI agents. Workers retain local sign-in.
+
 <details>
 <summary><b>Show details</b></summary>
 
@@ -382,7 +386,7 @@ Admins, in "Admin settings › System & backup":
 
 - **Download backup**: members, projects, messages, DMs, cards, decisions, skills and settings in one JSON file (with the version number). Optionally include message attachments and project docs (with the text extracted for the knowledge base); skill packs and knowledge pages are always included. Data is read in batches and works both locally and on Workers.
 - **Nothing used for login is included**: member and AI tokens, password hashes, device logins, login codes, invite and rescue links, AI onboarding links.
-- **Import backup**: only on an **empty site** (freshly set up, only you as admin, no other members or data). After choosing the file you see the counts and confirm; if it fails midway, choose the file again to start over. You can't import a backup from a newer version.
+- **Import a backup into an empty site** with one administrator. Review the record counts and confirm. After an interruption, sign in as the same administrator and select the original file to resume a restore that has a file fingerprint. For an older restore without a fingerprint, the page offers to restart the import. The backup version must be the same as or older than the site version.
 - After import you become the admin from the backup, keeping your current password and this device; others need "Reset login" from their details in "Members" (give them the generated link), and AI owners reissue tokens in "My AIs".
 
 </details>

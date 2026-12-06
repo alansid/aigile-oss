@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS participants (
   token_expires_at INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'active',   -- active | disabled（停用，可恢復）| deleted
   is_admin INTEGER NOT NULL DEFAULT 0,     -- 群組管理員（同時只有一位人類；可以交給別人）
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  platform_role TEXT NOT NULL DEFAULT 'none',
+  workspace_removed_at TEXT,
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -40,10 +43,18 @@ CREATE TABLE IF NOT EXISTS messages (
   file_id TEXT,                            -- 附帶的上傳文件
   reply_from TEXT,                         -- 要回覆的人（JSON 陣列，收件人子集合）；NULL＝沒標
   project TEXT,                            -- 所屬專案（原本只靠 migration 0012 補，新站會少）
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   doc_ids TEXT,                            -- 引用的專案文件（JSON 陣列 docId，最多 4 個）；NULL＝沒有
+  deleted_at TEXT,
+  deleted_by TEXT,
+  purge_at TEXT,
+  clear_id TEXT,
+  purged_at TEXT,
   created_at TEXT NOT NULL,
   UNIQUE (author_id, request_id)
 );
+CREATE INDEX IF NOT EXISTS idx_messages_purge ON messages (purge_at) WHERE purged_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_messages_clear ON messages (clear_id);
 -- 私訊自己的 AI：只有人類與他名下的 AI 兩方；不進群組訊息
 CREATE TABLE IF NOT EXISTS dms (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -80,6 +91,7 @@ CREATE INDEX IF NOT EXISTS idx_participants_name ON participants (name);
 CREATE TABLE IF NOT EXISTS files (
   id TEXT PRIMARY KEY,
   uploader_id TEXT NOT NULL,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   name TEXT NOT NULL,
   ext TEXT NOT NULL,
   mime TEXT NOT NULL,
@@ -98,6 +110,7 @@ CREATE INDEX IF NOT EXISTS idx_files_message ON files (message_id); -- 一則訊
 CREATE TABLE IF NOT EXISTS file_audit (
   id TEXT PRIMARY KEY,
   file_id TEXT,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
   action TEXT NOT NULL,                    -- upload | download | delete | reject | expire
   actor_id TEXT,
   actor_kind TEXT,                         -- human | ai | system
@@ -109,6 +122,7 @@ CREATE TABLE IF NOT EXISTS file_audit (
   detail TEXT                              -- 拒絕原因等
 );
 CREATE INDEX IF NOT EXISTS idx_file_audit_at ON file_audit (at);
+CREATE INDEX IF NOT EXISTS idx_file_audit_workspace_at ON file_audit (workspace_id, at);
 -- 檔案本體（分塊，每塊 ≤ 512 KB；D1 單筆上限約 2 MB）
 CREATE TABLE IF NOT EXISTS file_chunks (
   file_id TEXT NOT NULL,
@@ -174,12 +188,15 @@ CREATE TABLE IF NOT EXISTS cards (
   decision_result TEXT, decision_by TEXT, decision_at TEXT, decision_note TEXT NOT NULL DEFAULT '',
   project TEXT NOT NULL DEFAULT '',    -- 所屬專案（寫入時一定帶）
   proj_no INTEGER,                         -- 專案內連號（顯示 MAIN-12）
+  parent_seq INTEGER REFERENCES cards(seq),
+  status_id INTEGER,
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_cards_updated ON cards (updated_at);
 CREATE INDEX IF NOT EXISTS idx_cards_status ON cards (status);
+CREATE INDEX IF NOT EXISTS idx_cards_parent ON cards (parent_seq);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_proj_no ON cards (project, proj_no);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_request ON cards (created_by, request_id);
 CREATE TABLE IF NOT EXISTS card_log (
@@ -225,8 +242,104 @@ CREATE TABLE IF NOT EXISTS projects (
   name TEXT NOT NULL,
   archived INTEGER NOT NULL DEFAULT 0,
   created_by TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  visibility TEXT NOT NULL DEFAULT 'review',
+  board_revision INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  deleted_by TEXT,
+  purge_at TEXT,
+  paused_ais TEXT,
+  purged_at TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_projects_recovery ON projects (workspace_id, purge_at);
+CREATE INDEX IF NOT EXISTS idx_projects_purge_due ON projects (purge_at, id) WHERE deleted_at IS NOT NULL AND purged_at IS NULL;
+CREATE TABLE IF NOT EXISTS project_statuses (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  color TEXT NOT NULL,
+  UNIQUE (project, name)
+);
+CREATE INDEX IF NOT EXISTS idx_project_statuses_order ON project_statuses (project, position, id);
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  create_projects TEXT NOT NULL DEFAULT 'admins',
+  revision INTEGER NOT NULL DEFAULT 0,
+  delete_own_messages TEXT NOT NULL DEFAULT 'members',
+  recovery_days INTEGER NOT NULL DEFAULT 30,
+  recovery_days_override INTEGER
+);
+INSERT INTO workspaces (id) VALUES ('default') ON CONFLICT (id) DO NOTHING;
+CREATE TABLE IF NOT EXISTS audit_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  workspace_id TEXT NOT NULL,
+  project TEXT,
+  actor_id TEXT,
+  actor_account_id TEXT,
+  action TEXT NOT NULL,
+  target_id TEXT,
+  detail TEXT NOT NULL DEFAULT '{}',
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_workspace ON audit_log (workspace_id, seq);
+CREATE INDEX IF NOT EXISTS idx_audit_project ON audit_log (project, seq);
+CREATE TABLE IF NOT EXISTS workspace_members (
+  workspace_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  display_name TEXT,
+  PRIMARY KEY (workspace_id, participant_id)
+);
+CREATE INDEX IF NOT EXISTS idx_workspace_members_actor ON workspace_members (participant_id, workspace_id);
+CREATE TABLE IF NOT EXISTS project_creation_requests (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  requester_id TEXT NOT NULL,
+  request_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  spec TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  project_id TEXT,
+  decided_by TEXT,
+  decided_account_id TEXT,
+  decided_reason TEXT,
+  decided_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (workspace_id, requester_id, request_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_creation_open ON project_creation_requests (workspace_id, requester_id, name) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_project_creation_inbox ON project_creation_requests (workspace_id, status, created_at);
+CREATE TABLE IF NOT EXISTS project_identity_claims (
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  PRIMARY KEY (kind, value)
+);
+CREATE INDEX IF NOT EXISTS idx_project_claims_project ON project_identity_claims (project_id, kind);
+CREATE TABLE IF NOT EXISTS directory_identities (
+  scope TEXT NOT NULL,
+  directory_id TEXT NOT NULL,
+  participant_id TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  confirmed_at INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL DEFAULT 0,
+  disabled_at INTEGER,
+  PRIMARY KEY (scope, directory_id)
+);
+CREATE TABLE IF NOT EXISTS project_templates (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  visibility TEXT NOT NULL,
+  statuses_json TEXT NOT NULL,
+  retired_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_project_templates_active ON project_templates (workspace_id, name, id) WHERE retired_at IS NULL;
 -- 新站不帶專案；第一次啟動時自動建「預設專案」
 -- 專案異動紀錄：建立、改名、封存、還原、成員加入／移除
 CREATE TABLE IF NOT EXISTS project_events (
@@ -246,6 +359,8 @@ INSERT OR IGNORE INTO app_settings (key, value) VALUES ('isolation_since', '1970
 
 -- 新登入：邀請連結、裝置、6 位數配對碼
 CREATE TABLE IF NOT EXISTS devices (
+  reauth_at INTEGER,
+  login_provider TEXT NOT NULL DEFAULT 'local',
   id TEXT PRIMARY KEY,
   participant_id TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,         -- 裝置登入（dv_ 開頭）的 SHA-256，不存原文
@@ -268,9 +383,12 @@ CREATE TABLE IF NOT EXISTS invites (
   expires_at INTEGER NOT NULL,             -- 15 分鐘
   used_at INTEGER,
   used_by TEXT,
-  revoked_at INTEGER
+  revoked_at INTEGER,
+  workspace_id TEXT NOT NULL DEFAULT 'default',
+  admission TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_invites_created ON invites (created_at);
+CREATE INDEX IF NOT EXISTS idx_invites_workspace_created ON invites (workspace_id, created_at);
 CREATE TABLE IF NOT EXISTS pair_codes (
   code TEXT PRIMARY KEY,                   -- 6 位數字，5 分鐘、一次性
   participant_id TEXT NOT NULL,

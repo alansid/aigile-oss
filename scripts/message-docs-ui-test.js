@@ -108,7 +108,7 @@ try {
   assert.equal(await js(`__del('${ids[0]}')`), 200, 'D 刪掉一張那則的圖');
   await open(1280);
   await until(() => js(`!!document.querySelector('#msg-${one} .file-card.gone')`), 10000, '全刪光');
-  assert.equal((await msg(one)).gone, '📄 文件已從專案文件區刪除', 'D 全刪光的提示');
+  assert.equal((await msg(one)).gone, '文件已從專案文件區刪除', 'D 全刪光的提示');
 
   // ---------- E 手機 375 ----------
   await open(375, 800);

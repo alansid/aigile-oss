@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const descriptor = dir => path.join(dir, 'foreground-ui.json');
+const sessionFile = dir => path.join(dir, 'session.json');
 
 export const approvedAigileTools = [
   'aigile_ack', 'aigile_batch', 'aigile_card_create', 'aigile_card_get',
@@ -50,7 +51,23 @@ export function foregroundUI(dir) {
   } catch { return null; }
 }
 
-async function connect(ui) {
+function recordBoundThread(dir, threadId) {
+  if (!dir || !threadId) return;
+  try {
+    let cur = {};
+    try { cur = JSON.parse(fs.readFileSync(sessionFile(dir), 'utf8')) || {}; } catch {}
+    if (cur.threadId === threadId) return;
+    const next = { ...cur, threadId, updatedAt: new Date().toISOString() };
+    const tmp = `${sessionFile(dir)}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+    try { fs.renameSync(tmp, sessionFile(dir)); } catch {
+      try { fs.writeFileSync(sessionFile(dir), JSON.stringify(next, null, 2) + '\n'); } catch {}
+      try { fs.unlinkSync(tmp); } catch {}
+    }
+  } catch {}
+}
+
+async function connect(ui, { clientName = 'aigile_watcher', connectTimeoutMs = 4000, requestTimeoutMs = 6000 } = {}) {
   const socket = new WebSocket(ui.url, { headers: { Authorization: 'Bearer ' + ui.key } });
   const pending = new Map();
   let id = 0;
@@ -72,83 +89,232 @@ async function connect(ui) {
     try {
       return await new Promise((resolve, reject) => {
         pending.set(seq, { resolve, reject });
-        timer = setTimeout(() => reject(new Error(method + ' timeout')), 6000);
+        timer = setTimeout(() => reject(new Error(method + ' timeout')), requestTimeoutMs);
         socket.send(JSON.stringify({ id: seq, method, params }));
       });
     } finally { clearTimeout(timer); pending.delete(seq); }
   };
   try {
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('App Server connection timeout')), 4000);
+      const timer = setTimeout(() => reject(new Error('App Server connection timeout')), connectTimeoutMs);
       socket.onopen = () => { clearTimeout(timer); resolve(); };
       socket.onerror = () => { clearTimeout(timer); reject(new Error('App Server unavailable')); };
     });
-    await request('initialize', { clientInfo: { name: 'aigile_watcher', version: '1' } });
+    await request('initialize', { clientInfo: { name: clientName, version: '1' } });
     socket.send(JSON.stringify({ method: 'initialized' }));
     return { request, close: () => socket.close() };
   } catch (error) { socket.close(); throw error; }
 }
 
-async function target(request, ui) {
+async function target(request, ui, dir, { readOnly = false } = {}) {
   const { data } = await request('thread/loaded/list', {});
-  for (const threadId of data) {
-    const { thread } = await request('thread/read', { threadId });
-    if (thread.preview?.startsWith(ui.marker)) return thread;
+  const ids = Array.isArray(data) ? data : [];
+  if (ui.threadId && ids.includes(ui.threadId)) {
+    const { thread } = await request('thread/read', { threadId: ui.threadId });
+    if (thread) {
+      if (!readOnly) recordBoundThread(dir, thread.id);
+      return { thread, loadedThreadCount: ids.length };
+    }
   }
-  return null;
+  for (const threadId of ids) {
+    const { thread } = await request('thread/read', { threadId });
+    if (thread?.preview?.startsWith(ui.marker)) {
+      if (!readOnly) recordBoundThread(dir, thread.id);
+      return { thread, loadedThreadCount: ids.length };
+    }
+  }
+  return { thread: null, loadedThreadCount: ids.length };
 }
 
 function status(thread, ui) {
-  if (thread) return thread.status?.type === 'idle' ? 'idle' : 'busy';
+  if (thread) {
+    const t = thread.status?.type;
+    if (t === 'idle') return 'idle';
+    if (t === 'systemError' || t === 'notLoaded') return 'unavailable';
+    return 'busy';
+  }
   // The TUI may still be starting. If its marked thread was later unloaded
   // (for example after /new), never send a notification to an unrelated thread.
   return Date.now() - ui.createdAt < 60_000 ? 'busy' : 'closed';
 }
 
-export async function inspectForeground(dir) {
+// The turn is stopped on a button only a person at this window can press.
+const waitingApproval = thread => !!thread?.status?.activeFlags?.includes('waitingOnApproval');
+
+// Shared structured inspection for Watcher and read-only Doctor so protocol logic never diverges.
+export async function inspectForegroundDetailed(dir, { readOnly = false, clientName = 'aigile_watcher' } = {}) {
+  const ui = foregroundUI(dir);
+  if (!ui) {
+    return {
+      status: 'closed',
+      appServerReachable: false,
+      loadedThreadCount: 0,
+      targetThreadFound: false,
+      targetThreadId: null,
+      targetThreadStatus: null,
+      error: null,
+    };
+  }
+  let rpc;
+  try {
+    rpc = await connect(ui, {
+      clientName,
+      connectTimeoutMs: readOnly ? 3000 : 4000,
+      requestTimeoutMs: readOnly ? 4000 : 6000,
+    });
+    const { thread, loadedThreadCount } = await target(rpc.request, ui, dir, { readOnly });
+    const threadStatus = thread?.status?.type || null;
+    const rawState = status(thread, ui);
+    const detailedStatus = !thread && rawState === 'closed' ? 'marker_missing' : rawState;
+    return {
+      status: detailedStatus,
+      appServerReachable: true,
+      loadedThreadCount,
+      targetThreadFound: !!thread,
+      targetThreadId: thread?.id || null,
+      targetThreadStatus: threadStatus,
+      waitingApproval: waitingApproval(thread),
+      error: thread
+        ? (detailedStatus === 'unavailable' ? `thread status is ${threadStatus}` : null)
+        : 'bound marker thread not loaded in App Server',
+    };
+  } catch (error) {
+    return {
+      status: 'unreachable',
+      appServerReachable: false,
+      loadedThreadCount: 0,
+      targetThreadFound: false,
+      targetThreadId: null,
+      targetThreadStatus: null,
+      error: error.message,
+    };
+  } finally {
+    try { rpc?.close(); } catch {}
+  }
+}
+
+export async function inspectForeground(dir, onThread) {
   const ui = foregroundUI(dir);
   if (!ui) return 'closed';
   const rpc = await connect(ui);
   try {
-    const thread = await target(rpc.request, ui);
+    const { thread } = await target(rpc.request, ui, dir);
+    onThread?.({ waitingApproval: waitingApproval(thread) });
     return status(thread, ui);
   } finally { rpc.close(); }
 }
 
-export async function deliverForeground(dir, prompt) {
-  while (true) {
-    const ui = foregroundUI(dir);
-    if (!ui) return false;
-    const rpc = await connect(ui);
-    try {
-      const thread = await target(rpc.request, ui);
-      const state = status(thread, ui);
-      if (state === 'closed') return false;
-      if (state === 'idle') {
-        const { turn } = await rpc.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt }] });
-        // Only inspect turn metadata. No model call or transcript reload is needed.
-        let idleFailureSince;
-        while (true) {
-          const recent = await rpc.request('thread/turns/list', {
-            threadId: thread.id, sortDirection: 'desc', itemsView: 'notLoaded', limit: 8,
-          });
-          const current = recent.data.find(item => item.id === turn.id);
-          if (current?.status === 'completed') return true;
-          if (current?.status === 'failed' || current?.status === 'interrupted') {
-            // During startup the on-disk turn can briefly look interrupted while
-            // the live TUI is still receiving the response.
-            const live = await rpc.request('thread/read', { threadId: thread.id });
-            if (live.thread.status?.type === 'idle') {
-              idleFailureSince ??= Date.now();
-              if (Date.now() - idleFailureSince >= 3000) throw new Error('Foreground turn ' + current.status);
-            } else idleFailureSince = undefined;
+async function pollAcceptedTurn(dir, ui, initialRpc, threadId, turnId) {
+  let rpc = initialRpc;
+  let idleFailureSince;
+  let reconnects = 0;
+  try {
+    while (true) {
+      try {
+        const recent = await rpc.request('thread/turns/list', {
+          threadId, sortDirection: 'desc', itemsView: 'notLoaded', limit: 8,
+        });
+        reconnects = 0;
+        const current = recent.data.find(item => item.id === turnId);
+        if (current?.status === 'completed') {
+          return { ok: true, outcome: 'completed', turnAccepted: true, threadId, turnId, reason: null };
+        }
+        if (current?.status === 'failed' || current?.status === 'interrupted') {
+          // During startup the on-disk turn can briefly look interrupted while
+          // the live TUI is still receiving the response.
+          const live = await rpc.request('thread/read', { threadId });
+          if (live.thread.status?.type === 'idle') {
+            idleFailureSince ??= Date.now();
+            if (Date.now() - idleFailureSince >= 3000) {
+              return { ok: false, outcome: 'turn_' + current.status, turnAccepted: true, threadId, turnId, reason: 'Foreground turn ' + current.status };
+            }
           } else idleFailureSince = undefined;
-          await delay(1000);
+        } else idleFailureSince = undefined;
+      } catch (err) {
+        try { rpc?.close(); } catch {}
+        rpc = null;
+        if (reconnects >= 3) {
+          return { ok: false, outcome: 'accepted_poll_lost', turnAccepted: true, threadId, turnId, reason: err.message };
+        }
+        reconnects++;
+        await delay(1000);
+        const freshUi = foregroundUI(dir) || ui;
+        try {
+          rpc = await connect(freshUi);
+          continue;
+        } catch (connErr) {
+          if (reconnects >= 3) {
+            return { ok: false, outcome: 'accepted_poll_lost', turnAccepted: true, threadId, turnId, reason: connErr.message };
+          }
+          continue;
         }
       }
-    } finally { rpc.close(); }
+      await delay(1000);
+    }
+  } finally {
+    try { rpc?.close(); } catch {}
+  }
+}
+
+export async function deliverForegroundDetailed(dir, prompt, { onAccepted } = {}) {
+  while (true) {
+    const ui = foregroundUI(dir);
+    if (!ui) return { ok: false, outcome: 'not_ready', turnAccepted: false, threadId: null, turnId: null, reason: 'foreground_closed' };
+    let rpc;
+    try {
+      rpc = await connect(ui);
+    } catch (err) {
+      return { ok: false, outcome: 'bridge_failed', turnAccepted: false, threadId: null, turnId: null, reason: err.message };
+    }
+    let handedOff = false;
+    try {
+      let thread;
+      try {
+        ({ thread } = await target(rpc.request, ui, dir));
+      } catch (err) {
+        return { ok: false, outcome: 'bridge_failed', turnAccepted: false, threadId: null, turnId: null, reason: err.message };
+      }
+      const state = status(thread, ui);
+      if (state === 'closed' || state === 'unavailable') {
+        return { ok: false, outcome: 'not_ready', turnAccepted: false, threadId: thread?.id || null, turnId: null, reason: state === 'unavailable' ? `thread_${thread?.status?.type || 'unavailable'}` : 'marker_missing' };
+      }
+      if (state === 'idle') {
+        let started;
+        try {
+          started = await rpc.request('turn/start', { threadId: thread.id, input: [{ type: 'text', text: prompt }] });
+        } catch (err) {
+          const ambiguous = /disconnected|timeout/i.test(String(err?.message || ''));
+          return {
+            ok: false,
+            outcome: ambiguous ? 'ambiguous' : 'bridge_failed',
+            turnAccepted: ambiguous ? 'unknown' : false,
+            threadId: thread.id,
+            turnId: null,
+            reason: err.message,
+          };
+        }
+        const turnId = started?.turn?.id || null;
+        if (!turnId) {
+          return { ok: false, outcome: 'ambiguous', turnAccepted: 'unknown', threadId: thread.id, turnId: null, reason: 'turn/start missing turn.id' };
+        }
+        const acceptedAt = new Date().toISOString();
+        try { onAccepted?.({ threadId: thread.id, turnId, acceptedAt }); } catch {}
+        handedOff = true;
+        const result = await pollAcceptedTurn(dir, ui, rpc, thread.id, turnId);
+        return { ...result, acceptedAt };
+      }
+    } finally {
+      if (!handedOff) try { rpc.close(); } catch {}
+    }
     await delay(1000);
   }
+}
+
+export async function deliverForeground(dir, prompt) {
+  const res = await deliverForegroundDetailed(dir, prompt);
+  if (res.ok) return true;
+  if (res.outcome === 'not_ready') return false;
+  throw new Error(res.reason || res.outcome);
 }
 
 function launch(bin, args, options) {
@@ -191,7 +357,7 @@ export async function checkAigileCatalog(ui, { timeoutMs = 20000, pollMs = 500, 
   }
 }
 
-export async function launchForeground({ dir, bin, args, env, prompt, onReady, onUi, checkCatalog = false }) {
+export async function launchForeground({ dir, bin, args, env, prompt, onReady, onUi, checkCatalog = false, resumeThreadId = null }) {
   const key = randomBytes(32).toString('hex');
   const digest = createHash('sha256').update(key).digest('hex');
   const marker = '[Aigile ' + randomUUID() + ']';
@@ -248,17 +414,33 @@ export async function launchForeground({ dir, bin, args, env, prompt, onReady, o
       }
     }
     const stage = descriptor(dir) + '.' + process.pid;
-    fs.writeFileSync(stage, JSON.stringify({ pid: process.pid, marker, key, url, createdAt: Date.now() }), { mode: 0o600 });
+    fs.writeFileSync(stage, JSON.stringify({
+      pid: process.pid,
+      marker,
+      key,
+      url,
+      ...(resumeThreadId ? { threadId: resumeThreadId } : {}),
+      createdAt: Date.now(),
+    }), { mode: 0o600 });
     fs.renameSync(stage, descriptor(dir));
     published = true;
     onReady?.();
-    const ui = launch(bin, [...args, '--remote', url, '--remote-auth-token-env', 'AIGILE_UI_AUTH', marker + ' ' + prompt], {
+    // The dedicated app-server already enforces sandbox/network args; codex-cli 0.173.0
+    // rejects permission overrides (-c sandbox_mode=...) on `codex resume --remote`.
+    const uiArgs = resumeThreadId
+      ? ['resume', '--remote', url, '--remote-auth-token-env', 'AIGILE_UI_AUTH', resumeThreadId, prompt]
+      : [...args, '--remote', url, '--remote-auth-token-env', 'AIGILE_UI_AUTH', marker + ' ' + prompt];
+    const startedAt = Date.now();
+    const ui = launch(bin, uiArgs, {
       env: { ...env, AIGILE_UI_AUTH: key }, stdio: 'inherit',
     });
     onUi?.(ui);
     return await new Promise((resolve, reject) => {
       ui.once('error', reject);
-      ui.once('exit', code => resolve({ status: code }));
+      ui.once('exit', code => resolve({
+        status: code,
+        ...(resumeThreadId && code !== 0 && Date.now() - startedAt < 10_000 ? { resumeFailed: true } : {}),
+      }));
     });
   } finally {
     cleanup();

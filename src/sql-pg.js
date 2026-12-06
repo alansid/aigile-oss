@@ -92,7 +92,7 @@ export function ddlToPg(sql) {
       .replace(/\bTEXT\b([^,()]*?)\s+COLLATE\s+NOCASE\b/g, 'TEXT COLLATE nocase$1')
       .replace(/\bTEXT\b(?!\s+COLLATE)/g, 'TEXT COLLATE "C"'));
     if (/^\s*CREATE\s+TABLE\b/i.test(stripComments(s))) s = s.replace(/(CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_]\w*\s*)\(/i, '$1(\n  rowid BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,');
-    if (/^\s*INSERT\s+OR\s+IGNORE\b/i.test(stripComments(s))) s = queryToPg(s).text;
+    if (/^\s*INSERT\s+(?:OR\s+IGNORE\s+)?INTO\b/i.test(stripComments(s))) s = queryToPg(s).text;
     return s;
   }).map(s => s + ';').join('\n');
 }

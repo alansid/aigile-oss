@@ -21,7 +21,8 @@ try {
     });
     assert.ok(result.body.messageId, JSON.stringify(result.body));
   }
-  const { js, cdp, login, key } = await kit.browser();
+  const { js, cdp, login } = await kit.browser();
+  const pressBracket = () => js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', bubbles: true, cancelable: true })); true`);
   const size = width => cdp('Emulation.setDeviceMetricsOverride', { width, height: 810, deviceScaleFactor: 1, mobile: false });
   const waitFor = selector => until(() => js(`!!document.querySelector(${JSON.stringify(selector)})`), 10000, selector);
   const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click(); true`);
@@ -70,11 +71,17 @@ try {
       await until(() => js("!window.sidebarTestBeforeReload && !document.querySelector('#app').hidden && !!document.querySelector('.project-entry')"), 15000, 'reloaded dashboard');
 
       assert.equal(await sideWidth(), 64);
-      await js("document.querySelector('.project-page input').focus();true");
-      await key('[','BracketLeft');
+      assert.ok(await js(`(() => {
+        const input = document.createElement('input');
+        input.id = 'sidebar-keyboard-fixture';
+        document.body.append(input);
+        input.focus();
+        return document.activeElement === input;
+      })()`));
+      await pressBracket();
       assert.equal(await sideWidth(), 64);
-      await js("document.activeElement.blur();true");
-      await key('[','BracketLeft');
+      await js("document.querySelector('#sidebar-keyboard-fixture').remove();true");
+      await pressBracket();
       await until(async () => await sideWidth() > 200, 3000, 'expand shortcut');
       await sleep(160);
     }

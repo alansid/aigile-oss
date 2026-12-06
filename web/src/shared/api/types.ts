@@ -1,0 +1,88 @@
+export interface Me {
+  participantId: string;
+  name: string;
+  loginProvider?: string;
+  memberType: 'human' | 'ai' | 'system';
+  role?: string;
+  projectRoles?: Record<string, string>;
+  authKind?: string;
+  mustChangeCredentials?: boolean;
+  setupWizard?: boolean;
+  projects?: string[];
+  readOnlyIn?: string[];
+  prefs?: { style?: string };
+  fileTtlHours?: number;
+  boardLimit?: number;
+  onboard?: Onboard;
+}
+export interface Onboard {
+  show?: boolean;
+  collapsed?: boolean;
+  steps?: Partial<Record<'ai' | 'walk' | 'todo', boolean>>;
+}
+export interface Health {
+  ok: boolean;
+  setup: boolean;
+  defaultCredentials?: boolean;
+  openJoin?: boolean;
+  roomCodeRequired?: boolean;
+  turnstileSiteKey?: string;
+  directorySignIn?: boolean;
+}
+export interface DeviceToken {
+  token: string;
+  workspace?: { id?: string };
+}
+export interface Project {
+  id: string;
+  name: string;
+  slug?: string;
+  archived?: boolean;
+  code?: string;
+  description?: string;
+  starred?: boolean;
+  visitedAt?: string;
+  /** 專案看板欄位等設定 */
+  visibility?: string;
+  /** 本專案自訂角色 */
+  roles?: ProjectRole[];
+  /** 私訊自己的 AI 有沒有開 */
+  dm?: { on?: boolean };
+}
+export interface ProjectRole {
+  key: string;
+  role: string;
+  option: string;
+  status?: string;
+}
+export interface ProjectList {
+  items: Project[];
+  adminId: string | null;
+  adminName?: string;
+  crossRoleIds?: string[];
+  leaders?: Record<string, string[]>;
+  /** 專案 → 唯讀的人 */
+  readOnly?: Record<string, string[]>;
+  join?: Record<string, { open: boolean; note: string }>;
+}
+export interface Participant {
+  participantId: string;
+  name: string;
+  memberType: 'human' | 'ai' | 'system';
+  ownerParticipantId?: string;
+  isOnline?: boolean;
+  avatar?: string;
+  imgUrl?: string;
+  role?: string;
+  roleKey?: string;
+  status?: string;
+  /** AI 的 Token 到期時間 */
+  expiresAt?: string;
+  cloud?: unknown;
+  projects?: string[];
+  projectRoles?: Record<string, string>;
+  /** 同名時分辨用 */
+  shortCode?: string;
+  builtinRoleEn?: string;
+  needsLogin?: boolean;
+}

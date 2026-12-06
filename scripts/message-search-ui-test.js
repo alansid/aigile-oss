@@ -50,11 +50,11 @@ try {
   const row = await js(`(() => {
     const host = document.querySelector('#tb-page'), r = e => e.getBoundingClientRect();
     const seg = host.querySelector('.seg-scope'), q = host.querySelector('.tb-msg-q'), f = host.querySelector('[data-tb-filter]');
-    return { has: !!(seg && q && f), order: seg && q && f ? r(seg).right <= r(q).left && r(q).right <= r(f).left : false,
+    return { has: !!(seg && q && f), order: seg && q && f ? r(q).right <= r(seg).left && r(seg).right <= r(f).left : false,
       sameRow: seg && q && f ? Math.abs((r(seg).top + r(seg).bottom) / 2 - (r(q).top + r(q).bottom) / 2) <= 2 && Math.abs((r(q).top + r(q).bottom) / 2 - (r(f).top + r(f).bottom) / 2) <= 2 : false,
       ph: q?.placeholder, qw: q ? Math.round(r(q).width) : 0 };
   })()`);
-  assert.deepEqual([row.has, row.order, row.sameRow], [true, true, true], '分段＋搜尋框＋篩選同一排、由左到右：' + JSON.stringify(row));
+  assert.deepEqual([row.has, row.order, row.sameRow], [true, true, true], '搜尋框＋分段＋篩選同一排、由左到右：' + JSON.stringify(row));
   assert.equal(row.ph, '搜尋這個專案的訊息');
   assert.ok(row.qw >= 200, '搜尋框夠寬：' + row.qw);
   assert.equal(await shown('.topbar .tb-search'), false, '訊息頁不放右上 🔍');

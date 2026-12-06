@@ -44,7 +44,7 @@ try {
   const codexJs = new URL('../public/aigile-codex.mjs', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
   execFileSync(process.execPath, ['--check', codexJs], { windowsHide: true });
   const src = fs.readFileSync(codexJs, 'utf8');
-  assert.ok(src.includes('deliverForeground(DIR, prompt)'));
+  assert.match(src, /await deliverForegroundDetailed\(DIR, prompt,/, '將核准規則送到已開啟的前景工作階段');
   assert.match(src, /Use the managed section for this agent in AGENTS\.md[^\n]*If the rules cannot be retrieved, ask the owner in this AI session/);
   assert.match(src, /The platform checks for commit, push to main, deployment and production database migration still apply/);
   assert.match(src, /then request review with the full 40-char commit SHA/);

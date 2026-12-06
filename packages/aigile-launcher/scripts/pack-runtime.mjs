@@ -23,7 +23,8 @@ const files = [
   "aigile-mcp.mjs",
   "poll.mjs",
   "aigile-review.mjs",
-  "aigile-project-rules.mjs"
+  "aigile-project-rules.mjs",
+  "aigile-doctor.mjs"
 ];
 const stop = message => { console.error('打包停止：' + message); process.exit(1); };
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });

@@ -66,7 +66,7 @@ try {
   assert.equal(p.title, '知識庫在「文件」的第一個分頁');
   assert.equal(p.text, '只有放進這裡的文件會被 AI 整理、被搜尋，回答會附出處。一般專案文件只存檔。');
   assert.equal(p.page, '/p/main/files', 'B 帶到文件頁');
-  assert.ok(await covers(p.hole, `document.querySelector('[data-tb-files-tab="kb"]')`), 'B 第 1 步框「📚 知識庫」分頁');
+  assert.ok(await covers(p.hole, `document.querySelector('[data-tb-files-tab="kb"]')`), 'B 第 1 步框「知識庫」分頁');
   assert.ok(await js("document.querySelector('[data-tb-files-tab=\"kb\"]').getAttribute('aria-selected') === 'true'"), 'B 停在知識庫分頁');
   assert.deepEqual(p.btns, ['下一步']);
   await shot('B1-1280-知識庫分頁');
@@ -81,7 +81,7 @@ try {
 
   await tourBtn('next');
   p = await stepIs(3, 'B 第 3 步');
-  assert.ok(!(await menuOpen()), 'B 第 3 步收起 ⚙ 選單');
+  assert.ok(!(await menuOpen()), 'B 第 3 步收起 選單');
   assert.equal(p.title, '這個專案還沒有「知識庫整理」技能');
   assert.equal(p.text, '按「＋ 新增技能」，套用範本「知識庫整理」。沒裝也會整理，但頁數少很多、也不會照規則問你。');
   assert.equal(p.tip, '導覽不會替你按。');
@@ -93,7 +93,7 @@ try {
   p = await stepIs(4, 'B 第 4 步');
   assert.deepEqual(await leftovers(), { menu: false, modal: false, drawer: false, tour: true }, 'B 第 4 步技能彈窗收掉');
   assert.equal(p.title, '把文件放進知識庫');
-  assert.equal(p.text, '新文件按「⬆ 上傳到知識庫」；已經在專案文件的，到「專案文件」勾選後按「📚 加入知識庫」。放進來的會自動排進整理卡。');
+  assert.equal(p.text, '新文件按「上傳到知識庫」；已經在專案文件的，到「專案文件」勾選後按「加入知識庫」。放進來的會自動排進整理卡。');
   assert.ok(await covers(p.hole, `document.querySelector('.kb-empty-btns')`), 'B 第 4 步空知識庫框兩顆鈕');
   assert.ok(await js(`(() => { const a = document.querySelector('.kb-empty a').getBoundingClientRect(), p = document.querySelector('.tour-pop').getBoundingClientRect();
     return a.right <= p.left || a.left >= p.right || a.bottom <= p.top || a.top >= p.bottom; })()`), 'B 第 4 步說明框不蓋到「第一次用？看教學」那行');
@@ -103,7 +103,7 @@ try {
   p = await stepIs(5, 'B 第 5 步');
   assert.equal(p.title, '整理 AI 會來問你');
   assert.equal(p.text, '兩份文件規定不一樣時，整理 AI 會發 [需確認] 問你以哪份為準，出現在「要你處理」。選一個，它就照你的答案寫。');
-  assert.equal(p.tip, '導覽到這裡結束。整理好的頁到 📚 知識庫看，不對就按「退回」。');
+  assert.equal(p.tip, '導覽到這裡結束。整理好的頁到 知識庫看，不對就按「退回」。');
   assert.ok(await covers(p.hole, `document.querySelector('.sidebar [data-nav="inbox"]')`), 'B 第 5 步框「要你處理」');
   assert.deepEqual(p.btns, ['上一步', '完成']);
   await shot('B5-1280-要你處理');
@@ -138,7 +138,7 @@ try {
   p = await stepIs(3, 'C 第 3 步');
   assert.equal(p.title, '確認它裝了「知識庫整理」技能');
   assert.equal(p.text, STEP3);
-  assert.equal(p.tip, '還沒裝：請 AI 的主人到「我的 AI › 🧩 技能」按「同步」。');
+  assert.equal(p.tip, '還沒裝：請 AI 的主人到「我的 AI › 技能」按「同步」。');
   assert.ok(await js("!!document.querySelector('.sk-drawer-wrap')"), 'C 第 3 步打開技能抽屜');
   assert.ok(await covers(p.hole, `document.querySelector('.sk-drawer [data-sk-installs]')`), 'C 第 3 步框「裝到哪些 AI」');
   assert.match(await js("document.querySelector('.sk-drawer [data-sk-installs]').innerText.replace(/\\s+/g, ' ')"), /整理助手（林志明）· 還沒同步/, 'C 抽屜列出整理助手還沒同步');
@@ -210,7 +210,7 @@ try {
   assert.equal(p.title, 'Put documents in the knowledge base');
   await tourBtn('next');
   p = await stepEn(5, 'E 第 5 步');
-  assert.deepEqual([p.title, p.tip, p.btns], ['The curator AI will ask you', 'The tour ends here. Check finished pages in 📚 Knowledge base; if one is wrong, click "Send back".', ['Back', 'Done']]);
+  assert.deepEqual([p.title, p.tip, p.btns], ['The curator AI will ask you', 'The tour ends here. Check finished pages in Knowledge base; if one is wrong, click "Send back".', ['Back', 'Done']]);
   await shot('E5-1280-英文-要你處理');
   await tourBtn('next');
   await until(() => js(`document.querySelector('.help-ch')?.dataset.helpCh === '6'`), 8000, 'E 完成回說明第 6 章');

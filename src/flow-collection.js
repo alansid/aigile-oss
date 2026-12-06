@@ -349,7 +349,7 @@ export function registerFlowCollection({ route, db, cardSeqByKey, cardKey, proje
         [`UPDATE cards SET status = status WHERE seq IN (${children})`, selected],
         [`INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT child.seq, ?, 'system', '系統', ? FROM cards child WHERE child.seq IN (${children})`, [at, line, ...selected]],
         [`UPDATE card_flows SET state = ? WHERE card_seq IN (${children})`, [state, ...selected]],
-        [`UPDATE cards SET status = '已完成', done_by = ?, done_at = ?, updated_at = ?, version = version + 1 WHERE seq IN (${children})`, [by, at, at, ...selected]],
+        [`UPDATE cards SET status = '已完成', status_id = NULL, done_by = ?, done_at = ?, updated_at = ?, version = version + 1 WHERE seq IN (${children})`, [by, at, at, ...selected]],
       );
     }
     stmts.push([event + ` SELECT ?,?,?,?,?,?,?,?,? WHERE ${activeCutSql} AND NOT EXISTS

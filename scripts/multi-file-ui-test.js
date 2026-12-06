@@ -164,7 +164,7 @@ try {
   assert.equal(await js("document.querySelector('.viewer [data-vw=del]').textContent"), '刪除這張', 'G 按鈕寫「刪除這張」');
   await js("document.querySelector('.viewer [data-vw=del]').click(); true");
   await until(() => js("!!document.querySelector('.confirm-root .confirm-msg')"), 5000, '確認框');
-  assert.equal(await js("document.querySelector('.confirm-root .confirm-msg').textContent"), '只刪這一張，同一則的其他 2 張會留著。', 'G 確認框文字');
+  assert.equal(await js("document.querySelector('.confirm-root .confirm-msg').textContent"), '只刪這一張，不能復原；同一則的其他 2 張會留著。', 'G 確認框文字');
   assert.ok(await js("(() => { const b = document.querySelector('.confirm-root [data-ok]').getBoundingClientRect(); return !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest('.confirm-root'); })()"), 'G 確認框疊在大圖上面、點得到');
   await shot('5-電腦1280-全螢幕刪除這張-確認');
   await js("document.querySelector('.confirm-root .overlay').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); true");

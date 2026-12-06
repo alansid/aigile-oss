@@ -11,6 +11,7 @@ import assert from 'node:assert';
 import { createApp } from '../src/core.js';
 import { openTestDb } from './test-db.js';
 import { dbStorage } from '../src/storage-db.js';
+import { adminSession } from './test-admin.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-people-cache-'));
 const raw = await openTestDb(path.join(dataDir, 'switch.db'));
@@ -72,13 +73,17 @@ try {
   // 3. 在線狀態（只讀最近有活動的人）查到一半被清快取：不寫進已清掉或換代的快取、不出錯，改整張重讀
   await setWakes(12); // 剛有活動：在線狀態查詢會讀到這隻 AI
   for (const t = Date.now(); Date.now() - t < 3;) await new Promise(r => setImmediate(r)); // 跨過上面設的 1 ms 檢查間隔，下一個請求才會去補在線狀態
+  const admin = await adminSession(call, boss.token);
   const h3 = hold('FROM participants WHERE last_seen_at >');
   const presence = call(boss.token, '/api/team-status');
   await h3.hit;
   await setWakes(13);
   // 停用一位成員：清成員快取，這個請求用自己手上的成員資料回應、不重讀，快取留在清空的狀態
-  assert.equal((await call(boss.token, '/api/participants/' + spare.participant.participantId + '/disable', 'POST', {})).status, 200);
-  h3.release();
+  try {
+    assert.equal((await call(admin.token, '/api/participants/' + spare.participant.participantId + '/disable', 'POST', {})).status, 200);
+  } finally {
+    h3.release();
+  }
   const res = await presence;
   assert.equal(res.status, 200, '在線狀態查到一半被清快取：不出錯 ' + JSON.stringify(res.body).slice(0, 200));
   assert.equal(await wakes(), 13, '快取被清過：下一次整張重讀，拿到最新的');

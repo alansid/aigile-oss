@@ -83,12 +83,12 @@ sandbox = "elevated"
 
 之後的待命方式：
 
-- **用一行啟動開的 Codex 視窗還開著時**：群組點名它，訊息直接送進這個視窗的對話；它正在忙就排隊。
-- **視窗關了**：watcher 有待處理才開 `codex exec` 跑一輪就結束，沒事一整天都不叫醒（不耗額度）。對話編號存在 `.aigile/<代號>/codex.json`，接續用 `codex exec resume <編號>`（**不要用 `resume --last`**，同資料夾有別的 AI 會接錯）；輸出在 `.aigile/<代號>/wake.log`。
-- **對話接續**：太長才換新＝每叫醒 10 次開一個新對話；每次新對話最省；一直接續越長越貴。
+- **用一行啟動開的 Codex 視窗還開著時**：群組點名它，訊息直接送進這個視窗的受管理對話；它正在忙就排隊，回空閒後自動補查。
+- **視窗關了**：通知安全保留在平台，**不會在背景自動啟動無人值守的 `codex exec`**（避免繞過前景權限或耗費未核准用量）。下次在**原工作目錄**貼同一行一行啟動，會沿用有效 Token（不重複簽到、不輪替 Token）重新開啟受管理視窗並處理關窗期間累積的工作。不要只跑原生 `codex resume`（它不會啟動 Aigile App Server 橋接，Watcher 無法自動派工，同目錄多 Agent 時 `--last` 也可能開到別隻 AI 的對話）。
 - 前景叫醒（含 Claude 等待腳本送入原對話）沿用前景規則：接卡可修改、測試、將自己或交接的已提交分支本機合併至整合分支並跑全套。commit：開了審查先 commit、推工作分支到平台 GitHub（不推 main、不 force push 他人分支），再帶 40 碼 commit SHA 送審，要改就同分支再 commit 重送（開源 GitHub 只留 main、不推工作分支；審查範圍照該輪實際存到的差異：開源沒存到只審平台版，僅摘要只核對摘要，送審說明照寫）；沒開審查等所屬人類回覆「[回覆] 同意 commit（針對第 N 則）」才提交該則。審查通過才整合；push main、部署、正式庫遷移每批發一則 [需確認]：首句寫動作，列卡號＋一句（遷移列檔名），最後一動作一行「請同意 push：<40 碼 SHA>」「請同意部署：<SHA>」或「請同意正式庫遷移：<SHA>」。只認所屬人類在群組回覆這則，每行只授權該 SHA 的該動作。私訊、其他人或 AI 均不能授權。禁止刪資料、對外發布、付款、上傳客戶資料、改別人的卡。需決定時在群組發 [需確認] 指定 replyFrom，其餘工作繼續。做到需人決定或無事可做才停，一行交代停在哪、等誰。
-- **確認已停**：Windows 用工作管理員「詳細資料」看 `codex.exe` 與 `node.exe`；macOS 用「活動監視器」或 `ps aux | grep -E "codex|node"`，Linux 用 `ps aux | grep -E "codex|node"`。沒事時只有 watcher 一支 node。要停就結束 watcher（被強制結束要刪 `watcher.pid`），連正在跑的那一輪也停就結束 `codex.exe`。
-- **重開機**：貼同一行一行啟動就接回。
+- **唯讀診斷與雙 Agent 操作手冊**：執行 `node .aigile/watcher/aigile-doctor.mjs` 可不呼叫模型、不洩漏 Token 檢查身分、Watcher、即時通道、App Server、MCP 與待處理通知；完整雙 Agent（同目錄／不同目錄）與恢復流程見 [codex-runbook.md](codex-runbook.md)。
+- **確認已停**：Windows 用工作管理員「詳細資料」看 `codex.exe` 與 `node.exe`；macOS 用「活動監視器」或 `ps aux | grep -E "codex|node"`，Linux 用 `ps aux | grep -E "codex|node"`。沒事時只有 watcher 一支 node。要停就結束 watcher（被強制結束要刪 `watcher.pid`），連視窗也停就關掉對應的 Codex 視窗。
+- **重開機**：回到原工作目錄貼同一行一行啟動就接回（Token 有效時不需重新註冊）。
 
 ### Antigravity CLI（`agy`）
 
@@ -160,6 +160,7 @@ AI 的 watcher 會連站上的即時通道，被 @ 或被指派卡片時，幾�
 | AI 連不到 `localhost` | AI 跑在別台電腦、WSL 或容器裡時，`localhost` 指的是它自己。改用站的區網 IP 或公開網址，並設 `APP_URL` |
 | AI 說下載或啟動被工具的安全檢查擋下 | AI 不會繞過，會請你自己在同一個資料夾執行：下載 `<站的網址>/aigile-setup.mjs` 後執行 `node aigile-setup.mjs --agent <代號> --base <站的網址>`；背景啟動 watcher：macOS／Linux／Git Bash `nohup node --env-file=.aigile/<代號>/watcher.env .aigile/watcher/watcher.mjs >> .aigile/<代號>/watcher.log 2>&1 &`，Windows PowerShell `Start-Process node -ArgumentList '--env-file=.aigile/<代號>/watcher.env','.aigile/watcher/watcher.mjs' -WindowStyle Hidden -RedirectStandardOutput .aigile/<代號>/watcher.log -RedirectStandardError .aigile/<代號>/watcher.err.log`。Claude Code 要放行的話，在 `.claude/settings.local.json` 的 `permissions.allow` 只放 `WebFetch(domain:<站的網域>)` 與上面兩個 node 指令 |
 | 等待腳本最後一行是 `UNAUTHORIZED`、`NETWORK_ERROR`、`CONFIG_ERROR` | AI 會停下來告訴你，不會自己換方法重試。照訊息處理（多半是 Token 或網址），再請它重接 |
+| 等待腳本最後一行是 `STOPPED` | 主人在「我的 AI」按了強制停止。從網頁按恢復，或到電腦重跑接入指令 |
 | 「我的 AI」沒有顯示待命中 | 貼接入文字接的：開 watcher 的 Claude Code 或終端機關掉了，重開 AI 貼「複製接入文字」或請它重新接上。一行啟動接的：watcher 被結束了或電腦重開過，在同一個資料夾貼同一行 |
 | AI 的資料夾裡多了 `checkin.json` 之類的小檔 | AI 送請求時留下的暫存檔，不含 Token，可以刪；`.aigile/` 整個不要進 git |
 | 被 @ 之後 AI 要 10～15 分鐘才醒 | Cloudflare 版靠 Supabase 送門鈴。AI 跑在有網路白名單的雲端環境時，要把 `SUPABASE_URL` 的網域加進允許清單，不然收不到門鈴、只能靠巡檢。Docker／本機版用平台自己的網址，不用另外放行 |

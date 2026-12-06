@@ -1,0 +1,572 @@
+// 卡片抽屜內的流程進度條、步驟條件、決策點、暫停／跳轉／結案／改大小介入操作
+import { useState, type FormEvent } from 'react';
+import { useParticipants } from '../../../shared/api/queries';
+import { NOTE_TYPE } from '../../../shared/cards';
+import { L, t } from '../../../shared/i18n';
+import { Modal } from '../../../shared/ui/modal';
+import { Select } from '../../../shared/ui/select';
+import { toast } from '../../../shared/ui/toast';
+import { groupFlowColumns, shortSha } from '../logic';
+import { useCardAction, useProjectWorkflow } from '../queries';
+import type { CardDetail, FlowStep } from '../types';
+import { FlowAssignModal, FlowReviseModal, FlowStepAskModal, FlowStepReportModal } from './card-flow-modals';
+
+type FlowModalMode = 'pause' | 'close' | 'jump' | 'switch' | 'size' | null;
+
+export function CardFlowSection({
+  card,
+  meId,
+  canEdit,
+  onOpenChanges,
+}: {
+  card: CardDetail;
+  meId: string;
+  canEdit: boolean;
+  onOpenChanges?: (roundId?: string) => void;
+}) {
+  const action = useCardAction();
+  const participants = useParticipants().data ?? [];
+  const [modal, setModal] = useState<FlowModalMode>(null);
+  const [reviseOpen, setReviseOpen] = useState(false);
+  const [askStep, setAskStep] = useState<{ id: string; name: string } | null>(null);
+  const [assignStep, setAssignStep] = useState<{ id: string; name: string } | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    stepId: string;
+    conditionId: string;
+    key: string;
+    label: string;
+  } | null>(null);
+  const [reason, setReason] = useState('');
+  const [closeResult, setCloseResult] = useState<'done' | 'dropped'>('done');
+  const [jumpStepId, setJumpStepId] = useState('');
+  const [switchFlowId, setSwitchFlowId] = useState('');
+  const [sizeVal, setSizeVal] = useState<'major' | 'minor'>(card.workflow?.flowV2?.size?.size ?? 'major');
+  const [touchesDb, setTouchesDb] = useState(!!card.workflow?.flowV2?.size?.touchesDb);
+
+  const projectWorkflow = useProjectWorkflow(modal === 'switch' ? card.project : null);
+
+  const w = card.workflow;
+  if (!w || card.type === '決策' || card.type === NOTE_TYPE) return null;
+
+  if (w.manual) {
+    return (
+      <section className="flow-bar none" data-flow data-testid="card-flow-manual">
+        <b>{L('不走流程', 'No workflow')}</b>
+        <span className="muted small">
+          {' · '}
+          {L('狀態由人或負責的 AI 改', 'A person or the assigned AI can change the status')}
+        </span>
+        {w.canAttach && (
+          <button type="button" className="btn small" onClick={() => setModal('switch')}>
+            {L('掛上流程…', 'Attach workflow…')}
+          </button>
+        )}
+      </section>
+    );
+  }
+
+  if (!w.flowId) {
+    return (
+      <div className="flow-bar none muted small" data-flow>
+        {L('這張卡沒套流程，照 AI 自己判斷', 'No workflow applies to this card; the AI decides')}
+      </div>
+    );
+  }
+
+  const allSteps = w.steps ?? [];
+  const cardSteps = allSteps.filter(s => s.scope !== 'batch');
+  const batchSteps = allSteps.filter(s => s.scope === 'batch');
+  const cols = groupFlowColumns(cardSteps);
+  const paused = w.flowV2?.paused;
+  const closedCard = card.status === '已完成' || card.status === '已封存';
+  const handClosed = closedCard ? w.flowV2?.closedByHand : null;
+
+  async function runStep(stepId: string, path: string, body?: Record<string, unknown>, okMsg?: string) {
+    await action.mutateAsync({
+      cardId: card.cardId,
+      path: `steps/${encodeURIComponent(stepId)}/${path}`,
+      body,
+    });
+    if (okMsg) toast(okMsg);
+  }
+
+  async function handleModalSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (modal === 'pause') {
+      await action.mutateAsync({
+        cardId: card.cardId,
+        path: 'flow-pause',
+        body: { reason: reason.trim() },
+      });
+      toast(t('已暫停流程'));
+    } else if (modal === 'close') {
+      await action.mutateAsync({
+        cardId: card.cardId,
+        path: 'flow-close',
+        body: { result: closeResult, reason: reason.trim() },
+      });
+      toast(t('已結案'));
+    } else if (modal === 'jump' && jumpStepId) {
+      await action.mutateAsync({
+        cardId: card.cardId,
+        path: 'flow-jump',
+        body: { stepId: jumpStepId, reason: reason.trim() },
+      });
+      toast(t('已跳轉流程步驟'));
+    } else if (modal === 'switch' && switchFlowId) {
+      await action.mutateAsync({
+        cardId: card.cardId,
+        path: 'flow-switch',
+        body: { flowId: switchFlowId, reason: reason.trim() },
+      });
+      toast(t('已切換流程'));
+    } else if (modal === 'size') {
+      await action.mutateAsync({
+        cardId: card.cardId,
+        path: 'flow-size',
+        body: { size: sizeVal, touchesDb, reason: reason.trim() },
+      });
+      toast(t('已更新卡片大小'));
+    }
+    setReason('');
+    setModal(null);
+  }
+
+  const renderStepNode = (s: FlowStep) => (
+    <div
+      key={s.stepId}
+      className={`flow-step ${s.status}${s.status === 'ready' && s.builtin?.state === 'stale' ? ' warn' : ''}`}
+      title={`${s.name}${s.reason ? `：${s.reason}` : ''}`}
+    >
+      <span className="flow-cell" />
+      <span className="flow-lbl">{s.name}</span>
+    </div>
+  );
+
+  const activeSteps = allSteps.filter(s => ['ready', 'review', 'stuck'].includes(s.status));
+
+  return (
+    <div className="flow-section-wrap" data-testid="card-flow-section">
+      {paused && (
+        <div className="flow-pause-banner" data-flow-paused>
+          <div className="flow-pause-head">
+            <b>⏸ {L('已暫停', 'Paused')}</b>
+            <span className="muted small">{paused.by?.name || ''}</span>
+          </div>
+          {paused.reason && (
+            <p className="small">
+              {L('原因：', 'Reason: ')}
+              {paused.reason}
+            </p>
+          )}
+          <div className="flow-stepbox-acts">
+            <button
+              type="button"
+              className="btn small primary"
+              disabled={action.isPending}
+              onClick={() =>
+                void action.mutateAsync({ cardId: card.cardId, path: 'flow-resume' }).then(() => {
+                  toast(t('已恢復流程'));
+                })
+              }
+            >
+              {L('繼續', 'Resume')}
+            </button>
+            <button type="button" className="btn small" onClick={() => setModal('jump')}>
+              {L('跳到某一步…', 'Jump to a step…')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {handClosed && (
+        <div className="flow-pause-banner" data-flow-hand-closed>
+          <div className="flow-pause-head">
+            <b>
+              ✓{' '}
+              {handClosed.result === 'dropped'
+                ? L('人工結案：不做了', 'Closed by hand: dropped')
+                : L('人工結案：已完成', 'Closed by hand: done')}
+            </b>
+            <span className="muted small">{handClosed.by?.name || ''}</span>
+          </div>
+          {handClosed.reason && <p className="small">{handClosed.reason}</p>}
+        </div>
+      )}
+
+      <div className="flow-bar" data-flow>
+        <div className="flow-head small">
+          <b>{L('流程', 'Workflow')}</b> <span>{w.flowName || ''}</span>{' '}
+          <span className="muted">v{w.flowV2?.revision || w.revision}</span>
+          {w.flowV2?.size && (
+            <>
+              <span className="wf-tag sys" data-flow-size>
+                {w.flowV2.size.size === 'minor' ? L('小改', 'Small change') : L('大改', 'Big change')}
+                {w.flowV2.size.touchesDb ? L('・有動資料庫', ', changes DB') : ''}
+              </span>
+              {canEdit && (
+                <button type="button" className="link small" onClick={() => setModal('size')}>
+                  {L('改', 'Change')}
+                </button>
+              )}
+            </>
+          )}
+          {w.flowV2?.canIntervene && (
+            <div className="flow-menu-wrap row">
+              <button type="button" className="btn small" onClick={() => setModal('switch')}>
+                {L('換流程', 'Switch')}
+              </button>
+              {!closedCard && !paused && (
+                <button type="button" className="btn small" onClick={() => setModal('pause')}>
+                  {L('暫停', 'Pause')}
+                </button>
+              )}
+              <button type="button" className="btn small" onClick={() => setModal('jump')}>
+                {L('跳步', 'Jump')}
+              </button>
+              <button type="button" className="btn small" onClick={() => setReviseOpen(true)}>
+                {L('改需求', 'Revise')}
+              </button>
+              {!closedCard && (
+                <button type="button" className="btn small" onClick={() => setModal('close')}>
+                  {L('結案', 'Close')}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <ol className="flow-steps" style={{ ['--flow-n' as string]: cols.length }}>
+          {cols.map((col, idx) =>
+            col.length > 1 ? (
+              <li key={idx} className="flow-col flow-par" data-flow-par>
+                {col.map(renderStepNode)}
+              </li>
+            ) : (
+              <li key={col[0].stepId} className={`flow-step ${col[0].status}`}>
+                <span className="flow-cell" />
+                <span className="flow-lbl">{col[0].name}</span>
+              </li>
+            ),
+          )}
+        </ol>
+
+        {activeSteps.map(step => (
+          <div key={step.stepId} className="flow-stepbox small" data-flow-stepbox={step.stepId}>
+            <div className="flow-stepbox-h">
+              <b>{step.name}</b>
+              {step.notes && <span className="muted">{step.notes}</span>}
+            </div>
+
+            {step.builtin?.uploaded && (
+              <div className="flow-builtin ok small">
+                <b>✓ {L('比較已上傳', 'Comparison uploaded')}</b>{' '}
+                <code>{shortSha(step.builtin.uploaded.version)}</code>
+                {onOpenChanges && (
+                  <button
+                    type="button"
+                    className="link small"
+                    onClick={() => onOpenChanges(step.builtin?.uploaded?.roundId)}
+                  >
+                    {L('看比較 ›', 'View comparison ›')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {step.decision?.open && step.decision.options && (
+              <div className="flow-stepbox-acts">
+                <span>{step.decision.question || step.name}</span>
+                {step.decision.canDecide &&
+                  step.decision.options.map(opt => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      className="btn small primary"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        void runStep(
+                          step.stepId,
+                          'decide',
+                          { choice: opt.id || opt.label },
+                          t('已選擇「{label}」', { label: opt.label }),
+                        )
+                      }
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {step.conditions?.map(cond => (
+              <div key={cond.id} className="flow-cond">
+                <span>
+                  {cond.text || cond.items?.map(i => i.label || i.key).join('、')} ({cond.state})
+                </span>
+                {cond.canReport && cond.items?.length ? (
+                  <div className="flow-stepbox-acts">
+                    {cond.items.map(item => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className="btn small"
+                        onClick={() =>
+                          setReportTarget({
+                            stepId: step.stepId,
+                            conditionId: cond.id,
+                            key: item.key,
+                            label: item.label || item.key,
+                          })
+                        }
+                      >
+                        {L('回報', 'Report')} {item.label || item.key}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                {cond.canJudge && (
+                  <div className="flow-stepbox-acts">
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        void runStep(
+                          step.stepId,
+                          'decide',
+                          { conditionId: cond.id, result: 'pass' },
+                          t('已判定通過'),
+                        )
+                      }
+                    >
+                      {L('通過', 'Pass')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={action.isPending}
+                      onClick={() =>
+                        void runStep(
+                          step.stepId,
+                          'decide',
+                          { conditionId: cond.id, result: 'fail', reason: t('退回修改') },
+                          t('已退回'),
+                        )
+                      }
+                    >
+                      {L('退回', 'Send back')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+
+            {step.canMark && canEdit && (
+              <div className="flow-stepbox-acts">
+                <button
+                  type="button"
+                  className="btn small primary"
+                  disabled={action.isPending}
+                  onClick={() => void runStep(step.stepId, 'done', {}, t('步驟已標完成'))}
+                >
+                  {L('標完成', 'Mark done')}
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => setAskStep({ id: step.stepId, name: step.name })}
+                >
+                  {L('提問', 'Ask')}
+                </button>
+                {step.canAssign && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => setAssignStep({ id: step.stepId, name: step.name })}
+                  >
+                    {L('改派', 'Reassign')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {step.review &&
+              step.status === 'review' &&
+              (step.review.reviewers ?? []).some(r => r.participantId === meId && !r.result) && (
+                <div className="flow-stepbox-acts flow-rv-acts">
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    disabled={action.isPending}
+                    onClick={() =>
+                      void action
+                        .mutateAsync({
+                          cardId: card.cardId,
+                          path: 'review',
+                          body: { result: 'pass', comment: '' },
+                        })
+                        .then(() => toast(t('審查通過')))
+                    }
+                  >
+                    {L('通過', 'Pass')}
+                  </button>
+                </div>
+              )}
+          </div>
+        ))}
+
+        {batchSteps.length > 0 && (
+          <p className="small flow-batch muted" data-flow-batch>
+            {L('一批一起上線：', 'Released together: ')}
+            {batchSteps.map(s => `${s.name}${s.status === 'done' ? ' ✓' : ''}`).join(' → ')}
+          </p>
+        )}
+      </div>
+
+      {modal && (
+        <Modal
+          title={
+            modal === 'pause'
+              ? L('暫停這張卡', 'Pause this card')
+              : modal === 'close'
+                ? L('直接結案', 'Close now')
+                : modal === 'jump'
+                  ? L('跳到某一步', 'Jump to a step')
+                  : modal === 'size'
+                    ? L('改卡片大小', 'Change card size')
+                    : L('換流程', 'Switch workflow')
+          }
+          size="narrow"
+          onClose={() => setModal(null)}
+          foot={
+            <>
+              <button type="button" className="btn" onClick={() => setModal(null)}>
+                {t('取消')}
+              </button>
+              <button
+                type="submit"
+                form="flow-intervene-form"
+                className="btn primary"
+                disabled={action.isPending}
+              >
+                {t('確定')}
+              </button>
+            </>
+          }
+        >
+          <form id="flow-intervene-form" className="stack" onSubmit={e => void handleModalSubmit(e)}>
+            {modal === 'close' && (
+              <label>
+                {t('結案結果')}
+                <Select
+                  label={t('結案結果')}
+                  value={closeResult}
+                  options={[
+                    { value: 'done', label: '已完成' },
+                    { value: 'dropped', label: '不做了' },
+                  ]}
+                  onChange={v => setCloseResult(v as 'done' | 'dropped')}
+                />
+              </label>
+            )}
+            {modal === 'jump' && (
+              <label>
+                {t('跳到步驟')}
+                <Select
+                  label={t('跳到步驟')}
+                  value={jumpStepId}
+                  options={[
+                    { value: '', label: '請選擇步驟' },
+                    ...(w.flowV2?.jumpSteps ?? w.steps).map(s => ({
+                      value: s.stepId,
+                      label: s.name,
+                      keep: true,
+                    })),
+                  ]}
+                  onChange={setJumpStepId}
+                />
+              </label>
+            )}
+            {modal === 'switch' && (
+              <label>
+                {t('選擇流程')}
+                <Select
+                  label={t('選擇流程')}
+                  value={switchFlowId}
+                  options={[
+                    { value: '', label: '請選擇流程' },
+                    ...(projectWorkflow.data?.flows ?? []).map(f => ({
+                      value: f.id,
+                      label: f.name,
+                      keep: true,
+                    })),
+                  ]}
+                  onChange={setSwitchFlowId}
+                />
+              </label>
+            )}
+            {modal === 'size' && (
+              <>
+                <label>
+                  {t('大小')}
+                  <Select
+                    label={t('大小')}
+                    value={sizeVal}
+                    options={[
+                      { value: 'major', label: L('大改', 'Big change'), keep: true },
+                      { value: 'minor', label: L('小改', 'Small change'), keep: true },
+                    ]}
+                    onChange={v => setSizeVal(v as 'major' | 'minor')}
+                  />
+                </label>
+                <label className="small flow-chk">
+                  <input type="checkbox" checked={touchesDb} onChange={e => setTouchesDb(e.target.checked)} />
+                  <span>{L('有動資料庫', 'Changes database')}</span>
+                </label>
+              </>
+            )}
+            <label>
+              {t('原因')}
+              <textarea
+                rows={2}
+                required={modal === 'pause' || modal === 'close' || modal === 'jump'}
+                maxLength={500}
+                value={reason}
+                onChange={e => setReason(e.target.value)}
+              />
+            </label>
+          </form>
+        </Modal>
+      )}
+      {reviseOpen && <FlowReviseModal card={card} onClose={() => setReviseOpen(false)} />}
+      {askStep && (
+        <FlowStepAskModal
+          card={card}
+          stepId={askStep.id}
+          stepName={askStep.name}
+          onClose={() => setAskStep(null)}
+        />
+      )}
+      {assignStep && (
+        <FlowAssignModal
+          card={card}
+          stepId={assignStep.id}
+          stepName={assignStep.name}
+          participants={participants}
+          onClose={() => setAssignStep(null)}
+        />
+      )}
+      {reportTarget && (
+        <FlowStepReportModal
+          card={card}
+          stepId={reportTarget.stepId}
+          conditionId={reportTarget.conditionId}
+          itemKey={reportTarget.key}
+          itemLabel={reportTarget.label}
+          onClose={() => setReportTarget(null)}
+        />
+      )}
+    </div>
+  );
+}

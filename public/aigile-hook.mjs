@@ -78,7 +78,7 @@ async function main() {
     // 存一份給 AI 用搜尋讀（不含 Token）
     const rules = await import('./aigile-project-rules.mjs').catch(() => null);
     if (rules) await rules.syncProjectApprovalRules({ agentDir: DIR, tool: 'claude', base, token, versions, force: true }).catch(() => {});
-    if (text.length > 200) try { fs.writeFileSync(path.join(DIR, 'reconnect.md'), text); } catch {}
+    if (text.length > 200) try { fs.writeFileSync(path.join(DIR, 'reconnect.md'), (process.platform === 'win32' ? '\uFEFF' : '') + text); } catch {} // Windows 加 BOM：PowerShell 5.1 的 Get-Content 才不會讀成亂碼
     return write(`[Aigile] 對話剛清空：你是 ${AGENT}，照下面的「重新接上」設定接回（不要重新簽到、游標沿用；全文也存在 ${rel(path.join(DIR, 'reconnect.md'))}）。\n\n${text}\n`);
   }
   if (MODE === 'stop') {

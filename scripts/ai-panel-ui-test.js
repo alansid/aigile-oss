@@ -102,7 +102,7 @@ try {
     await closeRow(none.participantId);
     // Copilot、其他：只有手動接入、只有一張卡
     for (const [x, label] of [[oth, '其他'], [cop, 'Copilot']]) {
-      assert.deepEqual(await mainBtns(x.participantId), [x === cop ? '怎麼停？' : '接上…'], `B ${w} ${label} 每列只有一顆`);
+      assert.deepEqual(await mainBtns(x.participantId), [x === cop ? '強制停止' : '接上…'], `B ${w} ${label} 每列只有一顆`);
       await click(q(x.participantId, '.ma-more'), '⋯');
       await click(q(x.participantId, '.ma-menu [data-way="line"]'), label);
       assert.equal(await cur(x.participantId), 'conn');
@@ -143,7 +143,7 @@ try {
     await click(q(manual.participantId, '.ma-row .ma-nm b'), '自己貼'); await click(q(manual.participantId, '.ma-tabs [data-tab="conn"]'), '接入');
     const m = await js(`${q(manual.participantId, '.ma-now')}.textContent`);
     assert.ok(m.includes('用 Claude Code') && m.includes('你自己接上的') && !m.includes('在電腦上跑…'), `C ${w} 自己貼：${m}`);
-    assert.deepEqual(await mainBtns(manual.participantId), ['怎麼停？'], `C ${w} 自己接上、已在線：只提供停止說明`);
+    assert.deepEqual(await mainBtns(manual.participantId), ['強制停止'], `C ${w} 自己接上、已在線：可強制停止`);
     await shot(`${w}-接入-自己接上的`);
     await closeRow(manual.participantId);
     // A 停用、雲端

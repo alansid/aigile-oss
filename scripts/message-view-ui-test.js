@@ -69,7 +69,7 @@ try {
   assert.match(await js("document.querySelector('#messages .day-div')?.innerText || ''"), /^今天 \d+\/\d+$/, '換日分隔寫「今天 M/D」');
   // A 收件人併進標頭、沒有角色那行
   assert.equal(await js("document.querySelectorAll('#messages .msg-line2, #messages .recipients').length"), 0, '沒有角色那行、沒有另一行收件人');
-  assert.match(await js("[...document.querySelectorAll('#messages .msg-line1 .to-all')].map(x => x.textContent).join()"), /📣 全體/, '全體通知寫在標頭');
+  assert.match(await js("[...document.querySelectorAll('#messages .msg-line1 .to-all')].map(x => x.textContent).join()"), /全體/, '全體通知寫在標頭');
   const askHead = await js(`document.querySelector('#msg-${ask.messageId} .msg-line1')?.innerText || ''`);
   assert.match(askHead, /→ 你/, '給你的寫在標頭'); assert.doesNotMatch(askHead, /要你回覆/, '標頭不重複「要你回覆」');
   // A 需確認：選項只在按鈕區
@@ -119,7 +119,7 @@ try {
   assert.match(en.day, /^Today \d+\/\d+$/, '英文：換日分隔：' + en.day);
   assert.equal(en.ciB, '3 AIs online', '英文：AI 上線那一行：' + en.ci);
   assert.match(en.ci, /^🤖\s*3 AIs online: 小安的程式開發助手, claude-PO, UX \d{2}:\d{2}$/, '英文：AI 上線那一行除了名字都是英文：' + en.ci);
-  assert.equal(en.all, '📣 Everyone', '英文：全體通知寫在標頭');
+  assert.equal(en.all, 'Everyone', '英文：全體通知寫在標頭');
   assert.match(en.more, /^▸ \d+ earlier messages?: .*claude-PO Handover/i, '英文：卡片串收起：' + en.more);
   assert.match(en.meta, /^\d+ messages · \d{2}:\d{2} ›$/, '英文：卡片串標頭：' + en.meta);
   for (const [k, v] of Object.entries({ seen: en.seen, day: en.day, ciB: en.ciB, all: en.all, meta: en.meta })) assert.ok(!HAN.test(v), `英文：${k} 沒有中文：${v}`);

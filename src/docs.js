@@ -10,7 +10,7 @@ export const DOC_MAX_FILE_BYTES = 20 * 1024 * 1024;          // 單檔 20 MB
 export const DOC_MAX_TOTAL_BYTES = 9 * 1024 * 1024 * 1024;   // 全部專案合計 9 GB（R2 免費 10 GB，留一點空間）
 export const FOLDER_DEPTH = 2;                               // 資料夾最多兩層
 
-export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, identity, projectsOf, PROJECTS, assertWritable, loadReadOnly, roIn, audit, docStorage, maxFileBytes = DOC_MAX_FILE_BYTES, maxTotalBytes = DOC_MAX_TOTAL_BYTES,
+export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, identity, projectsOf, workspaceOf, PROJECTS, assertWritable, loadReadOnly, roIn, audit, docStorage, maxFileBytes = DOC_MAX_FILE_BYTES, maxTotalBytes = DOC_MAX_TOTAL_BYTES,
   findSecret = async () => null, background = p => p, kbManager = async () => false, kbHooks = {}, kbMaxTotalChars = KB_MAX_TOTAL_CHARS, kbMaxProjectChunks = KB_MAX_PROJECT_CHUNKS }) {
   const notFound = () => new ApiError(404, 'NOT_FOUND', '找不到這個專案的文件區');
   // 不是這個專案的成員：當作不存在（不透露有這個專案或檔案）
@@ -112,12 +112,31 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
   const kbOnly = async (ctx, me, pj, what) => { if (!(await kbManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', `只有專案負責人或群組管理員能${what}`); };
   const folderView = f => ({ folderId: f.id, name: f.name, parentId: f.parent_id || null, createdAt: f.created_at, createdBy: f.created_by });
 
-  // 讀取成本：總容量要掃整張 docs（12/1 一天讀取最多的一條），每份程式記 10 分鐘、自己上傳的加上去；快滿（超過九成）才每次都算準的
+  // 同一份用量快取保留全站與各工作區的數值，清單輪詢不重複掃文件表。
   const USAGE_MS = 10 * 60_000;
-  let usage = null; // { bytes, at }
-  async function usedBytes(add = 0) {
-    if (!usage || Date.now() - usage.at > USAGE_MS || usage.bytes + add > maxTotalBytes * 0.9) usage = { bytes: (await db.get('SELECT COALESCE(SUM(size), 0) AS s FROM docs WHERE deleted_at IS NULL')).s, at: Date.now() };
-    return usage.bytes;
+  let usage = null, usageRead = null;
+  function invalidateUsage() {
+    usage = null;
+    usageRead = null;
+  }
+  async function readUsage() {
+    const rows = await db.all(`SELECT p.workspace_id, SUM(d.size) AS bytes
+      FROM docs d LEFT JOIN projects p ON p.id = d.project
+      WHERE d.deleted_at IS NULL GROUP BY p.workspace_id`);
+    // 舊備份若有孤立文件，照樣列入全站容量，不歸到任何工作區。
+    const workspaces = new Map(rows.filter(row => row.workspace_id !== null).map(row => [row.workspace_id, Number(row.bytes)]));
+    return { bytes: rows.reduce((sum, row) => sum + Number(row.bytes), 0), workspaces, at: Date.now() };
+  }
+  async function usageFor(add = 0) {
+    if (usage && Date.now() - usage.at <= USAGE_MS && usage.bytes + add <= maxTotalBytes * 0.9) return usage;
+    const pending = usageRead ??= readUsage();
+    try {
+      const snapshot = await pending;
+      if (usageRead === pending) usage = snapshot;
+      return snapshot;
+    } finally {
+      if (usageRead === pending) usageRead = null;
+    }
   }
   // 清單：整個專案的資料夾與文件一次給（前端自己組樹）
   route('GET', '/api/projects/:id/docs', async ({ ctx, me, params }) => {
@@ -127,11 +146,12 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     const people = await peopleMap(ctx);
     const folders = await db.all('SELECT * FROM doc_folders WHERE project = ? AND deleted_at IS NULL ORDER BY name', pj);
     const docs = await db.all('SELECT * FROM docs WHERE project = ? AND deleted_at IS NULL' + visibleDocs(me) + ' ORDER BY name', pj);
-    const used = await usedBytes();
+    const used = await usageFor();
     const marks = (await kbHooks.docMarks?.(pj, docs)) || new Map(); // 已整理／可能過時／排在整理卡
     return {
       project: pj, folders: folders.filter(f => me.kind === 'human' || !f.parent_id?.startsWith('card-files:') || docs.some(d => d.folder_id === f.id)).map(folderView), items: docs.map(d => { const v = docView(d, people), m = marks.get(d.id); if (m) Object.assign(v.kb, m); return v; }),
-      projectBytes: docs.reduce((n, d) => n + d.size, 0), usedBytes: used, limitBytes: maxTotalBytes, maxFileBytes,
+      projectBytes: docs.reduce((n, d) => n + d.size, 0), workspaceUsedBytes: used.workspaces.get(workspaceOf(me)) ?? 0,
+      usedBytes: used.bytes, limitBytes: maxTotalBytes, maxFileBytes,
       maxFolderDepth: FOLDER_DEPTH, enabled: !!docStorage, canWrite: !roIn(me, pj),
       canManageKb: await kbManager(ctx, me, pj), // 補建索引
     };
@@ -183,7 +203,8 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     let folderId = readFolderId(q.get('folderId')) || null;
     if (folderId?.startsWith('card-files:')) throw invalid('附件由卡片指定保存位置');
     if (folderId) await folderOf(pj, folderId);
-    const used = await usedBytes(bytes.length);
+    const uploadUsage = await usageFor(bytes.length);
+    const used = uploadUsage.bytes;
     if (used + bytes.length > maxTotalBytes) throw await reject(507, 'STORAGE_FULL', `文件區總容量已達 ${formatBytes(maxTotalBytes)} 上限（已用 ${formatBytes(used)}），請先刪掉不用的文件`);
     const id = randId('doc'), at = nowIso();
     const hash = await sha256(bytes);
@@ -201,7 +222,13 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     if (card) changes.push(['INSERT INTO card_attachments (doc_id, card_seq, note_id, human_only) VALUES (?,?,?,?)', [id, card.seq, noteId, card.type === '人類紀錄' ? 1 : 0]]);
     try { await db.batch(changes); }
     catch (error) { await docStorage.delete(`docs/${id}`).catch(() => {}); throw error; }
-    if (usage) usage.bytes += bytes.length;
+    // 若期間已重新計算，用量可能已包含這份文件。讓下一次查詢重算，避免再加一次。
+    if (usageRead || usage !== uploadUsage) invalidateUsage();
+    else {
+      const workspace = workspaceOf(me);
+      usage.bytes += bytes.length;
+      usage.workspaces.set(workspace, (usage.workspaces.get(workspace) ?? 0) + bytes.length);
+    }
     if (toKb) await startIndex({ id, project: pj, ext: info.ext, sha256: hash }, bytes, me); // 背景抽字，不擋上傳
     const d = await db.get('SELECT * FROM docs WHERE id = ?', id);
     await audit('upload', me, { ...d, declared: declared ? 1 : 0 }, {});
@@ -267,7 +294,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     const attachment = await attachmentOwner(me, d);
     await docStorage.delete(`docs/${d.id}`);
     await db.run('UPDATE docs SET deleted_at = ?, deleted_by = ? WHERE id = ?', nowIso(), me.id, d.id);
-    usage = null; // 刪了就重算，清單上的已用容量才對
+    invalidateUsage();
     await db.run('DELETE FROM kb_chunks WHERE doc_id = ?', d.id);
     await kbHooks.afterDelete?.(d, me); // 引用它的知識頁標可能過時
     await audit('delete', me, { ...d, declared: 1 });
@@ -448,4 +475,5 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     await event(pj, me, `${me.name} 把 ${docs.length} 份文件${what}：${names}`.slice(0, 500));
     return { action: body.action, done, skipped };
   });
+  return { invalidateUsage };
 }

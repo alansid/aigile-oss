@@ -10,21 +10,23 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert';
+import { createHash } from 'node:crypto';
 import { createApp } from '../src/core.js';
 import { openTestDb, tableNames } from './test-db.js';
 import { dbStorage } from '../src/storage-db.js';
 import { memStorage } from '../src/storage-r2.js';
 import { EXPORT_TABLES, SKIP_TABLES } from '../src/backup.js';
+import { RESCUE_SCOPE_SQL } from '../src/restore-write-guard.js';
 import { APP_VERSION } from '../src/version.js';
 import { testToken } from './test-token.js';
 const databases = [];
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-backup-'));
-const site = async name => {
+const site = async (name, config = {}) => {
   const db = await openTestDb(path.join(dataDir, name + '.db'), { legacyProjects: false });
   databases.push(db);
   const docs = memStorage();
-  const app = createApp({ db, storage: dbStorage(db), docStorage: docs, docText: '', config: { openJoin: '1', rateLimitPerMin: '100000', teamCacheMs: '0', peopleCheckMs: '1' } });
+  const app = createApp({ db, storage: dbStorage(db), docStorage: docs, docText: '', config: { openJoin: '1', rateLimitPerMin: '100000', teamCacheMs: '0', peopleCheckMs: '1', ...config } });
   const call = async (token, p, method = 'GET', body, raw) => {
     const r = await app(new Request('http://localhost' + encodeURI(p), { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(raw ? {} : { 'Content-Type': 'application/json' }) }, body: raw ?? (body ? JSON.stringify(body) : undefined) }), 'http://localhost');
     const ct = r.headers.get('content-type') || '';
@@ -65,7 +67,7 @@ async function importAll(s, tok, bk) {
     }
   }
   for (const d of bk.docs) assert.equal((await s.call(tok, `/api/admin/restore/doc?id=${d.id}`, 'POST', null, Buffer.from(d.b64, 'base64'))).status, 200);
-  return s.call(tok, '/api/admin/restore/finish', 'POST', {});
+  return s.call(tok, '/api/admin/restore/finish', 'POST');
 }
 
 try {
@@ -85,6 +87,22 @@ try {
   assert.ok(preference.starred && preference.visited_at);
   assert.equal((await A.call(liu.token, '/api/me/password', 'PUT', { username: 'boss', newPassword: 'pass-word-1', newPasswordAgain: 'pass-word-1' })).status, 200);
   const chen = (await A.call(null, '/api/join', 'POST', { name: '陳大文', role: 'PG' })).body;
+  assert.equal((await A.call(liu.token, '/api/workspace/settings', 'PUT', { createProjects: 'approval' })).status, 200);
+  const currentRequest = await A.call(chen.token, '/api/project-creation-requests', 'POST', { requestId: 'valid-request', name: '有效申請' });
+  assert.equal(currentRequest.status, 201);
+  await A.db.batch([
+    ["INSERT INTO workspaces (id, name, create_projects) VALUES ('ws_closed','關閉後','admins')", []],
+    ["INSERT INTO workspaces (id, name, create_projects) VALUES ('ws_left','其他區','approval')", []],
+    ...[['request-orphan', 'ws_missing'], ['request-closed', 'ws_closed'], ['request-left', 'ws_left']].map(([id, workspace]) => [
+      'INSERT INTO project_creation_requests (id, workspace_id, requester_id, request_id, name, spec, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [id, workspace, chen.participant.participantId, id, id, '{}', '2026-01-01T00:00:00.000Z'],
+    ]),
+  ]);
+  assert.equal((await A.call(liu.token, '/api/admin/backup')).body.error.code, 'BACKUP_SCOPE');
+  for (const workspace of ['ws_closed', 'ws_left']) {
+    await A.db.run("INSERT INTO workspace_members (workspace_id, participant_id, role) VALUES (?, ?, 'admin')",
+      workspace, liu.participant.participantId);
+  }
   const ai = (await A.call(liu.token, '/api/my-ais', 'POST', { projects: [pj], roleKey: 'PG', role: 'PG', name: '小明的PG', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;
   const aiTok = (await testToken(A.db, ai.participantId));
   for (let i = 0; i < 620; i++) await A.db.run("INSERT INTO messages (id, author_id, text, request_id, project, created_at) VALUES (?,?,?,?,?,?)", 'msg_bulk' + i, liu.participant.participantId, '第 ' + i + ' 則', 'bulk' + i, pj, new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString());
@@ -144,6 +162,10 @@ try {
   const me = (await B.call(null, '/api/join', 'POST', { name: '王小明', role: 'PO' })).body;
   assert.equal((await B.call(me.token, '/api/me/password', 'PUT', { username: 'newboss', newPassword: 'pass-word-2', newPasswordAgain: 'pass-word-2' })).status, 200);
   const dev = (await B.call(null, '/api/auth/password', 'POST', { username: 'newboss', password: 'pass-word-2' })).body.token;
+  const projectBeforeRestore = (await B.call(dev, '/api/me')).body.projects[0];
+  const emptyDocs = await B.call(dev, `/api/projects/${projectBeforeRestore}/docs`);
+  assert.equal(emptyDocs.status, 200);
+  assert.equal(emptyDocs.body.workspaceUsedBytes, 0);
   assert.ok(String(dev).startsWith('dv_'), '裝置登入');
   const bInfo = (await B.call(dev, '/api/admin/backup')).body;
   assert.equal(bInfo.empty, true, '新站是空站（可匯入）');
@@ -151,12 +173,28 @@ try {
   assert.equal((await B.call(dev, '/api/admin/restore/begin', 'POST', { ...backup, appVersion: '9.0.0' })).body.error?.code, 'BACKUP_TOO_NEW');
   assert.equal((await B.call(dev, '/api/admin/restore/rows', 'POST', { table: 'messages', rows: [] })).body.error?.code, 'NOT_RESTORING', '沒開始不能送資料');
   // 中途失敗：送一半就停，再從頭來一次
-  assert.equal((await B.call(dev, '/api/admin/restore/begin', 'POST', backup)).status, 200);
+  const legacyStart = await B.call(dev, '/api/admin/restore/begin', 'POST', backup);
+  assert.equal(legacyStart.status, 200);
+  assert.deepEqual((await B.call(dev, '/api/admin/backup/status')).body, {
+    empty: true, restoring: true, restoreId: legacyStart.body.restoreId, backupDigest: null,
+  });
   assert.equal((await B.call(dev, '/api/admin/restore/rows', 'POST', { table: 'participants', rows: backup.tables.participants })).status, 200);
   assert.equal((await B.call(dev, '/api/admin/restore/rows', 'POST', { table: 'devices', rows: [{}] })).status, 400, '不收登入用的表');
+  const goodRequest = backup.tables.project_creation_requests.find(row => row.id === currentRequest.body.id);
+  const invalid = await B.call(dev, '/api/admin/restore/rows', 'POST', { table: 'project_creation_requests', rows: [goodRequest, { ...goodRequest, status: null }] });
+  assert.equal(invalid.body.error?.code, 'BACKUP_ROW_INVALID');
+  assert.equal((await B.db.get('SELECT COUNT(*) AS n FROM project_creation_requests')).n, 0);
   const fin = await importAll(B, dev, backup);
   assert.equal(fin.status, 200, JSON.stringify(fin.body));
   assert.equal(fin.body.admin.name, '王小明', '管理員是備份裡的');
+  const requests = Object.fromEntries((await B.db.all('SELECT id, status, decided_reason FROM project_creation_requests'))
+    .map(row => [row.id, [row.status, row.decided_reason]]));
+  assert.deepEqual(requests[currentRequest.body.id], ['pending', null]);
+  assert.deepEqual(requests['request-orphan'], ['cancelled', 'restore_invalid']);
+  assert.deepEqual(requests['request-closed'], ['cancelled', 'policy_changed']);
+  assert.deepEqual(requests['request-left'], ['cancelled', 'workspace_member_removed']);
+  const restoreAudit = await B.db.get("SELECT detail FROM audit_log WHERE action = 'backup.restore'");
+  assert.equal(JSON.parse(restoreAudit.detail).cancelledRequests, 3);
 
   // 5. 資料一樣
   for (const t of ['participants', 'messages', 'cards', 'card_log', 'skills', 'docs', 'files', 'projects', 'kb_chunks', 'kb_pages']) {
@@ -181,6 +219,10 @@ try {
   const got = await B.call(dev, `/api/projects/${pj}/docs/${docId}`);
   assert.equal(got.status, 200, '文件下載得到');
   assert.equal(new TextDecoder().decode(got.body), '# 規格\n內容');
+  const restoredDocs = await B.call(dev, `/api/projects/${pj}/docs`);
+  assert.equal(restoredDocs.status, 200);
+  assert.equal(restoredDocs.body.workspaceUsedBytes, backup.tables.docs[0].size);
+  assert.equal(restoredDocs.body.usedBytes, restoredDocs.body.workspaceUsedBytes);
   assert.equal(new TextDecoder().decode((await B.call(dev, `/api/files/${att.body.file.fileId}`)).body), '附件內容', '附件');
   const kbIdx = (await B.call(dev, `/api/projects/${pj}/kb/pages`)).body;
   assert.deepEqual(kbIdx.items.map(p => p.title), ['規格摘要'], '知識頁匯入後還在');
@@ -204,6 +246,120 @@ try {
   assert.ok(!((await exportAll(B, dev, false)).backup.tables.app_settings || []).some(r => String(r.key).startsWith('relogin:')), '「要重設登入」標記不進備份');
   assert.equal((await B.call(dev, `/api/participants/${chenId}/reset-login`, 'POST', {})).status, 200, '重設登入');
   assert.ok(!(await ppl(dev)).find(p => p.participantId === chenId)?.needsLogin, '發了重設連結就不再標');
+
+  // 7. 同一份原始備份可續作。過期回合的請求不能覆寫文件或結束目前回合。
+  const directoryIdentities = { operator: { id: 'd-c-operator', displayName: '還原發起人' }, other: { id: 'd-c-other', displayName: '外部成員' } };
+  const directory = { scope: 'fixture-directory', allowInsecureHttp: true,
+    async verify({ login, password }) {
+      const result = password === 'fixture-c-directory-password' && directoryIdentities[login];
+      return result ? { ...result, enabled: true } : null;
+    },
+  };
+  const C = await site('c', { directory });
+  const owner = (await C.call(null, '/api/join', 'POST', { name: '還原發起人', role: 'PO' })).body;
+  const addDirectoryFixture = (login, participantId) => C.db.run(
+    'INSERT INTO directory_identities (scope, directory_id, participant_id, display_name, confirmed_at) VALUES (?,?,?,?,?)',
+    directory.scope, directoryIdentities[login].id, participantId, directoryIdentities[login].displayName, Date.now());
+  const companyLogin = username => C.call(null, '/api/auth/directory', 'POST', { username, password: 'fixture-c-directory-password' });
+  await addDirectoryFixture('operator', owner.participant.participantId);
+  const companyDevice = await companyLogin('operator');
+  assert.equal(companyDevice.status, 200, JSON.stringify(companyDevice.body));
+  owner.token = companyDevice.body.token;
+  const start = '/api/admin/restore/begin', statePath = '/api/admin/backup/status';
+  const rowsPath = '/api/admin/restore/rows', finish = '/api/admin/restore/finish';
+  const digest = createHash('sha256').update(JSON.stringify(backup)).digest('hex');
+  const meta = { format: backup.format, formatVersion: backup.formatVersion, appVersion: backup.appVersion, backupDigest: digest.toUpperCase() };
+  assert.equal((await C.call(owner.token, start, 'POST', { ...meta, backupDigest: digest.slice(1) })).status, 400);
+  const firstStart = await C.call(owner.token, start, 'POST', meta);
+  assert.equal(firstStart.status, 200, JSON.stringify(firstStart.body));
+  const oldRestoreId = firstStart.body.restoreId;
+  assert.deepEqual((await C.call(owner.token, statePath)).body, { empty: true, restoring: true, restoreId: oldRestoreId, backupDigest: digest });
+  const otherAdmin = backup.tables.participants.find(person => person.is_admin && person.kind === 'human');
+  assert.ok(otherAdmin, '備份有第二個測試帳號可驗證狀態欄位不外洩');
+  assert.equal((await C.call(owner.token, rowsPath, 'POST', { table: 'participants', rows: [otherAdmin], restoreId: oldRestoreId })).status, 200);
+  const otherToken = await testToken(C.db, otherAdmin.id);
+  const other = await C.call(otherToken, statePath);
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  assert.ok(!Object.hasOwn(other.body, 'restoreId') && !Object.hasOwn(other.body, 'backupDigest'));
+  await addDirectoryFixture('other', otherAdmin.id);
+  assert.equal((await companyLogin('other')).body.error.code, 'RESTORE_IN_PROGRESS');
+  assert.equal((await companyLogin('operator')).status, 200);
+  const fixtureRescue = 'synthetic-restore-rescue-link';
+  const fixtureRescueId = 'fixture-restore-rescue';
+  const rescueHash = createHash('sha256').update(fixtureRescue).digest('hex');
+  await C.db.batch([
+    ['INSERT INTO rescue_links (id, token_hash, participant_id, created_at, expires_at) VALUES (?,?,?,?,?)',
+      [fixtureRescueId, rescueHash, owner.participant.participantId, Date.now(), Date.now() + 60_000]],
+    [`INSERT INTO app_settings (key, value) VALUES (?, ${RESCUE_SCOPE_SQL})`, ['rescue_scope:' + fixtureRescueId]],
+  ]);
+  assert.equal((await C.call(otherToken, '/api/projects')).body.error.code, 'RESTORE_IN_PROGRESS');
+  assert.equal((await C.call(null, '/api/join', 'POST', { name: '隔離測試' })).body.error.code, 'RESTORE_IN_PROGRESS');
+  assert.equal((await C.call(null, '/api/auth/code', 'POST', { code: 'fixture-login-code' })).body.error.code, 'RESTORE_IN_PROGRESS');
+  assert.equal((await C.app.runScheduled()).skipped, 'restore-in-progress');
+  const started = await C.call(owner.token, start, 'POST', meta);
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const restoreId = started.body.restoreId;
+  assert.notEqual(restoreId, oldRestoreId);
+  const expiredRescue = await C.call(null, '/api/auth/rescue', 'POST', { token: fixtureRescue });
+  assert.equal(expiredRescue.body.error.code, 'RESCUE_INVALID');
+  assert.equal((await C.db.get('SELECT used_at FROM rescue_links WHERE id = ?', fixtureRescueId)).used_at, null);
+  const docRow = backup.tables.docs.find(row => row.id === docId);
+  assert.equal((await C.call(owner.token, rowsPath, 'POST', { table: 'docs', rows: [docRow], restoreId: oldRestoreId })).body.error?.code, 'RESTORE_CHANGED');
+  assert.equal((await C.call(owner.token, rowsPath, 'POST', { table: 'docs', rows: [docRow], restoreId })).status, 200);
+  const filePath = `/api/admin/restore/doc?id=${docId}&restoreId=`;
+  const sent = Buffer.from(backup.docs.find(file => file.id === docId).b64, 'base64');
+  assert.equal((await C.call(owner.token, filePath + oldRestoreId, 'POST', null, enc('過期內容'))).body.error?.code, 'RESTORE_CHANGED');
+  assert.equal(await C.docs.get(`docs/${docId}`), null);
+  assert.equal((await C.call(owner.token, filePath + restoreId, 'POST', null, sent)).status, 200);
+  assert.equal((await C.call(owner.token, filePath + restoreId, 'POST', null, sent)).status, 200, '同一份文件可重送');
+  const putDoc = C.docs.put;
+  let restartedWhileUploading;
+  C.docs.put = async (...args) => {
+    await putDoc(...args);
+    C.docs.put = putDoc;
+    restartedWhileUploading = await C.call(owner.token, start, 'POST', meta);
+  };
+  const staleUpload = await C.call(owner.token, filePath + restoreId, 'POST', null, sent);
+  assert.equal(restartedWhileUploading.status, 200, JSON.stringify(restartedWhileUploading.body));
+  assert.equal(staleUpload.body.error?.code, 'RESTORE_CHANGED');
+  assert.ok(![...C.docs.map.keys()].some(key => key.startsWith('restore-docs/')));
+  assert.equal((await C.call(owner.token, finish, 'POST', { restoreId: oldRestoreId })).body.error?.code, 'RESTORE_CHANGED');
+  const syncIds = C.db.syncIds;
+  let restarted;
+  C.db.syncIds = async () => {
+    C.db.syncIds = syncIds;
+    restarted = await C.call(owner.token, start, 'POST', meta);
+  };
+  const raced = await C.call(owner.token, finish, 'POST', { restoreId: restartedWhileUploading.body.restoreId });
+  assert.equal(restarted.status, 200, JSON.stringify(restarted.body));
+  assert.equal(raced.body.error?.code, 'RESTORE_CHANGED', JSON.stringify(raced.body));
+  assert.equal((await C.call(owner.token, statePath)).body.restoreId, restarted.body.restoreId);
+  assert.equal((await C.call(owner.token, finish, 'POST', { restoreId: restarted.body.restoreId })).status, 200);
+  assert.equal((await C.call(owner.token, '/api/me')).body.name, '還原發起人', '多次重開還原仍保留原本的管理員名稱');
+  const companyResumed = await companyLogin('operator');
+  assert.equal(companyResumed.status, 200);
+  assert.equal(companyResumed.body.participant.participantId, owner.participant.participantId);
+  assert.deepEqual((await C.db.all("SELECT target_id FROM audit_log WHERE action = 'backup.restore'")).map(row => row.target_id), [restarted.body.restoreId]);
+
+  const D = await site('d');
+  const writer = (await D.call(null, '/api/join', 'POST', { name: '獨立管理員', role: 'PO' })).body;
+  assert.ok(writer.token);
+  const runBatch = D.db.batch;
+  let replacementRestore;
+  D.db.batch = async (statements, options) => {
+    if (statements.some(([sql]) => sql.includes('UPDATE workspaces SET create_projects ='))) {
+      D.db.batch = runBatch;
+      const begun = await D.call(writer.token, start, 'POST', meta);
+      assert.equal(begun.status, 200, JSON.stringify(begun.body));
+      replacementRestore = await D.call(writer.token, finish, 'POST', { restoreId: begun.body.restoreId });
+    }
+    return runBatch.call(D.db, statements, options);
+  };
+  const staleWrite = await D.call(writer.token, '/api/workspace/settings', 'PUT', { createProjects: 'members' });
+  assert.ok(replacementRestore, JSON.stringify(staleWrite));
+  assert.equal(replacementRestore.status, 200);
+  assert.deepEqual([staleWrite.status, staleWrite.body.error.code], [409, 'RESTORE_CHANGED']);
+  assert.equal((await D.call(writer.token, '/api/workspace/settings')).body.createProjects, 'admins');
   console.log('backup-test：全部通過');
 } catch (e) {
   console.error('backup-test 失敗：', e.stack || e.message);

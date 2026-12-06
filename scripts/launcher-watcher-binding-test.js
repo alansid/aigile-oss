@@ -16,9 +16,11 @@ fs.writeFileSync(file('launcher-binding.json'), JSON.stringify({jobId:'ljob_fixt
 let bound = false, checks = 0;
 const server = http.createServer((req, res) => {
   let result = {};
+  const url = new URL(req.url, 'http://localhost');
+  if (url.pathname === '/api/me') result = {participantId:'p_fixture',memberType:'ai'};
   if (req.url === '/api/me/launcher-binding') { checks++; result = {bound}; }
   if (req.url.startsWith('/api/notifications?')) result = {items:[{notificationId:'notif_fixture',wake:true}]};
-  if (req.url === '/api/notifications/count') result = {pending:1};
+  if (url.pathname === '/api/notifications/count') result = {pending:1,wake:1};
   res.writeHead(200, {'Content-Type':'application/json'});
   res.end(JSON.stringify(result));
 });

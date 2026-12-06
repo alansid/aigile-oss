@@ -119,7 +119,7 @@ try {
 
   // ---------- D 全站 showModal ----------
   const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.equal((src.match(/\.showModal\(\)/g) || []).length, 4, 'D showModal 只有四處；新增時確認裡面的選單點得到');
+  assert.equal((src.match(/\.showModal\(\)/g) || []).length, 5, 'D 強制停止與恢復共用一處原生對話框，沒有下拉選單');
   assert.match(src, /trigger\.closest\('dialog\[open\]'\) \|\| document\.body/, 'D 選單放在觸發它的視窗裡');
   console.log('dialog-select-ui-test：全部通過');
 } catch (e) {

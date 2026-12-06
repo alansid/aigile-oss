@@ -44,11 +44,27 @@ try {
   const rq = reqs.find(x => x.participantId === lin.participant.participantId);
   assert.ok(rq, '管理員看得到申請');
   assert.ok((await kit.call(boss.token, '/api/me/notices')).body.items.some(n => n.kind === 'join_request'), '管理員收到通知');
+  // 固定網路順序：核准已生效，但新取得權限的訊息清單還沒送到瀏覽器。
+  await js(`(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (url,init) => {
+      const path = new URL(url,location.origin);
+      const response = await original(url,init);
+      if (path.pathname === '/api/messages' && path.searchParams.has('limit') && !path.searchParams.has('after') && !path.searchParams.has('before')) {
+        window.fetch = original;
+        await new Promise(resolve => { window.finishJoinWindow = resolve; });
+      }
+      return response;
+    };
+    return true;
+  })()`);
   assert.equal((await kit.call(boss.token, `/api/join-requests/${rq.id}/approve`, 'POST', { role: '', readOnly: false })).status, 200, '核准');
   // 3. 即時通道：幾秒內提示並出現專案（不靠一分鐘的輪詢）
   const t0 = Date.now();
   await until(() => js("!!document.querySelector('.project-entry[data-proj=\"預設專案\"]')"), 8000, '核准後幾秒內主畫面出現專案');
+  await until(()=>js('typeof window.finishJoinWindow === "function"'),8000,'核准後的訊息清單仍在載入');
   assert.ok(/你已加入「預設專案」/.test(await js("document.querySelector('#toast').textContent")), '提示你已加入：' + await js("document.querySelector('#toast').textContent"));
+  await js('window.finishJoinWindow();true');
   console.log(`join-flow-ui-test：核准後 ${Date.now() - t0} ms 出現專案`);
   await js("document.querySelector('.project-entry[data-proj=\"預設專案\"]').click(); true");
   await until(() => js("/歡迎加入，這週先看登入頁/.test(document.querySelector('#page-messages, #messages, main')?.textContent || document.body.textContent)"), 15000, '看得到專案訊息');

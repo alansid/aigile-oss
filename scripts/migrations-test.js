@@ -8,6 +8,7 @@
 // 7. Cloudflare 版（scripts/migrate.js）送出的 SQL：只測純函式，不連正式庫
 // 8. 程式附的 migrations/ 都合規則；openNodeDb 用的就是這套
 // 用法：node scripts/migrations-test.js
+import './test-home.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -100,23 +101,99 @@ try {
   const odb = openNodeDb(path.join(tmp, 'open.db'), { legacyProjects: false });
   assert.ok(await odb.get("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"), 'openNodeDb 走升級機制');
   odb.close();
-  // 舊自架站有資料時，新增流程的三份升級依序套用，既有資料仍可讀。
-  const priorSchema = BASE.split('-- 新版流程每張卡的快照、步驟事件與大小紀錄。')[0];
+  // 舊自架站有資料時，流程與母卡的升級依序套用，既有資料仍可讀。
+  // Reconstruct the schema before workflows, parent links and project governance.
+  const withoutColumns = (source, name, columns) => source.replace(
+    new RegExp(`CREATE TABLE IF NOT EXISTS ${name} \\([\\s\\S]*?\\n\\);`),
+    table => table.split('\n').filter(line => !columns.some(column => line.trim().startsWith(column + ' '))).join('\n').replace(/,\n\);$/, '\n);'));
+  let priorSchema = BASE.replaceAll('\r\n', '\n').split('-- 新版流程每張卡的快照、步驟事件與大小紀錄。')[0]
+    .replace('  parent_seq INTEGER REFERENCES cards(seq),', '')
+    .replace('CREATE INDEX IF NOT EXISTS idx_cards_parent ON cards (parent_seq);', '')
+    .replaceAll("  workspace_id TEXT NOT NULL DEFAULT 'default',\n", '')
+    .replace("  platform_role TEXT NOT NULL DEFAULT 'none',\n", '')
+    .replace('  status_id INTEGER,\n', '')
+    .replace(/CREATE TABLE IF NOT EXISTS project_statuses \([\s\S]*?WHERE retired_at IS NULL;\s*/, '')
+    .replace(/CREATE INDEX IF NOT EXISTS idx_(?:messages_purge|messages_clear|projects_recovery|projects_purge_due) [^;]+;\n/g, '');
+  priorSchema = priorSchema.replace(/^CREATE INDEX IF NOT EXISTS idx_file_audit_workspace_at[^;]+;\n/m, '');
+  priorSchema = priorSchema.replace(/^CREATE INDEX IF NOT EXISTS idx_invites_workspace_created[^;]+;\n/m, '');
+  priorSchema = withoutColumns(priorSchema, 'projects', ['visibility', 'board_revision', 'deleted_at', 'deleted_by', 'purge_at', 'paused_ais', 'purged_at']);
+  priorSchema = withoutColumns(priorSchema, 'workspaces', ['recovery_days_override']);
+  priorSchema = withoutColumns(priorSchema, 'messages', ['deleted_at', 'deleted_by', 'purge_at', 'clear_id', 'purged_at']);
+  priorSchema = withoutColumns(priorSchema, 'devices', ['reauth_at', 'login_provider']);
+  priorSchema = withoutColumns(priorSchema, 'participants', ['workspace_removed_at']);
+  priorSchema = withoutColumns(priorSchema, 'invites', ['workspace_id', 'admission']);
   assert.notEqual(priorSchema, BASE);
   const previous = dirOf('previous-flow-schema', Object.fromEntries(builtin.filter(f => Number(f.name.slice(0, 3)) < 27).map(f => [f.name, f.sql])));
+  const historicalKey = 'pdel:2026-01-01T00:00:00.000Z:archived-fixture';
+  const historicalAt = '2026-01-01T00:00:00.000Z';
+  const historicalValue = JSON.stringify({ projectId: 'archived-fixture', name: 'Old archive', by: 'fixture-user', at: historicalAt, counts: { cards: 3 } });
+  const historicalAudit = { actor_id: 'fixture-user', target_id: 'archived-fixture', at: historicalAt, detail: '{}' };
+  const legacyAudit = "SELECT actor_id, target_id, at, detail FROM audit_log WHERE action = 'project.legacy_purge'";
   const legacy = new DatabaseSync(path.join(tmp, 'before-flow.db'));
   try {
     migrateNode(legacy, { schema: priorSchema, dir: previous });
     legacy.exec("INSERT INTO projects (id, name, created_at) VALUES ('fixture', '原本的專案', '2026-01-01')");
+    legacy.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run(historicalKey, historicalValue);
+    legacy.prepare('INSERT INTO cards (uid, title, project, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)').run(
+      'old-board-card', '原本的卡', 'fixture', '進行中', 'fixture-user', '2026-01-01', '2026-01-01');
     assert.ok(!hasTable(legacy, 'card_flows'));
+    const parentColumn = () => legacy.prepare("SELECT name FROM pragma_table_info('cards') WHERE name = 'parent_seq'").get();
+    assert.equal(parentColumn(), undefined);
     assert.deepEqual(migrateNode(legacy, { schema: BASE, dir: builtinDir }).applied,
-      ['027_flow_v2.sql', '028_flow_runs.sql', '029_flow_deliveries.sql']);
+      ['027_flow_v2.sql', '028_flow_runs.sql', '029_flow_deliveries.sql', '030_card_parents.sql',
+        '031_project_statuses.sql', '032_members_access.sql', '033_access_defaults_and_templates.sql',
+        '034_audit_log.sql', '035_device_reauth.sql', '036_message_recovery.sql', '037_project_recovery.sql', '038_workspace_delete_policy.sql',
+        '039_project_creation_requests.sql', '040_project_identity_claims.sql', '041_directory_identities.sql', '042_account_review_actors.sql',
+        '043_workspace_attachments.sql', '044_workspace_admission.sql', '045_recovery_purge.sql']);
+    assert.equal(parentColumn().name, 'parent_seq');
     assert.ok(['card_flows', 'card_step_events', 'card_sizes', 'flow_runs', 'flow_deliveries'].every(t => hasTable(legacy, t)));
     assert.equal(legacy.prepare("SELECT name FROM projects WHERE id = 'fixture'").get().name, '原本的專案');
+    assert.deepEqual({ ...legacy.prepare("SELECT workspace_id, visibility FROM projects WHERE id = 'fixture'").get() },
+      { workspace_id: 'default', visibility: 'review' });
+    assert.deepEqual({ ...legacy.prepare("SELECT status, status_id FROM cards WHERE uid = 'old-board-card'").get() },
+      { status: '進行中', status_id: null });
+    assert.equal(legacy.prepare('SELECT value FROM app_settings WHERE key = ?').get(historicalKey).value, historicalValue);
+    assert.deepEqual(legacy.prepare(legacyAudit).all().map(row => ({ ...row })), [historicalAudit]);
     assert.equal(legacy.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'flow_deliver_%'").get().n, 3);
     assert.deepEqual(migrateNode(legacy, { schema: BASE, dir: builtinDir }).applied, []);
   } finally {
     legacy.close();
+  }
+  if (process.env.AIGILE_TEST_PG_URL) {
+    const { assertTestPgUrl, migratePg, testSchemaFor } = await import('../src/db-pg.js');
+    const { default: pg } = await import('pg');
+    const connectionString = assertTestPgUrl(process.env.AIGILE_TEST_PG_URL);
+    const schemaName = testSchemaFor(path.join(tmp, 'before-governance'));
+    const pgPool = new pg.Pool({ connectionString, max: 1 });
+    try {
+      await pgPool.query(`CREATE SCHEMA ${schemaName}`);
+      await pgPool.query(`SET search_path TO ${schemaName}`);
+      await migratePg(pgPool, { schema: priorSchema, dir: previous });
+      const through030 = path.join(tmp, 'through-030');
+      fs.mkdirSync(path.join(through030, 'pg'), { recursive: true });
+      for (const file of builtin.filter(f => Number(f.name.slice(0, 3)) <= 30)) {
+        fs.writeFileSync(path.join(through030, file.name), file.sql);
+        const override = path.join(builtinDir, 'pg', file.name);
+        if (fs.existsSync(override)) fs.copyFileSync(override, path.join(through030, 'pg', file.name));
+      }
+      assert.equal((await migratePg(pgPool, { schema: priorSchema, dir: through030 })).version, 30);
+      await pgPool.query("INSERT INTO projects (id, name, created_at) VALUES ('fixture', 'Existing project', '2026-01-01')");
+      await pgPool.query('INSERT INTO app_settings (key, value) VALUES ($1, $2)', [historicalKey, historicalValue]);
+      const parent = await pgPool.query("INSERT INTO cards (uid, title, project, created_by, created_at, updated_at) VALUES ('parent', 'Parent card', 'fixture', 'fixture-user', '2026-01-01', '2026-01-01') RETURNING seq");
+      await pgPool.query("INSERT INTO cards (uid, title, project, parent_seq, status, created_by, created_at, updated_at) VALUES ('child', 'Child card', 'fixture', $1, $2, 'fixture-user', '2026-01-01', '2026-01-01')", [parent.rows[0].seq, '進行中']);
+      const upgraded = await migratePg(pgPool, { schema: BASE, dir: builtinDir });
+      assert.deepEqual(upgraded.applied, builtin.filter(f => Number(f.name.slice(0, 3)) > 30).map(f => f.name));
+      assert.deepEqual((await pgPool.query("SELECT name, workspace_id, visibility FROM projects WHERE id = 'fixture'")).rows[0],
+        { name: 'Existing project', workspace_id: 'default', visibility: 'review' });
+      assert.deepEqual((await pgPool.query("SELECT parent_seq, status, status_id FROM cards WHERE uid = 'child'")).rows[0],
+        { parent_seq: parent.rows[0].seq, status: '進行中', status_id: null });
+      assert.equal((await pgPool.query('SELECT value FROM app_settings WHERE key = $1', [historicalKey])).rows[0].value, historicalValue);
+      assert.deepEqual((await pgPool.query(legacyAudit)).rows, [historicalAudit]);
+      assert.deepEqual((await migratePg(pgPool, { schema: BASE, dir: builtinDir })).applied, []);
+      console.log(`PostgreSQL 030→${upgraded.version}: ${upgraded.applied.length} migrations, project and parent card kept`);
+    } finally {
+      await pgPool.end();
+    }
   }
   const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(pkg.scripts['cf:db:migrate'], /scripts\/migrate\.js/);

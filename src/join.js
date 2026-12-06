@@ -9,7 +9,7 @@ export const JOIN_DESC_MAX = 100;
 export function registerJoin(d) {
   const { route, db, ApiError, invalid, readJson, randId, nowIso, requireHuman, peopleMap, projectsOf, PROJECTS, nameOf,
     loadProjects, projectRows, loadLeaders, adminOf, applyMembership, loadProjectRoles, saveProjectRoles, projRoles, readRole,
-    loadReadOnly, invalidatePeople, projEvent, liveTo = () => {} } = d; // liveTo：內建即時通道（本機／Docker），申請結果幾秒內推給申請人
+    loadReadOnly, invalidatePeople, projEvent, requireDiscoverable, workspaceAdmin, platformAdmin, liveTo = () => {} } = d; // liveTo：內建即時通道（本機／Docker），申請結果幾秒內推給申請人
 
   async function joinSettings() {
     const r = await db.get("SELECT value FROM app_settings WHERE key = 'join_settings'").catch(() => null);
@@ -20,8 +20,10 @@ export function registerJoin(d) {
   // 誰能審：該專案 leader、群組管理員（只有人類）
   async function reviewer(ctx, me, pj) {
     requireHuman(me);
+    requireDiscoverable(activeProject(pj), me);
     const [leaders, admin] = [await loadLeaders(), adminOf(await peopleMap(ctx))];
-    if (admin?.id === me.id || (leaders[pj] || []).includes(me.id)) return { admin: admin?.id === me.id };
+    const managing = admin?.id === me.id || workspaceAdmin(me) || platformAdmin(me);
+    if (managing || (leaders[pj] || []).includes(me.id)) return { admin: managing };
     throw new ApiError(403, 'NOT_REVIEWER', `只有「${nameOf(pj)}」的專案負責人或群組管理員能處理申請。`);
   }
   const reviewersOf = (pj, leaders, admin) => { const l = (leaders[pj] || []).filter(Boolean); return l.length ? l : admin ? [admin.id] : []; };
@@ -44,27 +46,44 @@ export function registerJoin(d) {
   });
 
   // 同仁：可以申請的專案（只列開放、沒封存、自己還不在的）；附自己的申請狀態與上次被拒原因
-  route('GET', '/api/join/projects', async ({ ctx, me }) => {
+  const joinable = async ({ ctx, me }) => {
     requireHuman(me);
-    await loadProjects();
+    await loadProjects('fresh');
     const [set, leaders, people] = [await joinSettings(), await loadLeaders(), await peopleMap(ctx)];
     const mine = projectsOf(me), admin = adminOf(people);
     const reqs = await db.all('SELECT * FROM join_requests WHERE participant_id = ? ORDER BY created_at DESC LIMIT 200', me.id);
     const last = pj => reqs.find(r => r.project === pj);
     const members = pj => [...people.values()].filter(p => p.status === 'active' && p.kind !== 'system' && projectsOf(p).includes(pj)).length;
-    const items = projectRows().filter(r => !r.archived && !mine.includes(r.id) && (joinOpen(set, r.id) || last(r.id)?.status === 'pending')).map(r => {
+    const items = projectRows().filter(r => !r.archived && r.workspace_id === (me.selectedWorkspaceId || me.workspace_id || 'default') && r.visibility !== 'private' && !mine.includes(r.id)
+      && (r.visibility === 'open' || joinOpen(set, r.id) || last(r.id)?.status === 'pending')).map(r => {
       const l = last(r.id), ls = (leaders[r.id] || []).map(id => people.get(id)?.name).filter(Boolean);
-      return { id: r.id, name: r.name, note: set[r.id]?.note || '', open: joinOpen(set, r.id), leaders: ls, admin: ls.length ? null : admin?.name || null, members: members(r.id),
+      return { id: r.id, name: r.name, visibility: r.visibility, note: set[r.id]?.note || '', open: r.visibility === 'open' || joinOpen(set, r.id), leaders: ls, admin: ls.length ? null : admin?.name || null, members: members(r.id),
         status: l?.status === 'pending' ? 'pending' : null, lastRejected: l?.status === 'rejected' ? { reason: l.reason, at: l.decided_at } : null };
     });
     return { items };
+  };
+  route('GET', '/api/join/projects', joinable);
+  route('GET', '/api/joinable-projects', joinable);
+
+  route('POST', '/api/projects/:id/join', async ({ ctx, me, params }) => {
+    requireHuman(me);
+    await loadProjects('fresh');
+    const row = requireDiscoverable(activeProject(params.id), me);
+    if (row.archived || row.visibility !== 'open') throw new ApiError(403, 'JOIN_CLOSED', '這個專案不可直接加入');
+    if (!projectsOf(me).includes(row.id)) {
+      await applyMembership(ctx, me, [{ id: me.id, projects: [...new Set([...String(me.projects || '').split(',').filter(pj => PROJECTS.includes(pj)), row.id])] }],
+        { openJoinProject: row.id });
+    }
+    return { project: row.id, status: 'approved', joined: true };
   });
 
   // 同仁送出申請：只建申請，不會加入
   route('POST', '/api/projects/:id/join-requests', async ({ ctx, me, req, params }) => {
     requireHuman(me);
-    await loadProjects();
+    await loadProjects('fresh');
     const row = activeProject(params.id), set = await joinSettings();
+    if (row) requireDiscoverable(row, me);
+    if (row?.visibility === 'open') throw new ApiError(409, 'JOIN_DIRECT', '開放專案可直接加入');
     if (!row || (!joinOpen(set, params.id) && !projectsOf(me).includes(params.id))) throw new ApiError(403, 'JOIN_CLOSED', '這個專案目前不開放申請');
     if (projectsOf(me).includes(row.id)) throw new ApiError(409, 'ALREADY_MEMBER', '你已經在這個專案');
     if (row.archived) throw new ApiError(409, 'PROJECT_ARCHIVED', '這個專案已封存');
@@ -87,8 +106,9 @@ export function registerJoin(d) {
   route('GET', '/api/join-requests', async ({ ctx, me, url }) => {
     requireHuman(me);
     const [leaders, people] = [await loadLeaders(), await peopleMap(ctx)];
-    const isAdmin = adminOf(people)?.id === me.id;
-    const pjs = isAdmin ? PROJECTS : PROJECTS.filter(pj => (leaders[pj] || []).includes(me.id));
+    const isAdmin = adminOf(people)?.id === me.id || workspaceAdmin(me) || platformAdmin(me);
+    const pjs = PROJECTS.filter(pj => (isAdmin || (leaders[pj] || []).includes(me.id)) &&
+      (activeProject(pj)?.visibility !== 'private' || projectsOf(me).includes(pj)));
     const only = url.searchParams.get('project');
     const want = only ? pjs.filter(pj => pj === only) : pjs;
     if (!want.length) return { items: [] };
@@ -112,6 +132,7 @@ export function registerJoin(d) {
     const { r, admin } = await pendingReq(ctx, me, params.id);
     await loadProjects(true);
     const row = activeProject(r.project);
+    if (row?.visibility === 'private') throw new ApiError(409, 'JOIN_CLOSED', '私人專案只接受明確邀請');
     if (!row || row.archived) throw new ApiError(409, 'PROJECT_ARCHIVED', '這個專案已封存，不能核准');
     const body = await readJson(req);
     const role = readRole(body.role), ro = body.readOnly === true;

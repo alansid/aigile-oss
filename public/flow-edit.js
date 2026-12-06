@@ -581,7 +581,7 @@
       const list = [...e.connections.map(c => ({ v: 'api:' + c.id, l: T('API ', 'API ') + c.name })), ...e.scripts.map(x => ({ v: 'script:' + x.id, l: T('腳本 ', 'Script ') + x.name + (x.online ? '' : T('（離線）', ' (offline)')) })), { v: 'trigger:', l: T('等外面觸發', 'Wait for an outside trigger') }], cur = a ? a.type + ':' + (a.conn || a.script || '') : '';
       if (cur && !list.some(z => z.v === cur)) list.push({ v: cur, l: autoName(a) });
       const sc = a?.type === 'script' && script(a.script);
-      return field(T('或交給自動', 'Or run it automatically'), `<div class="fe-chips">${list.map(z => chip(cur === z.v, z.l, 'auto', z.v)).join('')}</div>` + (e.connections.length || e.scripts.length ? '' : `<span class="muted small">${T('要呼叫 API 或跑腳本：還沒有可以用的。到專案設定 › 連線與腳本加一個。', 'To call an API or run a script: nothing yet. Add one in project settings › Connections and scripts.')}</span>`))
+      return field(T('或交給自動', 'Or run it automatically'), `<div class="fe-chips">${list.map(z => chip(cur === z.v, z.l, 'auto', z.v)).join('')}${e.canManage && opts.onConnectionTemplate ? `<button type="button" class="fe-chip" data-c="connection-template">${T('＋ 用範本建一條新的…', '+ Add from a template…')}</button>` : ''}</div>` + (e.connections.length || e.scripts.length || e.canManage ? '' : `<span class="muted small">${T('要呼叫 API 或跑腳本：還沒有可以用的。到專案設定 › 連線與腳本加一個。', 'To call an API or run a script: nothing yet. Add one in project settings › Connections and scripts.')}</span>`))
         + (a ? `<p class="muted small" data-nt>${a.type === 'trigger' ? T('走到這步時，平台給一個只能用一次的回報網址（在卡上，只有專案負責人看得到、可以複製）。外面的系統（CI、n8n…）打這個網址說成功或失敗，這一步就過關或找人決定；期限到了沒打進來也找人。', 'When the card gets here the platform makes a one-time report URL (on the card, only project leads can see and copy it). The outside system (CI, n8n…) calls it with success or failure; then the step passes or asks a person. If nothing comes before the time limit, it asks a person too.') : a.type === 'api' ? T('送出卡號、步驟名和狀態。網址和金鑰在專案設定，這裡看不到。', 'Sends the card id, step and status. URL and key stay in project settings.') : T(`在「${sc ? sc.launcherName : '？'}」跑，只能挑電腦主人先登記的腳本，不能在這裡打指令。`, `Runs on "${sc ? sc.launcherName : '?'}". Only scripts registered by its owner; no commands here.`)}${e.on || a.type === 'trigger' ? '' : ' ' + T('這個專案的「連線與腳本」還沒打開，走到這步會找人。', 'It is off in this project, so this step will ask a person.')}</p>`
           + (a.type === 'api' ? field(T('怎樣算成功', 'Success means'), seg(a.reply || 'status', 'areply', [['status', T('對方收到就算', 'They accept it')], ['callback', T('等對方回報結果', 'They report back')]])) : '')
           + (a.type === 'trigger' ? '' : field(T('失敗先重跑幾次', 'Retries'), seg(a.retry, 'aretry', [[0, T('不重跑', 'None')], [1, T('1 次', '1')], [3, T('3 次', '3')]]) + `<div class="muted small">${T('重跑最多等 10 分鐘。', 'A retry may take up to 10 minutes.')}</div>`))
@@ -659,7 +659,7 @@
       if (aiEl) aiEl.remove();
       host.innerHTML = `<div class="fe"><div class="fe-two${st.tab === 'map' ? ' m' : ''}${side ? '' : ' solo'}"><section class="fe-main">${mainHtml()}</section>${s ? (edit ? drawerHtml(s) : peekHtml(s)) : side ? `<aside class="fe-drawer ${st.side === 'flow' ? 'fe-setbox' : 'fe-ai'}"></aside>` : ''}</div></div>`;
       if (!s && st.side === 'flow' && side) { if (!setEl) { setEl = document.createElement('div'); opts.onSettings(setEl); } host.querySelector('.fe-setbox').append(setEl); } else if (st.side !== 'flow') closeSet();
-      if (side && !s && st.side === 'ai') { if (!aiEl) { aiEl = document.createElement('div'); opts.onAi(board, aiEl); } host.querySelector('.fe-ai').append(aiEl); } else if (!side && aiEl && st.side !== 'ai') { aiEl.dispatchEvent(new Event('fe-close')); aiEl = null; }
+      if (side && !s && st.side === 'ai') { if (!aiEl) { aiEl = document.createElement('div'); opts.onAi(board, aiEl); } host.querySelector('.fe-ai').append(aiEl); } else if (aiEl && st.side !== 'ai') { aiEl.dispatchEvent(new Event('fe-close')); aiEl = null; }
       drawEdges();
       const map = host.querySelector('.fe-map'); if (map) { map.scrollLeft = sx; const n = map.querySelector('.fe-node.on'); if (n) { const a = n.getBoundingClientRect(), b = map.getBoundingClientRect(); if (a.right > b.right - 10) map.scrollLeft += a.right - b.right + 30; else if (a.left < b.left + 10) map.scrollLeft -= b.left - a.left + 30; } where(); }
       opts.afterDraw?.(host);
@@ -773,6 +773,11 @@
         }
         if (!d.c || b.disabled) return;
         if (d.c === 'guard') return opts.onGuard?.(s, () => { changed(); draw(); });
+        if (d.c === 'connection-template') {
+          try { await opts.onConnectionTemplate(s, id => { ACT.auto(s, null, 'api:' + id); changed(); draw(); }); }
+          catch (error) { opts.toast?.(error.message); }
+          return;
+        }
         if (d.c === 'addin') { settle(); const n = mk(); s.opts.find(o => o.id === d.v).seq.push(n); commit(); return startNew(n); }
         if (d.c === 'rmopt') { const o = s.opts.find(y => y.id === d.v); if (flat(o.seq).length && opts.canDelete && !await opts.canDelete({ name: T(`答案「${o.t || '？'}」和裡面 ${flat(o.seq).length} 步`, `answer “${o.t || '?'}” and its ${flat(o.seq).length} steps`) })) return; }
         if (d.c === 'del') { const inside = s.opts ? flat([s]).length - 1 : 0; if (opts.canDelete && !await opts.canDelete(inside ? { name: T(`${stName(s)}（裡面 ${inside} 步會一起刪掉）`, `${stName(s)} (and the ${inside} steps inside)`) } : s)) return; removeStep(s); st.cur = st.open = null; settle(); return draw(); }

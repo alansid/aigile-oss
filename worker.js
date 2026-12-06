@@ -5,7 +5,8 @@ import { PAGE_HEADERS } from './src/security-headers.js';
 import { wrapD1 } from './src/db-d1.js';
 import { dbStorage } from './src/storage-db.js';
 import { r2Storage } from './src/storage-r2.js'; // 專案文件區
-import { assetVersioner, assetResponse, ASSET_FILES } from './src/asset-versions.js'; // 長快取：靜態檔網址帶內容版本
+import { assetVersioner, assetResponse, hashedAssetResponse, isHashedAsset, ASSET_FILES } from './src/asset-versions.js'; // 長快取：靜態檔網址帶內容版本
+import { claimActivationRequested, workspaceSelectionRequested } from './src/workspace-activation.js';
 import docText from './docs/ai-integration.md';
 import apiRefText from './docs/api-reference.md';
 import flowsText from './docs/flows.md'; // 要登入才讀得到
@@ -19,6 +20,7 @@ const app = env => {
   const db = wrapD1(env.DB);
   handle = createApp({
     db,
+    workspaceDeployment: { selection: workspaceSelectionRequested(env), refusal: claimActivationRequested(env) ? 'drain-unprovable-worker' : null },
     storage: dbStorage(db), // 訊息附件存 D1，不需要 R2
     docStorage: env.DOCS ? r2Storage(env.DOCS) : null, // 專案文件區存 R2；還沒綁定 DOCS 就回 503，其他功能照常
     docText,
@@ -67,6 +69,7 @@ export default {
     const url = new URL(request.url);
     // 長快取：app.js 等幾個檔也經過 Worker，帶目前版本的才快取一年；其他 .js、.css 照原樣送（保留 304）。安全標頭照加
     if (ASSET_FILES.includes(url.pathname)) return assetResponse(env.ASSETS, request, await assetVersions(env.ASSETS, url.origin), PAGE_HEADERS);
+    if (isHashedAsset(url.pathname)) return hashedAssetResponse(env.ASSETS, request, PAGE_HEADERS);
     if (/[.](js|css)$/.test(url.pathname)) { const r = await env.ASSETS.fetch(request), h = new Headers(r.headers); for (const [k, v] of Object.entries(PAGE_HEADERS)) h.set(k, v); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); }
     if (!url.pathname.startsWith('/api/') && url.pathname !== '/docs/ai-integration.md') {
       // 網頁頁面（沒有副檔名的網址，wrangler.toml 的 run_worker_first）：換上群組名與連結預覽；其他靜態檔照舊

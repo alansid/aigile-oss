@@ -1,4 +1,4 @@
-// 開了新版流程的卡，欄和那一句話由流程算（純函式，不碰資料庫）
+// PLAT-566：開了新版流程的卡，欄和那一句話由流程算（純函式，不碰資料庫）
 // 吃 cardWorkflow 算好的 steps，吐「欄＋一句話的欄位」；句子由畫面照 kind 組，這裡不組字。人寫的字（檢查項目、原因）只當資料。
 // 好幾步同時在等：卡住 → 超過次數 → 等人 → 有人在做 → AI 在判 → 還沒開始，取最前面那一句，more＝另外幾步
 export const COLUMN = { upstream: '待確認', notStarted: '待處理', doing: '進行中', redo: '進行中', aiJudging: '進行中', tick: '待確認', approve: '待確認', overLimit: '待確認', missing: '受阻', external: '受阻', choose: '待確認', autoRunning: '進行中', autoFailed: '待確認', autoOffline: '受阻', held: '受阻', stopped: '受阻', done: '已完成' };
@@ -13,7 +13,7 @@ const cut = s => (s ? String(s).slice(0, 200) : null);
 export function closedByHand(events) {
   const e = (events || []).filter(x => ['jump', 'version', 'manualStatus'].includes(x.ev)).at(-1);
   const v = e?.ev === 'jump' ? parse(e.value) : null;
-  return v?.dir === 'close' ? { result: v.result === 'dropped' ? 'dropped' : 'done', reason: e.reason || '', by: e.by_id, at: e.at } : null;
+  return v?.dir === 'close' ? { result: v.result === 'dropped' ? 'dropped' : 'done', reason: e.reason || '', by: e.by_id, at: e.at, ...(v.childSelection ? { childSelection: v.childSelection } : {}) } : null;
 }
 
 // Manual status applies until a human wakes the assignee or changes the workflow path.
@@ -27,7 +27,7 @@ export function afterManualClose(events) {
   return events.filter(e => !(e.ev === 'choose' && e.reason?.startsWith('直接結案時視為選了') && closes.has(e.at + ':' + e.by_id)));
 }
 
-// 真的退回幾次與「再給一次」幾次：從換版之後算。超過上限升級找人那次沒有退；再給一次會退一次、上限加 1。condId 給 null＝整步共用
+// 真的退回幾次與「再給一次」幾次：從換版之後算。超過上限升級找人那次沒有退；再給一次會退一次、上限加 1（PLAT-571）。condId 給 null＝整步共用
 export function backCounts(events, stepId, condId = null) {
   const mine = events.filter(e => (e.step_id === stepId && (!condId || e.condition_id === condId)));
   const from = Math.max(0, ...events.filter(e => e.ev === 'version' && (e.step_id === stepId || (parse(e.value).range || []).includes(stepId))).map(e => e.seq));
@@ -76,9 +76,9 @@ export function flowStatus({ steps, events = [], started = false, ownerId = null
     return { kind: started ? 'doing' : 'notStarted', ...who };
   }
   function one(s) {
-    if (s.kind === 'decision' && !s.stopped) { // 等人選：能選的人不在就找專案負責人
+    if (s.kind === 'decision' && !s.stopped) { // PLAT-573 等人選：能選的人不在就找專案負責人
       const who = ids(s.decision.who), b = events.filter(e => e.ev === 'back' && (parse(e.value).range || []).includes(s.stepId)).at(-1);
-      if (s.decision.ai?.turn && s.decision.ai.who) return { kind: 'choose', waits: [s.decision.ai.who.participantId], item: cut(s.name) }; // 等 AI 直接選：不進人的「要你處理」
+      if (s.decision.ai?.turn && s.decision.ai.who) return { kind: 'choose', waits: [s.decision.ai.who.participantId], item: cut(s.name) }; // PLAT-596 等 AI 直接選：不進人的「要你處理」
       return { kind: 'choose', waits: who.length ? who : ids(leads), item: cut(s.name), ...(s.decision.suggestion ? { ai: { result: cut(s.decision.suggestion.label), by: s.decision.suggestion.by?.participantId || null } } : {}), ...(b?.reason ? { reason: cut(b.reason) } : {}) };
     }
     if (s.version !== 2) return s.status === 'review' ? reviewing(s) : doing(s);
@@ -92,7 +92,7 @@ export function flowStatus({ steps, events = [], started = false, ownerId = null
     if (s.phase === 'before' && lack.length) return { kind: 'missing', items: lack.flatMap(x => x.items.filter(i => x.missing.includes(i.ref)).map(i => ({ key: i.key, ...(i.label ? { label: i.label } : {}) }))) };
     const sys = conds.find(x => x.type === 'protect' && x.state === 'waiting');
     if (sys?.held) return { kind: 'held', reason: cut(sys.held.reason), stoppedBy: sys.held.by?.participantId || null, waits: ids(sys.eligible) };
-    if (s.auto) { // 自動步驟
+    if (s.auto) { // PLAT-573 自動步驟
       if (s.auto.state === 'failed') return { kind: 'autoFailed', act: s.auto.type, waits: ids(s.auto.deciders?.length ? s.auto.deciders : leads), reason: cut(s.auto.result) };
       if (s.auto.launcher && !s.auto.launcher.online) return { kind: 'autoOffline', act: 'script', launcher: cut(s.auto.launcher.name) };
       return { kind: 'autoRunning', act: s.auto.type };
@@ -102,12 +102,12 @@ export function flowStatus({ steps, events = [], started = false, ownerId = null
       const cur = act.rounds.at(-1), did = new Set(ids([...(cur?.answers || []), ...(cur?.confirms || [])].map(x => x.by)));
       return { kind: 'approve', act: act.state === 'waiting' ? 'answer' : 'confirm', waits: ids(act.state === 'waiting' ? act.who : act.confirmers.length ? act.confirmers : act.who).filter(id => !did.has(id)) };
     }
-    // 平台保護：先同意才動手，請示發了就是等人，還沒發是做的人的事
+    // 平台保護：先同意才動手（PLAT-571），請示發了就是等人，還沒發是做的人的事
     if (!act && sys && s.phase === 'doing') return sys.approval?.asked === false ? doing(s, 'askApproval') : { kind: 'approve', act: 'protect', waits: ids(sys.approval?.missing) };
     if (act || s.phase !== 'pass') return doing(s);
     // 做完要過：照順序第一個沒過的；檢查項目是一起開的，有輪到人的先說
     const first = conds.find(x => x.type !== 'require' && x.type !== 'check' && !passed(x));
-    if (!first || first.type === 'gate') return doing(s); // 要先符合：平台查，不是等人
+    if (!first || first.type === 'gate') return doing(s); // PLAT-584 要先符合：平台查，不是等人
     if (first.type === 'judge') {
       const open = conds.filter(x => x.type === 'judge' && !passed(x));
       const human = open.find(x => x.turn === 'human' || x.turn === 'lead');
@@ -119,7 +119,7 @@ export function flowStatus({ steps, events = [], started = false, ownerId = null
     if (first.type === 'review') return reviewing(s);
     if (first.type === 'protect') return !first.approval || first.approval.asked === false ? doing(s, 'askApproval') : { kind: 'approve', act: 'agree', waits: ids(first.approval.missing) };
     const did = new Set(ids(first.by));
-    return { kind: 'approve', act: 'agree', waits: ids(first.eligible).filter(id => !did.has(id)) };
+    return { kind: 'approve', act: 'agree', waits: first.pending ? ids(first.pending) : ids(first.eligible).filter(id => !did.has(id)) };
   }
   function reviewing(s) {
     const left = review?.state === 'changes' ? [] : (review?.reviewers || []).filter(x => !x.result);

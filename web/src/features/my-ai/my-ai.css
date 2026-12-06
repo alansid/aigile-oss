@@ -1,0 +1,8 @@
+/* 設定分頁每組欄位包一層（React 要 key），版面照原本的 dl */
+.ma-dl-pair {
+  display: contents;
+}
+.myai-page [data-radix-popper-content-wrapper] > .ma-menu,
+[data-radix-popper-content-wrapper] > .ma-menu {
+  position: static;
+}

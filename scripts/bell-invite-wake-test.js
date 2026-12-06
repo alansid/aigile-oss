@@ -22,13 +22,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-t1-'));
 const raw = await openTestDb(path.join(dataDir, 'switch.db'));
 let raceName = null; // B8：設了就在建人前一刻讓別人先用掉這個名稱
-const db = { ...raw, run: async (sql, ...a) => {
+// 建人可能走 run，也可能走 batch（工作區邀請）；兩條都要在寫入前一刻搶名字
+const race = async sql => {
   if (raceName && /^INSERT INTO participants/.test(sql.trim())) {
     const n = raceName; raceName = null;
     await raw.run('INSERT INTO participants (id, kind, name, code, token, created_at, updated_at, projects) VALUES (?,?,?,?,?,?,?,?)', 'p_racer', 'human', n, 'RACE', 'tok_racer', new Date().toISOString(), new Date().toISOString(), '預設專案');
   }
-  return raw.run(sql, ...a);
-} };
+};
+const db = {
+  ...raw,
+  run: async (sql, ...a) => { await race(sql); return raw.run(sql, ...a); },
+  batch: async stmts => { for (const [sql] of stmts) await race(sql); return raw.batch(stmts); },
+};
 // 門鈴打到假的 Supabase：記下來，故意慢一點（模擬網路）
 const bells = [];
 const realFetch = globalThis.fetch;

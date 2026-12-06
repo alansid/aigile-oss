@@ -39,10 +39,11 @@ try {
   const ai = (await req(boss.token, '/api/my-ais', 'POST', { projects: [P], roleKey: 'PG', role: '程式開發', name: '程式助手', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;
   const m = (await req(boss.token, '/api/messages', 'POST', { project: P, text: '@程式助手 測試', recipientIds: [ai.participantId], requestId: 'req_unknown_param' })).body;
   const cur = (await req(ai.token, '/api/messages?limit=1')).body.nextCursor;
-  assert.ok(m.messageId && cur, '前置：有訊息與游標');
+  const notifId = (await req(ai.token, '/api/notifications?status=pending&limit=1')).body.items?.[0]?.notificationId;
+  assert.ok(m.messageId && cur && notifId, '前置：有訊息、游標與通知');
 
   // 各參數的合法值（呼叫端的 ${…} 換成這些）
-  const val = { limit: '5', after: cur, before: cur, beforeId: m.messageId, span: '1', min: '1', project: P, brief: '1', status: 'pending', order: 'desc', wake: '1' };
+  const val = { limit: '5', after: cur, before: cur, beforeId: m.messageId, span: '1', min: '1', project: P, brief: '1', status: 'pending', order: 'desc', wake: '1', afterId: notifId };
   const ok = async (ep, keys, who) => {
     const qs = keys.map(k => { assert.ok(k in val, `${who} 帶了測試沒列的參數 ${k}（要加進白名單或測試）`); return `${k}=${encodeURIComponent(val[k])}`; }).join('&');
     const r = await req(ai.token, `${ep}${qs ? '?' + qs : ''}`);
@@ -86,7 +87,7 @@ try {
   errs.push(r.body.error);
   r = await req(ai.token, '/api/notifications?status=pending&foo=1&bar=2');
   assert.equal(r.status, 400, 'notifications 打錯回 400');
-  assert.ok(r.body.error.code === 'UNKNOWN_PARAM' && r.body.error.message.includes('foo、bar') && r.body.error.message.includes('status、limit、order、brief'), '通知列出不認得的與收的：' + r.body.error.message);
+  assert.ok(r.body.error.code === 'UNKNOWN_PARAM' && r.body.error.message.includes('foo、bar') && r.body.error.message.includes('status、limit、order、brief、wake、afterId'), '通知列出不認得的與收的：' + r.body.error.message);
   assert.ok(!r.body.error.message.includes('游標請用 after'), '通知端點不提 after');
   errs.push(r.body.error);
   r = await req(ai.token, '/api/notifications/count?wakeup=1');
@@ -101,7 +102,7 @@ try {
   const en = loadI18nEn();
   const [cursorErr, notifErr] = errs.map(e => en.err(e.code, e.message));
   assert.ok(/does not recognize parameter cursor; this endpoint only accepts limit/.test(cursorErr) && cursorErr.endsWith('(use after for the cursor)'), '英文：提示用 after 的句子 → ' + cursorErr);
-  assert.ok(/^GET \/api\/notifications does not recognize parameter foo、bar; this endpoint only accepts status、limit、order、brief$/.test(notifErr), '英文：一般句子 → ' + notifErr);
+  assert.ok(/^GET \/api\/notifications does not recognize parameter foo、bar; this endpoint only accepts status、limit、order、brief、wake、afterId$/.test(notifErr), '英文：一般句子 → ' + notifErr);
 
   // 4) 打錯不會有副作用：通知還在待處理
   const pend = (await req(ai.token, '/api/notifications/count')).body.pending;

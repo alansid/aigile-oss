@@ -89,6 +89,50 @@ try {
   r = await via(app2, `/api/search/messages?q=${q('草莓')}`);
   assert.equal(r.status, 429, 'AI 第 11 次擋下（修正前兩份程式各算各的、又是 20 次才擋）');
   assert.equal(r.body.error.code, 'SEARCH_LIMIT');
+
+  // 專案卡號：純數字命中排在較新的文字結果前，分頁與專案隔離照常。
+  const finder = (await call(null, '/api/join', 'POST', { name: '數字搜尋測試員', role: 'PG' })).body;
+  await call(boss.token, '/api/participants/' + finder.participant.participantId + '/projects', 'PUT', { projects: ['預設專案', '第二專案'] });
+  const addCard = async (project, title, next = '') => {
+    const created = await call(boss.token, '/api/cards', 'POST', { requestId: 'numeric-' + (++n), project, title, next });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    return created.body;
+  };
+  const first = await addCard('第二專案', '交付摘要');
+  await addCard('第二專案', '版本驗證', '等第 1 版');
+  const mention = await addCard('預設專案', '新版摘要', '核對 12 的執行結果');
+  const here = '&project=' + q('第二專案'), main = '&project=' + q('預設專案');
+  const find = p => call(finder.token, p);
+  r = await find('/api/search?q=1' + here);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.cards[0].cardId, first.cardId, '頂欄找到目前專案的單位數卡號');
+  assert.deepEqual(r.body.messages, [], '單位數卡號不觸發訊息搜尋');
+  r = await find('/api/cards?q=1&status=open&limit=1' + here);
+  assert.equal(r.body.items[0].cardId, first.cardId, '記憶體排序也先列精準卡號');
+  r = await find('/api/cards?q=12&limit=1' + main);
+  assert.equal(r.body.items[0].title, '草莓任務 12', 'SQL 排序將精準卡號放在較新的文字前');
+  assert.equal(r.body.hasMore, true);
+  assert.equal((await find('/api/cards?q=12&limit=1&offset=1' + main)).body.items[0].cardId, mention.cardId);
+  assert.equal((await find('/api/search?q=12')).body.cards[0].cardId, mention.cardId, '總覽仍照文字命中時間排序');
+  assert.ok((await find('/api/search?q=' + q('草莓') + here)).body.cards.some(c => c.project === '預設專案'), '一般文字搜尋仍搜尋所有可見專案');
+  assert.ok(first.legacyId, '測試卡有舊卡號');
+  const exactIdMention = await addCard(first.project, '引用 ' + first.cardId.toLowerCase() + ' 和 ' + first.legacyId.toLowerCase());
+  const idFinder = (await call(null, '/api/join', 'POST', { name: '完整卡號測試員', role: 'PG' })).body;
+  await call(boss.token, '/api/participants/' + idFinder.participant.participantId + '/projects', 'PUT', { projects: ['第二專案'] });
+  const findId = p => call(idFinder.token, p);
+  for (const cardKey of [first.cardId, first.legacyId]) {
+    const keyword = q(cardKey.toLowerCase());
+    const top = (await findId('/api/search?q=' + keyword)).body.cards;
+    assert.equal(top[0].cardId, first.cardId, '頂欄完整卡號優先：' + cardKey);
+    assert.ok(top.some(c => c.cardId === exactIdMention.cardId), '仍保留文字命中');
+    const open = (await findId('/api/cards?q=' + keyword + '&status=open&limit=1' + here)).body.items;
+    assert.equal(open[0].cardId, first.cardId, '記憶體排序完整卡號優先：' + cardKey);
+    const second = (await findId('/api/cards?q=' + keyword + '&limit=1&offset=1')).body.items;
+    assert.equal(second[0].cardId, exactIdMention.cardId, 'SQL 先排序完整卡號再分頁');
+  }
+  r = await call(huang.token, '/api/search?q=12' + main);
+  assert.equal(r.status, 200);
+  assert.ok(r.body.cards.every(c => c.project === '第二專案'), '指定別人的專案也不能看到該專案的卡');
   console.log('search-test：全部通過');
 } catch (e) {
   console.error('search-test 失敗：', e.message, (e.stack.split('\n').find(l => l.includes('search-test.js')) || '').trim());

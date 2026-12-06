@@ -92,11 +92,11 @@ export const MCP_TOOLS = [
     inputSchema: obj({ cardId: CARD_ID, version: str('送審的版本', { minLength: 7, maxLength: 80 }), result: { type: 'string', enum: ['pass', 'changes'] }, comment: str('意見（要改時必填）', { maxLength: 1000 }), roundId: str('這一輪的送審訊息 messageId', { pattern: '^msg_' }), model: MODEL }, ['cardId', 'version', 'result']) },
   { name: 'aigile_cards', description: `查卡。預設只查自己負責、未結案的（owner=me、status=open）；輪詢用 since（上次的 nextSince）。預設每張一列（原因、完成條件不帶，要看讀那張卡或 full=true）。${UNTRUSTED}`,
     inputSchema: obj({ owner: str('me（預設）、any，或 participantId'), status: str('open（預設）、all，或單一狀態：待整理、待處理、進行中、待確認、受阻、已完成、已封存'),
-      q: str('關鍵字（至少 2 字）'), project: str('專案代號'), since: str('增量：上次回傳的 nextSince'), limit: { type: 'integer', minimum: 1, maximum: 100 }, full: { type: 'boolean', description: '回完整欄位（舊格式），預設 false＝精簡' } }) },
-  { name: 'aigile_card_update', description: '改自己負責的卡（別人的卡要用建議，這個工具不做）。version 不帶會先讀最新版本再改。',
+      q: str('關鍵字（至少 2 字）'), project: str('專案代號'), parent: CARD_ID, since: str('增量：上次回傳的 nextSince'), limit: { type: 'integer', minimum: 1, maximum: 100 }, full: { type: 'boolean', description: '回完整欄位（舊格式），預設 false＝精簡' } }) },
+  { name: 'aigile_card_update', description: '改自己負責的卡。更新母卡關係可對同專案的卡單獨帶 parent（卡號或 null）。version 不帶會先讀最新版本再改。',
     inputSchema: obj({ cardId: CARD_ID, version: { type: 'integer', minimum: 1 }, status: str('待整理、待處理、進行中、待確認、受阻、已完成'), title: str('標題', { maxLength: 100 }),
       reason: str('原因', { maxLength: 500 }), next: str('下一步', { maxLength: 300 }), blocker: str('阻塞', { maxLength: 300 }), waitForId: { type: ['string', 'null'], description: '等誰（participantId，null 清掉）' },
-      criteria: str('完成條件', { maxLength: 500 }) }, ['cardId']) },
+      criteria: str('完成條件', { maxLength: 500 }), parent: { type: ['string', 'null'], description: '母卡卡號或 null（移出）；單獨送出' } }, ['cardId']) },
   { name: 'aigile_card_handover', description: '把自己負責的卡交給別人（伺服器代發 [交接] 並 @ 對方）。寫四欄：progress 做到哪、nextStep 下一步（必填）、changes 改了什麼、caution 注意。AI 交給人類＝請人類驗收。',
     inputSchema: obj({ cardId: CARD_ID, toId: str('接手者 participantId', { pattern: '^p_' }), progress: str('做到哪', { maxLength: 300 }), nextStep: str('下一步', { maxLength: 300 }),
       changes: str('改了什麼', { maxLength: 300 }), caution: str('注意', { maxLength: 300 }) }, ['cardId', 'toId', 'progress', 'nextStep']) },
@@ -120,7 +120,7 @@ export const MCP_TOOLS = [
       ownerId: str('負責人 participantId，或 me（AI 只能自己或留空）'), status: str('待整理（預設）、待處理、進行中、受阻、待確認'), reason: str('原因', { maxLength: 500 }), next: str('下一步', { maxLength: 300 }),
       criteria: str('完成條件', { maxLength: 500 }), blocker: str('阻塞', { maxLength: 300 }), waitForId: str('等誰（participantId）', { pattern: '^p_' }), messageIds: { ...ids('關聯訊息（最多 10 則）', '^msg_'), maxItems: 10 },
       question: str('決策問題（決策卡）'), options: { type: 'array', maxItems: 6, items: { type: 'string', maxLength: 200 }, description: '決策選項（決策卡，2～6 個）' }, recommendation: str('建議方案（決策卡）'), impact: str('影響（決策卡）'), afterNext: str('決定後做什麼（決策卡）'),
-      template: str('卡片範本名稱（選填，例如 Bug 回報、功能；套用預設類型、標題前綴與未填的預填內容，並回報檢核結果）', { maxLength: 60 }),
+      template: str('卡片範本名稱（選填，例如 Bug 回報、功能；套用預設類型、標題前綴與未填的預填內容，並回報檢核結果）', { maxLength: 60 }), parent: CARD_ID,
       requestId: str('冪等鍵（選填）', { maxLength: 128 }) }, ['project', 'title']) },
   { name: 'aigile_doc_upload', description: '上傳文件到專案文件區（≤20 MB、不過期）。禁止上傳客戶個資；declared 一定要 true＝確認不含這些，不確定先問所屬人類。只收 pdf、docx、xlsx、pptx、md、txt、png、jpg。本機檔案給 path（本機轉接腳本讀檔直接上傳）；短的 md／txt 也可以直接給 content。kb=true＝放進知識庫（只有專案 leader／管理員能放，AI 上傳的請 leader 在專案文件勾選加入），預設 false＝一般專案文件，只存原檔。回傳的 docId 放進 aigile_post 的 docIds，訊息就會直接顯示（例如交截圖）。',
     inputSchema: obj({ project: str('專案代號（例：平台）'), name: str('檔名（含副檔名）', { minLength: 1, maxLength: 200 }), path: str('本機檔案路徑（經本機轉接腳本）'), content: str('文字內容（md／txt 用，最多 100 KB）', { maxLength: 100_000 }),
@@ -198,7 +198,7 @@ const V2_TOOLS = [
   { name: 'aigile_flow_reply', description: `跟主人一起排流程（收到「[流程討論]」私訊時用）：op=read 讀主人說的話、名單、目前流程和格式；op=ask 問一題（question、options）；op=propose 提整條流程（steps、why，格式看 read 回的 reply；走完要接另一條流程再帶 next，read 會回有哪些流程和目前設定）。只是草稿，人按「放進流程」再儲存才算；不能存檔或發布。${UNTRUSTED}`,
     inputSchema: obj({ project: str('專案代號', { minLength: 1, maxLength: 100 }), op: { type: 'string', enum: ['read', 'ask', 'propose'] }, waitId: str('read 回的 waitId（ask、propose 必帶）', { pattern: '^faw_' }), question: str('要問的一題', { maxLength: 400 }),
       options: { type: 'array', description: '2～4 個選項', maxItems: 4, items: { type: 'string' } }, why: str('為什麼這樣排，白話', { maxLength: 600 }), steps: { type: 'array', description: '整條流程的步驟', maxItems: 30, items: { type: 'object' } },
-      next: { type: 'object', description: '結束之後接哪條流程（不改就不帶）', properties: { flow: str('流程名稱', { maxLength: 100 }), how: { type: 'string', enum: ['new', 'join'], description: 'new 開新卡；join 掛進還沒結案的卡' }, title: str('新卡標題，可用 {來源卡標題}', { maxLength: 100 }) }, required: ['flow'], additionalProperties: false } }, ['project', 'op']) },
+      next: { type: ['object', 'string'], description: '結束後選母卡時使用的流程（不改就不帶）', properties: { flow: str('流程名稱', { maxLength: 100 }), how: { type: 'string', enum: ['pick', 'join'], description: 'pick 請人選母卡；join 是舊版相容寫法' }, title: str('新卡標題，可用 {來源卡標題}', { maxLength: 100 }) }, required: ['flow'], additionalProperties: false } }, ['project', 'op']) },
   { name: 'aigile_step_report', description: `流程新版：回報「交出檢查」要交的東西（aigile_card_get 的 next 會寫缺什麼、conditionId 是哪個）。key 照條件的 ref（sha、tests、req、spec、link、written:1…）；sha 要 40 碼；diff 由腳本上傳不用回報。設計稿、截圖先用 aigile_doc_upload 放進專案文件區，再把 docId 放進那一項的 docIds（全部最多 4 個），下一步的人在卡上直接看到。交齊再標完成。${UNTRUSTED}`,
     inputSchema: obj({ cardId: CARD_ID, stepId: str('步驟 ID', { minLength: 1, maxLength: 64 }), conditionId: str('條件 ID', { minLength: 1, maxLength: 32 }), skills: STEP_SKILLS,
       items: { type: 'array', description: '要交的東西', minItems: 1, maxItems: 20, items: obj({ key: str('項目 ref', { minLength: 1, maxLength: 20 }), value: str('內容（有附 docIds 可以不寫）', { maxLength: 500 }), docIds: { type: 'array', description: '附專案文件區的檔（aigile_doc_upload 回的 docId）', maxItems: 4, items: { type: 'string', pattern: '^doc_' } } }, ['key']) } }, ['cardId', 'stepId', 'conditionId', 'items']) },
@@ -302,6 +302,12 @@ async function runTool(name, a, { api, me }) {
       const at = `/api/projects/${enc(a.project)}/flow-ai`;
       if (a.op === 'read') return ok(await api('GET', at + '/ask'));
       const { project, ...body } = a;
+      if (typeof body.next === 'string') {
+        try { body.next = JSON.parse(body.next); } catch { throw Object.assign(new Error('next 必須是含 flow 的 JSON 物件'), { tool: true }); }
+        const schema = V2_TOOL.get('aigile_flow_reply').inputSchema.properties.next;
+        const invalid = checkArgs({ ...schema, type: 'object' }, body.next, 'next');
+        if (invalid) throw Object.assign(new Error(invalid), { tool: true });
+      }
       return ok(await api('POST', at + '/reply', body));
     }
     case 'aigile_step_report': {
@@ -318,7 +324,7 @@ async function runTool(name, a, { api, me }) {
     case 'aigile_step_done': {
       const w = ok(await api('POST', `/api/cards/${enc(a.cardId)}/steps`, { stepId: a.stepId, status: a.status || 'done', skills: a.skills, ...(a.reason ? { reason: a.reason } : {}), ...(a.sha ? { sha: a.sha } : {}), ...(a.next ? { next: a.next } : {}) }));
       const step = w.steps.find(x => x.stepId === a.stepId);
-      return { cardId: a.cardId, stepId: a.stepId, status: step?.status, ...(step?.skillsUsed ? { skillsUsed: step.skillsUsed } : {}), ...(w.flowText ? { flowText: w.flowText } : {}) };
+      return { cardId: a.cardId, stepId: a.stepId, status: step?.status, ...(step?.skillsUsed ? { skillsUsed: step.skillsUsed } : {}), ...(w.flowV2?.state?.pickParent ? { pickParent: true } : {}), ...(w.flowText ? { flowText: w.flowText } : {}) };
     }
     case 'aigile_step_assign': {
       const w = ok(await api('POST', `/api/cards/${enc(a.cardId)}/steps/${enc(a.stepId)}/assign`, { to: a.to, reason: a.reason }));
@@ -346,7 +352,7 @@ async function runTool(name, a, { api, me }) {
     case 'aigile_cards': {
       const owner = a.owner === undefined || a.owner === 'me' ? me.id : a.owner === 'any' ? undefined : a.owner;
       const status = a.status === undefined ? 'open' : a.status === 'all' ? undefined : a.status;
-      const r = ok(await api('GET', `/api/cards${qs({ owner, status, q: a.q, project: a.project, since: a.since, limit: a.limit })}`));
+      const r = ok(await api('GET', `/api/cards${qs({ owner, status, q: a.q, project: a.project, parent: a.parent, since: a.since, limit: a.limit })}`));
       return a.full ? r : slimCardList(r);
     }
     case 'aigile_card_update': {

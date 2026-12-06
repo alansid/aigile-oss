@@ -17,6 +17,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-proj-'));
 const server = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
   env: { ...process.env, PORT: String(PORT), DATA_DIR: dataDir, AIGILE_TEST_PROJECTS: '1', TEAM_CACHE_MS: '0', RATE_LIMIT_PER_MIN: '100000' }, stdio: 'pipe',
 });
+let serverErrors = '';
+server.stderr.on('data', chunk => { serverErrors = (serverErrors + chunk).slice(-4000); });
 const ready = new Promise((res, rej) => {
   server.stdout.on('data', d => { if (String(d).includes('已啟動')) res(); });
   server.on('exit', c => rej(new Error('server exited ' + c)));
@@ -383,6 +385,7 @@ const msg = (tok, text, extra = {}) => call(tok, '/api/messages', 'POST', { requ
     console.log('projects: all checks passed');
   } catch (e) {
     console.error(e);
+    if (serverErrors) console.error(serverErrors);
     process.exitCode = 1;
   } finally {
     await stopChild(server);

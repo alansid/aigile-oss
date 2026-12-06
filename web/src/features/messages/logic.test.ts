@@ -1,0 +1,81 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  extractCardIds,
+  filterMessages,
+  grantAsks,
+  grantHead,
+  grantLabelPair,
+  grantLine,
+  parseGitAuth,
+  parseMessageTag,
+  resolveMentionTargets,
+} from './logic.ts';
+
+describe('messages logic', () => {
+  it('parses message tags and card IDs', () => {
+    assert.equal(parseMessageTag('[需確認] 請問 PLAT-683 要送嗎？'), '需確認');
+    assert.equal(parseMessageTag('一般訊息'), '');
+    assert.deepEqual(extractCardIds('相關卡 PLAT-683 與 PLAT-678。'), ['PLAT-683', 'PLAT-678']);
+  });
+
+  it('distinguishes commit and push authorization requests', () => {
+    const sha = 'a'.repeat(40);
+    const c = parseGitAuth(`請同意 commit（基底 ${sha}，不要 push）`);
+    assert.equal(c.commitAsk, true);
+    assert.equal(c.pushAsk, false);
+
+    const p = parseGitAuth(`請同意 push ${sha}`);
+    assert.equal(p.pushAsk, true);
+    assert.deepEqual(p.shas, [sha]);
+  });
+
+  it('filters messages by project, scope, tag, and keyword', () => {
+    const items = [
+      {
+        messageId: 'm1',
+        project: 'p1',
+        text: '[需確認] hello world',
+        author: { participantId: 'u2', name: 'Bob' },
+        recipients: [{ participantId: 'u1' }],
+      },
+      {
+        messageId: 'm2',
+        project: 'p2',
+        text: '[進度] other proj',
+        author: { participantId: 'u2', name: 'Bob' },
+      },
+    ];
+    assert.equal(filterMessages(items, { scope: 'mine', tag: '需確認', q: 'hello' }, 'p1', 'u1').length, 1);
+    assert.equal(filterMessages(items, { scope: 'all', tag: '', q: '' }, 'p1', 'u1').length, 1);
+  });
+
+  it('resolves @mention targets excluding self', () => {
+    const ppl = [
+      { participantId: 'u1', name: 'Me' },
+      { participantId: 'u2', name: 'Alice' },
+    ];
+    assert.deepEqual(resolveMentionTargets('@Me @Alice hi', ppl, 'u1'), ['u2']);
+  });
+
+  it('parses grantAsks lines and formats exact Chinese grant lines', () => {
+    const sha = 'a'.repeat(40);
+    const text = [
+      '[需確認] 請協助授權：',
+      `- 請同意 push：${sha}（平台版）`,
+      `請同意部署：${sha}（平台版）`,
+      `請同意正式庫遷移：${sha}`,
+    ].join('\n');
+    const gs = grantAsks(text);
+    assert.equal(gs.length, 3);
+    assert.equal(grantHead(gs[0]!), '同意 push：');
+    assert.equal(grantLine(gs[0]!), `同意 push：${sha}（平台版）`);
+    assert.equal(grantLine(gs[1]!), `同意部署：${sha}（平台版）`);
+    assert.equal(grantLine(gs[2]!), `同意正式庫遷移：${sha}`);
+    const label = grantLabelPair(gs);
+    assert.ok(label.zh.includes('push＋部署 平台版'));
+    assert.ok(label.zh.includes('正式庫遷移'));
+    assert.ok(label.en.includes('push + deploy 平台版'));
+    assert.ok(label.en.includes('production migration'));
+  });
+});

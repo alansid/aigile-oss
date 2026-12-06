@@ -44,8 +44,9 @@ const srv = http.createServer((req, res) => {
     res.setHeader('Content-Type', 'application/json');
     if (req.url === '/api/me') return res.end(JSON.stringify({ participantId: 'p_ai', roleKey: 'PG', projects: ['平台'], ownerParticipantId: 'p_human' }));
     if (req.url === '/api/me/online') return res.end(JSON.stringify({ ok: true }));
+    if (req.url === '/api/me/wake-check') return res.end(JSON.stringify({ ok: true, superseded: false }));
     if (req.url === '/api/me/wake') return res.end(JSON.stringify({ ok: true }));
-    if (req.url === '/api/notifications/count') return res.end(JSON.stringify({ pending: notifications.length }));
+    if (req.url?.startsWith('/api/notifications/count')) return res.end(JSON.stringify({ pending: notifications.length }));
     if (req.url?.startsWith('/api/notifications?')) return res.end(JSON.stringify({ items: notifications }));
     if (req.url === '/api/dm') { dms.push(body.text); return res.end(JSON.stringify({ ok: true })); }
     res.statusCode = 404; res.end('{}');

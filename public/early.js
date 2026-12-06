@@ -6,9 +6,12 @@
     var t = localStorage.getItem('aigile-switch-token');
     if (!t || /^\/(invite|rescue)(\/|$)/.test(location.pathname) || /[?&]login=/.test(location.search)) return;
     var h = { Authorization: 'Bearer ' + t }, reqs = {};
+    var workspace = sessionStorage.getItem('aigile-workspace') || '';
+    if (workspace) h['X-Aigile-Workspace'] = workspace;
     if (document.hidden) h['X-Aigile-Bg'] = '1';
     var win = matchMedia('(max-width: 640px)').matches ? '/api/messages?limit=10' : '/api/messages?limit=300&span=12&min=20';
-    ['/api/me', '/api/projects', '/api/participants', '/api/team-status', '/api/cards?status=open&limit=200&offset=0&counts=1', win].forEach(function (p) { reqs[p] = fetch(p, { headers: h }); reqs[p].catch(function () {}); });
-    window.__aigileEarly = { token: t, reqs: reqs };
+    var people = workspace && workspace !== 'default' ? '/api/roster' : '/api/participants';
+    ['/api/me', '/api/projects', people, '/api/team-status', '/api/cards?status=open&limit=200&offset=0&counts=1', win].forEach(function (p) { reqs[p] = fetch(p, { headers: h }); reqs[p].catch(function () {}); });
+    window.__aigileEarly = { token: t, workspaceId: workspace, reqs: reqs };
   } catch (e) {}
 })();

@@ -54,6 +54,7 @@ export function slimCardItem(c) {
     ...(c.flow ? { flow: [c.flow.stepName, c.flow.role].filter(Boolean).join('／') } : {}),
     ...(c.next ? { next: cut(c.next, LIST_NEXT) } : {}), ...(c.blocker ? { blocker: cut(c.blocker, LIST_NEXT) } : {}),
     ...(c.waitFor ? { waitFor: c.waitFor.name || c.waitFor } : {}), ...(c.staleHint ? { stale: true } : {}),
+    ...(c.parent ? { parent: c.parent } : {}), ...(c.childCount ? { childCount: c.childCount, doneChildCount: c.doneChildCount } : {}),
     updatedAt: c.updatedAt,
   };
 }

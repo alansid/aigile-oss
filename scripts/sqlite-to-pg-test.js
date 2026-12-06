@@ -46,6 +46,13 @@ const ai = (await call(boss.token, '/api/my-ais', 'POST', { projects: ['預設�
 for (let i = 1; i <= 7; i++) assert.equal((await call(boss.token, '/api/messages', 'POST', { requestId: 'm' + i, project: '預設專案', text: `第 ${i} 則` })).status, 201);
 const card = (await call(boss.token, '/api/cards', 'POST', { requestId: 'c1', project: '預設專案', title: '搬家測試卡', ownerId: ai.participantId })).body;
 assert.ok(card.cardId, '建卡：' + JSON.stringify(card));
+const password = 'sqlite-migration-test-pass';
+assert.equal((await call(boss.token, '/api/me/password', 'PUT', { username: 'migration-admin', newPassword: password })).status, 200);
+const device = (await call(null, '/api/auth/password', 'POST', { username: 'migration-admin', password })).body.token;
+assert.equal((await call(device, '/api/auth/reauth', 'POST', { password })).status, 200);
+const secondary = await call(device, '/api/workspaces', 'POST', { name: '次工作區' });
+assert.equal(secondary.status, 201);
+await lite.run("UPDATE workspaces SET name = '原本的工作區', recovery_days = 60, revision = 3 WHERE id = 'default'");
 await lite.run("INSERT INTO avatars (participant_id, mime, data, updated_at) VALUES (?, 'image/png', ?, 't')", boss.participant.participantId, new Uint8Array([137, 80, 78, 71, 0, 255]));
 await lite.close();
 
@@ -62,6 +69,8 @@ const pgdb = await openPgDb(PG_URL, { legacyProjects: false, schema, max: 2 });
 try {
   const msgs = src.prepare('SELECT seq, id, text FROM messages ORDER BY seq').all().map(r => ({ ...r }));
   assert.deepEqual(await pgdb.all('SELECT seq, id, text FROM messages ORDER BY seq'), msgs, '訊息內容與順序一樣');
+  assert.deepEqual(await pgdb.all('SELECT * FROM workspaces ORDER BY id'),
+    src.prepare('SELECT * FROM workspaces ORDER BY id').all().map(row => ({ ...row })), '主、次工作區及其設定原樣搬過去');
   const av = await pgdb.get('SELECT data FROM avatars WHERE participant_id = ?', boss.participant.participantId);
   assert.deepEqual([...av.data], [137, 80, 78, 71, 0, 255], 'BLOB 原樣搬過去');
   const p = await pgdb.get('SELECT name, token FROM participants WHERE id = ?', boss.participant.participantId);
@@ -88,6 +97,13 @@ try {
 
 // 3. 目標已經有資料：停、不蓋掉
 await assert.rejects(migrate({ from: file, to: PG_URL, schema, log: () => {} }), /目標不是空的/);
+const configured = testSchemaFor(path.join(tmp, 'configured-workspace'));
+const existing = await openPgDb(PG_URL, { legacyProjects: false, schema: configured });
+try {
+  await existing.run("UPDATE workspaces SET recovery_days = 17 WHERE id = 'default'");
+  await assert.rejects(migrate({ from: file, to: PG_URL, schema: configured, log: () => {} }), /已有工作區設定/);
+  assert.equal((await existing.get("SELECT recovery_days FROM workspaces WHERE id = 'default'")).recovery_days, 17);
+} finally { await existing.close(); }
 // 來源還沒套這版的升級：停
 const old = path.join(tmp, 'old.db');
 fs.copyFileSync(file, old);

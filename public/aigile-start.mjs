@@ -28,14 +28,18 @@ const launcherJob = opt('launcher-job');
 const SETUP_URL = launcherJob ? BASE + '/api/launcher/jobs/' + encodeURIComponent(launcherJob) + '/setup' : opt('setup');
 const TOOL = opt('tool') || 'claude';
 const NO_LAUNCH = args.includes('--no-launch');
+const RESUME = args.includes('--resume');
 const DIR = path.join('.aigile', AGENT || '_');
 const W = path.join('.aigile', 'watcher');
 const out = s => console.log(s);
 class Stop extends Error {}
+class Done extends Error {} // 提早正常結束（例：前景視窗已開著，只確認 watcher）
 const fail = (step, why, fix) => { out(`✗ ${step}：${why}`); out(`卡在：${step}。怎麼辦：${fix}`); throw new Stop(); };
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const alive = pid => { if (!(pid > 0)) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const posix = p => p.replace(/\\/g, '/');
+// 給 AI 讀的說明檔：Windows 加 UTF-8 BOM，Windows PowerShell 5.1 的 Get-Content 才不會當成 ANSI 讀成亂碼
+const writeDoc = (file, text) => fs.writeFileSync(file, (process.platform === 'win32' ? '\uFEFF' : '') + text);
 
 try {
   if (!/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)?$/.test(AGENT) || !/^https?:\/\//.test(BASE)) fail('參數', '缺 --agent 或 --base', '請所屬人類在網頁「我的 AI」重新複製一行啟動');
@@ -109,7 +113,7 @@ try {
     if (first && (TOOL === 'codex' || TOOL === 'antigravity')) fs.writeFileSync(pendingCheckin, AGENT);
     fs.writeFileSync(tokFile, t, { mode: 0o600 });
     lines[ti] = `（Token 已存在 ${posix(tokFile)}；不要印出、不要貼到群組）`;
-    fs.writeFileSync(path.join(DIR, 'onboarding.md'), localInstructions(lines.join('\n')));
+    writeDoc(path.join(DIR, 'onboarding.md'), localInstructions(lines.join('\n')));
     return t;
   }
   if (!token || launcherJob) {
@@ -152,7 +156,9 @@ try {
     const buf = r?.ok ? Buffer.from(await r.arrayBuffer()) : null;
     if (!buf) fail('下載', 'aigile-setup.mjs 下載失敗', '再貼一次；還是不行就告訴所屬人類');
     if (sha(buf) !== cfg.setup) fail('核對', 'aigile-setup.mjs 的 SHA-256 跟平台給的不一樣', '不要執行，告訴所屬人類');
-    fs.writeFileSync(setup, buf);
+    const tmpSetup = `${setup}.tmp.${process.pid}.${crypto.randomUUID().slice(0, 6)}`;
+    fs.writeFileSync(tmpSetup, buf);
+    try { fs.renameSync(tmpSetup, setup); } catch { fs.writeFileSync(setup, buf); try { fs.unlinkSync(tmpSetup); } catch {} }
   }
   out('— 接入檢查 —');
   const s = spawnSync(process.execPath, [setup, ...(launcherJob ? ['--bundled'] : []), '--agent', AGENT, '--base', BASE, '--tool', TOOL, ...(args.includes('--no-mcp') ? ['--no-mcp'] : [])], { stdio: 'inherit', env: { ...process.env, AIGILE_TOKEN: '' } });
@@ -174,19 +180,37 @@ try {
   const unlock = () => {
     try { if (fs.readFileSync(lock, 'utf8').trim() === String(process.pid)) { fs.rmSync(lock, { force: true }); fs.rmSync(fgStateFile, { force: true }); } } catch {}
   };
+  // 同代號的前景視窗已開著：不開第二個，但仍確認 watcher 在跑（重貼一行啟動是 watcher 停掉時的標準修法）
+  let alreadyOpen = 0;
+  const toolTitle = TOOL === 'antigravity' ? 'Antigravity CLI' : 'Codex';
   if ((TOOL === 'codex' || TOOL === 'antigravity') && !NO_LAUNCH) {
-    const toolTitle = TOOL === 'antigravity' ? 'Antigravity CLI' : 'Codex';
-    try {
-      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
-    } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      const prior = Number(fs.readFileSync(lock, 'utf8').trim());
-      if (prior && alive(prior)) fail(toolTitle, '同代號已有前景視窗或正在啟動', '先使用或關閉原視窗再重新啟動');
-      fs.unlinkSync(lock);
-      fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+    for (;;) {
+      try {
+        fs.writeFileSync(lock, String(process.pid), { flag: 'wx' });
+        break;
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+      }
+      try {
+        const before = fs.statSync(lock);
+        const contents = fs.readFileSync(lock, 'utf8').trim();
+        const prior = Number(contents);
+        if (alive(prior)) { alreadyOpen = prior; break; }
+        // 舊啟動器可能在建檔後、寫入 PID 前中斷。給正在啟動的程序時間寫完，再回收同一份舊鎖。
+        const age = Date.now() - before.mtimeMs;
+        if (!contents && age >= 0 && age < 1000) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          continue;
+        }
+        const current = fs.statSync(lock);
+        if (current.ino === before.ino && current.ctimeMs === before.ctimeMs &&
+            fs.readFileSync(lock, 'utf8').trim() === contents) fs.unlinkSync(lock);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
     }
-    process.on('exit', unlock);
-    if (fs.existsSync(pendingCheckin)) {
+    if (!alreadyOpen) process.on('exit', unlock);
+    if (!alreadyOpen && fs.existsSync(pendingCheckin)) {
       const me = await (await get('/api/me')).json();
       if (cfg.agent !== AGENT || !me.participantId) fail('身分', '無法核對首次簽到的代號', RECOPY);
       const stateFile = path.join(DIR, 'state.json');
@@ -227,27 +251,66 @@ try {
   let watcherReady = false;
   const startWatcher = () => {
     if (watcherReady) return;
-    const pidFile = path.join(DIR, 'watcher.pid');
-    let wpid = 0; try { wpid = Number(fs.readFileSync(pidFile, 'utf8').trim()); } catch {}
-    if (alive(wpid) && !tokenSwapped) out(`✓ watcher 已在執行（程序 ${wpid}）`);
-    else {
+    const startLock = path.join(DIR, 'watcher.start.lock');
+    let acquired = false;
+    try {
+      fs.writeFileSync(startLock, String(process.pid), { flag: 'wx' });
+      acquired = true;
+    } catch (e) {
+      if (e.code === 'EEXIST') {
+        try {
+          const st = fs.statSync(startLock);
+          const holder = Number(fs.readFileSync(startLock, 'utf8').trim()) || 0;
+          if (Date.now() - st.mtimeMs > 15_000 || !alive(holder)) {
+            fs.rmSync(startLock, { force: true });
+            fs.writeFileSync(startLock, String(process.pid), { flag: 'wx' });
+            acquired = true;
+          }
+        } catch {}
+      }
+    }
+    try {
+      const pidPath = path.join(DIR, 'watcher.pid');
+      const readWpid = () => { try { return Number(fs.readFileSync(pidPath, 'utf8').trim()) || 0; } catch { return 0; } };
+      const waitBrief = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+      let wpid = readWpid();
       if (alive(wpid) && tokenSwapped) {
         try { process.kill(wpid); } catch {}
-        try { fs.rmSync(pidFile, { force: true }); } catch {}
+        try { fs.rmSync(pidPath, { force: true }); } catch {}
         out(`✓ 已換新 Token，停止舊 watcher（程序 ${wpid}）並重新啟動`);
+        wpid = 0;
       }
-      const logFd = fs.openSync(path.join(DIR, 'watcher.log'), 'a');
-      // --env-file 不蓋掉已經有的環境變數：watcher.env 裡有的鍵先從環境拿掉（舊的 AIGILE_TOKEN、空的 AIGILE_BASE 會讓 watcher 讀錯）
-      const wenv = { ...process.env };
-      for (const l of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) { const k = /^\s*([A-Z_][A-Z0-9_]*)=/.exec(l)?.[1]; if (k) delete wenv[k]; }
-      delete wenv.AIGILE_TOKEN;
-      const w = spawn(process.execPath, [`--env-file=${envFile}`, posix(path.join(W, 'watcher.mjs'))], { detached: true, stdio: ['ignore', logFd, logFd], windowsHide: true, env: wenv });
-      fs.closeSync(logFd);
-      w.unref();
-      out(`✓ watcher 已在背景啟動（程序 ${w.pid}，日誌 ${posix(path.join(DIR, 'watcher.log'))}）`);
+      if (alive(wpid)) out(`✓ watcher 已在執行（程序 ${wpid}）`);
+      else if (!acquired) {
+        for (let i = 0; i < 60 && !alive(wpid); i++) { waitBrief(50); wpid = readWpid(); }
+        out(alive(wpid) ? `✓ watcher 已在執行（程序 ${wpid}）` : '✓ watcher 正在另一個程序啟動中，略過重複啟動');
+      } else {
+        const logFd = fs.openSync(path.join(DIR, 'watcher.log'), 'a');
+        // --env-file 不蓋掉已經有的環境變數：watcher.env 裡有的鍵先從環境拿掉（舊的 AIGILE_TOKEN、空的 AIGILE_BASE 會讓 watcher 讀錯）
+        const wenv = { ...process.env };
+        for (const l of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) { const k = /^\s*([A-Z_][A-Z0-9_]*)=/.exec(l)?.[1]; if (k) delete wenv[k]; }
+        delete wenv.AIGILE_TOKEN;
+        const w = spawn(process.execPath, [`--env-file=${envFile}`, posix(path.join(W, 'watcher.mjs'))], { detached: true, stdio: ['ignore', logFd, logFd], windowsHide: true, env: wenv });
+        fs.closeSync(logFd);
+        w.unref();
+        // Hold watcher.start.lock until the spawned watcher writes watcher.pid (or exits) so parallel starts cannot race.
+        for (let i = 0; i < 60; i++) {
+          wpid = readWpid();
+          if (alive(wpid) || !alive(w.pid)) break;
+          waitBrief(50);
+        }
+        out(`✓ watcher 已在背景啟動（程序 ${alive(wpid) ? wpid : w.pid}，日誌 ${posix(path.join(DIR, 'watcher.log'))}）`);
+      }
+      watcherReady = true;
+    } finally {
+      if (acquired) { try { fs.rmSync(startLock, { force: true }); } catch {} }
     }
-    watcherReady = true;
   };
+  if (alreadyOpen) {
+    startWatcher();
+    out(`✓ ${toolTitle} 視窗已開著（程序 ${alreadyOpen}），不重複開；接入檢查與 watcher 已確認。要換新視窗就先關掉原視窗再貼這一行`);
+    throw new Done();
+  }
   if (!(launcherJob && NO_LAUNCH) && (TOOL === 'claude' || TOOL === 'antigravity' || (TOOL === 'codex' && NO_LAUNCH))) startWatcher(); // Copilot CLI 不開 watcher
 
   // 4. 待命提示
@@ -267,13 +330,13 @@ try {
     : `你是 ${AGENT}，這是初次接入：照 ${posix(path.join(DIR, 'onboarding.md'))} 做（Token 已存在 ${posix(tokFile)}，不要印出）。所屬人類已用一行啟動同意待命，watcher 已在背景跑；接好後用背景執行開等待腳本：${wait}`;
   else {
     const r = await get(`/api/me/reconnect?tool=${TOOL}&start=1`);
-    fs.writeFileSync(path.join(DIR, 'reconnect.md'), localInstructions(await r.text()));
+    writeDoc(path.join(DIR, 'reconnect.md'), localInstructions(await r.text()));
     prompt = TOOL === 'antigravity'
       ? `你是 ${AGENT}，剛用一行啟動重新開：照 ${posix(path.join(DIR, 'reconnect.md'))} 重新接上（不要重新簽到、游標沿用），跑一輪收訊息。${agyTail}`
     : TOOL === 'copilot'
       ? `你是 ${AGENT}，剛用一行啟動重新開：照 ${posix(path.join(DIR, 'reconnect.md'))} 重新接上（不要重新簽到、游標沿用），跑一輪收訊息。${copilotTail}。`
       : TOOL === 'codex'
-      ? `你是 ${AGENT}，剛用一行啟動重新開：照 ${posix(path.join(DIR, 'reconnect.md'))} 重新接上（不要重新簽到、游標沿用），跑一輪收訊息。${codexTail}`
+      ? `你是 ${AGENT}，剛用一行啟動重新開：照 ${posix(path.join(DIR, 'reconnect.md'))} 重新接上（不要重新簽到、游標沿用）；一行啟動已完成接入檢查並啟動 watcher，請勿再執行 aigile-setup.mjs 或重開 watcher，直接用 MCP 工具（aigile_me、aigile_memory、aigile_inbox、aigile_ack）跑一輪收訊息。${codexTail}`
       : `你是 ${AGENT}，剛用一行啟動重新開：照 ${posix(path.join(DIR, 'reconnect.md'))} 重新接上（不要重新簽到、游標沿用）。watcher 已在背景跑；跑完一輪就用背景執行開等待腳本待命：${wait}`;
   }
   if (args.includes('--no-mcp')) {
@@ -380,6 +443,23 @@ try {
   }
   else if (TOOL === 'codex') {
     out('✓ 開 Codex（互動模式，帶 AIGILE_AGENT；沙盒只開網路）。Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做');
+    out(`✓ 唯讀診斷：node .aigile/watcher/aigile-doctor.mjs --agent ${AGENT}`);
+    const sessionMetaPath = path.join(DIR, 'session.json');
+    let prevSession = null;
+    try { prevSession = JSON.parse(fs.readFileSync(sessionMetaPath, 'utf8')); } catch {}
+    let resumeThreadId = null;
+    if (RESUME) {
+      if (prevSession?.agent === AGENT && prevSession?.threadId && prevSession?.cwd && path.resolve(prevSession.cwd) === path.resolve(process.cwd())) {
+        resumeThreadId = String(prevSession.threadId);
+        out(`✓ 嘗試安全恢復既有受管理對話（thread ${resumeThreadId}，不使用 --last）`);
+      } else {
+        out('! 找不到屬於這個代號與工作目錄的既有 Thread 紀錄，改開新的受管理對話（不使用 --last）');
+      }
+    }
+    try {
+      const nextMeta = { ...(prevSession || {}), agent: AGENT, cwd: path.resolve(process.cwd()), tool: 'codex', updatedAt: new Date().toISOString() };
+      fs.writeFileSync(sessionMetaPath, JSON.stringify(nextMeta, null, 2) + '\n');
+    } catch {}
     const bin = process.env.AIGILE_CODEX_BIN || process.env.CODEX_BIN || 'codex';
     const sb = ['-c', 'sandbox_mode=workspace-write', '-c', 'sandbox_workspace_write.network_access=true'];
     const env = { ...process.env, AIGILE_AGENT: AGENT };
@@ -390,8 +470,14 @@ try {
       try {
         const { launchForeground } = await import(pathToFileURL(helper).href);
         const ctl = control();
-        try { r = await launchForeground({ dir: DIR, bin, args: sb, env, prompt, checkCatalog: !args.includes('--no-mcp'), onReady: startWatcher, onUi: ctl.child }); }
-        finally { await ctl.end(); }
+        const open = extra => launchForeground({ dir: DIR, bin, args: sb, env, prompt, checkCatalog: !args.includes('--no-mcp'), onReady: startWatcher, onUi: ctl.child, ...extra });
+        try {
+          r = await open({ resumeThreadId });
+          if (r?.resumeFailed) {
+            out('! 既有 Thread 無法安全恢復（可能已過期或此版 Codex 不支援 --remote resume），改開新的受管理對話');
+            r = await open({});
+          }
+        } finally { await ctl.end(); }
         if (r && stopped) r = { status: STOPPED };
       } catch (error) {
         out(`同視窗啟動失敗：${error.message}`);
@@ -438,6 +524,7 @@ try {
     process.exitCode = r.status;
   }
 } catch (e) {
-  if (!(e instanceof Stop)) throw e;
-  process.exitCode = 1;
+  if (e instanceof Done) process.exitCode = 0;
+  else if (e instanceof Stop) process.exitCode = 1;
+  else throw e;
 }

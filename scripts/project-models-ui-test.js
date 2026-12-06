@@ -100,7 +100,7 @@ try {
   assert.deepEqual(await js("[...document.querySelectorAll('.cloud-proj input')].map(i => i.parentElement.innerText.trim())"), ['預設專案', '另一個專案'], '只列自己負責的專案');
   assert.equal(await js("document.querySelector('.new-ai-proj').closest('.field').hidden"), true, '雲端不顯示多選專案');
   await js("(() => { const i = [...document.querySelectorAll('.cloud-proj input')].find(x => x.value === '預設專案'); i.checked = true; i.dispatchEvent(new Event('change', { bubbles: true })); return true; })()");
-  assert.deepEqual(await js("[...document.querySelectorAll('[name=\"cloudChoice\"] option')].map(o => o.textContent)"), ['舊的地端 · qwen2.5:14b · 🏠 私人模型']);
+  assert.deepEqual(await js("[...document.querySelectorAll('[name=\"cloudChoice\"] option')].map(o => o.textContent)"), ['舊的地端 · qwen2.5:14b · 私人模型']);
   assert.match(await text('.cloud-model-hint'), /預設專案的模型設定。費用算在這個專案的金鑰上。/);
   await shot('4-新增雲端AI-1280');
   await js(`(() => { const i = [...document.querySelectorAll('.cloud-proj input')].find(x => x.value === ${JSON.stringify(P2)}); i.checked = true; i.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);

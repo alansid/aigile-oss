@@ -6,8 +6,13 @@ import assert from 'node:assert';
 
 try {
   const src = fs.readFileSync(new URL('../public/watcher.mjs', import.meta.url), 'utf8');
-  const start = src.indexOf('function writeBell('), end = src.indexOf('\nfunction ring(', start);
-  assert.ok(start > 0 && end > start, '找得到 writeBell');
+  const slice = (from, to) => {
+    const s = src.indexOf(from), e = src.indexOf(to, s);
+    assert.ok(s > 0 && e > s, `找得到 ${from}`);
+    return src.slice(s, e);
+  };
+  // writeBell 經共用的 atomicWriteJson 寫檔：兩段一起取出來跑
+  const body = `${slice('function atomicWriteJson(', '\nlet running')}\n${slice('function writeBell(', '\nfunction syncBell(')}`;
   // 用假的檔案系統跑 watcher 的 writeBell：rename 前 N 次回 EPERM
   const run = failTimes => {
     const files = new Map(), logs = [];
@@ -17,11 +22,10 @@ try {
       renameSync: (a, b) => { if (fails++ < failTimes) { const e = new Error('EPERM: operation not permitted, rename'); e.code = 'EPERM'; throw e; } files.set(b, files.get(a)); files.delete(a); },
       unlinkSync: f => files.delete(f),
     };
-    const body = src.slice(start, end);
-    const fn = new Function('writeFileSync', 'renameSync', 'unlinkSync', 'BELL_FILE', 'bell', 'log', 'process', `${body}; return writeBell;`);
-    const writeBell = fn(fakeFs.writeFileSync, fakeFs.renameSync, fakeFs.unlinkSync, 'bell.json', { seq: 0 }, (...a) => logs.push(a.join(' ')), { pid: 1 });
+    const fn = new Function('writeFileSync', 'renameSync', 'unlinkSync', 'BELL_FILE', 'bell', 'log', 'process', 'path', `${body}; return writeBell;`);
+    const writeBell = fn(fakeFs.writeFileSync, fakeFs.renameSync, fakeFs.unlinkSync, 'bell.json', { seq: 0 }, (...a) => logs.push(a.join(' ')), { pid: 1 }, { basename: f => f });
     writeBell({ seq: 1, pending: 2 });
-    return { bell: files.has('bell.json') ? JSON.parse(files.get('bell.json')) : null, tmpLeft: files.has('bell.json.tmp'), logs };
+    return { bell: files.has('bell.json') ? JSON.parse(files.get('bell.json')) : null, tmpLeft: [...files.keys()].some(f => f.endsWith('.tmp')), logs };
   };
   let r = run(0);
   assert.equal(r.bell?.seq, 1, '平常 rename 成功');

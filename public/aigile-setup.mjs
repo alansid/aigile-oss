@@ -42,6 +42,17 @@ class Done extends Error {} // 已用新版重跑完
 let LAST = '', REPORT = false, report = async () => {}; // 失敗的那一行；REPORT＝失敗要回報平台（同步技能時）
 const fail = (step, why, fix) => { LAST = `${step}：${why}`; out(`✗ ${LAST}`); out(`卡在：${step}。怎麼辦：${fix}`); throw new Stop(); };
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
+function atomicWriteFile(dest, data) {
+  const tmp = `${dest}.tmp.${process.pid}.${crypto.randomUUID().slice(0, 6)}`;
+  fs.writeFileSync(tmp, data);
+  for (let i = 0; i < 5; i++) {
+    try { fs.renameSync(tmp, dest); return; } catch (e) {
+      if (!['EPERM', 'EBUSY', 'EACCES'].includes(e.code)) break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    }
+  }
+  try { fs.writeFileSync(dest, data); } finally { try { fs.unlinkSync(tmp); } catch {} }
+}
 // Codex 預設沙盒（workspace-write）不准連網；只要開網路，不用完全權限（官方設定名稱，2026-10 查證）
 const CODEX_FIX = "Codex 沙盒預設不能連網：請所屬人類在 ~/.codex/config.toml 加 sandbox_mode = \"workspace-write\" 與 [sandbox_workspace_write] network_access = true（或啟動時加 --sandbox workspace-write -c 'sandbox_workspace_write.network_access=true'），不用開完全權限（danger-full-access）；改完重開 Codex 再跑一次";
 const inCodexSandbox = process.env.CODEX_SANDBOX_NETWORK_DISABLED === '1';
@@ -218,7 +229,7 @@ async function syncSkills() {
 if (SKILLS_ONLY) { await syncSkills(); out('完成：技能已同步。'); } else {
 fs.mkdirSync(path.join('.aigile', 'watcher'), { recursive: true });
 let changed = false;
-const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs", "aigile-project-rules.mjs"];
+const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs", "aigile-project-rules.mjs", "aigile-doctor.mjs"];
 if (bundled && Object.keys(cfg.files || {}).some(name => !bundleFiles.includes(name))) fail('版本', '站台要求未隨 CLI 發行的檔案', '請更新 Aigile CLI');
 // 寫入前核對站台的雜湊；站台專用版不同時停止，開源通用版不同時明確提醒。
 if (bundled) {
@@ -270,7 +281,7 @@ for (const [f, want] of Object.entries(files)) {
   const buf = r?.ok ? Buffer.from(await r.arrayBuffer()) : null;
   if (!buf) fail('下載', `${f} 下載失敗`, '請所屬人類照 api-reference 3.12 自己下載');
   if (sha(buf) !== want) fail('核對', `${f} 的 SHA-256 跟平台給的不一樣`, '不要執行這個檔，告訴所屬人類');
-  fs.writeFileSync(dest, buf); changed = true;
+  atomicWriteFile(dest, buf); changed = true;
   out(`✓ ${f} ${have ? '已更新' : '已下載'}，SHA-256 相符`);
 }
 
@@ -359,7 +370,7 @@ if (!restMode && cfg.files['aigile-mcp.mjs']) {
   try {
     const want = fs.readFileSync(src);
     let cur = null; try { cur = fs.readFileSync(mcp); } catch {}
-    if (!cur || sha(cur) !== sha(want)) { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(mcp, want); copied = true; }
+    if (!cur || sha(cur) !== sha(want)) { fs.mkdirSync(home, { recursive: true }); atomicWriteFile(mcp, want); copied = true; }
   } catch (e) { fail('MCP', `複製轉接腳本到 ${mcp} 失敗（${e.code || e.message}）`, '把這行告訴所屬人類'); }
   const mcpPath = mcp.replace(/\\/g, '/');
   out(`✓ 通用 MCP 轉接腳本：${mcpPath}${copied ? '（已更新）' : '（已是最新）'}`);

@@ -50,10 +50,16 @@ export async function migrate({ from, to, schema, log = console.log }) {
     const client = new pg.Client({ connectionString: to, ...(schema ? { options: `-c search_path=${q(schema)}` } : {}) });
     await client.connect();
     try {
+      await client.query('BEGIN');
+      await client.query('LOCK TABLE workspaces IN SHARE ROW EXCLUSIVE MODE');
       for (const t of ['participants', 'messages', 'cards', 'projects']) {
         const n = Number((await client.query(`SELECT COUNT(*) AS n FROM ${q(t)}`)).rows[0].n);
         if (n) throw new Error(`目標不是空的：${t} 已經有 ${n} 筆。請換一個空的資料庫（或 --schema 換一個新的 schema）`);
       }
+      const configuredWorkspace = await client.query(`SELECT 1 FROM workspaces
+        WHERE id <> 'default' OR name <> '' OR create_projects <> 'admins' OR revision <> 0
+          OR delete_own_messages <> 'members' OR recovery_days <> 30 LIMIT 1`);
+      if (configuredWorkspace.rowCount) throw new Error('目標不是空的：已有工作區設定。請換一個空的資料庫或 schema');
       const pgCols = new Map();
       for (const r of (await client.query("SELECT table_name, column_name, is_identity FROM information_schema.columns WHERE table_schema = current_schema() AND column_name <> 'rowid'")).rows) {
         if (!pgCols.has(r.table_name)) pgCols.set(r.table_name, { cols: new Set(), identity: [] });
@@ -62,7 +68,6 @@ export async function migrate({ from, to, schema, log = console.log }) {
       }
 
       // 3. 一個交易搬完
-      await client.query('BEGIN');
       const counts = [];
       for (const t of tables) {
         const dest = pgCols.get(t);
@@ -71,6 +76,9 @@ export async function migrate({ from, to, schema, log = console.log }) {
         const extra = cols.filter(c => !dest.cols.has(c));
         if (extra.length) throw new Error(`目標的 ${t} 表少了欄位：${extra.join('、')}`);
         if (t === 'app_settings') await client.query('DELETE FROM app_settings'); // 建表時寫的預設值，用來源的蓋掉
+        // 目標只可能有建表寫入的預設工作區。完整保留來源的工作區設定及 revision。
+        const onConflict = t === 'workspaces' ? ` ON CONFLICT (id) DO UPDATE SET ${cols.filter(c => c !== 'id')
+          .map(c => `${q(c)} = excluded.${q(c)}`).join(', ')}` : '';
         let after = -Number.MAX_SAFE_INTEGER, copied = 0;
         for (;;) {
           const rows = src.prepare(`SELECT rowid AS __rowid, * FROM ${q(t)} WHERE rowid > ? ORDER BY rowid LIMIT ${PAGE}`).all(after);
@@ -79,7 +87,7 @@ export async function migrate({ from, to, schema, log = console.log }) {
           const values = [];
           const tuples = rows.map(r => `(${cols.map(c => { values.push(toPg(r[c])); return '$' + values.length; }).join(', ')})`);
           try {
-            await client.query(`INSERT INTO ${q(t)} (${cols.map(q).join(', ')}) VALUES ${tuples.join(', ')}`, values);
+            await client.query(`INSERT INTO ${q(t)} (${cols.map(q).join(', ')}) VALUES ${tuples.join(', ')}${onConflict}`, values);
           } catch (e) { throw new Error(`搬 ${t} 失敗（第 ${copied + 1}～${copied + rows.length} 筆附近）：${e.message}`); }
           copied += rows.length;
         }

@@ -11,13 +11,13 @@ import assert from 'node:assert';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/core.js';
-import { openNodeDb } from '../src/db-node.js';
+import { openTestDb } from './test-db.js';
 import { dbStorage } from '../src/storage-db.js';
 import { migrateNode } from '../src/migrations.js';
 import { hashOf } from './test-token.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-member-'));
-const db = openNodeDb(path.join(dataDir, 'switch.db'));
+const db = await openTestDb(path.join(dataDir, 'switch.db'));
 const mk = () => createApp({ db, storage: dbStorage(db), docText: '', config: { openJoin: '1', rateLimitPerMin: '100000', teamCacheMs: '0', authFailLimit: '1000', joinLimitPerHour: '100000' } });
 let app = mk();
 const call = async (token, p, method = 'GET', body) => {
@@ -60,6 +60,8 @@ try {
   assert.equal((await call(boss.token, '/api/me')).status, 401, '產生新的之後舊登入碼失效');
   assert.equal((await call(null, '/api/auth/code', 'POST', { code })).status, 200, '新登入碼可以登入網頁');
   let bossTok = code;
+  const bossDevice = (await pwLogin('boss.lin', 'longpassword1')).body.token;
+  assert.equal((await call(bossDevice, '/api/auth/reauth', 'POST', { password: 'longpassword1' })).status, 200);
   console.log('✓ 只存雜湊、原文只給一次');
 
   // ---------- 2. 舊資料（原文） ----------
@@ -85,9 +87,13 @@ try {
   const mcode = (await call(mdev, '/api/me/login-code', 'POST')).body.code;
   assert.equal((await call(mdev, `/api/participants/${B}/disable`, 'POST')).status, 403, '不是管理員不能停用');
   assert.equal((await call(bossTok, `/api/participants/${B}/disable`, 'POST')).status, 400, '不能停用自己');
-  const d = await call(bossTok, `/api/participants/${M}/disable`, 'POST');
+  assert.equal((await call(bossTok, `/api/participants/${M}/disable`, 'POST')).body.error.code, 'DEVICE_REQUIRED');
+  const d = await call(bossDevice, `/api/participants/${M}/disable`, 'POST');
   assert.equal(d.status, 200, JSON.stringify(d.body)); assert.equal(d.body.revokedAiTokens, 1);
   assert.equal(d.body.participant.disabled, true, '標已停用');
+  assert.deepEqual((await call(bossDevice, '/api/audit-log?action=account.disable')).body.items.map(({ actorId, targetId, detail }) => ({ actorId, targetId, detail })), [
+    { actorId: B, targetId: M, detail: {} },
+  ]);
   assert.equal((await call(mdev, '/api/me')).status, 401, '裝置登出');
   assert.equal((await call(mcode, '/api/me')).status, 401, '登入碼作廢');
   assert.equal((await call(null, '/api/auth/code', 'POST', { code: mcode })).status >= 400, true, '登入碼不能登入網頁');
@@ -99,6 +105,9 @@ try {
   assert.equal((await call(aiTok, '/api/participants/disabled')).status, 403, '只有管理員看得到已停用名單');
   const en = await call(bossTok, `/api/participants/${M}/enable`, 'POST');
   assert.equal(en.status, 200); assert.equal(en.body.participant.disabled, undefined);
+  assert.deepEqual((await call(bossDevice, '/api/audit-log?action=account.enable')).body.items.map(({ actorId, targetId, detail }) => ({ actorId, targetId, detail })), [
+    { actorId: B, targetId: M, detail: {} },
+  ]);
   assert.equal((await call(mdev, '/api/me')).status, 401, '恢復後舊裝置照樣登出（要重新登入）');
   const mdev2 = (await pwLogin('chen.dw', 'longpassword2')).body.token;
   assert.equal((await call(mdev2, '/api/me')).status, 200, '恢復後帳號密碼能登入');
@@ -108,11 +117,11 @@ try {
   console.log('✓ 停用：所有登入方式失效；恢復後重新登入、AI 重發');
 
   // ---------- 4. 管理員明確標記 ----------
-  const adminName = async tok => (await call(tok, '/api/projects')).body;
   assert.equal(Number((await db.get('SELECT is_admin FROM participants WHERE id = ?', B)).is_admin), 1, '第一位是管理員');
   assert.equal((await call(mdev2, '/api/admin/transfer', 'POST', { toId: M })).status, 403, '不是管理員不能交');
   assert.equal((await call(bossTok, '/api/admin/transfer', 'POST', { toId: ai.participantId })).status, 404, '不能交給 AI');
-  const tr = await call(bossTok, '/api/admin/transfer', 'POST', { toId: M });
+  assert.equal((await call(bossTok, '/api/admin/transfer', 'POST', { toId: M })).body.error.code, 'DEVICE_REQUIRED');
+  const tr = await call(bossDevice, '/api/admin/transfer', 'POST', { toId: M });
   assert.equal(tr.status, 200); assert.equal(tr.body.adminName, '陳大文');
   assert.equal((await call(bossTok, `/api/participants/${M}/disable`, 'POST')).status, 403, '交出去後原本的管理員不能再管');
   assert.equal((await call(mdev2, '/api/participants/disabled')).status, 200, '新的管理員可以');
@@ -122,41 +131,43 @@ try {
   app = mk();
   assert.equal((await call(mdev2, '/api/participants/disabled')).status, 200, '不再看誰最早加入');
   assert.equal((await call(bossTok, '/api/participants/disabled')).status, 403);
-  void adminName;
+  const adminRoles = async id => {
+    const row = await db.get('SELECT is_admin, platform_role FROM participants WHERE id = ?', id);
+    return [Number(row.is_admin), row.platform_role];
+  };
+  assert.deepEqual(await adminRoles(B), [0, 'none']);
+  assert.deepEqual(await adminRoles(M), [1, 'admin']);
+  const audit = await db.get("SELECT actor_id, target_id FROM audit_log WHERE action = 'admin.transfer'");
+  assert.deepEqual([audit.actor_id, audit.target_id], [B, M]);
+  const colleague = (await call(null, '/api/join', 'POST', { name: '工作區接任者' })).body.participant.participantId;
+  assert.equal((await call(mdev2, '/api/auth/reauth', 'POST', { password: 'longpassword2' })).status, 200);
+  assert.equal((await call(mdev2, '/api/participants/' + B + '/workspace-role', 'PUT', { role: 'admin' })).status, 200);
+  assert.equal((await call(bossDevice, '/api/admin/transfer', 'POST', { toId: colleague })).status, 200);
+  assert.deepEqual(await adminRoles(colleague), [1, 'none'], '工作區管理員只移交自己的層級');
+  assert.deepEqual(await adminRoles(M), [1, 'admin'], '另一位管理員的權限保持原狀');
   console.log('✓ 管理員是明確標記、可以交給別人');
 
   // 舊資料庫升級：001 把原本的管理員（最早加入的人類）標起來
   {
-    // 1.0 的結構＝現在的 schema.sql 拿掉每個升級檔 ADD COLUMN 加的欄位；之後的升級加欄位不用再回來改這裡
+    // v1.0.0 已含 001 的唯一新增欄位。從發布版移除它，重建 001 之前的舊庫。
+    const released = fs.readFileSync(new URL('./fixtures/schema-v1.0.0.sql', import.meta.url), 'utf8');
+    const OLD = released.replace(/^  is_admin INTEGER[^\n]*\n/m, '');
+    assert.notEqual(OLD, released);
+    assert.ok(!OLD.includes('is_admin'), '測試從沒有管理員標記的舊庫升級');
     const migDir = new URL('../migrations/', import.meta.url);
-    const added = fs.readdirSync(migDir).filter(n => /^\d+_.*\.sql$/.test(n)).sort()
-      .flatMap(n => [...fs.readFileSync(new URL(n, migDir), 'utf8').matchAll(/ALTER TABLE\s+(\w+)\s+ADD COLUMN\s+(\w+)/gi)].map(m => [n, m[1], m[2]]));
-    assert.ok(added.length >= 18, '讀到升級檔加的欄位：' + added.length);
-    let OLD = fs.readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8');
-    for (const [file, table, col] of added) {
-      const block = new RegExp(`(CREATE TABLE IF NOT EXISTS ${table} \\()([\\s\\S]*?)(\\n\\);)`);
-      assert.ok(block.test(OLD), `schema.sql 找不到 ${table}（${file}）`);
-      OLD = OLD.replace(block, (all, head, body, tail) => {
-        const lines = body.split('\n');
-        const i = lines.findIndex(l => new RegExp(`^\\s*${col}\\s`).test(l));
-        assert.ok(i >= 0, `schema.sql 的 ${table} 找不到 ${col}（${file}）`);
-        lines.splice(i, 1);
-        const last = lines.findLastIndex(l => l.trim() && !l.trim().startsWith('--'));
-        lines[last] = lines[last].replace(/,(\s*(--.*)?)$/, '$1'); // 拿掉的是最後一欄：前一欄的逗號也拿掉
-        return head + lines.join('\n') + tail;
-      });
-    }
-    assert.ok(!OLD.includes('is_admin'), '1.0 的結構沒有 is_admin');
     const odb = new DatabaseSync(path.join(dataDir, 'old.db'));
-    odb.exec(OLD);
-    const ins = odb.prepare("INSERT INTO participants (id, kind, name, code, token, created_at, updated_at) VALUES (?, 'human', ?, ?, ?, ?, ?)");
-    ins.run('p_late', '後來的人', 'AAA2', 'tok-late', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z');
-    ins.run('p_first', '最早的人', 'AAA1', 'tok-first', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
-    const r = migrateNode(odb, { schema: fs.readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8'), dir: fileURLToPath(new URL('../migrations/', import.meta.url)) });
-    assert.ok(r.applied.includes('001_admin_flag.sql'), JSON.stringify(r));
-    for (const [file] of added) assert.ok(r.applied.includes(file), file + ' 有套用：' + JSON.stringify(r));
-    assert.deepEqual(odb.prepare('SELECT id FROM participants WHERE is_admin = 1').all().map(x => x.id), ['p_first'], '升級後原本的管理員有標記');
-    odb.close();
+    try {
+      odb.exec(OLD);
+      const ins = odb.prepare("INSERT INTO participants (id, kind, name, code, token, created_at, updated_at) VALUES (?, 'human', ?, ?, ?, ?, ?)");
+      ins.run('p_late', '後來的人', 'AAA2', 'tok-late', '2026-02-01T00:00:00Z', '2026-02-01T00:00:00Z');
+      ins.run('p_first', '最早的人', 'AAA1', 'tok-first', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+      const r = migrateNode(odb, { schema: fs.readFileSync(new URL('../src/schema.sql', import.meta.url), 'utf8'), dir: fileURLToPath(new URL('../migrations/', import.meta.url)) });
+      assert.ok(r.applied.includes('001_admin_flag.sql'), JSON.stringify(r));
+      assert.deepEqual(r.applied, fs.readdirSync(migDir).filter(name => /^\d+_.*\.sql$/.test(name)).sort());
+      assert.deepEqual(odb.prepare('SELECT id FROM participants WHERE is_admin = 1').all().map(x => x.id), ['p_first'], '升級後原本的管理員有標記');
+    } finally {
+      odb.close();
+    }
   }
   console.log('✓ 舊資料庫升級標出管理員');
   console.log('member-admin-test：全部通過');

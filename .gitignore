@@ -7,6 +7,10 @@ data/
 .wrangler/
 state.json
 
+# React 版建置產物與畫面測試輸出
+dist/
+web/test-results/
+
 # 部署時產生（npm run deploy／npm run releases），打包進 Worker
 generated/
 

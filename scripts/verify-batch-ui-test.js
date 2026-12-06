@@ -77,12 +77,12 @@ try {
     const v = [await toVerify(`${tag} 報價單匯出加上幣別欄`), await toVerify(`${tag} 匯出檔名加日期`), await toVerify(`${tag} 匯出加總列`)];
     await login(liu.token, '/p/main/inbox');
     await until(() => js("!!document.querySelector('.ver-batch')?.getClientRects().length"), 15000, 'A 等你驗收');
-    assert.equal(await text('.ver-batch'), '全選 已選 0 張 驗收通過（0）', `A ${tag} 批次列`);
+    assert.equal(await text('.ver-batch'), '全選 已選 0 張 驗收通過 0', `A ${tag} 批次列`);
     assert.equal(await js("document.querySelector('[data-ver-batch]').disabled"), true, `A ${tag} 沒勾不能按`);
     assert.ok(await js("getComputedStyle(document.querySelector('[data-ver-batch]')).backgroundColor !== 'rgba(0, 0, 0, 0)' && document.querySelector('[data-ver-batch]').classList.contains('primary')"), `A ${tag} 驗收通過（N）是藍色實心`);
     assert.ok(await js("(() => { const bar = document.querySelector('.ver-batch'), go = bar.querySelector('[data-ver-batch]'), all = bar.querySelector('[data-ver-all]'); return go.getBoundingClientRect().left > all.getBoundingClientRect().right; })()"), `A ${tag} 全選在左、驗收通過在右`);
     for (const c of v.slice(0, 2)) await click(`[data-ver-check="${c.cardId}"]`);
-    await until(async () => (await text('.ver-batch')) === '全選 已選 2 張 驗收通過（2）', 5000, 'A 勾兩張');
+    await until(async () => (await text('.ver-batch')) === '全選 已選 2 張 驗收通過 2', 5000, 'A 勾兩張');
     assert.ok(await js("(() => { const b = getComputedStyle(document.querySelector('[data-ver-batch]')); return b.color !== b.backgroundColor && b.color === 'rgb(255, 255, 255)'; })()"), `A ${tag} 驗收通過（N）白字看得見`);
     assert.ok(await js("(() => { const bar = document.querySelector('.ver-batch').getBoundingClientRect(), go = document.querySelector('[data-ver-batch]').getBoundingClientRect(); return bar.right - go.right < 24; })()"), `A ${tag} 驗收通過（N）靠右`);
     if (w < 700) assert.ok(await js(`(() => { const r = document.querySelector('[data-ver-row="${v[0].cardId}"]'), c = r.querySelector('.sugg-check').getBoundingClientRect(), m = r.querySelector('.sugg-main').getBoundingClientRect(); return Math.abs(c.top - m.top) < 24; })()`), `A ${tag} 手機勾選框跟標題同一行`);

@@ -152,11 +152,11 @@ try {
     await until(() => js("document.querySelectorAll('[data-kb-pick]').length >= 6"), 8000, 'E leader 有勾選框');
     assert.equal(await js("[...document.querySelectorAll('#files-list > p.muted.small')].some(p => p.textContent === '專案文件只存檔，AI 不會整理、也搜不到內容；要讓 AI 讀懂，請加入知識庫。')"), true, 'E 頁頂小字');
     const tags = await J("[...document.querySelectorAll('.doc-row')].filter(r => r.querySelector('.kb-tag')).map(r => r.querySelector('.file-name').firstChild.textContent.trim()).sort()");
-    assert.deepEqual(tags, ['2025 年度公告.md', '差旅補充說明.md', '部署筆記.txt', '雲杉員工手冊.md', '雲杉員工手冊.md'].sort(), `E ${tag} 在知識庫的標 📚：` + JSON.stringify(tags));
-    assert.equal(await js("document.querySelector('.doc-row .kb-tag').title"), '這份在知識庫裡，會被整理、被搜尋', 'E 📚 滑過說明');
+    assert.deepEqual(tags, ['2025 年度公告.md', '差旅補充說明.md', '部署筆記.txt', '雲杉員工手冊.md', '雲杉員工手冊.md'].sort(), `E ${tag} 在知識庫的標 ：` + JSON.stringify(tags));
+    assert.equal(await js("document.querySelector('.doc-row .kb-tag').title"), '這份在知識庫裡，會被整理、被搜尋', 'E 滑過說明');
     await pick(['報帳流程.md', '部署筆記.txt']);
     await until(() => js("!document.querySelector('.kb-selbar').hidden"), 5000, 'E 底部浮出');
-    assert.equal(await text('.kb-selbar'), '已選 2 份 取消 移出知識庫（1） 📚 加入知識庫（1）', 'E 底部列：勾的裡面有哪種才出現哪顆');
+    assert.equal(await text('.kb-selbar'), '已選 2 份 取消 移出知識庫（1） 加入知識庫（1）', 'E 底部列：勾的裡面有哪種才出現哪顆');
     assert.ok(!(await hscroll()), `F ${tag} 專案文件不橫向捲動`);
     await shot(`11-${tag}-專案文件-勾選2份`);
     await js("(() => { const w = document.querySelector('#page-work') || document.scrollingElement; w.scrollTop = w.scrollHeight; window.scrollTo(0, document.body.scrollHeight); return true; })()");
@@ -196,7 +196,7 @@ try {
   await until(() => js("document.querySelectorAll('[data-kb-pick]').length >= 6"), 8000, '一般成員文件列');
   await pick(['報帳流程.md']);
   await until(() => js("!document.querySelector('.kb-selbar').hidden"), 5000, 'E 一般成員底部列');
-  assert.equal(await text('.kb-selbar'), '已選 1 份 只有 leader 或管理員能把文件加入知識庫。想加的話，在群組跟 leader 說。 取消', 'E 一般成員沒有加入／移出');
+  assert.equal(await text('.kb-selbar'), '已選 1 份 只有專案負責人或管理員能把文件加入知識庫。想加的話，在群組跟專案負責人說。 取消', 'E 一般成員沒有加入／移出');
   await shot('14-電腦1280-專案文件-一般成員勾選');
 
   console.log('kb-pages-ui-test：全部通過（整理 AI 設定、目錄、搜尋知識頁、知識頁、已通知 leader、退回、可能過時、請 AI 更新、加入／移出知識庫、來源已移出、1280／375 不橫向捲動）');
