@@ -6,6 +6,7 @@
 import { ModelError, classifyHost } from './cloud-ai.js';
 import { autoState, resetsOf } from './flow-v2.js';
 import { captureDeliveryResponse, deliveryMask, deliveryRequest, deliveryStore, renderDeliveryJson, RETENTION_MS } from './flow-deliveries.js';
+import { BUILTIN_CONNECTION_TEMPLATES, expandTemplateUrl, readTemplateUrl, templateSlots } from './flow-connection-templates.js';
 import { CARD_TYPES, NOTE } from './cards.js';
 
 const MIN = 60_000, RETRY_MS = 10 * MIN, TIMEOUT_MS = 10_000, OFFLINE_MS = 3 * MIN, MAX_CONNS = 20, MAX_SCRIPTS = 20, BATCH = 10, CLAIM_EXTRA_MS = 2 * MIN;
@@ -83,7 +84,7 @@ export function checkFlowUrl(raw, net = 'cloud') {
 }
 export const hasExt = flow => !!flow?.steps?.some(s => s.hooks?.length || s.auto);
 
-export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt, decrypt, sign, extFetch, guard, net = 'cloud', testOrigin = '', background, createMessage, peopleMap, projectsOf, isManager, roIn, roleNamesIn, cardKey, requireLauncher, sha256, randId, newToken, knownProject, ready, ApiError, invalid, readJson, nowIso }) {
+export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt, decrypt, sign, extFetch, guard, net = 'cloud', testOrigin = '', background, createMessage, peopleMap, projectsOf, isManager, isAdmin, roIn, roleNamesIn, cardKey, requireLauncher, sha256, randId, newToken, knownProject, ready, ApiError, invalid, readJson, nowIso }) {
   const deliveries = deliveryStore(db);
   const human = me => { if (me?.kind !== 'human') throw new ApiError(403, 'HUMAN_ONLY', '連線、腳本、開關只有專案負責人能在網頁設，AI 不能動；需要新的連線就發 [需確認] 請專案負責人加'); };
   const extOf = async pj => ({ on: false, sendTitle: false, failTo: null, conns: [], ...(await getJson(settingKey(pj)) || {}) });
@@ -95,6 +96,9 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     if (roIn(me, pj) || !await isManager(ctx, me, pj)) throw new ApiError(403, 'FORBIDDEN', '只有專案負責人能設定連線');
   }
   const pjOf = params => decodeURIComponent(params.id);
+  const templateKey = pj => pj === null ? 'flowExtTemplates' : 'flowExtTemplates:' + pj;
+  const storedTemplates = async pj => await getJson(templateKey(pj)) || [];
+  const templatesOf = async pj => [...BUILTIN_CONNECTION_TEMPLATES, ...await storedTemplates(null), ...await storedTemplates(pj)];
 
   // ---- 網址：https、擋內網與 metadata、擋平台自己；試用站可以放行一個本機接收端 ----
   const isTest = u => { try { return !!testOrigin && new URL(u).origin === testOrigin; } catch { return false; } };
@@ -104,6 +108,12 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     if (!r.ok) return r;
     if (base && new URL(r.url).hostname === new URL(base).hostname) return { ok: false, code: 'SELF_URL', error: '不能連到這個平台自己' };
     return r;
+  }
+  function secureTemplateUrl(raw, base) {
+    const r = checkFlowUrl(raw, 'strict');
+    if (!r.ok) return r;
+    return base && new URL(r.url).hostname === new URL(base).hostname
+      ? { ok: false, code: 'SELF_URL', error: '不能連到這個平台自己' } : r;
   }
   // 回應當純資料，記錄與預覽都只用已遮蔽的內容。
   async function post(conn, base, payload, runId, expectedTarget = null) {
@@ -205,19 +215,22 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
   async function view(ctx, me, pj) {
     await ready();
     const x = await extOf(pj), can = me.kind === 'human' && !roIn(me, pj) && await isManager(ctx, me, pj), st = await getJson(statKey(pj)) || {}, people = can ? await peopleMap(ctx) : null;
-    // 一般成員只看名稱、類型、什麼時候用、狀態（送不出去只寫已通知管理員）；看不到暫停的、主機、金鑰、標頭、內容
+    const templates = can ? await templatesOf(pj) : [];
+    // PLAT-582：一般成員只看名稱、類型、什麼時候用、狀態（送不出去只寫已通知管理員）；看不到暫停的、主機、金鑰、標頭、內容
     const stat = (c, full) => { const t = st[c.id]; return !t ? { state: 'new' } : { state: t.ok ? 'ok' : 'fail', at: new Date(t.at).toISOString(), today: t.day === day() ? t.n : 0, ...(t.ok || !full ? {} : { error: t.err || '' }) }; };
     const conns = await Promise.all(x.conns.filter(c => can || !isOff(c)).map(async c => {
       const a = authOf(c), common = { id: c.id, name: c.name, ...(c.kind ? { kind: c.kind } : {}), events: c.events || [], subscriptions: c.subscriptions || [], enabled: !isOff(c), status: stat(c, can) };
       if (!can) return { ...common, insecure: !!c.insecure };
+      const current = templates.find(t => t.id === c.template?.id);
       const urlHint = c.urlEnc ? maskUrl(await decrypt(c.urlEnc).catch(() => '')) : '';
-      return { ...common, insecure: !!c.insecure, host: c.host, ...(urlHint ? { urlHint } : {}), method: c.method || 'POST', auth: { type: a.type, ...(a.user ? { user: a.user } : {}), ...(a.header ? { header: a.header } : {}), hasSecret: !!a.secretEnc, ...(a.last4 ? { last4: a.last4 } : {}) },
+      return { ...common, ...(c.template ? { template: c.template, templateUpdated: !!current && current.revision > c.template.revision } : {}), insecure: !!c.insecure, host: c.host, ...(urlHint ? { urlHint } : {}), method: c.method || 'POST', auth: { type: a.type, ...(a.user ? { user: a.user } : {}), ...(a.header ? { header: a.header } : {}), hasSecret: !!a.secretEnc, ...(a.last4 ? { last4: a.last4 } : {}) },
         headers: (c.headers || []).map(h => ({ name: h.name })), ...(c.body ? { body: c.body } : {}),
         cardTypes: c.cardTypes || [], retry: c.retry ?? 2, timeoutSec: (c.timeoutMs || TIMEOUT_MS) / 1000, autoPause: !!c.autoPause,
         ...(isOff(c) && (c.offBy || c.offAuto) ? { paused: { by: people.get(c.offBy)?.name || '', at: c.offAt, ...(c.offAuto ? { auto: true } : {}) } } : {}),
         hasKey: a.type === 'bearer' && !!a.secretEnc, ...(a.type === 'bearer' && a.last4 ? { keyLast4: a.last4 } : {}) }; // hasKey、keyLast4：575 的舊欄位
     }));
-    return { on: x.on, sendTitle: x.sendTitle, failTo: x.failTo, allowPrivate: !!FLOW_NETS[net]?.lan, canManage: can, fields: FLOW_FIELDS, projectEvents: PROJECT_EVENTS, cardTypes: CARD_TYPES, connections: conns, scripts: await scriptsOf(ctx, pj) };
+    const templateViews = templates.map(t => ({ ...t, slots: templateSlots(t.url), usedBy: conns.filter(c => c.template?.id === t.id).map(({ id, name }) => ({ id, name })) }));
+    return { on: x.on, sendTitle: x.sendTitle, failTo: x.failTo, allowPrivate: !!FLOW_NETS[net]?.lan, canManage: can, ...(can ? { templates: templateViews } : {}), fields: FLOW_FIELDS, projectEvents: PROJECT_EVENTS, cardTypes: CARD_TYPES, connections: conns, scripts: await scriptsOf(ctx, pj) };
   }
   const save = (pj, x, base) => setJson(settingKey(pj), { ...x, ...(base ? { base } : {}) });
   const event = (pj, me, line) => db.run('INSERT INTO project_events (project_id, at, actor_id, text) VALUES (?,?,?,?)', pj, nowIso(), me.id, line.slice(0, 300));
@@ -232,7 +245,27 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
   // http：內容和金鑰會明文傳送，畫面要人確認過才收
   const httpIn = (chk, b) => { if (chk.insecure && b.allowHttp !== true) throw new ApiError(400, 'HTTP_CONFIRM', 'http 的內容和金鑰會明文傳送，確認後再存（allowHttp）'); };
   const keyIn = v => { const k = text(v, 2001); if (k.length > 2000 || /[^\x21-\x7e]/.test(k)) throw invalid('金鑰最多 2000 字，只能是英數與符號、不能有空白'); return k; };
-  // 新增、修改、測試共用。prev＝修改前；主機換了（或改成 http），沒重填的秘密不帶過去
+  function bodyIn(y, kind) {
+    if (y === null) return null;
+    if (y?.mode === 'fields') {
+      if (!Array.isArray(y.fields) || !y.fields.every(f => FLOW_FIELDS.includes(f))) throw invalid('欄位只能是 ' + FLOW_FIELDS.join('、'));
+      return { mode: 'fields', fields: FLOW_FIELDS.filter(f => y.fields.includes(f)) };
+    }
+    const t = typeof y?.text === 'string' ? y.text.trim() : '';
+    if (y?.mode === 'text') {
+      if (kind === 'act') throw invalid('請它做事的連線要送欄位（對方要讀得懂），不能只送一行文字');
+      if (!t || t.length > 500) throw invalid('一行文字 1～500 字');
+    } else if (y?.mode === 'json') {
+      if (!t || new TextEncoder().encode(t).length > 8192) throw invalid('JSON 範本上限 8 KB');
+    } else throw invalid('body.mode 只能是 fields、text 或 json');
+    const bad = checkTemplate(t);
+    if (bad) throw invalid(bad);
+    if (y.mode === 'json') {
+      try { renderDeliveryJson(t, {}); } catch { throw invalid('不是合法的 JSON 物件，請檢查括號、引號與逗號'); }
+    }
+    return { mode: y.mode, text: t };
+  }
+  // PLAT-582：新增、修改、測試共用。prev＝修改前；主機換了（或改成 http），沒重填的秘密不帶過去
   async function connIn(x, b, prev, base, test = false) {
     const c = prev ? structuredClone(prev) : { id: randId('con') };
     if (!test || b.name !== undefined) c.name = test ? text(b.name, 40) : nameIn(x, b.name ?? prev?.name, c.id);
@@ -308,26 +341,129 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
       }).filter(e => { const k = `${e.flow || ''}|${e.step}|${e.ev}`; return !seen.has(k) && seen.add(k); });
     }
     if (b.body !== undefined) {
-      const y = b.body;
-      if (y === null) delete c.body;
-      else if (y?.mode === 'fields') { if (!Array.isArray(y.fields) || !y.fields.every(f => FLOW_FIELDS.includes(f))) throw invalid('欄位只能是 ' + FLOW_FIELDS.join('、')); c.body = { mode: 'fields', fields: FLOW_FIELDS.filter(f => y.fields.includes(f)) }; }
-      else if (y?.mode === 'text') {
-        const t = typeof y.text === 'string' ? y.text.trim() : '';
-        if (!t || t.length > 500) throw invalid('一行文字 1～500 字');
-        const bad = checkTemplate(t); if (bad) throw invalid(bad);
-        c.body = { mode: 'text', text: t };
-      } else if (y?.mode === 'json') {
-        const t = typeof y.text === 'string' ? y.text.trim() : '';
-        if (!t || new TextEncoder().encode(t).length > 8192) throw invalid('JSON 範本上限 8 KB');
-        const bad = checkTemplate(t); if (bad) throw invalid(bad);
-        try { renderDeliveryJson(t, {}); } catch { throw invalid('不是合法的 JSON 物件，請檢查括號、引號與逗號'); }
-        c.body = { mode: 'json', text: t };
-      } else throw invalid('body.mode 只能是 fields、text 或 json');
+      const body = bodyIn(b.body, c.kind);
+      if (body === null) delete c.body;
+      else c.body = body;
     }
     if (c.body?.mode === 'text' && c.kind === 'act') throw invalid('請它做事的連線要送欄位（對方要讀得懂），不能只送一行文字');
     return c;
   }
   const sample = { id: 'run_test', type: 'test', card: 'DEMO-1', step: '開發', event: 'done', status: '進行中', link: '', at: '', title: '（範例）登入頁加上忘記密碼', owner: '小美', doer: '小明' };
+  async function templateConn(pj, me, x, b, prev, base, test = false) {
+    if (!b.templateId) {
+      const t = prev?.template;
+      if (t) {
+        if (t.url && b.url !== undefined) throw invalid('範本固定的網址可用「換新版」更新');
+        if (b.url !== undefined) {
+          const checked = secureTemplateUrl(b.url, base);
+          if (!checked.ok) badUrl(checked);
+        }
+        if (t.kind !== 'any' && b.kind !== undefined && b.kind !== t.kind) throw invalid('用途由範本指定');
+        if (t.auth !== 'any' && b.auth !== undefined && (b.auth?.type !== t.auth || t.header && b.auth.header !== undefined && b.auth.header !== t.header)) throw invalid('驗證方式由範本指定');
+        if (!t.allowBodyEdit && b.body !== undefined && JSON.stringify(bodyIn(b.body, prev.kind)) !== JSON.stringify(prev.body)) throw invalid('送出內容由範本指定');
+      }
+      return { conn: await connIn(x, b, prev, base, test) };
+    }
+    const t = (await templatesOf(pj)).find(y => y.id === b.templateId);
+    if (!t) throw invalid('找不到這個連線範本');
+    if (b.templateRevision !== t.revision) throw new ApiError(409, 'TEMPLATE_CHANGED', '範本已有新版，請重新開啟');
+    if (prev && (prev.template?.id !== t.id || prev.template.revision >= t.revision)) throw invalid('只能換成本連線範本的新版');
+    if (b.url !== undefined && t.url) throw invalid('範本固定的網址請填寫格');
+    let url;
+    try { url = t.url ? expandTemplateUrl(t.url, b.templateValues) : b.url; } catch (e) { throw invalid(e.message); }
+    const checked = secureTemplateUrl(url, base);
+    if (!checked.ok) badUrl(checked);
+    const auth = t.auth === 'any' ? b.auth : { ...b.auth, type: t.auth, ...(t.header ? { header: t.header } : {}) };
+    const kind = t.kind === 'any' ? (KINDS.includes(b.kind) ? b.kind : 'notify') : t.kind;
+    const body = t.allowBodyEdit && b.body !== undefined ? b.body : t.body;
+    const input = { ...b, url: checked.url, auth, kind, body };
+    const conn = await connIn(x, input, prev, base, test);
+    conn.template = t;
+    if (!prev) return { conn };
+    // Proof binds the successful test to the exact outgoing configuration and prior version.
+    const digest = await sign('template-test|' + JSON.stringify([pj, me.id, prev.id, prev.template.revision, t.id, t.revision,
+      checked.url, kind, conn.method || 'POST', conn.body, auth?.type, auth?.user, auth?.header, auth?.secret,
+      authOf(prev).secretEnc, input.headers, prev.headers]));
+    if (!test && b.templateTest !== digest) throw new ApiError(409, 'TEMPLATE_TEST_REQUIRED', '換範本前要用這份設定重新測試成功');
+    return { conn, digest };
+  }
+
+  async function templateUsage(pj) {
+    if (pj !== null) return (await extOf(pj)).conns;
+    const rows = await db.all("SELECT value FROM app_settings WHERE key >= 'flowExt:' AND key < 'flowExt;'");
+    return rows.flatMap(row => parse(row.value).conns || []);
+  }
+  async function templateList(pj) {
+    const usage = await templateUsage(pj);
+    // 全平台清單連內建的一起列（只能複製）
+    const list = [...await storedTemplates(pj), ...(pj ? [] : BUILTIN_CONNECTION_TEMPLATES)];
+    return { items: list.map(t => ({ ...t, usedBy: usage.filter(c => c.template?.id === t.id).map(({ id, name }) => ({ id, name })) })) };
+  }
+  async function editTemplate(pj, id, b, me, base) {
+    const list = await storedTemplates(pj), prev = id && list.find(t => t.id === id);
+    if (id && !prev) throw new ApiError(404, 'NOT_FOUND', '找不到可修改的範本');
+    if (prev && b.revision !== prev.revision) throw new ApiError(409, 'TEMPLATE_CHANGED', '範本已有新版，請重新開啟');
+    const name = text(b.name, 41);
+    if (!name || name.length > 40 || list.some(t => t.id !== id && t.name === name)) throw invalid('範本名稱須為 1～40 字，不能重複');
+    if (!prev && list.length >= 20) throw invalid('最多 20 個自訂範本');
+    if (![...KINDS, 'any'].includes(b.kind) || !AUTHS.includes(b.auth)) throw invalid('請選用途與驗證方式');
+    if (b.secret !== undefined || b.headers !== undefined || b.password !== undefined || b.key !== undefined) throw invalid('範本不能存金鑰、密碼或標頭值');
+    const header = b.auth === 'header' ? text(b.header, 65) : '';
+    if (b.auth === 'header' && (!HEADER_NAME.test(header) || reservedHeader(header.toLowerCase()))) throw invalid('請填可自訂的標頭名稱');
+    const url = readTemplateUrl(b.url, value => secureTemplateUrl(value, base), invalid);
+    const body = bodyIn(b.body, b.kind === 'any' ? 'act' : b.kind);
+    if (!body) throw invalid('請選預設送出內容');
+    const saved = { id: prev?.id || randId('tpl'), revision: (prev?.revision || 0) + 1, name, scope: pj === null ? 'platform' : 'project',
+      ...url, kind: b.kind, auth: b.auth, ...(header ? { header } : {}), body, allowBodyEdit: b.allowBodyEdit === true };
+    await setJson(templateKey(pj), prev ? list.map(t => t.id === id ? saved : t) : [...list, saved]);
+    await event(pj ?? 'all', me, `${me.name} ${prev ? '修改' : '新增'}連線範本「${name}」`);
+    return saved;
+  }
+  async function removeTemplate(pj, id, me) {
+    const list = await storedTemplates(pj), found = list.find(t => t.id === id);
+    if (!found) throw new ApiError(404, 'NOT_FOUND', '找不到可刪除的範本');
+    const count = (await templateUsage(pj)).filter(c => c.template?.id === id).length;
+    if (count) throw new ApiError(409, 'TEMPLATE_IN_USE', `還有 ${count} 條連線在用`);
+    await setJson(templateKey(pj), list.filter(t => t.id !== id));
+    await event(pj ?? 'all', me, `${me.name} 刪除連線範本「${found.name}」`);
+    return { removed: id };
+  }
+  async function managePlatformTemplates(ctx, me) {
+    await ready();
+    human(me);
+    if (!await isAdmin(ctx, me)) throw new ApiError(403, 'FORBIDDEN', '只有平台管理員能設定全平台範本');
+  }
+  route('GET', '/api/flow-ext/templates', async ({ ctx, me }) => {
+    await managePlatformTemplates(ctx, me);
+    return templateList(null);
+  });
+  route('POST', '/api/flow-ext/templates', async ({ ctx, me, req, base }) => {
+    await managePlatformTemplates(ctx, me);
+    return editTemplate(null, null, await readJson(req), me, base);
+  });
+  route('PUT', '/api/flow-ext/templates/:templateId', async ({ ctx, me, params, req, base }) => {
+    await managePlatformTemplates(ctx, me);
+    return editTemplate(null, params.templateId, await readJson(req), me, base);
+  });
+  route('DELETE', '/api/flow-ext/templates/:templateId', async ({ ctx, me, params }) => {
+    await managePlatformTemplates(ctx, me);
+    return removeTemplate(null, params.templateId, me);
+  });
+  route('POST', '/api/projects/:id/flow-ext/templates', async ({ ctx, me, params, req, base }) => {
+    const pj = pjOf(params);
+    await manage(ctx, me, pj);
+    return editTemplate(pj, null, await readJson(req), me, base);
+  });
+  route('PUT', '/api/projects/:id/flow-ext/templates/:templateId', async ({ ctx, me, params, req, base }) => {
+    const pj = pjOf(params);
+    await manage(ctx, me, pj);
+    return editTemplate(pj, params.templateId, await readJson(req), me, base);
+  });
+  route('DELETE', '/api/projects/:id/flow-ext/templates/:templateId', async ({ ctx, me, params }) => {
+    const pj = pjOf(params);
+    await manage(ctx, me, pj);
+    return removeTemplate(pj, params.templateId, me);
+  });
   async function testConn(pj, c, base, persist) {
     const now = Date.now(), id = persist ? randId('dlv') : 'run_test';
     const out = await sendPayload(c, base, { ...sample, id, link: `${base}/#card/DEMO-1`, at: nowIso() }, id);
@@ -366,7 +502,8 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     await manage(ctx, me, pj);
     const b = await readJson(req), x = await extOf(pj);
     if (x.conns.length >= MAX_CONNS) throw invalid(`一個專案最多 ${MAX_CONNS} 條連線`);
-    const c = Object.assign(await connIn(x, b, null, base), { by: me.id, at: nowIso() });
+    const { conn: c } = await templateConn(pj, me, x, b, null, base);
+    Object.assign(c, { by: me.id, at: nowIso() });
     x.conns = [...x.conns, c];
     if (b.turnOn === true && !x.on) { x.on = true; await event(pj, me, `${me.name} 打開流程的對外連線與腳本`); } // 「完成並打開」
     await save(pj, x, base);
@@ -377,8 +514,9 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     const pj = pjOf(params);
     await manage(ctx, me, pj);
     const b = await readJson(req), x = await extOf(pj), was = connOf(x, params.connId);
-    const c = await connIn(x, b, was, base), changed = authOf(c).secretEnc !== authOf(was).secretEnc;
-    if (b.enabled !== undefined) { // 單條暫停／打開
+    const { conn: c } = await templateConn(pj, me, x, b, was, base);
+    const changed = authOf(c).secretEnc !== authOf(was).secretEnc;
+    if (b.enabled !== undefined) { // PLAT-582：單條暫停／打開
       if (typeof b.enabled !== 'boolean') throw invalid('enabled 需為 true／false');
       if (b.enabled) { if (isOff(was)) c.resumedAt = Date.now(); delete c.enabled; delete c.offBy; delete c.offAt; delete c.offAuto; } else if (!isOff(was)) Object.assign(c, { enabled: false, offBy: me.id, offAt: nowIso() });
     }
@@ -409,8 +547,9 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     const pj = pjOf(params);
     await manage(ctx, me, pj);
     const b = await readJson(req), x = await extOf(pj), prev = b.connId ? connOf(x, b.connId) : null;
-    const c = await connIn(x, b, prev, base, true);
-    return testConn(pj, c, base, false);
+    const { conn, digest } = await templateConn(pj, me, x, b, prev, base, true);
+    const result = await testConn(pj, conn, base, false);
+    return result.ok && digest ? { ...result, templateTest: digest } : result;
   });
 
   // 紀錄：專案負責人能看內容；一般成員只看得到可見連線的投遞結果。

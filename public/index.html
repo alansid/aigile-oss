@@ -13,7 +13,7 @@
   <!-- 載入中（有登入碼時，資料載完才顯示主畫面） -->
   <div id="boot" class="boot" role="status" aria-live="polite"><b class="boot-name" data-group-name>Aigile-Switch</b><span class="boot-line"><span class="boot-dot" aria-hidden="true"></span>載入中…</span></div>
   <!-- 登入：第一次用邀請連結；換裝置輸入 6 位數配對碼；登入碼長期保留 -->
-  <section id="join" class="join" hidden>
+  <section id="join" class="join" data-testid="join" hidden>
     <!-- 左邊品牌牆（固定示意文字，不顯示任何真實資料或人數）＋右邊登入卡 -->
     <aside class="brand-wall" aria-label="群組介紹">
       <div class="bw-head"><span class="bw-badge" aria-hidden="true"><svg class="logo" width="44" height="44" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="16" fill="#1d4ed8"/><path d="M12 16h22a6 6 0 0 1 6 6v9a6 6 0 0 1-6 6H22l-7 6v-6h-3a6 6 0 0 1-6-6v-9a6 6 0 0 1 6-6z" fill="#fff"/><path d="M28 27h24a6 6 0 0 1 6 6v10a6 6 0 0 1-6 6h-2v7l-8-7H28a6 6 0 0 1-6-6V33a6 6 0 0 1 6-6z" fill="#3b82f6"/><path d="M31 38l5 5 10-10" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b data-group-name>Aigile-Switch</b></div>
@@ -41,7 +41,7 @@
           <input name="role" maxlength="20" list="role-list" placeholder="PO / BA / UX / PG / QA / Sponsor">
         </label>
         <div id="join-cred" class="join-cred"></div>
-        <label id="room-code-field" hidden>群組密碼
+        <label id="room-code-field" hidden>房間碼
           <input name="roomCode" type="password" autocomplete="current-password" placeholder="請向群組管理員索取">
         </label>
         <div id="join-ts" class="ts-box" hidden><div class="ts-widget"></div></div>
@@ -50,22 +50,31 @@
         <button type="button" class="link small join-back" id="join-back" hidden>已經有帳號？回登入</button>
       </form>
       <div id="login-main" class="login-main" hidden>
+        <details id="directory-signin" hidden>
+          <summary>公司帳號登入</summary>
+          <form id="directory-form" class="stack">
+            <label>公司帳號<input name="username" autocomplete="username" required></label>
+            <label>公司帳號密碼<input type="password" name="password" autocomplete="current-password" required></label>
+            <p class="error" role="alert"></p>
+            <button class="btn primary" type="submit">使用公司帳號登入</button>
+          </form>
+        </details>
         <!-- 三種登入方式改成分頁，一次只顯示一種 -->
         <div class="login-tabs" role="tablist" aria-label="登入方式" hidden>
-          <button type="button" role="tab" id="lt-pwd" data-lt="pwd" aria-controls="pwd-form" aria-selected="true" tabindex="0">帳號密碼</button>
-          <button type="button" role="tab" id="lt-pair" data-lt="pair" aria-controls="pair-form" aria-selected="false" tabindex="-1">配對裝置</button>
-          <button type="button" role="tab" id="lt-code" data-lt="code" aria-controls="token-form" aria-selected="false" tabindex="-1">登入碼</button>
+          <button type="button" role="tab" id="lt-pwd" data-testid="login-tab-pwd" data-lt="pwd" aria-controls="pwd-form" aria-selected="true" tabindex="0">帳號密碼</button>
+          <button type="button" role="tab" id="lt-pair" data-testid="login-tab-pair" data-lt="pair" aria-controls="pair-form" aria-selected="false" tabindex="-1">配對裝置</button>
+          <button type="button" role="tab" id="lt-code" data-testid="login-tab-code" data-lt="code" aria-controls="token-form" aria-selected="false" tabindex="-1">登入碼</button>
         </div>
         <div id="login-ts" class="ts-box" hidden><p class="small muted">登入失敗太多次，請先完成下面的人機驗證，再按登入。</p><div class="ts-widget"></div></div>
         <form id="pwd-form" class="join-pane pwd-pane" role="tabpanel" aria-labelledby="lt-pwd">
           <label>帳號
-            <input name="username" required maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false">
+            <input name="username" data-testid="login-username" required maxlength="30" autocomplete="username" autocapitalize="none" spellcheck="false">
           </label>
           <label>密碼
-            <span class="pwd-wrap"><input name="password" type="password" required maxlength="128" autocomplete="current-password"><button type="button" class="pwd-eye" data-eye aria-pressed="false" aria-label="顯示密碼">顯示</button></span>
+            <span class="pwd-wrap"><input name="password" data-testid="login-password" type="password" required maxlength="128" autocomplete="current-password"><button type="button" class="pwd-eye" data-eye aria-pressed="false" aria-label="顯示密碼">顯示</button></span>
           </label>
-          <p id="pwd-error" class="error" role="alert"></p>
-          <button class="btn primary" type="submit">登入</button>
+          <p id="pwd-error" class="error" data-testid="login-password-error" role="alert"></p>
+          <button class="btn primary" type="submit" data-testid="login-password-submit">登入</button>
         </form>
         <button type="button" class="link small login-more" id="login-more" aria-expanded="false">其他登入方式（配對裝置、登入碼）</button>
         <form id="pair-form" class="join-pane pair-pane" role="tabpanel" aria-labelledby="lt-pair" hidden>
@@ -78,10 +87,10 @@
         </form>
         <form id="token-form" class="join-pane" role="tabpanel" aria-labelledby="lt-code" hidden>
           <label>登入碼
-            <input name="token" required autocomplete="off" spellcheck="false" placeholder="貼上登入碼">
+            <input name="token" data-testid="login-code" required autocomplete="off" spellcheck="false" placeholder="貼上登入碼">
           </label>
-          <p id="token-error" class="error" role="alert"></p>
-          <button class="btn primary" type="submit">登入</button>
+          <p id="token-error" class="error" data-testid="login-code-error" role="alert"></p>
+          <button class="btn primary" type="submit" data-testid="login-code-submit">登入</button>
           <p class="muted small">在已登入的裝置：頭像 ▸ API 資訊與登入碼 ▸ 複製。登入碼像密碼一樣，不要給別人。</p>
         </form>
         <p class="lang-switch" data-nt><button type="button" class="link small" data-lang="zh" lang="zh-Hant">中文</button><span aria-hidden="true"> · </span><button type="button" class="link small" data-lang="en" lang="en">English</button></p>
@@ -93,7 +102,7 @@
     </div>
   </section>
   <!-- 被邀請的人打開 /invite/<連結> -->
-  <section id="invite" class="join" hidden>
+  <section id="invite" class="join" data-testid="invite" hidden>
     <aside class="brand-wall" aria-label="群組介紹">
       <div class="bw-head"><span class="bw-badge" aria-hidden="true"><svg class="logo" width="44" height="44" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="16" fill="#1d4ed8"/><path d="M12 16h22a6 6 0 0 1 6 6v9a6 6 0 0 1-6 6H22l-7 6v-6h-3a6 6 0 0 1-6-6v-9a6 6 0 0 1 6-6z" fill="#fff"/><path d="M28 27h24a6 6 0 0 1 6 6v10a6 6 0 0 1-6 6h-2v7l-8-7H28a6 6 0 0 1-6-6V33a6 6 0 0 1 6-6z" fill="#3b82f6"/><path d="M31 38l5 5 10-10" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></span><b data-group-name>Aigile-Switch</b></div>
       <p class="bw-slogan">人類出主意，<br>AI 一起把事做完。</p>
@@ -108,7 +117,7 @@
   </section>
 
   <!-- 主畫面 -->
-  <section id="app" class="app" hidden>
+  <section id="app" class="app" data-testid="app" hidden>
     <!-- 桌面側欄 -->
     <aside class="sidebar" aria-label="側欄">
       <!-- 第一列 logo＋群組名，在線人數縮成一行小字；整列點了回我的專案 -->
@@ -117,7 +126,7 @@
         <svg class="logo" width="32" height="32" viewBox="0 0 64 64" aria-hidden="true" focusable="false"><rect width="64" height="64" rx="16" fill="#1d4ed8"/><path d="M12 16h22a6 6 0 0 1 6 6v9a6 6 0 0 1-6 6H22l-7 6v-6h-3a6 6 0 0 1-6-6v-9a6 6 0 0 1 6-6z" fill="#fff"/><path d="M28 27h24a6 6 0 0 1 6 6v10a6 6 0 0 1-6 6h-2v7l-8-7H28a6 6 0 0 1-6-6V33a6 6 0 0 1 6-6z" fill="#3b82f6"/><path d="M31 38l5 5 10-10" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="sb-text"><b data-group-name>Aigile-Switch</b><span class="sb-presence"><span class="dot on" aria-hidden="true"></span><span class="sb-presence-text">…</span></span></span>
       </button>
-        <button type="button" id="side-toggle" aria-controls="desktop-projects desktop-navigation" aria-keyshortcuts="[">«</button>
+        <button type="button" id="side-toggle" data-testid="side-toggle" aria-controls="desktop-projects desktop-navigation" aria-keyshortcuts="[">«</button>
       </div>
       <div id="admin-directory" hidden></div>
       <div id="desktop-projects" class="proj-switch" aria-label="專案"></div>
@@ -144,7 +153,7 @@
           </form>
           <a href="/help" class="dm-btn help-btn" data-help-open data-nt data-tb-tip="說明" aria-label="說明"><span class="dm-ico help-q" aria-hidden="true">？</span><span class="dm-btn-t" aria-hidden="true">說明</span></a>
           <button type="button" class="dm-btn" data-dm-toggle data-tb-tip="私訊" aria-controls="dm-panel" aria-expanded="false" aria-label="私訊" hidden><svg class="dm-ico" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5a2 2 0 012-2h10a2 2 0 012 2v7a2 2 0 01-2 2H8l-4 3v-3a2 2 0 01-1-1.7V5z"/><circle cx="7" cy="8.5" r=".9" fill="currentColor" stroke="none"/><circle cx="10" cy="8.5" r=".9" fill="currentColor" stroke="none"/><circle cx="13" cy="8.5" r=".9" fill="currentColor" stroke="none"/></svg><span class="dm-btn-t" aria-hidden="true">私訊</span><span class="badge" hidden></span></button>
-          <button type="button" class="av-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="av-menu"></button>
+          <button type="button" class="av-btn" data-testid="avatar-button" aria-haspopup="menu" aria-expanded="false" aria-controls="av-menu"></button>
         </div>
       </div>
       <div id="tb-time-menu" class="tb-time-menu" role="menu" aria-label="時間篩選" hidden></div>
@@ -160,7 +169,7 @@
         <button type="button" class="top-btn" data-search-open aria-label="搜尋卡片、訊息、成員"><span aria-hidden="true">🔍</span></button>
         <button type="button" class="top-btn dm-top-btn" data-dm-toggle aria-controls="dm-panel" aria-expanded="false" aria-label="私訊" hidden><span class="dm-ico" aria-hidden="true">💬</span><span class="dm-btn-t" aria-hidden="true">私訊</span><span class="badge" hidden></span></button>
         <button type="button" class="top-btn menu-btn" id="menu-btn" aria-haspopup="dialog" aria-controls="sheet" aria-expanded="false">選單 <span class="badge menu-n" hidden></span></button>
-        <button type="button" class="av-btn m-av" aria-haspopup="menu" aria-expanded="false" aria-controls="av-menu"></button>
+        <button type="button" class="av-btn m-av" data-testid="avatar-button" aria-haspopup="menu" aria-expanded="false" aria-controls="av-menu"></button>
       </header>
       <div id="token-alert" class="token-alert" role="status" hidden></div>
       <div id="conn-banner" class="conn-banner" role="status" hidden>連線中斷，重試中…</div>
@@ -264,6 +273,8 @@
   <div id="modal-root"></div>
   <div id="toast" class="toast" role="status" hidden></div>
   <script src="/tour.js"></script>
+  <script src="/card-timing.js"></script>
+  <script src="/card-timing-view.js"></script>
   <script src="/project-approval-rules.js"></script>
   <script src="/app.js"></script>
 </body>

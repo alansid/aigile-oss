@@ -4,6 +4,7 @@ const CHUNK = 512 * 1024;
 
 export function dbStorage(db) {
   return {
+    forDatabase: dbStorage,
     async put(key, bytes) {
       const stmts = [['DELETE FROM file_chunks WHERE file_id = ?', [key]]];
       for (let i = 0, n = 0; i < bytes.length; i += CHUNK, n++) {

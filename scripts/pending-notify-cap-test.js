@@ -40,14 +40,15 @@ try {
   assert.equal((await say(boss.token, { text: '回覆已離開的人', replyToMessageId: old.messageId })).status, 201);
   assert.equal(await pendingOf(W), before, '回覆已離開成員不產生通知（修正前多一則永遠待處理）');
 
-  // B7：原訊息不在了 → 清單會把它確認掉，未讀數跟著歸零
-  //（只屬部分專案的成員，未讀數本來就檢查訊息在不在；看得到全部專案的成員才會對不上，例如）
+  // B7：未讀數與清單都只包含這個工作區內仍可見的訊息，讀取計數不會確認通知。
   const bossId0 = boss.participant.participantId;
   const m = (await say(aiTok, { text: '給林志明', recipientIds: [bossId0] })).body;
+  assert.equal((await call(boss.token, '/api/notifications/count')).body.pending, 1, '可見通知列入未讀數');
   await db.run('DELETE FROM messages WHERE id = ?', m.messageId); // 模擬手動清掉的訊息
-  { const c = (await call(boss.token, '/api/notifications/count')).body; assert.equal(c.pending, 1, '未讀數原本算它：' + JSON.stringify(c)); }
+  assert.equal((await call(boss.token, '/api/notifications/count')).body.pending, 0, '原訊息已不存在，未讀數歸零');
+  assert.equal(await pendingOf(bossId0), 1, '計數不改動尚未處理的通知');
   assert.deepEqual((await call(boss.token, '/api/notifications?status=pending')).body.items, [], '清單不列它');
-  assert.equal((await call(boss.token, '/api/notifications/count')).body.pending, 0, '清單看過後未讀數歸零（修正前一直是 1，等待腳本空轉）');
+  assert.equal((await call(boss.token, '/api/notifications/count')).body.pending, 0, '清單與未讀數一致');
 
   // R1：每天一次自動確認——人類超過 7 天沒處理的、已離開成員的；AI 的不動
   await say(boss.token, { text: '給王小明（離開前就有的通知）', recipientIds: [] });

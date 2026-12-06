@@ -22,14 +22,20 @@ try {
   assert.match(df, /HEALTHCHECK[\s\S]*\/api\/health/, '健康檢查');
   assert.match(df, /CMD \["node", "server\.js"\]/);
   // 唯一的套件是 Postgres 連線（pg，選用）：照 package-lock 固定版本裝，不裝開發用的；先複製 package*.json 再 npm ci（改程式不用重裝）
-  const installs = df.split(/\r?\n/).filter(l => !l.trim().startsWith('#') && /npm (install|ci)/.test(l));
-  assert.equal(installs.length, 1, '只有一行安裝');
+  // 兩段式：第一段裝開發套件建置網頁，執行映像（最後一段）只裝執行要用的
+  const stages = df.split(/^(?=FROM )/m).filter(s => s.startsWith('FROM '));
+  assert.equal(stages.length, 2, '兩段式建置');
+  assert.match(stages[0], /AS web[\s\S]*npm ci[\s\S]*npm run web:build/, '第一段建置網頁');
+  assert.match(stages[1], /COPY --from=web \/app\/dist \.\/dist/, '執行映像帶建置好的網頁');
+  const installs = stages[1].split(/\r?\n/).filter(l => !l.trim().startsWith('#') && /npm (install|ci)/.test(l));
+  assert.equal(installs.length, 1, '執行映像只有一行安裝');
   assert.match(installs[0], /npm ci --omit=dev/, '用 npm ci 照 package-lock 裝，不裝開發用的');
-  assert.ok(df.indexOf('COPY package.json package-lock.json') < df.indexOf('npm ci'), '先複製 package*.json 再安裝');
+  assert.ok(stages[1].indexOf('COPY package.json package-lock.json') < stages[1].indexOf('npm ci'), '先複製 package*.json 再安裝');
   const pkg = JSON.parse(read('package.json'));
   assert.deepEqual(Object.keys(pkg.dependencies || {}), [], '免裝套件也能啟動');
   assert.equal(pkg.optionalDependencies.unpdf, '1.9.1', 'PDF 抽字套件版本固定');
-  assert.deepEqual(Object.keys(pkg.optionalDependencies || {}), ['pg', 'unpdf'], '選用套件是 pg 與 unpdf');
+  assert.deepEqual(Object.keys(pkg.optionalDependencies || {}).sort(), ['ldapts', 'pg', 'unpdf'], '選用套件涵蓋公司目錄、PostgreSQL 與 PDF');
+  assert.equal(JSON.parse(read('package-lock.json')).packages['node_modules/ldapts'].version, pkg.optionalDependencies.ldapts, '目錄套件與鎖檔版本相同');
   assert.match(pkg.optionalDependencies.pg, /^\d+\.\d+\.\d+$/, 'pg 版本固定');
   assert.ok(JSON.parse(read('package-lock.json')).packages['node_modules/pg'], 'package-lock 有 pg');
 

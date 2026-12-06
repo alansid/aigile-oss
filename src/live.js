@@ -33,21 +33,22 @@ export function createLiveHub({ maxConnections = 500, maxPerMember = 5, heartbea
       cancel: close,
     });
     signal?.addEventListener?.('abort', close);
-    conns.set(id, { pid: me.id, kind: me.kind, write, close, at: Date.now() });
+    conns.set(id, { pid: me.id, kind: me.kind, workspace: me.selectedWorkspaceId || 'default', write, close, at: Date.now() });
     return { response: new Response(stream, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' } }) };
   }
 
   // 推給指定的成員（同一人多條連線都送）
-  function toPeople(ids, type, data = {}) {
+  function toPeople(ids, type, data = {}, workspace = 'default') {
     const want = new Set(ids);
     if (!want.size) return 0;
     const line = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
     let n = 0;
-    for (const c of [...conns.values()]) if (want.has(c.pid) && c.write(line)) n++;
+    for (const c of [...conns.values()]) if (c.workspace === workspace && want.has(c.pid) && c.write(line)) n++;
     if (n > 0) lastEventAt = new Date().toISOString();
     return n;
   }
-  const connectedIds = () => [...new Set([...conns.values()].map(c => c.pid))];
+  const connectedIds = workspace => [...new Set([...conns.values()].filter(c => !workspace || c.workspace === workspace).map(c => c.pid))];
+  const dropPerson = (pid, workspace) => { for (const conn of byMember(pid)) if (!workspace || conn.workspace === workspace) conn.close(); };
   const closeAll = () => { for (const c of [...conns.values()]) c.close(); };
-  return { open, toPeople, connectedIds, closeAll, size: () => conns.size, lastEventAt: () => lastEventAt, limits: { maxConnections, maxPerMember, heartbeatMs, maxAgeMs } };
+  return { open, toPeople, connectedIds, dropPerson, closeAll, size: () => conns.size, lastEventAt: () => lastEventAt, limits: { maxConnections, maxPerMember, heartbeatMs, maxAgeMs } };
 }

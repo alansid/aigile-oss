@@ -1,0 +1,20 @@
+/* 瀏覽器給 showModal() 對話框的置中與灰底；Radix 用 div，這裡補回 */
+.sheet-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.1);
+}
+.sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 61;
+  margin: auto;
+  height: fit-content;
+}
+
+/* 下拉選單的位置交給 Radix；層級要在對話框之上 */
+.ui-sel-menu.ui-sel-pop {
+  position: static;
+  z-index: 70;
+}

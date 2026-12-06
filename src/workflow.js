@@ -2,7 +2,7 @@ import { CARD_TYPES } from './cards.js';
 import { ROLES } from './roles.js';
 import { validateV2Step, validateV2Flow, flowHealth, copyToV2, settingKey, hasV2 } from './flow-v2.js';
 import { compileText, readLines } from './flow-judge.js';
-import { normalizeBatchStart } from './collection-start.js';
+import { parentFlow } from './card-parents.js';
 import { flowSkillCatalog, resolveFlowSkills } from './flow-skills.js';
 import '../public/flow-text.js'; // 解析：畫面與伺服器同一支（globalThis.AigileFlowText）
 const ACTIONS = ['develop', 'commit', 'pushBranch', 'review', 'ux', 'integrate', 'pushMain', 'migrate', 'deploy', 'close', 'custom'];
@@ -26,6 +26,21 @@ export const ownersOf = step => (Array.isArray(step?.assignees) && step.assignee
 export function emptyWorkflow(project) {
   return { project, revision: 0, mode: 'auto', flows: [], repositories: [] };
 }
+
+// 流程做好卻不會套到任何新卡時要看得到（只看，不改套用規則）
+const NEW_CARD_TYPES = ['工作', '阻塞'];
+export function typeFlow(definition, type) {
+  if (definition.mode !== 'configured') return null;
+  if (Object.hasOwn(definition.typeDefaults || {}, type)) return definition.typeDefaults[type];
+  return selectWorkflow(definition, type)?.id ?? null;
+}
+// 回傳 null＝有類型會走流程，或每個類型都是人刻意設成不走流程
+export function unusedFlows(definition) {
+  const flows = definition.flows.filter(flow => !flow.emergency && hasV2(flow));
+  const unset = NEW_CARD_TYPES.filter(type => !Object.hasOwn(definition.typeDefaults || {}, type));
+  return flows.length && unset.length && !NEW_CARD_TYPES.some(type => typeFlow(definition, type)) ? { flows, unset } : null;
+}
+export const unusedFlowText = name => `「${name}」目前不會套到任何卡（新卡不走流程）：要請管理員或專案負責人到流程設定套用`;
 
 export function selectWorkflow(definition, type, emergency = false) {
   if (definition.mode !== 'configured') return null;
@@ -249,45 +264,22 @@ export function validateWorkflow(input, { projectName, humans, members, roles, r
     }
     for (const step of steps) visit(step.id);
     // 流程走完開下一階段的卡（flowId＝下一階段用哪條流程；ownerId＝先交給誰，沒設交回開卡的人；maxBack＝下一階段最多退回幾次；join＝掛進那條流程還沒結案的卡，沒有才開）
-    const next = flow.next == null ? null : (() => { object(flow.next); const n = flow.next;
-      requireValue(n.ownerId === undefined || members.has(n.ownerId), 'Unknown next-stage owner');
-      requireValue(n.join === undefined || typeof n.join === 'boolean', 'join must be boolean');
-      requireValue(n.maxBack === undefined || (Number.isInteger(n.maxBack) && n.maxBack >= 1 && n.maxBack <= 10), 'maxBack must be 1-10');
-      const title = n.title === undefined || n.title === '' ? null : string(n.title, 100); // 新卡標題，{來源卡標題} 換成來源卡的標題
-      return { flowId: id(n.flowId), ...(title ? { title } : {}), ...(n.ownerId ? { ownerId: n.ownerId } : {}), ...(n.maxBack ? { maxBack: n.maxBack } : {}), ...(n.join ? { join: true } : {}) }; })();
-    // 專案負責人以外還有誰能改這條流程（人類）
+    const { after: rawAfter } = parentFlow(flow);
+    const after = rawAfter == null ? null : (() => {
+      object(rawAfter);
+      const title = rawAfter.title ? string(rawAfter.title, 100) : null;
+      const titleIncludes = rawAfter.titleIncludes ? string(rawAfter.titleIncludes, 100) : null;
+      const type = rawAfter.type ? one(rawAfter.type, ['工作', '阻塞']) : null;
+      const flowId = rawAfter.flowId ? id(rawAfter.flowId) : null;
+      return { ...(title ? { title } : {}), ...(titleIncludes ? { titleIncludes } : {}),
+        ...(type ? { type } : {}), ...(flowId ? { flowId } : {}) };
+    })();
     const editors = flow.editors == null ? [] : list(flow.editors, 20);
     requireValue(editors.every(x => typeof x === 'string'), 'Flow editors must be participant IDs');
-    const collection = flow.collection == null ? null : (() => {
-      const c = flow.collection;
-      object(c);
-      const stepId = id(c.stepId);
-      requireValue(steps.some(s => s.id === stepId && s.version === 2), 'Collection release point must be a step in this workflow');
-      const late = one(c.late ?? 'keep', ['keep', 'move', 'ask']);
-      const verify = one(c.verify ?? 'none', ['none', 'commit']);
-      requireValue(verify !== 'commit' || steps.some(s => s.action === 'deploy'), 'Commit inclusion check requires a deployment step');
-      const title = c.title ? string(c.title, 100) : null;
-      requireValue(late !== 'ask' || humans.has(c.askId), 'Select a human to decide where later cards go');
-      const start = normalizeBatchStart(c.start, { check: requireValue, humans });
-      const urgent = c.urgent == null ? null : (() => {
-        object(c.urgent);
-        requireValue(!emergency, 'An emergency flow cannot send cards to an emergency flow');
-        return { flowId: id(c.urgent.flowId), who: one(c.urgent.who ?? 'lead', ['lead', 'members']) };
-      })();
-      return { stepId, late, verify, ...(title ? { title } : {}), ...(late === 'ask' ? { askId: c.askId } : {}),
-        ...(start ? { start } : {}), ...(urgent ? { urgent } : {}) };
-    })();
-    return { id: flowId, name: string(flow.name), emergency, isDefault, cardTypes, steps, ...(next ? { next } : {}), ...(collection ? { collection } : {}), ...(editors.some(x => humans.has(x)) ? { editors: [...new Set(editors.filter(x => humans.has(x)))] } : {}) };
+    return { id: flowId, name: string(flow.name), emergency, isDefault, cardTypes, steps, ...(after ? { after } : {}),
+      ...(editors.some(x => humans.has(x)) ? { editors: [...new Set(editors.filter(x => humans.has(x)))] } : {}) };
   });
   unique(flows.map(f => f.id));
-  for (const f of flows) if (f.next) requireValue(f.next.flowId !== f.id && flows.some(x => x.id === f.next.flowId), 'Next stage must be another flow in this project');
-  for (const f of flows) if (f.collection?.urgent) {
-    const target = flows.find(x => x.id === f.collection.urgent.flowId);
-    requireValue(target?.emergency && hasV2(target) && target.steps.some(s => s.action === 'deploy' && s.approval.required),
-      'Select an emergency workflow with a protected deployment step');
-    requireValue(f.steps.some(s => s.action === 'integrate' && s.version === 2 && !s.auto && s.skipWhen === 'never'),
-      'Add a required integration test step so the batch can be retested after an emergency');
-  }
   const repositories = list(input.repositories, 50).map(repo => {
     object(repo);
     requireValue(repositoryUrls.has(repo.url), 'Unknown project repository');
@@ -315,8 +307,7 @@ export function editorProblem(old, data, mayEdit) {
   for (const [i, was] of old.flows.entries()) {
     const now = data.flows[i];
     if (!mayEdit(was)) { if (stable(now) !== stable(was)) return `你不能改「${was.name}」這條流程`; continue; }
-    for (const k of ['isDefault', 'emergency', 'cardTypes', 'next', 'editors']) if (stable(now[k] ?? null) !== stable(was[k] ?? null)) return `「${was.name}」的哪些卡走、結束之後、誰能改只有專案負責人能改`;
-    for (const k of ['start', 'urgent']) if (stable(now.collection?.[k] ?? null) !== stable(was.collection?.[k] ?? null)) return `「${was.name}」的批次開始與緊急路線只有專案負責人能改`;
+    for (const k of ['isDefault', 'emergency', 'cardTypes', 'after', 'editors']) if (stable(now[k] ?? null) !== stable(was[k] ?? null)) return `「${was.name}」的哪些卡走、結束之後、誰能改只有專案負責人能改`;
     if (stable(guard(now)) !== stable(guard(was))) return `「${was.name}」的提交、推、遷移、部署、自動步驟與對外通知只有專案負責人能改`;
   }
   return null;
@@ -328,7 +319,8 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
   async function read(project) {
     const stored = await getJson(key(project));
     const definition = stored?.definition || emptyWorkflow(project);
-    return upgradeReview(definition, await legacyOf(project))?.definition || definition;
+    const upgraded = upgradeReview(definition, await legacyOf(project))?.definition || definition;
+    return { ...upgraded, flows: upgraded.flows.map(parentFlow) };
   }
   // 第一次打開流程時把升級存下來，換過的內容寫進流程版本紀錄（沒換任何東西就不另存，每次讀都在記憶體裡換）
   async function saveUpgrade(project, ctx, me) {
@@ -355,6 +347,45 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     }
     return families;
   }
+  // 「新卡本來就不走流程」記成專案設定；之後多了新流程就重新提醒
+  const warnKey = project => 'flownowarn:' + project;
+  async function warning(project) {
+    if (!await v2On(project)) return null;
+    const unused = unusedFlows(await read(project));
+    if (!unused) return null;
+    const off = await getJson(warnKey(project)), last = unused.flows.at(-1);
+    return { flowId: last.id, flowName: last.name, types: unused.unset, dismissed: !!off && unused.flows.every(flow => off.flows.includes(flow.id)) };
+  }
+  const warningText = async project => { const w = await warning(project); return w && !w.dismissed ? unusedFlowText(w.flowName) : null; };
+  const warnPath = '/api/projects/:id/flow-warning';
+  route('GET', warnPath, async ({ me, params, ctx, url }) => {
+    const project = params.id;
+    member(me, project);
+    await memberReady();
+    const w = await warning(project);
+    if (!w) return { warning: null };
+    const canApply = me.kind === 'human' && !roIn(me, project) && await isManager(ctx, me, project);
+    // 最近沒套到的卡只有流程設定頁要，看板不多讀
+    const recent = url?.searchParams.get('recent') === '1'
+      ? (await db.all("SELECT * FROM cards WHERE project = ? AND type IN ('工作', '阻塞') AND status NOT IN ('已完成', '已封存') AND seq NOT IN (SELECT card_seq FROM card_flows WHERE flow_id <> '') ORDER BY seq DESC LIMIT 2", project)).map(c => cardKey(c)).reverse()
+      : undefined;
+    return { warning: { ...w, canApply, ...(recent ? { recent } : {}) } };
+  });
+  route('PUT', warnPath, async ({ me, params, req, ctx }) => {
+    const project = params.id;
+    member(me, project);
+    await assertWritable(me, project);
+    if (me.kind !== 'human' || roIn(me, project) || !await isManager(ctx, me, project)) throw new ApiError(403, 'FORBIDDEN', '只有管理員或專案負責人能關掉或打開這個提醒');
+    const body = await readJson(req);
+    if (typeof body?.off !== 'boolean') throw invalid('off 需為 true／false');
+    const flows = (await read(project)).flows.filter(flow => !flow.emergency && hasV2(flow)).map(flow => flow.id);
+    await db.batch([
+      body.off ? ['INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [warnKey(project), JSON.stringify({ flows, by: me.id, at: nowIso() })]]
+        : ['DELETE FROM app_settings WHERE key = ?', [warnKey(project)]],
+      ['INSERT INTO project_events(project_id,at,actor_id,text) VALUES (?,?,?,?)', [project, nowIso(), me.id, body.off ? '流程提醒：新卡本來就不走流程' : '流程提醒：改回提醒']],
+    ]);
+    return { project, off: body.off };
+  });
   route('GET', path, async ({ me, params, ctx }) => {
     member(me, params.id);
     await memberReady(); // 唯讀名單要先載入
@@ -491,12 +522,14 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     if (!saved) throw conflict();
     await createMessage(ctx, me, { project, text: '[通知] ' + me.name + ' 已更新專案流程（v' + definition.revision + '）。', audience: 'all', replyFrom: [], requestId: 'workflow_' + project + '_' + definition.revision });
     await notifyNewer(ctx, me, project, old, definition).catch(e => console.error('flow newer notice failed:', e.message));
+    const applied = me.kind !== 'human' && definition.flows.some(hasV2) ? { appliedToTypes: NEW_CARD_TYPES.filter(type => typeFlow(definition, type)) } : {};
+    if (applied.appliedToTypes) { const hint = await warningText(project); if (hint) applied.flowWarning = hint; }
     // 有新版步驟才做流程體檢（不擋存檔）；沒有新版步驟回應照舊
     if (definition.flows.some(hasV2)) {
       const humansInRole = role => people.filter(p => p.kind === 'human' && !roIn(p, project) && roleNamesIn(p, project).includes(role)).map(p => p.id);
       const leads = [];
       for (const p of people) if (p.kind === 'human' && !roIn(p, project) && await isManager(ctx, p, project)) leads.push(p.id);
-      return { ...definition, warnings: [...flowHealth(definition, { humansInRole, leads }), ...compiled.warnings] };
+      return { ...definition, ...applied, warnings: [...flowHealth(definition, { humansInRole, leads }), ...compiled.warnings] };
     }
     return definition;
   });
@@ -507,9 +540,10 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
       const project = row.key.slice('workflow:'.length);
       if (!Object.hasOwn(definitions, project)) continue;
       const definition = JSON.parse(row.value).definition;
-      definitions[project] = upgradeReview(definition, legacy[project] || {})?.definition || definition;
+      const upgraded = upgradeReview(definition, legacy[project] || {})?.definition || definition;
+      definitions[project] = { ...upgraded, flows: upgraded.flows.map(parentFlow) };
     }
     return definitions;
   }
-  return { read, forProjects, v2On, v2Projects };
+  return { read, forProjects, v2On, v2Projects, warningText };
 }

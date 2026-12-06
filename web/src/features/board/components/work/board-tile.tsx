@@ -1,0 +1,115 @@
+import { NOTE_TYPE, cardColumn, type Card } from '../../../../shared/cards';
+import { L, t } from '../../../../shared/i18n';
+import { useWork } from '../../work/context';
+import { setWorkState } from '../../work/store';
+import { toast } from '../../../../shared/ui/toast';
+import { CardId, CollectionProgress, FamilyBadge, TypeTag, WhoLine } from './card-bits';
+import { DoneCheck, useVerifyRules } from './done-bar';
+import { useBoardWrites } from '../../work/writes';
+
+const MAX_SELECTED = 50;
+
+/** 能勾起來批次改的卡：我在這個專案、不是唯讀、不是決策或紀錄 */
+export function useSelectable() {
+  const { me, people, readOnly } = useWork();
+  const projects = people.find(p => p.participantId === me.participantId)?.projects ?? me.projects;
+  return (c: Card) =>
+    !!projects?.includes(c.project) && !readOnly && c.type !== '決策' && c.type !== NOTE_TYPE;
+}
+
+function BatchCheck({ card }: { card: Card }) {
+  const { state } = useWork();
+  return (
+    <input
+      type="checkbox"
+      className="ctile-status-check"
+      data-board-status-check={card.cardId}
+      aria-label={L('選取 ', 'Select ') + card.cardId}
+      checked={state.batchSel.includes(card.cardId)}
+      onClick={e => e.stopPropagation()}
+      onChange={e => {
+        if (e.target.checked && state.batchSel.length >= MAX_SELECTED) {
+          toast(L('一次最多選 50 張卡', 'Select up to 50 cards at a time'));
+          return;
+        }
+        const rest = state.batchSel.filter(id => id !== card.cardId);
+        setWorkState({ batchSel: e.target.checked ? [...rest, card.cardId] : rest });
+      }}
+    />
+  );
+}
+
+/** 「等確認」欄：能驗的卡直接勾選或驗收通過，不打開卡片 */
+function VerifyFoot({ card }: { card: Card }) {
+  const rules = useVerifyRules();
+  const writes = useBoardWrites();
+  if (cardColumn(card) !== '待確認') return null;
+  if (rules.can(card))
+    return (
+      <div className="ctile-verify" onClick={e => e.stopPropagation()}>
+        <DoneCheck card={card} label={t(`選取 ${card.cardId}`)} />
+        <button
+          type="button"
+          className="btn small"
+          data-done-ok={card.cardId}
+          onClick={() => void writes.verify([card.cardId])}
+        >
+          {t('驗收通過')}
+        </button>
+      </div>
+    );
+  if (!rules.selfDone(card)) return null;
+  return (
+    <div className="ctile-verify" onClick={e => e.stopPropagation()}>
+      <span className="muted small done-self">{t('你完成的，要別人驗')}</span>
+    </div>
+  );
+}
+
+interface Props {
+  card: Card;
+  onOpen: (cardId: string) => void;
+  draggable: boolean;
+}
+
+export function BoardTile({ card, onOpen, draggable }: Props) {
+  const { title } = useWork();
+  const selectable = useSelectable();
+  const flow = card.flow;
+  return (
+    <div
+      className={flow?.urgent ? 'ctile ctile-urgent' : 'ctile'}
+      role="button"
+      tabIndex={0}
+      data-card={card.cardId}
+      draggable={draggable}
+      onClick={() => onOpen(card.cardId)}
+      onKeyDown={e => {
+        if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(card.cardId);
+      }}
+    >
+      <div className="ctile-top">
+        {selectable(card) && <BatchCheck card={card} />}
+        <CardId card={card} />
+        <TypeTag card={card} />
+        <FamilyBadge card={card} />
+      </div>
+      <b className="ctile-title">{title(card)}</b>
+      {flow?.collection && (
+        <div className="small ctile-collection">
+          <CollectionProgress value={flow.collection} />
+        </div>
+      )}
+      {flow?.urgent && (
+        <div className="small urgency-summary">
+          <b>{flow.stepName || flow.urgent.flowName}</b>
+          <span>
+            {flow.urgent.by} · {flow.urgent.reason}
+          </span>
+        </div>
+      )}
+      <WhoLine card={card} />
+      <VerifyFoot card={card} />
+    </div>
+  );
+}

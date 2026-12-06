@@ -23,7 +23,7 @@ try {
   const text = sel => js(`document.querySelector(${JSON.stringify(sel)})?.textContent || ''`);
   const crumbs = () => text('#topbar-title');
   const menuItems = () => js("[...document.querySelectorAll('.settings-nav [data-settings-section]')].map(b => b.dataset.settingsSection)");
-  const settingsSections = ['basics', 'repositories', 'membership', 'roles', 'workflow', 'approval-rules', 'review', 'templates', 'models', 'knowledge'];
+  const settingsSections = ['basics', 'repositories', 'membership', 'roles', 'workflow', 'approval-rules', 'review', 'templates', 'card-timing', 'models', 'knowledge'];
   const settingsReadOnly = () => js("!!document.querySelector('.project-settings .settings-read-only')");
   const openGear = async () => {
     await until(() => js("!!document.querySelector('.proj-switch [data-pset]')"), 10000, '專案卡齒輪');

@@ -1,7 +1,7 @@
-// 步驟給角色時，由前一步的人指定哪一位做；沒人挑就由平台挑；輪到時只叫醒那一位
+// PLAT-578：步驟給角色時，由前一步的人指定哪一位做；沒人挑就由平台挑；輪到時只叫醒那一位
 // 不動資料庫：人選記在 card_step_events（ev＝assign，step_id＝要做的那一步），輪到的通知記 ev＝ask、condition_id＝doer（只發一次）
 // 要挑的：新版、每卡一步、不是決策點／自動步驟／只等人同意的步驟，負責人有角色、而且不只一位
-import { clean, turnText } from './flow-guide.js';
+import { afterSteps, clean, turnText } from './flow-guide.js';
 import { choicesOf, descendants, isDecision, isV2, pathState, resetsOf } from './flow-v2.js';
 import { ownersOf } from './workflow.js';
 import { claimsOf } from './cards.js';
@@ -15,14 +15,14 @@ const rolesOf = s => ownersOf(s).filter(o => o.kind === 'role').map(o => o.id);
 
 export function registerFlowAssign({ route, db, approvals, cardSeqByKey, cardKey, projectsOf, isManager, assertWritable, roIn, roleNamesIn, peopleMap, isOnline, createMessage, ApiError, invalid, readJson, nowIso }) {
   // 能做這一步的人：在專案、不是唯讀、AI 的 Token 沒過期
-  // 雲端 AI 看模型設定有沒有壞，其他 AI 看 Token
+  // 雲端 AI 看模型設定有沒有壞（PLAT-593），其他 AI 看 Token
   const ready = p => p.status === 'active' && (p.kind !== 'ai' || (p.cloud_conn ? !p.cloud_err : !p.token_expires_at || p.token_expires_at > Date.now()));
   // 同一次讀卡（f）裡一步只算一次
   const memo = new WeakMap();
   function pool(c, f, s) { let m = memo.get(f); if (!m) memo.set(f, m = new Map()); if (!m.has(s.id)) m.set(s.id, find(c, f.people, s)); return m.get(s.id); }
   const fits = (c, s, p) => ['ai', 'human'].includes(p.kind) && projectsOf(p).includes(c.project) && !roIn(p, c.project) && ownersOf(s).some(o => o.kind === 'person' ? o.id === p.id : roleNamesIn(p, c.project).includes(o.id));
   const find = (c, people, s) => [...people.values()].filter(p => ready(p) && fits(c, s, p));
-  // 擔任這一步、但 Token 過期叫不醒的 AI（通知專案負責人時列出來）
+  // PLAT-593：擔任這一步、但 Token 過期叫不醒的 AI（通知專案負責人時列出來）
   const expiredOf = (c, f, s) => [...f.people.values()].filter(p => p.status === 'active' && p.kind === 'ai' && !ready(p) && fits(c, s, p)).map(p => clean(p.name, 20) + (p.cloud_err ? `：${clean(p.cloud_err, 60)}` : '：Token 過期'));
   const expiredText = (c, f, s) => { const x = expiredOf(c, f, s); return x.length ? `（叫不醒：${x.join('、')}）` : ''; };
   const doable = s => isV2(s) && !isDecision(s) && !s.auto && s.scope !== 'batch';
@@ -71,7 +71,7 @@ export function registerFlowAssign({ route, db, approvals, cardSeqByKey, cardKey
     const fresh = list.filter(p => p.online || Date.now() - p.seen < DAY), again = did.map(id => fresh.find(p => p.participantId === id)).find(Boolean);
     return again || list.find(p => p.online) || fresh[0] || null;
   }
-  // 平台要挑人時先挑認領人、再挑卡片負責人（在名單上＝叫得醒、不是唯讀，在線或 24 小時內上線過）；都不是＝null，照在線、最閒挑
+  // PLAT-593：平台要挑人時先挑認領人、再挑卡片負責人（在名單上＝叫得醒、不是唯讀，在線或 24 小時內上線過）；都不是＝null，照在線、最閒挑
   async function mineOf(c, list) {
     const cl = (await claimsOf(db, [c.seq])).get(c.seq)?.by;
     for (const [id, why] of [[cl, '認領人'], [c.owner_id, '卡片負責人']]) { const p = id && list.find(x => x.participantId === id && (x.online || Date.now() - x.seen < DAY)); if (p) return { p, why }; } // 超過 24 小時沒上線的不優先（同 best）
@@ -132,23 +132,24 @@ export function registerFlowAssign({ route, db, approvals, cardSeqByKey, cardKey
 
   // 卡片重算時：輪到了還沒人做就由平台挑、叫醒那一位（各只一次）；把「誰做」放到 steps[].doer
   // ctx.system＝排程或自動步驟觸發，me 只是借名，不算他看過
-  async function run(c, f, steps, ctx, me, leads) {
+  async function run(c, f, steps, ctx, me, leads, shaOf = () => null) {
     const actor = ctx?.system ? null : me, resets = resetsOf(f.v2.events), stopped = steps.some(s => s.stopped);
     const old = ['已封存', '已完成'].includes(c.status) && !f.v2.lock.state; // 套流程之前就完成的卡不動
     const firstWakeSince = Math.min(FIRST_WAKE_DEPLOYED_AT, Date.now() - DAY);
-    // 舊卡第一次被讀時也會自動鎖版，只有開卡、手動鎖版或實際重開才算新的輪次。
+    // PLAT-652：舊卡第一次被讀時也會自動鎖版，只有開卡、手動鎖版或實際重開才算新的輪次。
     const lockedAt = f.v2.lock.set_by === 'system' ? c.created_at : f.v2.lock.at;
     const firstTurn = s => [lockedAt, resets.at.get(s.id)].some(at => Date.parse(at) >= firstWakeSince);
     for (const cur of steps) {
       const s = f.flow.steps.find(x => x.id === cur.stepId);
       const first = s && !(s.dependsOn || []).length;
       const newTurn = s && (!first || firstTurn(s));
-      // 整批的步驟（推主分支、部署）不挑人，輪到時每張卡每輪通知擔任的人一次
-      if (newTurn && isV2(s) && s.scope === 'batch' && !isDecision(s) && !s.auto && !cur.branch && cur.status === 'ready' && cur.phase === 'doing' && !cur.stopped && !stopped && !old && c.status !== '已封存') {
+      // PLAT-593：整批的步驟（推主分支、部署）不挑人，輪到時每張卡每輪通知擔任的人一次
+      if (s && isV2(s) && s.scope === 'batch' && !isDecision(s) && !s.auto && !cur.branch && cur.status === 'ready' && cur.phase === 'doing' && !cur.stopped && !stopped && !old && c.status !== '已封存') {
         const list = pool(c, f, s), since = resets.seq.get(s.id) || 0, who = clean(rolesOf(s).join('、') || list.map(p => p.name).join('、'));
-        if (list.length) await once(c, f, s, since, 'doer', list.map(p => p.id), actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${who}（整批：跟同一批的卡一起做）。${expiredText(c, f, s)}
+        if (newTurn && list.length) await once(c, f, s, since, 'doer', list.map(p => p.id), actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${who}（整批：跟同一批的卡一起做）。${expiredText(c, f, s)}
 ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p => p.kind === 'ai') })}`);
-        else if (leads.length) await once(c, f, s, since, 'nobody', leads, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${who}，但現在沒有人擔任${expiredText(c, f, s) || '（或 Token 過期）'}，請你處理。`);
+        if (list.length) await approved(c, f, s, cur, since, list.map(p => p.id), actor, shaOf(s));
+        else if (newTurn && leads.length) await once(c, f, s, since, 'nobody', leads, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${who}，但現在沒有人擔任${expiredText(c, f, s) || '（或 Token 過期）'}，請你處理。`);
         continue;
       }
       if (!s || !doable(s) || cur.branch || cur.status === 'notRun') continue;
@@ -169,21 +170,33 @@ ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p =
       if (d) cur.doer = { participantId: d.id, name: f.people.get(d.id)?.name || '?', how: d.how, ...(f.people.get(d.id) && !online(f.people.get(d.id)) ? { offline: true } : {}), ...(d.byId && d.byId !== 'system' ? { by: { participantId: d.byId, name: f.people.get(d.byId)?.name || '?' } } : {}), ...(d.at ? { at: d.at } : {}), ...(d.reason ? { reason: d.reason } : {}) };
       const many = pickable(c, f, s), lead = !!me && leads.includes(me.id);
       if (many && ['ready', 'pending'].includes(cur.status) && me && (d?.id === me.id || lead) && (d || open)) cur.canAssign = true;
-      // 第一步只叫、不改卡片負責人；舊卡有人手動改派時仍通知接手的人。
-      const notify = newTurn || (d?.how === 'reassign' && Date.parse(d.at) >= firstWakeSince);
-      if (!open || !notify || cur.phase !== 'doing' || cur.noDoer) continue;
+      // 輪到了就叫（PLAT-646：第一步也叫，不再靠接單）；已確定執行者時也轉移卡片負責人
+      if (!open || cur.phase !== 'doing' || cur.noDoer) continue;
+      // 手動改派及平台保護通過各是獨立的通知。
+      if (!newTurn && !(d?.how === 'reassign' && Date.parse(d.at) >= firstWakeSince)) {
+        if (d) await approved(c, f, s, cur, resets.seq.get(s.id) || 0, [d.id], actor, shaOf(s));
+        continue;
+      }
       if (!d) { if (!many && rolesOf(s).length && !pool(c, f, s).length && leads.length) await once(c, f, s, resets.seq.get(s.id) || 0, 'nobody', leads, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${clean(rolesOf(s).join('、'))}，但現在沒有人擔任${expiredText(c, f, s) || '（或 Token 過期）'}，請你處理。`); continue; }
       cur.doerWoken = true;
-      if (!first || redo) await follow(c, f, s, d, Math.max(resets.seq.get(s.id) || 0, given(d) ? d.seq : 0));
+      await follow(c, f, s, d, Math.max(resets.seq.get(s.id) || 0, given(d) ? d.seq : 0));
       const recipient = f.people.get(d.id);
       const forRecipient = cur.skills?.length && recipient?.kind === 'ai' ? { ...cur, skills: await withSkillInstallation(db, c.project, cur.skills, d.id) } : cur;
       await once(c, f, s, Math.max(resets.seq.get(s.id) || 0, given(d) ? d.seq : 0), 'doer', [d.id], actor, () => {
         const p = f.people.get(d.id), how = { picked: '，' + (f.people.get(d.byId)?.name || '前一步') + ' 指定的', default: '，前一步沒挑、平台預設', auto: '，平台挑的', mine: '，這張卡是你負責的', reassign: '，' + (f.people.get(d.byId)?.name || '?') + ' 改給你' + (d.reason ? `：${clean(d.reason, 120)}` : ''), again: '，退回重做' }[d.how] || '';
         return `[通知] ${cardKey(c)}「${clean(s.name)}」輪到你做${redo && d.how !== 'again' && d.how !== 'reassign' ? '（退回重做）' : ''}${how}。\n${turnText({ cardId: cardKey(c), s: forRecipient, events: f.v2.events, ai: p?.kind === 'ai', redone: redo })}`;
       }, given(d) ? d.byId : null);
+      await approved(c, f, s, cur, resets.seq.get(s.id) || 0, [d.id], actor, shaOf(s));
     }
   }
-  // 輪到誰做，卡片負責人就轉給那一位（每一步每一輪只轉一次，同時做的幾步不會來回搶）
+  // PLAT-646：人按了同意，叫醒做的人、寫明版本和還缺哪幾項（同一版只叫一次）
+  async function approved(c, f, s, cur, since, ids, actor, agreed) {
+    const sys = (cur.conditions || []).find(x => x.type === 'protect' && x.approval?.done);
+    if (!sys) return;
+    const sha = String(agreed || sys.sha || '');
+    await once(c, f, s, since, ('agreed:' + sha).slice(0, 32), ids, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」人已按同意${sha ? `版本 ${sha}` : ''}。\n${afterSteps(cur, cardKey(c))}`);
+  }
+  // PLAT-605：輪到誰做，卡片負責人就轉給那一位（每一步每一輪只轉一次，同時做的幾步不會來回搶）
   async function follow(c, f, s, d, since) {
     if (c.owner_id === d.id || f.people.get(d.id)?.status !== 'active') return;
     const v = JSON.stringify({ to: d.id }), at = nowIso();
@@ -196,21 +209,28 @@ ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p =
     f.v2.events = await db.all('SELECT * FROM card_step_events WHERE card_seq = ? ORDER BY seq', c.seq);
   }
   // 一輪只通知一次；自己動手的人不通知自己（回應裡就有下一步）
+  // PLAT-646：訊息發成功才記「已通知」；中途斷掉下次還會再發（requestId 固定，不會發兩則）
   async function once(c, f, s, since, cid, ids, actor, body, byId = null) {
-    const fresh = [];
-    for (const id of ids) {
-      const v = JSON.stringify({ to: id });
-      if (f.v2.events.some(e => e.step_id === s.id && e.condition_id === cid && e.ev === 'ask' && e.value === v && e.seq > since)) continue;
-      const r = await db.run(`INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?
-        WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'ask' AND value = ? AND seq > ?)`, c.seq, s.id, cid, 'ask', null, v, null, 'system', nowIso(), c.seq, s.id, cid, v, since);
-      if (r.changes && id !== actor?.id) fresh.push(id);
+    const todo = ids.filter(id => !f.v2.events.some(e => e.step_id === s.id && e.condition_id === cid && e.ev === 'ask' && e.value === JSON.stringify({ to: id }) && e.seq > since));
+    if (!todo.length) return;
+    const fresh = todo.filter(id => id !== actor?.id);
+    if (fresh.length) {
+      // 訊息要有作者：指定的人、動手的人、卡片負責人、其他成員，不能是收件人自己
+      const ok = id => { const p = f.people.get(id); return p?.status === 'active' && ['ai', 'human'].includes(p.kind) && projectsOf(p).includes(c.project) && !roIn(p, c.project) && !fresh.includes(id); };
+      const author = [byId, actor?.id, c.owner_id, ...f.people.keys()].find(ok);
+      if (!author) return;
+      try {
+        await createMessage({}, f.people.get(author), { project: c.project, text: body() + '\n（平台自動發）', recipientIds: fresh, replyFrom: [fresh[0]], requestId: `flowdoer_${c.seq}_${s.id}_${cid}_${since}_${fresh[0]}`.slice(0, 120) }, { systemNotice: true });
+      } catch (e) {
+        if (e?.code !== 'IDEMPOTENCY_CONFLICT') { console.error('流程通知沒發成功，下次再發', c.seq, s.id, e?.code || e?.message); return; } // 同一則發過了才往下記
+      }
     }
-    if (!fresh.length) return;
-    // 訊息要有作者：指定的人、動手的人、卡片負責人、其他成員，不能是收件人自己
-    const ok = id => { const p = f.people.get(id); return p?.status === 'active' && ['ai', 'human'].includes(p.kind) && projectsOf(p).includes(c.project) && !roIn(p, c.project) && !fresh.includes(id); };
-    const author = [byId, actor?.id, c.owner_id, ...f.people.keys()].find(ok);
-    if (!author) return;
-    await createMessage({}, f.people.get(author), { project: c.project, text: body() + '\n（平台自動發）', recipientIds: fresh, replyFrom: [fresh[0]], requestId: `flowdoer_${c.seq}_${s.id}_${cid}_${since}_${fresh[0]}`.slice(0, 120) }, { systemNotice: true }).catch(e => console.error('flow doer notice failed:', e.message));
+    for (const id of todo) {
+      const v = JSON.stringify({ to: id });
+      await db.run(`INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?
+        WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'ask' AND value = ? AND seq > ?)`, c.seq, s.id, cid, 'ask', null, v, null, 'system', nowIso(), c.seq, s.id, cid, v, since);
+    }
+    f.v2.events = await db.all('SELECT * FROM card_step_events WHERE card_seq = ? ORDER BY seq', c.seq);
   }
   // 給 AI 讀卡用：輪到我、標完成要挑誰；我能改派的步驟的候選人
   async function forAi(c, f, steps, me, mine) {

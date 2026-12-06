@@ -4,6 +4,7 @@
 // AI 建議（第三階段）：AI 只能建議改別人的卡片／替別人建卡，由人類採用或略過。
 // 決策卡片（第二階段）：只有指定決策者（人類）能決定；要求補充會把球丟回提案人，補充後自動回到決策者。AI 建議在後續階段。
 import { isBrief, slimCard, slimCardList } from './slim.js';
+import { createCardParents } from './card-parents.js';
 export const CARD_STATUSES = ['待整理', '待處理', '進行中', '待確認', '受阻', '已完成', '已封存'];
 export const CARD_TYPES = ['工作', '阻塞', '決策', '人類紀錄'];
 // 人類紀錄卡——人類記內容；AI 平常的列表、增量、計數、團隊狀態都不含，不發任何群組訊息；
@@ -54,7 +55,7 @@ export async function autoArchive(db, now = Date.now()) {
   if (!rows.length) return 0;
   const at = new Date(now).toISOString(), stmts = [];
   for (const r of rows) {
-    stmts.push(["UPDATE cards SET status = '已封存', updated_at = ?, version = version + 1 WHERE seq = ? AND status = '已完成'", [at, r.seq]]);
+    stmts.push(["UPDATE cards SET status = '已封存', status_id = NULL, updated_at = ?, version = version + 1 WHERE seq = ? AND status = '已完成'", [at, r.seq]]);
     stmts.push(['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [r.seq, at, 'system', '系統', `系統自動封存（完成滿 ${ARCHIVE_DAYS} 天）`]]);
   }
   await db.batch(stmts);
@@ -77,9 +78,11 @@ export function workFrom(open, allow = () => true, keyOf = c => cardNo(c.seq)) {
   return new Map([...byOwner].map(([id, { best, count }]) => [id,
     { state: WORK_STATE[best.status], title: best.title, cardId: keyOf(best), at: best.updated_at, cardCount: count, source: 'card' }]));
 }
-export async function teamCards(db, keyOf = c => cardNo(c.seq)) {
+export async function teamCards(db, keyOf = c => cardNo(c.seq), workspace = 'default') {
   // 這份一次讀完、排序和挑決策卡都在這裡做（SQL 排序會再算一次讀取；決策卡也是未結案的卡，不用再查一次）
-  const rows = await db.all("SELECT seq, owner_id, status, title, updated_at, project, proj_no, type, question, proposer_id, decider_id, created_at, decision_result, wait_for_id FROM cards WHERE type != '人類紀錄' AND status IN ('待處理','進行中','待確認','受阻')");
+  const rows = await db.all(`SELECT seq, owner_id, status, title, updated_at, project, proj_no, type, question, proposer_id, decider_id, created_at, decision_result, wait_for_id
+    FROM cards WHERE type != '人類紀錄' AND status IN ('待處理','進行中','待確認','受阻')
+    AND (project IN (SELECT id FROM projects WHERE workspace_id = ? AND deleted_at IS NULL) OR (project = '' AND ? = 'default'))`, workspace, workspace);
   const desc = k => (a, b) => (a[k] < b[k] ? 1 : a[k] > b[k] ? -1 : 0);
   const open = rows.filter(c => c.owner_id !== null).sort(desc('updated_at')).map(({ seq, owner_id, status, title, updated_at, project, proj_no }) => ({ seq, owner_id, status, title, updated_at, project, proj_no }));
   const work = workFrom(open, undefined, keyOf);
@@ -87,7 +90,7 @@ export async function teamCards(db, keyOf = c => cardNo(c.seq)) {
   return { work, open, decisions: decisions.map(d => ({ cardId: keyOf(d), title: d.question || d.title, createdAt: d.created_at, proposerId: d.proposer_id, deciderId: d.decider_id, project: d.project })) };
 }
 
-export function registerCards({ route, searchQuota = () => {}, cardKey = () => null, cardSeqByKey = async () => null, createMessage, readCardReturn, storeCardReturnFile, checkFiles = async () => { throw new Error('checkFiles 未提供'); }, filesText = (note, files) => note, reviewOf = async () => null, flowViews = async () => new Map(), flowManaged = async () => false, flowSeqs = async () => new Set(), syncFlow = async () => {}, uploadsOf = async () => [], workflowOf = async () => null, cardTemplates = null, createFlowLock = async () => null, manualFlowStatus = async () => false, assertWritable = async () => {}, isolatedFrom, canSeeMessage = async () => true, projectName = id => id, archiveEveryMs = 10 * 60_000, PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople, cardStaleHours, boardLimit = 200 }) {
+export function registerCards({ projectBoard, workspaceOf, route, flowWarning = async () => null, searchQuota = () => {}, cardKey = () => null, cardSeqByKey = async () => null, createMessage, readCardReturn, storeCardReturnFile, checkFiles = async () => { throw new Error('checkFiles 未提供'); }, filesText = (note, files) => note, reviewOf = async () => null, flowViews = async () => new Map(), flowManaged = async () => false, flowSeqs = async () => new Set(), syncFlow = async () => {}, uploadsOf = async () => [], workflowOf = async () => null, cardTemplates = null, createFlowLock = async () => null, manualFlowStatus = async () => false, assertWritable = async () => {}, isolatedFrom, canSeeMessage = async () => true, projectName = id => id, archiveEveryMs = 10 * 60_000, PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople, cardStaleHours, boardLimit = 200 }) {
   const STALE_CARD_MS = (cardStaleHours !== undefined && cardStaleHours !== '' && Number.isFinite(Number(cardStaleHours)) ? Number(cardStaleHours) : 24) * 3600_000; // 卡片多久沒更新才可能過時
   const BOARD_LIMIT = boardLimit;
   const notFound = () => new ApiError(404, 'NOT_FOUND', '找不到這張卡片');
@@ -116,6 +119,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     return p ? { participantId: p.id, name: p.status === 'deleted' ? p.name + '（已刪除）' : p.name, memberType: p.kind, ...(p.status === 'deleted' ? { deleted: true } : {}) } : null;
   };
   const mark = (people, by, at) => (by ? { by: ref(people, by), at } : null);
+  const parents = createCardParents({ db, nowIso, ApiError, invalid, load, pub, projectsOf, assertWritable, invalidatePeople, personRef: ref });
 
   const view = (c, people) => ({
     cardId: pub(c), key: pub(c), legacyId: cardNo(c.seq), type: c.type, project: c.project, title: c.title, reason: c.reason, status: c.status, // key＝專案代號號；cardId 也是
@@ -199,7 +203,11 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
   const ASSIGN_PROJ_NO_SQL = "UPDATE cards SET proj_no = COALESCE((SELECT MAX(n) FROM (SELECT c2.proj_no AS n FROM cards c2 WHERE c2.project = cards.project UNION ALL SELECT CAST(value AS INTEGER) FROM app_settings WHERE key = 'pnomax:' || cards.project) AS used), 0) + 1 WHERE uid = ? AND proj_no IS NULL";
   const assignProjNo = uid => db.run(ASSIGN_PROJ_NO_SQL, uid);
   async function load(no, me = null) {
-    const c = await db.get('SELECT * FROM cards WHERE seq = ?', await seqOf(no));
+    const memberIds = me ? JSON.stringify(String(me.projects || '').split(',')) : null;
+    const args = me ? [workspaceOf(me), memberIds] : [];
+    const c = await db.get(`SELECT * FROM cards WHERE seq = ? AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = cards.project
+      AND (p.deleted_at IS NOT NULL${me ? " OR p.workspace_id <> ? OR (p.visibility = 'private' AND p.id NOT IN (SELECT value FROM json_each(?)))" : ''}))`,
+    await seqOf(no), ...args);
     if (!c) throw notFound();
     if (me && isolatedFrom(me) && !projectsOf(me).includes(c.project)) throw new ApiError(403, 'CARD_FORBIDDEN', '這張卡屬於其他專案，你沒有權限查看。'); // 不寫專案名
     return c;
@@ -238,6 +246,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     return { sets, logs };
   }
   async function save(c, sets, logs, me, at, dropNotes = false) {
+    if ((sets.status && sets.status !== c.status) || (sets.project && sets.project !== c.project)) sets = { ...sets, status_id: null };
     const keys = Object.keys(sets);
     const sql = `UPDATE cards SET ${keys.map(k => `${k} = ?`).join(', ')}${keys.length ? ', ' : ''}updated_at = ?, version = version + 1 WHERE seq = ? AND version = ?`;
     // 版本相符才更新；D1／SQLite 都用同一條語句，失敗（0 筆）代表同時有人改過
@@ -319,11 +328,14 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
   const maxAt = (...xs) => xs.filter(Boolean).sort().at(-1) || null;
 
   // 卡片列表（合併搜尋 /api/search 也用；quota: false 由呼叫端算次數）
-  async function listCards({ ctx, me, url }, { quota = true } = {}) {
+  async function listCards({ ctx, me, url }, { quota = true, searchProject = null } = {}) {
     await maybeArchive(ctx);
     const q = url.searchParams, limit = (q.get('q') || '').trim() ? Math.min(parseLimit(url, 100, 200), 20) : parseLimit(url, 100, 200); // 有關鍵字最多 20 筆
     const offset = Math.max(0, Math.min(Number.parseInt(q.get('offset') || '0', 10) || 0, 100_000)); // 已封存分頁
-    const where = [], args = [];
+    const canReadProject = `NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = cards.project AND (p.deleted_at IS NOT NULL
+      OR p.workspace_id <> ? OR (p.visibility = 'private' AND p.id NOT IN (SELECT value FROM json_each(?)))))`;
+    const scope = [workspaceOf(me), JSON.stringify(String(me.projects || '').split(','))];
+    const where = [canReadProject], args = [...scope];
     const status = q.get('status'), column = q.get('column'); // column=待確認 只回看板「等確認」那一欄（待確認＋做完還沒驗收），跟 counts.byColumn 同一個算法
     if (column && (column !== '待確認' || status || q.get('since'))) throw invalid('column 只能是「待確認」，而且不能跟 status、since 一起用');
     if (column) where.push(`(status IN ('待確認','已完成') AND type != '${NOTE}' AND (status = '待確認' OR (verified_at IS NULL AND type != '決策')))`);
@@ -345,21 +357,43 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     const pf = projectFilter(q.get('project'), me, PCOL, false);
     if (pf) { where.push(pf.sql); args.push(...pf.args); }
     if (isolatedFrom(me)) { const mine = projectsOf(me); where.push(mine.length ? `${PCOL} IN (${mine.map(() => '?').join(',')})` : '1 = 0'); args.push(...mine); }
+    if (q.has('parent')) {
+      const parent = await load(q.get('parent'), me);
+      if (!projectsOf(me).includes(parent.project)) throw notFound();
+      where.push('parent_seq = ? AND project = ?'); args.push(parent.seq, parent.project);
+    }
+    if (q.has('flowId')) {
+      where.push('seq IN (SELECT card_seq FROM card_flows WHERE flow_id = ?)'); args.push(q.get('flowId'));
+    }
     const kw = (q.get('q') || '').trim();
+    const numberProject = searchProject ?? q.get('project');
+    const number = /^\d+$/.test(kw) ? Number(kw) : 0;
+    const numberArgs = Number.isSafeInteger(number) && number > 0 && projectsOf(me).includes(numberProject) ? [numberProject, number] : [];
     if (kw) { // 關鍵字搜尋卡片（人類、AI 都算）：至少 2 字、算進每人每分鐘 10 次、最多 20 筆
-      if ([...kw].length < 2) throw invalid('搜尋至少 2 個字');
+      if ([...kw].length < 2 && !numberArgs.length) throw invalid('搜尋至少 2 個字');
       if (quota) await searchQuota(me);
     }
     // 打卡號（MAIN-12 或 C-xxx）也找得到那張
     const kwSeq = !kw ? null : (await cardSeqByKey(kw)) ?? (/^C-\d+$/i.test(kw) ? Number(kw.slice(2)) - 100 : null);
-    if (kw) { where.push(`(title LIKE ? ESCAPE '\\' OR next LIKE ? ESCAPE '\\'${kwSeq !== null ? ' OR seq = ?' : ''})`); const like = `%${kw.replace(/[%_\\]/g, m => '\\' + m)}%`; args.push(like, like, ...(kwSeq !== null ? [kwSeq] : [])); }
+    const exactMatch = kwSeq !== null ? 'seq = ?' : numberArgs.length ? 'project = ? AND proj_no = ?' : '';
+    const exactArgs = kwSeq !== null ? [kwSeq] : numberArgs;
+    if (kw) {
+      where.push(`(title LIKE ? ESCAPE '\\' OR next LIKE ? ESCAPE '\\'${exactMatch ? ` OR (${exactMatch})` : ''})`);
+      const like = `%${kw.replace(/[%_\\]/g, m => '\\' + m)}%`;
+      args.push(like, like, ...exactArgs);
+    }
     // 未結案、已完成的卡不多：一次讀完在這裡排（SQL 排序會再算一次讀取）；其他（已封存、增量、沒給狀態）照舊讓 SQL 排
     const small = (column || status === 'open' || ['待整理', '待處理', '進行中', '待確認', '受阻', '已完成'].includes(status)) && !q.get('owner') && !q.get('since');
     let pool = small ? await db.all(`SELECT * FROM cards WHERE ${where.join(' AND ')}`, ...args) : null;
     if (column) { await markByFlow(pool); pool = pool.filter(c => columnOf(c) === column); } // 流程走完的不用另外驗收；先濾掉再分頁
+    // 增量同步要維持時間順序，才不會跨過 nextSince 游標。
+    const rankExact = !!exactMatch && !rawSince;
+    const exactRank = c => Number(rankExact && (kwSeq !== null ? c.seq === kwSeq : c.project === numberProject && c.proj_no === number));
+    const order = rawSince ? 'updated_at ASC, seq ASC' : 'updated_at DESC, seq DESC';
     const rows = small
-      ? pool.sort((a, b) => (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : b.seq - a.seq)).slice(offset, offset + limit + 1)
-      : await db.all(`SELECT * FROM cards ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY updated_at ${q.get('since') ? 'ASC, seq ASC' : 'DESC, seq DESC'} LIMIT ? OFFSET ?`, ...args, limit + 1, offset);
+      ? pool.sort((a, b) => exactRank(b) - exactRank(a) || (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : b.seq - a.seq)).slice(offset, offset + limit + 1)
+      : await db.all(`SELECT * FROM cards ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+        ORDER BY ${rankExact ? `CASE WHEN ${exactMatch} THEN 0 ELSE 1 END, ` : ''}${order} LIMIT ? OFFSET ?`, ...args, ...(rankExact ? exactArgs : []), limit + 1, offset);
     const hasMore = rows.length > limit;
     const items = rows.slice(0, limit);
     const people = await peopleMap(ctx);
@@ -368,7 +402,9 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     if (q.get('since')) { // 增量同步：過時狀態會隨時間改變、卡片本身沒更新，所以把目前過時的卡也一併帶回
       const have = new Set(items.map(c => c.seq));
       const extra = [...stale.keys()].filter(seq => !have.has(seq));
-      if (extra.length) out = [...items, ...(await db.all(`SELECT * FROM cards WHERE seq IN (SELECT value FROM json_each(?))${pf ? ' AND ' + pf.sql : ''}`, JSON.stringify(extra), ...(pf ? pf.args : [])))].filter(c => me.kind === 'human' || c.type !== NOTE || q.get('type') === NOTE)
+      if (extra.length) out = [...items, ...(await db.all(`SELECT * FROM cards WHERE seq IN (SELECT value FROM json_each(?))
+        AND ${canReadProject}${pf ? ' AND ' + pf.sql : ''}`,
+      JSON.stringify(extra), ...scope, ...(pf ? pf.args : [])))].filter(c => me.kind === 'human' || c.type !== NOTE || q.get('type') === NOTE)
         .filter(c => !isolatedFrom(me) || projectsOf(me).includes(c.project)); // 過時提示的卡也只能是看得到的專案（曾經會帶出別專案的卡）
     }
     let counts;
@@ -377,8 +413,8 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
       const cw = mine ? ` AND (project || '') IN (${mine.map(() => '?').join(',') || "''"})` : ''; // 不讓專案索引搶走狀態索引
       const vis = `${cw}${me.kind === 'human' ? '' : " AND type != '人類紀錄'"}`;
       const [archRow, openRows] = await Promise.all([
-        db.get(`SELECT COUNT(*) AS n FROM cards WHERE status = '已封存'${vis}`, ...(mine || [])),
-        db.all(`SELECT seq, project, status, type, verified_at FROM cards WHERE status IN ${NOT_ARCHIVED_SQL}${vis}`, ...(mine || [])), // 張數在這裡數（GROUP BY 要排序，會再算一次讀取）
+        db.get(`SELECT COUNT(*) AS n FROM cards WHERE status = '已封存' AND ${canReadProject}${vis}`, ...scope, ...(mine || [])),
+        db.all(`SELECT seq, project, status, type, verified_at FROM cards WHERE status IN ${NOT_ARCHIVED_SQL} AND ${canReadProject}${vis}`, ...scope, ...(mine || [])), // 張數在這裡數（GROUP BY 要排序，會再算一次讀取）
       ]);
       await markByFlow(openRows);
       const openByProject = {}, byStatus = {}, byColumn = {}; // byStatus：各專案每個狀態真正有幾張；byColumn：照看板的欄算，看板載不完時補數字用
@@ -390,16 +426,19 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     const withNotes = q.get('type') === NOTE; // 主動查人類紀錄：一次拿全部，含紀錄
     const noteMap = withNotes && out.length ? new Map() : null;
     if (noteMap) for (const l of await db.all('SELECT card_seq, at, by_id, text FROM card_log WHERE via = ? AND card_seq IN (SELECT value FROM json_each(?)) ORDER BY id', NOTE_LOG, JSON.stringify(out.map(c => c.seq)))) { if (!noteMap.has(l.card_seq)) noteMap.set(l.card_seq, []); noteMap.get(l.card_seq).push(noteView(people, l)); }
-    const [claims, reports, sums, msgTimes, flows] = await Promise.all([
+    const [claims, reports, sums, msgTimes, flows, fields] = await Promise.all([
       claimsOf(db, out.filter(c => !CLOSED_ST.includes(c.status) && c.type !== '決策' && c.type !== NOTE).map(c => c.seq)), // 誰正在做（只看未結案的）
       reportsOf(out),
       linkSums(out, me), // 看板標記（等誰、擋住幾張）
       latestMsgTimes(out.map(c => c.seq)), // 看板最後有動靜時間（增量追蹤不重複整批重讀）
       flowViews(out, ctx), // 開了新版流程的卡帶 flow（欄與那一句話），其他卡沒有這個欄位
+      projectBoard.cardFields(out),
     ]);
     const lastItem = items[items.length - 1];
     const nextSince = (hasMore && lastItem ? `${lastItem.updated_at}|${lastItem.seq}` : items.reduce((m, c) => (c.updated_at > m ? c.updated_at : m), sinceAt || '')) || sinceAt || null;
-    return { items: out.map(c => ({ ...withStale(view(c, people), c, stale), lastActivityAt: maxAt(c.updated_at, msgTimes.get(c.seq), stale.get(c.seq)?.latestMessageAt), ...(flows.has(c.seq) ? { flow: flows.get(c.seq) } : {}), ...(sums.has(c.seq) ? { linkSum: sums.get(c.seq) } : {}), ...(claims.get(c.seq) ? { claim: mark(people, claims.get(c.seq).by, claims.get(c.seq).at) } : {}), ...(reports.has(c.seq) ? { report: reports.get(c.seq) } : {}), ...(noteMap ? { notes: noteMap.get(c.seq) || [] } : {}) })), hasMore, ...(counts ? { counts } : {}), nextSince };
+    const noFlow = me.kind !== 'human' && q.get('project') && projectsOf(me).includes(q.get('project')) ? await flowWarning(q.get('project')) : null;
+    const parentInfo = await parents.summaries(out.filter(c => projectsOf(me).includes(c.project)));
+    return { ...(noFlow ? { flowWarning: noFlow } : {}), items: out.map(c => ({ ...withStale(view(c, people), c, stale), ...fields.get(c.seq), ...parentInfo.get(c.seq), lastActivityAt: maxAt(c.updated_at, msgTimes.get(c.seq), stale.get(c.seq)?.latestMessageAt), ...(flows.has(c.seq) ? { flow: flows.get(c.seq) } : {}), ...(sums.has(c.seq) ? { linkSum: sums.get(c.seq) } : {}), ...(claims.get(c.seq) ? { claim: mark(people, claims.get(c.seq).by, claims.get(c.seq).at) } : {}), ...(reports.has(c.seq) ? { report: reports.get(c.seq) } : {}), ...(noteMap ? { notes: noteMap.get(c.seq) || [] } : {}) })), hasMore, ...(counts ? { counts } : {}), nextSince };
   }
   // brief=1 回給 AI 的精簡版（跟 MCP 同一份）；網頁不帶，照舊
   route('GET', '/api/cards', async args => (isBrief(args.url) ? slimCardList(await listCards(args)) : listCards(args)));
@@ -447,6 +486,27 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
   }
 
   route('GET', '/api/cards/:id', async args => (isBrief(args.url) ? slimCard(await getCard(args)) : getCard(args)));
+  route('PUT', '/api/cards/:id/board-status', async ({ me, params, req }) => {
+    const card = await load(params.id, me);
+    if (!projectsOf(me).includes(card.project)) throw notFound();
+    requireEdit(me, card);
+    if (card.type === NOTE && me.kind !== 'human') throw aiNoteForbidden();
+    const id = Number((await readJson(req)).statusId);
+    if (!Number.isSafeInteger(id) || id < 1) throw invalid('statusId 必須是看板欄位 ID');
+    return { cardId: pub(card), project: card.project, status: card.status, ...await projectBoard.move(card, id), version: Number(card.version) + 1 };
+  });
+  route('POST', '/api/cards/:id/parent-prompt', async ({ ctx, me, params }) => {
+    const c = await load(params.id, me);
+    if (!projectsOf(me).includes(c.project)) throw notFound();
+    await assertWritable(me, c.project);
+    const wf = await workflowOf(c, ctx, me);
+    if (wf?.flowV2?.state?.pickParent) {
+      await db.run("INSERT INTO card_step_events (card_seq, step_id, ev, by_id, at) VALUES (?, '__flow__', 'parentPicked', ?, ?)", c.seq, me.id, nowIso());
+      await syncFlow(c.seq, ctx, null, me);
+    }
+    await parents.resolvePrompt(c);
+    return { cardId: pub(c), pickParent: false };
+  });
   async function getCard({ ctx, me, params }) {
     await maybeArchive(ctx);
     const c = (await attachMerged([await load(params.id, me)]))[0];
@@ -464,13 +524,14 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     const cl = CLOSED_ST.includes(c.status) || c.type === '決策' ? null : (await claimsOf(db, [c.seq])).get(c.seq);
     const ho = log.find(l => l.via === HANDOVER_LOG);
     const tplName = log.map(l => /用「([^」]+)」建立/.exec(l.text || '')?.[1]).find(Boolean) || null;
-    const v = withStale(view(c, people), c, await staleHints());
+    const v = { ...withStale(view(c, people), c, await staleHints()), ...(await projectBoard.cardFields([c])).get(c.seq) };
     const lk = c.type === NOTE ? null : await linksOf(c, me, people), wh = lk && waitingHintOf(c, lk); // 卡片關聯：還在等的前置卡放前面
     return {
       cardId: v.cardId, title: v.title, status: v.status, owner: v.owner,
       ...(tplName ? { template: tplName } : {}),
       ...(cl ? { claim: mark(people, cl.by, cl.at) } : {}), ...(ho ? { handover: handoverView(people, ho) } : {}),
       ...(wh ? { waitingHint: wh } : {}), ...(lk ? { links: lk } : {}),
+      ...(projectsOf(me).includes(c.project) ? await parents.detail(c, people) : {}),
       // 讀取成本：CROSS JOIN（條件寫在 WHERE，PG 也能跑）讓 SQLite 先用 idx_card_attachments_card 找這張卡的附件，不先掃整個專案的文件
       attachments: !projectsOf(me).includes(c.project) || (c.type === NOTE && me.kind !== 'human') ? [] : (await db.all(
         'SELECT d.id, d.name, d.ext, d.size, d.created_at, d.uploader_id, a.note_id FROM card_attachments a CROSS JOIN docs d WHERE d.id = a.doc_id AND a.card_seq = ? AND d.project = ? AND d.deleted_at IS NULL AND (a.human_only = 0 OR ? = 1) ORDER BY d.created_at, d.id',
@@ -521,6 +582,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     }
 
     const type = checkType(body.type ?? tpl?.type ?? '工作');
+    const parent = await parents.newParent(me, project, type, body.parent);
     if (type === NOTE && me.kind !== 'human') throw new ApiError(403, 'HUMAN_ONLY', '人類紀錄只有人類能建立。');
     let title = text(body, 'title', { required: true });
     if (title === undefined) throw invalid('title 為必填');
@@ -575,33 +637,37 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     }
     const at = nowIso(), uid = randId('card');
     // 建卡、專案內編號、紀錄、關聯訊息放同一個交易；中途失敗不會留下沒有編號的卡
-    const seqOf = '(SELECT seq FROM cards WHERE uid = ?)';
     const createLogText = tpl
       ? (tplCheck?.failed?.length
         ? `用「${tpl.name}」建立，略過提醒：${[...new Set(tplCheck.failed.map(f => f.section))].join('、')}`
         : `用「${tpl.name}」建立`)
       : `建立卡片（類型：${type}）`;
     const flowLock = await createFlowLock(project, type, body.flowId, me, uid, at);
+    const family = parents.createParts(parent, at, me, uid);
     await db.batch([
+      ...family.before,
       [`INSERT INTO cards (uid, type, title, reason, owner_id, status, next, blocker, wait_for_id, criteria, created_by, request_id, created_at, updated_at,
-      decider_id, proposer_id, question, recommendation, options, impact, after_next, project)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [uid, type, title, reasonVal, owner, status, text(body, 'next') ?? '', text(body, 'blocker') ?? '',
+      decider_id, proposer_id, question, recommendation, options, impact, after_next, project, parent_seq)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?${family.where}`, [uid, type, title, reasonVal, owner, status, text(body, 'next') ?? '', text(body, 'blocker') ?? '',
         waitFor, criteriaVal, me.id, requestId, at, at,
-        dec.decider_id, dec.proposer_id, dec.question, dec.recommendation, dec.options, dec.impact, dec.after_next, project]],
+        dec.decider_id, dec.proposer_id, dec.question, dec.recommendation, dec.options, dec.impact, dec.after_next, project, parent?.seq ?? null, ...family.args]],
       [ASSIGN_PROJ_NO_SQL, [uid]],
       ...(flowLock ? [flowLock.statement] : []),
       ...[createLogText, ...(type === '決策' ? [`等 ${people.get(dec.decider_id)?.name} 決定`] : [])]
-        .map(t => [`INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (${seqOf},?,?,?,?)`, [uid, at, me.id, me.kind === 'human' ? '網頁' : 'API', t]]),
-      ...messageIds.map(m => [`INSERT OR IGNORE INTO card_msgs (card_seq, message_id) VALUES (${seqOf},?)`, [uid, m]]),
+        .map(t => ['INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT seq,?,?,?,? FROM cards WHERE uid = ?', [at, me.id, me.kind === 'human' ? '網頁' : 'API', t, uid]]),
+      ...messageIds.map(m => ['INSERT OR IGNORE INTO card_msgs (card_seq, message_id) SELECT seq,? FROM cards WHERE uid = ?', [m, uid]]),
+      ...family.after,
     ]);
-    if (tpl) await cardTemplates.bumpUsed(project, tpl.id);
     const c = await db.get('SELECT * FROM cards WHERE uid = ?', uid);
+    if (!c) throw new ApiError(409, 'CARD_PARENT_CONFLICT', '母卡已變動，請重新選擇');
+    if (tpl) await cardTemplates.bumpUsed(project, tpl.id);
     // 建卡時指定了別人（負責人、等誰、決策者）就通知對方，和交接一樣會叫醒 AI
     const who = [owner && `負責人 ${people.get(owner)?.name}`, waitFor && (type === '決策' ? `等 ${people.get(waitFor)?.name} 決定` : `等 ${people.get(waitFor)?.name}`)].filter(Boolean).join('；');
     if (type !== NOTE && !flowLock?.manual) await notifyCard(ctx, me, c, [owner, waitFor], `建立卡片${who ? '，' + who : ''}`, 'create'); // 人類紀錄不發群組訊息
-    if (type !== NOTE) await syncFlow(c.seq, ctx, me); // 開卡後立即通知首步負責人
+    if (type !== NOTE) await syncFlow(c.seq, ctx, null, me); // 開卡後立即通知首步負責人
     return {
       __status: 201, ...view(await load(cardNo(c.seq)), people),
+      ...(parent ? { parent: parents.ref(parent, people) } : {}),
       ...(tpl ? { template: tpl.name } : {}),
       ...(tplCheck ? { templateCheck: { passed: tplCheck.passed, total: tplCheck.total, failed: tplCheck.failed.map(f => ({ section: f.section, label: f.label, detail: f.detail })) } } : {}),
       ...(tplWarnings.length ? { warnings: tplWarnings } : {}),
@@ -614,20 +680,22 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     if (typeof reason !== 'string' || reason.trim().length > 500) throw invalid('改狀態的原因上限 500 字');
     return reason.trim();
   }
-  async function changeStatus(ctx, me, c, to, reason) {
-    if (to === c.status) return;
+  async function changeStatus(ctx, me, c, to, reason, body) {
+    if (to === c.status) return [];
+    const selection = to === '已完成' ? await parents.closeSelection(me, c, body) : {};
     if (me.kind === 'ai') {
       if (c.type !== '決策' && c.owner_id !== me.id) throw new ApiError(403, 'NOT_CARD_OWNER', '只有這張卡的負責 AI 能改狀態。');
-    } else if (await manualFlowStatus(ctx, me, c, to, reason)) {
+    } else if (await manualFlowStatus(ctx, me, c, to, reason, selection)) {
       invalidatePeople();
-      return;
+      return await parents.closedOn(c);
     }
     const at = nowIso(), ch = statusChange(c, to, me, at);
     if (reason) ch.logs[0] += '，原因：' + reason;
     await save(c, ch.sets, ch.logs, me, at);
     invalidatePeople();
-    await afterClosedChange(ctx, me, c, c.status, to);
+    const children = await afterClosedChange(ctx, me, c, c.status, to, selection);
     await syncFlow(c.seq, ctx);
+    return children;
   }
   route('POST', '/api/cards/batch-status', async ({ ctx, me, req }) => {
     if (me.kind !== 'human') throw new ApiError(403, 'HUMAN_ONLY', '只有人類可以批次改狀態。');
@@ -652,9 +720,40 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     return { results };
   });
 
+  route('POST', '/api/cards/batch-parent', async ({ ctx, me, req }) => {
+    const body = await readJson(req);
+    if (!Array.isArray(body.cards) || !body.cards.length || body.cards.length > 50) throw invalid('每次請選 1 到 50 張卡');
+    const results = [];
+    for (const entry of body.cards) {
+      const { id, version } = entry || {};
+      try {
+        if (typeof id !== 'string' || (version !== undefined && !Number.isInteger(version))) throw invalid('請帶卡號和有效的版本');
+        const c = await load(id, me);
+        const family = await parents.move(me, c, body.parent, version);
+        if (family.parent) {
+          await syncFlow(c.seq, ctx, null, me);
+          await parents.resolvePrompt(c);
+        }
+        results.push({ id, ok: true, ...family });
+      } catch (e) {
+        results.push({ id, ok: false, error: e.code || 'ERROR', message: e.message });
+      }
+    }
+    return { results };
+  });
+
   route('PATCH', '/api/cards/:id', async ({ ctx, me, req, params }) => {
     const body = await readJson(req);
     const c = await load(params.id, me);
+    if (Object.hasOwn(body, 'parent')) {
+      if (Object.keys(body).some(k => !['parent', 'version'].includes(k))) throw invalid('請單獨送出子母卡關係變更');
+      const family = await parents.move(me, c, body.parent, body.version);
+      if (family.parent) {
+        await syncFlow(c.seq, ctx, null, me);
+        await parents.resolvePrompt(c);
+      }
+      return { ...view(await load(params.id, me), await peopleMap(ctx)), ...family };
+    }
     // AI 對人類紀錄卡唯一能做的：整理完標「已完成」並註明 mergedInto（不能改其他欄位）
     if (c.type === NOTE && me.kind !== 'human') {
       const keys = Object.keys(body).filter(k => k !== 'version');
@@ -676,10 +775,11 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     if (body.version !== undefined && Number(body.version) !== c.version) {
       throw new ApiError(409, 'CONFLICT', '這張卡片剛被別人修改過，請重新讀取後再試。');
     }
-    if (body.status !== undefined && checkStatus(body.status) !== c.status && (await flowManaged(c) || Object.keys(body).every(k => ['status', 'statusReason', 'version'].includes(k)))) {
-      if (me.kind === 'human' && Object.keys(body).some(k => !['status', 'statusReason', 'version'].includes(k))) throw invalid('請單獨送出流程卡的狀態變更。');
-      await changeStatus(ctx, me, c, body.status, statusReason(body));
-      return view(await load(params.id), await peopleMap(ctx));
+    const statusFields = ['status', 'statusReason', 'version', 'closeChildren', 'detachUnchecked'];
+    if (body.status !== undefined && checkStatus(body.status) !== c.status && (await flowManaged(c) || Object.keys(body).every(k => statusFields.includes(k)))) {
+      if (me.kind === 'human' && Object.keys(body).some(k => !statusFields.includes(k))) throw invalid('請單獨送出流程卡的狀態變更。');
+      const closedChildren = await changeStatus(ctx, me, c, body.status, statusReason(body), body);
+      return { ...view(await load(params.id), await peopleMap(ctx)), ...(body.status === '已完成' ? { closedChildren } : {}) };
     }
     const people = await peopleMap(ctx), sets = {}, logs = [];
     let moved = null;
@@ -688,6 +788,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
       if (v !== undefined && v !== c[key]) { sets[key] = v; logs.push(`${FIELD_LABEL[key]}已修改`); }
     }
     if (body.project !== undefined && body.project !== c.project) {
+      await parents.rejectProjectMove(c);
       if (!PROJECTS.includes(body.project)) throw invalid(`project 需為：${PROJECTS.join('、')}`);
       if (me.kind === 'ai' && !projectsOf(me).includes(body.project)) throw new ApiError(403, 'PROJECT_FORBIDDEN', '你不屬於這個專案，不能把卡片改到那個專案。');
       sets.project = body.project; logs.push(`專案改為 ${body.project}（原卡號 ${pub(c)}）`);
@@ -697,6 +798,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     if (body.type !== undefined && checkType(body.type) !== c.type) {
       if (body.type === '決策' || c.type === '決策') throw new ApiError(400, 'TYPE_LOCKED', '決策卡片的類型不能改，工作或阻塞卡片也不能改成決策。請另外建立一張。');
       if (body.type === NOTE && me.kind !== 'human') throw new ApiError(403, 'HUMAN_ONLY', '只有人類能把卡片改成人類紀錄。');
+      if (!parents.accepted(body.type)) await parents.rejectProjectMove(c);
       sets.type = body.type; logs.push(`類型改為 ${body.type}`);
       // 人類紀錄 → 工作／阻塞：紀錄一起公開（預設）或刪掉
       if (c.type === NOTE && body.publishNotes === false) { sets.__dropNotes = true; logs.push('改類型時刪掉卡上的紀錄'); }
@@ -1063,13 +1165,16 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     for (const r of await db.all("SELECT key, value FROM app_settings WHERE key > 'unblockq:' AND key < 'unblockq;' ORDER BY key LIMIT 20")) await deliverUnblock(ctx, r.key, r.value);
   }
   // 卡片結案／重開後：在等它的卡看板標記要變（動 updated_at）；結案時，被擋卡的最後一張前置卡完成就通知負責人一次（AI 會被叫醒）
-  async function afterClosedChange(ctx, me, c, before, after) {
-    if (CLOSED_ST.includes(before) === CLOSED_ST.includes(after)) return;
+  async function afterClosedChange(ctx, me, c, before, after, childSelection, cascade = true) {
+    if (CLOSED_ST.includes(before) === CLOSED_ST.includes(after)) return [];
+    const closed = cascade && after === '已完成' ? await parents.closeAttached(me, c, childSelection) : [];
+    for (const child of closed) await afterClosedChange(ctx, me, child, null, '已完成', undefined, false);
+    if (c.parent_seq) await touchLinked([c.parent_seq], nowIso());
     const waiters = await db.all("SELECT w.* FROM card_links l JOIN cards w ON w.seq = l.from_seq WHERE l.kind = 'blocked_by' AND l.to_seq = ?", c.seq);
-    if (!waiters.length) return;
+    if (!waiters.length) return closed.map(pub);
     const at = nowIso();
     await touchLinked(waiters.map(w => w.seq), at);
-    if (!CLOSED_ST.includes(after)) return;
+    if (!CLOSED_ST.includes(after)) return closed.map(pub);
     for (const w of waiters) {
       if (CLOSED_ST.includes(w.status) || w.type === NOTE) continue;
       const left = await db.get(`SELECT COUNT(*) AS n FROM card_links l JOIN cards t ON t.seq = l.to_seq WHERE l.kind = 'blocked_by' AND l.from_seq = ? AND t.status IN ${OPEN_SQL}`, w.seq);
@@ -1091,6 +1196,7 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
       ]);
       if (Number(logged)) await deliverUnblock(ctx, key, job);
     }
+    return closed.map(pub);
   }
 
   // 卡片動作附檔（先用 POST /api/files?post=false 上傳），沒帶就是 null
@@ -1449,5 +1555,5 @@ export function registerCards({ route, searchQuota = () => {}, cardKey = () => n
     return { ...c, key: pub(c) };
   }
   const cardLog = (seq, me, text) => db.batch(logStmt(seq, me, [text], nowIso()));
-  return { listCards, createCardBy, cardLog, waitingOf, afterClosedChange };
+  return { listCards, createCardBy, cardLog, waitingOf, afterClosedChange, closeSelection: parents.closeSelection, closedOn: parents.closedOn, resolveParentPrompt: parents.resolvePrompt };
 }

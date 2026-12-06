@@ -41,7 +41,7 @@ const call = async (token, p, method = 'GET', body) => {
   return { status: r.status, body: j, text };
 };
 const server = http.createServer(async (req, res) => {
-  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
+  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-doctor|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
   if (f) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(pub(f[0].slice(1)))); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const base = `http://${req.headers.host}`;
@@ -282,6 +282,7 @@ try {
   let wakes = 0;
   mockServer = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://localhost');
+    if (u.pathname === '/api/me') return res.end(JSON.stringify({ participantId: 'p_test', memberType: 'ai' }));
     if (u.pathname === '/api/notifications/count') return res.end(JSON.stringify({ pending: 1 }));
     if (u.pathname === '/api/notifications') return res.end(JSON.stringify({ items: [{ notificationId: 'notif_agy_1', wake: true }] }));
     if (u.pathname === '/api/me/wake') { wakes++; return res.end(JSON.stringify({ ok: true })); }
@@ -327,6 +328,7 @@ try {
   let hybPending = [], hybWaitReady = false;
   mockServer = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://localhost');
+    if (u.pathname === '/api/me') return res.end(JSON.stringify({ participantId: 'p_test', memberType: 'ai' }));
     if (u.pathname === '/api/me/online') return res.end(JSON.stringify({ ok: true }));
     if (u.pathname === '/api/me/wake') return res.end(JSON.stringify({ ok: true, superseded: false }));
     if (u.pathname === '/api/notifications/count') {
@@ -422,6 +424,7 @@ try {
     const u = new URL(req.url, 'http://localhost');
     const chunks = []; for await (const c of req) chunks.push(c);
     const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+    if (u.pathname === '/api/me') return res.end(JSON.stringify({ participantId: 'p_test', memberType: 'ai' }));
     if (u.pathname === '/api/me/online') {
       const prev = ccOnlineSids.at(-1);
       ccOnlineSids.push(body.sid);

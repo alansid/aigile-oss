@@ -58,7 +58,7 @@ try {
   await setVal('#mc-form [name="name"]', '公司地端');
   await setVal('#mc-url', `http://127.0.0.1:${modelPort}/v1`);
   await until(() => js("!!document.querySelector('.mc-priv')"), 5000, '私人模型說明');
-  assert.match(await js("document.querySelector('.mc-urltag').innerText"), /🏠 私人模型[\s\S]*未加密/);
+  assert.match(await js("document.querySelector('.mc-urltag').innerText"), /私人模型[\s\S]*未加密/);
   await setVal('#mc-url', 'http://api.example.com/v1');
   await until(() => js("!!document.querySelector('.mc-bad')"), 5000, '公網 http 擋');
   assert.match(await js("document.querySelector('.mc-bad').innerText"), /公網網址必須用 https/);
@@ -78,7 +78,7 @@ try {
   await until(() => js("document.querySelectorAll('.mc-row').length === 2"), 15000, '兩組設定');
   const listText = await js("document.querySelector('.mc-page').innerText");
   assert.match(listText, /Gemini 免費額度[\s\S]*官方[\s\S]*金鑰 ••••Ij1G/);
-  assert.match(listText, /公司地端[\s\S]*🏠 私人模型[\s\S]*未加密[\s\S]*✓ 可以用[\s\S]*不需金鑰/);
+  assert.match(listText, /公司地端[\s\S]*私人模型[\s\S]*未加密[\s\S]*✓ 可以用[\s\S]*不需金鑰/);
   assert.ok(!listText.includes('AIza-demo'), '畫面沒有完整金鑰');
   assert.match(listText, /變更紀錄[\s\S]*Gemini 免費額度：新增，金鑰 ••••Ij1G/);
   await shot('models-list-1280');
@@ -98,7 +98,7 @@ try {
   await until(() => js("document.querySelector('[data-where=\"cloud\"]') && !document.querySelector('[data-where=\"cloud\"]').disabled"), 8000, '雲端卡可以選');
   await click('[data-where="cloud"]');
   assert.equal(await js("document.querySelector('.env-field')?.hidden ?? true"), true, '雲端不問所在環境（開源版沒有這欄）');
-  assert.deepEqual(await js("[...document.querySelectorAll('[name=\"cloudChoice\"] option')].map(o => o.textContent)"), ['公司地端 · qwen2.5:14b · 🏠 私人模型', '公司地端 · llama3.1:8b · 🏠 私人模型'], '只列可以用的設定（Gemini 還沒測試成功）');
+  assert.deepEqual(await js("[...document.querySelectorAll('[name=\"cloudChoice\"] option')].map(o => o.textContent)"), ['公司地端 · qwen2.5:14b · 私人模型', '公司地端 · llama3.1:8b · 私人模型'], '只列可以用的設定（Gemini 還沒測試成功）');
   await until(() => js("document.querySelector('.cloud-model .ui-sel-txt')?.textContent === document.querySelector('.cloud-model select').selectedOptions[0]?.textContent"), 5000, '模型選單顯示目前選項');
   await js("(() => { const b = [...document.querySelectorAll('#ai-form input[name=proj]:not(:disabled)')]; (b.find(i => i.value === '預設專案') || b[0]).checked = true; return true; })()");
   await setVal('#ai-form [name="name"]', '示範助理');
@@ -123,7 +123,7 @@ try {
   await shot('group-busy-1280');
   await until(() => js("[...document.querySelectorAll('.msg')].some(m => m.innerText.includes('整理好了'))"), 15000, '雲端 AI 回覆');
   const replyEl = "[...document.querySelectorAll('.msg')].find(m => m.innerText.includes('整理好了'))";
-  assert.match(await js(`${replyEl}.querySelector('.cloud-chip').textContent`), /🏠 私人模型/);
+  assert.match(await js(`${replyEl}.querySelector('.cloud-chip').textContent`), /私人模型/);
   await until(() => js("document.querySelector('#cloud-busy').hidden"), 10000, '跑完消失');
   await until(() => js("!/處理中/.test(document.querySelector('#ai-now')?.innerText || '')"), 8000, '跑完不再顯示處理中');
   await shot('group-reply-1280');
@@ -209,7 +209,7 @@ try {
   await until(() => js("document.querySelectorAll('.mc-row').length === 2"), 15000, '英文模型設定');
   const enPage = await js("document.querySelector('.mc-page').innerText");
   assert.match(enPage, /Only project leads and admins can add, replace keys or delete\. Cloud AIs in this project can only use these settings\.[\s\S]*Usage is billed to the key pasted in this project/);
-  assert.match(enPage, /🏠 Private model[\s\S]*Unencrypted[\s\S]*✓ Working/);
+  assert.match(enPage, /Private model[\s\S]*Unencrypted[\s\S]*✓ Working/);
   assert.match(enPage, /Test connection/);
   const leftover = enPage.split('\n').filter(l => /[一-鿿]/.test(l) && !/公司地端|Gemini 免費額度|劉昱志/.test(l));
   assert.deepEqual(leftover, [], '模型設定頁沒有漏翻的中文');

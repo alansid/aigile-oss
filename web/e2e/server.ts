@@ -1,0 +1,68 @@
+// 每支測試自己起伺服器與暫存資料夾。WEB=react 送建置好的 React 版（dist/），沒設送舊版（public/）
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test as base, type Page } from '@playwright/test';
+import { startServer } from '../../scripts/browser-kit.js';
+import { removeBrowserFixture, stopChild } from '../../scripts/test-process.js';
+
+export const react = process.env.WEB === 'react';
+export const admin = { name: '王小明', role: 'PO', username: 'amy.wang', password: 'password-123' };
+
+async function call(url: string, body: unknown, token?: string) {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(`${url} ${response.status} ${JSON.stringify(data)}`);
+  return data;
+}
+
+export interface Server {
+  url: string;
+  /** 這支測試自己的暫存資料夾（要直接改資料庫時用） */
+  dataDir: string;
+  /** 建第一位（管理員），回他的登入碼 */
+  createAdmin: () => Promise<string>;
+  post: (path: string, body: unknown, token?: string) => ReturnType<typeof call>;
+}
+
+async function serve(env: Record<string, string>, use: (server: Server) => Promise<void>) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-e2e-'));
+  const kids: Parameters<typeof stopChild>[0][] = [];
+  try {
+    const url = await startServer(kids, path.join(dir, 'data'), {
+      AIGILE_HOME: path.join(dir, 'home'), // 不寫到真的家目錄
+      HOME: path.join(dir, 'home'),
+      USERPROFILE: path.join(dir, 'home'),
+      AIGILE_WEB_DIR: react ? 'dist' : 'public',
+      ...env,
+    });
+    const post = (p: string, body: unknown, token?: string) => call(url + p, body, token);
+    await use({
+      url,
+      dataDir: path.join(dir, 'data'),
+      post,
+      createAdmin: async () => (await post('/api/join', { ...admin, passwordAgain: admin.password })).token,
+    });
+  } finally {
+    // Windows 上伺服器還沒真的結束就刪資料夾會 EPERM
+    for (const child of kids) await stopChild(child);
+    await removeBrowserFixture(dir);
+  }
+}
+
+export const test = base.extend<{ env: Record<string, string>; server: Server; other: Server }>({
+  env: [{}, { option: true }],
+  server: async ({ env }, use) => serve(env, use),
+  /** 第二個空站（備份搬家用）；沒用到不會起 */
+  other: async ({ env }, use) => serve(env, use),
+});
+
+export async function passwordLogin(page: Page, username: string, password: string) {
+  await page.getByTestId('login-username').fill(username);
+  await page.getByTestId('login-password').fill(password);
+  await page.getByTestId('login-password-submit').click();
+}

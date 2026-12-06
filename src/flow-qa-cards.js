@@ -1,4 +1,4 @@
-// 先問問題、收件整理的 API。做的人出題／整理（AI 可以）；回答、確認、說不對、開新版、找負責人之後的處理只收有帳號的人。
+// PLAT-546：先問問題、收件整理的 API。做的人出題／整理（AI 可以）；回答、確認、說不對、開新版、找負責人之後的處理只收有帳號的人。
 // 人寫的字只當資料：存表、顯示、放進 card_get 的 actions；通知只寫平台的固定句子，不帶題目和答案。
 import { descendants, isV2 } from './flow-v2.js';
 import { cleanAnswers, cleanPoints, cleanQuestions, ESCALATE_MS, OPENERS, qaId, REMIND_MS, valueOf } from './flow-qa.js';
@@ -43,35 +43,45 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     const r = await add(c, step.id, a.id, body.op, me.id, { round, value });
     const n = value.questions?.length, what = { ask: `出了 ${n} 題（第 ${round} 輪）`, restate: `整理成 ${value.points?.length} 點請人確認`, draft: '送出收件草稿請人看' }[body.op];
     await log(c, me, `流程「${step.name}」${what}`);
-    const now = (await approvals.cardWorkflow(c, ctx, null, me)).steps.find(s => s.stepId === step.id), cur = actionOf(now, a.id);
+    const workflow = await approvals.cardWorkflow(c, ctx, null, me);
+    const cur = actionOf(workflow.steps.find(s => s.stepId === step.id), a.id);
     const pool = (body.op === 'ask' ? cur.who : cur.confirmers).map(p => p.participantId);
     const seq = r?.lastID ?? r?.meta?.last_row_id;
     await tell(ctx, me, c, pool, body.op === 'ask' ? `[通知] 有 ${n} 個問題想請你回答（第 ${round} 輪${cur.maxRounds ? `，最多 ${cur.maxRounds} 輪` : ''}）。請開回答頁：/ask/${cur.openId}`
       : `[通知] ${body.op === 'draft' ? '收件整理好了，請你看對不對' : '需求整理成幾點了，請你確認'}。請開：/ask/${cur.openId}`, `flowqa_${c.seq}_${seq ?? nowIso()}`);
-    return approvals.cardWorkflow(c, ctx, null, me);
+    return workflow;
   });
 
   // ---- 回答頁：只看這個需求和題目（不帶卡號、流程） ----
-  async function entry(id, me, ctx) {
+  const gone = () => new ApiError(404, 'NOT_FOUND', '找不到這一則');
+  function entryWithSteps(x, steps) {
+    const cur = steps.find(s => s.stepId === x.e.step_id);
+    const a = cur && actionOf(cur, x.e.condition_id);
+    if (!a) throw gone();
+    return { ...x, cur, a, round: a.rounds.find(r => r.id === qaId(x.e.seq)) || null };
+  }
+
+  async function entry(id, me, ctx, previous = null) {
     const m = /^q_(\d{1,12})$/.exec(String(id || ''));
     const e = m ? await db.get(`SELECT * FROM card_step_events WHERE seq = ? AND ev IN ('${OPENERS.join("','")}')`, Number(m[1])) : null;
     const c = e ? await db.get('SELECT * FROM cards WHERE seq = ?', e.card_seq) : null;
-    const gone = () => new ApiError(404, 'NOT_FOUND', '找不到這一則');
     if (!c || !projectsOf(me).includes(c.project)) throw gone();
-    const loaded = await approvals.loadFlow(c, ctx);
+    const loaded = await approvals.loadFlow(c, ctx, previous);
     const step = loaded.v2 ? loaded.flow.steps.find(s => s.id === e.step_id) : null;
     if (!step || !isV2(step)) throw gone();
-    const cur = (await approvals.cardWorkflow(c, ctx, loaded, me)).steps.find(s => s.stepId === step.id);
-    const a = actionOf(cur, e.condition_id), def = step.actions?.find(x => x.id === e.condition_id);
-    if (!a || !def) throw gone();
-    return { e, c, step, cur, a, def, round: a.rounds.find(r => r.id === qaId(e.seq)) || null, loaded };
+    const def = step.actions?.find(x => x.id === e.condition_id);
+    if (!def) throw gone();
+    const { steps } = await approvals.cardWorkflow(c, ctx, loaded, me, { stepsOnly: true });
+    return entryWithSteps({ e, c, step, def, loaded }, steps);
   }
   const mineDraft = (e, me) => db.get("SELECT seq, value FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'qdraft' AND by_id = ? AND round = ? ORDER BY seq DESC LIMIT 1", e.card_seq, e.step_id, e.condition_id, me.id, e.seq);
   async function view(x, me) {
     const { e, c, a, round } = x, v = valueOf(e.value);
     const answered = round?.answers?.find(y => y.by.participantId === me.id) || null;
     const draft = e.ev === 'ask' && !answered ? await mineDraft(e, me) : null;
-    return { id: qaId(e.seq), kind: e.ev, state: a.openId === qaId(e.seq) ? 'open' : 'closed', project: projectName(c.project), askedBy: round?.by || null, round: e.round, maxRounds: a.maxRounds, at: e.at,
+    const actor = a.choices?.[0];
+    const delegated = actor && actor.ownerId !== me.id ? { ownerId: actor.ownerId, ownerName: x.loaded.people.get(actor.ownerId)?.name, until: actor.until } : null;
+    return { id: qaId(e.seq), kind: e.ev, state: a.openId === qaId(e.seq) ? 'open' : 'closed', project: projectName(c.project), askedBy: round?.by || null, round: e.round, maxRounds: a.maxRounds, at: e.at, ...(delegated ? { delegated } : {}),
       request: { title: c.title, text: c.reason || '' },
       ...(e.ev === 'ask' ? { questions: v.questions || [], answeredBy: (round?.answers || []).map(y => y.by), mine: { answered: !!answered, answers: answered?.items || [], draft: draft ? valueOf(draft.value).items || [] : [] } }
         : { ...(e.ev === 'draft' ? { text: v.text || '' } : { points: v.points || [] }), confirms: round?.confirms || [], fixes: round?.fixes || [] }),
@@ -117,12 +127,17 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     const body = await readJson(req);
     const x = await open(params.id, me, ctx, 'canAnswer');
     const items = cleanAnswers(body?.answers, valueOf(x.e.value).questions, invalid);
-    // 同時送出：同一人只收一份；「其中一位」只收第一份
-    const r = await db.run(INSERT + `SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'answer' AND round = ?${x.def.mode === 'all' ? ' AND by_id = ?' : ''})`,
-      x.c.seq, x.e.step_id, x.e.condition_id, 'answer', x.e.seq, JSON.stringify({ to: x.e.seq, items }), null, me.id, nowIso(), x.c.seq, x.e.step_id, x.e.condition_id, x.e.seq, ...(x.def.mode === 'all' ? [me.id] : []));
-    if (!r.changes) throw new ApiError(409, 'CLOSED', '這一則已經有人答了');
-    await db.run("DELETE FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'qdraft' AND by_id = ? AND round = ?", x.c.seq, x.e.step_id, x.e.condition_id, me.id, x.e.seq);
-    await log(x.c, me, `流程「${x.step.name}」回答了第 ${x.e.round} 輪的問題`);
+    const at = nowIso();
+    // 同時送出：同一人只收一份；「其中一位」只收第一份；包成一次 D1 batch
+    const [r] = await db.batch([
+      [INSERT + `SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'answer' AND round = ?${x.def.mode === 'all' ? ' AND by_id = ?' : ''})`,
+        [x.c.seq, x.e.step_id, x.e.condition_id, 'answer', x.e.seq, JSON.stringify({ to: x.e.seq, items }), null, me.id, at, x.c.seq, x.e.step_id, x.e.condition_id, x.e.seq, ...(x.def.mode === 'all' ? [me.id] : [])]],
+      ["DELETE FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'qdraft' AND by_id = ? AND round = ?",
+        [x.c.seq, x.e.step_id, x.e.condition_id, me.id, x.e.seq]],
+      ['INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = ? AND round = ? AND by_id = ?)',
+        [x.c.seq, at, me.id, me.kind === 'human' ? '網頁' : 'API', `流程「${x.step.name}」回答了第 ${x.e.round} 輪的問題`.slice(0, 500), x.c.seq, x.e.step_id, x.e.condition_id, 'answer', x.e.seq, me.id]],
+    ]);
+    if (!r) throw new ApiError(409, 'CLOSED', '這一則已經有人答了');
     const y = await entry(params.id, me, ctx);
     if (y.a.state !== 'waiting') await tell(ctx, me, y.c, [doer(y)], `[通知] ${key(y.c)} 第 ${y.e.round} 輪的問題答好了，請看 card_get 的 next 接著做。`, `flowqa_answered_${y.e.seq}`, true);
     return view(y, me);
@@ -130,14 +145,46 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
 
   route('POST', '/api/flow-qa/:id/confirm', async ({ ctx, me, params }) => {
     const x = await open(params.id, me, ctx, 'canConfirm');
-    const r = await db.run(INSERT + "SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND (ev = 'fix' OR (ev = 'confirm' AND by_id = ?)) AND round = ?)",
-      x.c.seq, x.e.step_id, x.e.condition_id, 'confirm', x.e.seq, JSON.stringify({ to: x.e.seq }), null, me.id, nowIso(), x.c.seq, x.e.step_id, x.e.condition_id, me.id, x.e.seq);
-    if (!r.changes) throw new ApiError(409, 'CLOSED', '已經有人說不對，或你已經確認過');
-    await log(x.c, me, `流程「${x.step.name}」確認${x.e.ev === 'draft' ? '收件草稿' : '整理的重點'}`);
-    let y = await entry(params.id, me, ctx);
-    const by = y.round.confirms.map(z => z.by.participantId);
-    if (y.a.state === 'confirming' && (y.def.mode === 'all' ? y.a.confirmers.every(p => by.includes(p.participantId)) : by.length > 0)) { await lock(y, me, by); await after(y.c, ctx, me); y = await entry(params.id, me, ctx); // 鎖版後可能輪到人點頭
-      await tell(ctx, me, y.c, [doer(y)], `[通知] ${key(y.c)} ${y.e.ev === 'draft' ? '收件草稿' : '整理的重點'}確認好了，請看 card_get 的 next 接著做。`, `flowqa_locked_${y.e.seq}`, true); }
+    const at = nowIso(), via = me.kind === 'human' ? '網頁' : 'API';
+    const chosen = x.a.choices[0], principal = chosen.ownerId, delegated = principal !== me.id;
+    const value = JSON.stringify({ to: x.e.seq, ...(delegated ? { onBehalf: principal, delegationId: chosen.delegationId } : {}) });
+    const proxyPattern = `%"onBehalf":"${principal.replace(/[!%_]/g, m => '!' + m)}"%`;
+    const by = [...new Set([...(x.round?.confirms || []).map(z => z.onBehalf || z.by.participantId), principal])];
+    const willLock = x.a.state === 'confirming' && (x.a.mode === 'all' ? x.a.confirmOwners.every(id => by.includes(id)) : by.length > 0);
+    const author = delegated ? `（${me.name} 代 ${x.loaded.people.get(principal)?.name || principal}）` : '';
+    const stmts = [
+      [INSERT + `SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND round = ?
+        AND (ev IN ('fix', 'lock') OR (ev = 'confirm' AND ((by_id = ? AND value NOT LIKE '%"onBehalf":%') OR value LIKE ? ESCAPE '!'))))`,
+        [x.c.seq, x.e.step_id, x.e.condition_id, 'confirm', x.e.seq, value, null, me.id, at, x.c.seq, x.e.step_id, x.e.condition_id, x.e.seq, principal, proxyPattern]],
+      ['INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = ? AND round = ? AND by_id = ? AND at = ?)',
+        [x.c.seq, at, me.id, via, `流程「${x.step.name}」確認${x.e.ev === 'draft' ? '收件草稿' : '整理的重點'}${author}`.slice(0, 500), x.c.seq, x.e.step_id, x.e.condition_id, 'confirm', x.e.seq, me.id, at]],
+    ];
+    if (willLock) {
+      const v = valueOf(x.e.value), text = x.e.ev === 'draft' ? { text: v.text } : { points: v.points };
+      const n = Number((await db.get("SELECT COUNT(*) AS n FROM card_step_events WHERE card_seq = ? AND ev = 'lock' AND value LIKE '%\"version\":%'", x.c.seq)).n) + 1;
+      stmts.push(
+        [INSERT + "SELECT ?,?,?,'lock',?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev IN ('lock','fix') AND round = ?) AND EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'confirm' AND round = ? AND by_id = ? AND at = ?)",
+          [x.c.seq, x.e.step_id, x.e.condition_id, x.e.seq, JSON.stringify({ to: x.e.seq, by, version: n, ...text }), null, me.id, at, x.c.seq, x.e.step_id, x.e.condition_id, x.e.seq, x.c.seq, x.e.step_id, x.e.condition_id, x.e.seq, me.id, at]],
+        ['INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = ? AND round = ? AND by_id = ? AND at = ?)',
+          [x.c.seq, at, me.id, via, `流程「${x.step.name}」需求鎖版：第 ${n} 版`.slice(0, 500), x.c.seq, x.e.step_id, x.e.condition_id, 'lock', x.e.seq, me.id, at]],
+      );
+    }
+    const [r] = await db.batch(stmts);
+    if (!r) throw new ApiError(409, 'CLOSED', '已經有人說不對，或你已經確認過');
+    let y = willLock
+      ? entryWithSteps(x, (await after(x.c, ctx, me, x.loaded, { stepsOnly: true })).steps)
+      : await entry(params.id, me, ctx, x.loaded);
+    if (!willLock && y.a.state === 'confirming') {
+      const confirmed = y.round.confirms.map(vote => vote.onBehalf || vote.by.participantId);
+      if (y.a.confirmOwners.every(id => confirmed.includes(id))) {
+        await lock(y, me, confirmed);
+        y = entryWithSteps(y, (await after(y.c, ctx, me, y.loaded, { stepsOnly: true })).steps);
+      }
+    }
+    if (y.a.state === 'done') {
+      const recipient = doer(y);
+      if (y.cur.status !== 'done') await tell(ctx, me, y.c, [recipient], `[通知] ${key(y.c)} ${y.e.ev === 'draft' ? '收件草稿' : '整理的重點'}確認好了，請看 card_get 的 next 接著做。`, `flowqa_locked_${y.e.seq}`, true);
+    }
     return view(y, me);
   });
   // 鎖版：版本號照這張卡歷來鎖過的次數往上加；同一則只鎖一次（兩個人同時按）
@@ -207,13 +254,28 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     const reason = clip(body.reason, 500), why = a.escalated, r = a.rounds.at(-1);
     if (body.choice !== 'retry' && !reason) throw invalid('放行、整張停掉要寫原因（reason）');
     const e = await db.get('SELECT * FROM card_step_events WHERE seq = ?', Number(r.id.slice(2)));
-    await add(c, step.id, a.id, body.choice, me.id, { value: { why, to: e.seq }, reason: reason || null });
-    await log(c, me, `流程「${step.name}」負責人決定：${{ retry: '再給一次', release: '放行', stop: '整張停掉' }[body.choice]}${reason ? '：' + reason : ''}`);
-    const x = { c, step, e, loaded };
+    const at = nowIso(), via = me.kind === 'human' ? '網頁' : 'API';
+    const stmts = [
+      [INSERT + 'VALUES (?,?,?,?,?,?,?,?,?)', [c.seq, step.id, a.id, body.choice, null, JSON.stringify({ why, to: e.seq }), reason || null, me.id, at]],
+      ['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)',
+        [c.seq, at, me.id, via, `流程「${step.name}」負責人決定：${{ retry: '再給一次', release: '放行', stop: '整張停掉' }[body.choice]}${reason ? '：' + reason : ''}`.slice(0, 500)]],
+    ];
     if (body.choice === 'release') {
-      if (e.ev === 'ask') await add(c, step.id, a.id, 'assume', me.id, { round: e.seq, value: { to: e.seq }, reason });
-      else await lock(x, me, [me.id], reason);
+      if (e.ev === 'ask') {
+        stmts.push([INSERT + 'VALUES (?,?,?,?,?,?,?,?,?)', [c.seq, step.id, a.id, 'assume', e.seq, JSON.stringify({ to: e.seq }), reason, me.id, at]]);
+      } else {
+        const v = valueOf(e.value), text = e.ev === 'draft' ? { text: v.text } : { points: v.points };
+        const n = Number((await db.get("SELECT COUNT(*) AS n FROM card_step_events WHERE card_seq = ? AND ev = 'lock' AND value LIKE '%\"version\":%'", c.seq)).n) + 1;
+        stmts.push(
+          [INSERT + "SELECT ?,?,?,'lock',?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'lock' AND round = ?)",
+            [c.seq, step.id, a.id, e.seq, JSON.stringify({ to: e.seq, by: [me.id], version: n, ...text, release: true }), reason, me.id, at, c.seq, step.id, a.id, e.seq]],
+          ['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)',
+            [c.seq, at, me.id, via, `流程「${step.name}」需求鎖版：第 ${n} 版（負責人放行：${reason}）`.slice(0, 500)]],
+        );
+      }
     }
+    await db.batch(stmts);
+    const x = { c, step, e, loaded };
     const pool = (e.ev === 'ask' ? a.who : a.confirmers).map(p => p.participantId);
     if (body.choice === 'retry' && why !== 'rounds') await tell(ctx, me, c, pool, `[通知] 還在等你${e.ev === 'ask' ? '回答' : '確認'}，請開：/ask/${qaId(e.seq)}`, `flowqa_retry_${e.seq}_${nowIso()}`);
     else if (body.choice !== 'stop') await tell(ctx, me, c, [doer(x)], `[通知] ${key(c)} 負責人決定好了，請看 card_get 的 next 接著做。`, `flowqa_decided_${e.seq}_${nowIso()}`, true);

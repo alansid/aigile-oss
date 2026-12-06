@@ -21,7 +21,7 @@ const db = await openTestDb(path.join(dataDir, 'switch.db'));
 const app = createApp({ db, storage: dbStorage(db), docText: '', scriptHashes: scriptHashes(), config: { openJoin: '1', rateLimitPerMin: '10000' } });
 let loseCheckinResponse = true;
 const server = http.createServer(async (req, res) => {
-  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
+  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-doctor|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
   if (f) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(pub(f[0].slice(1)))); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const base = `http://${req.headers.host}`;
@@ -133,6 +133,21 @@ try {
     const replied = () => calls().some(c => c.args.includes('sandbox_mode=workspace-write'));
     for (let i = 0; i < 100 && !replied(); i++) await new Promise(ok => setTimeout(ok, 100));
     assert.ok(replied(), '前景啟動後保留點名');
+    // Window still open but the watcher died: re-pasting the line restarts the watcher and exits cleanly, no second window
+    const deadPid = readPid();
+    if (alive(deadPid)) process.kill(deadPid);
+    for (let i = 0; i < 50 && alive(deadPid); i++) await new Promise(ok => setTimeout(ok, 100));
+    const fgLaunches = () => calls().filter(c => c.args[0] !== 'mcp' && c.args[0] !== 'exec').length;
+    const launchesBefore = fgLaunches();
+    const again = await runNode(['-e', code], wd, { FAKE_LOCK_FILE: LOCK });
+    assert.equal(again.code, 0, again.out);
+    assert.match(again.out, /Codex 視窗已開著（程序 \d+），不重複開/);
+    assert.match(again.out, /✓ watcher 已在背景啟動/);
+    const revived = readPid();
+    testPids.add(revived);
+    assert.ok(revived !== deadPid && alive(revived), 're-paste restarts the dead watcher while the window stays open');
+    assert.equal(fgLaunches(), launchesBefore, 'no second foreground Codex');
+    assert.ok(fs.existsSync(LOCK), 'the open window keeps its lock');
   } finally {
     fs.writeFileSync(release, '');
     r = await reconnect;

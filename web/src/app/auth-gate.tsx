@@ -1,0 +1,368 @@
+import { useEffect, useMemo, useState } from 'react';
+import { insertMentionInComposer } from '../shared/mention-insert';
+import { useQuery } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
+import { api, ApiError, setApiHooks } from '../shared/api/api';
+import { ReauthHost } from '../shared/auth/reauth';
+import { keys } from '../shared/api/keys';
+import type { DeviceToken, Me } from '../shared/api/types';
+import { forgetDevice, getToken, logout, rememberDevice, useToken } from '../shared/auth/session';
+import {
+  rememberStyle,
+  secondaryWorkspace,
+  sessionStore,
+  store,
+  TOKEN_KEY,
+  WORKSPACE_KEY,
+} from '../shared/auth/store';
+import { t } from '../shared/i18n';
+import { confirmDialog } from '../shared/ui/confirm';
+import { JoinPage } from '../features/login/pages/join-page';
+import { parseRoute } from './shell/logic';
+import { canKbTour, startHelpTour, type TourContext } from '../shared/tour';
+import { CardDrawer } from '../features/card';
+import { enterProject, setFilters } from '../features/board/work/store';
+import { ProjectSettingsShell, TeamPage } from '../features/settings';
+import { RecoveryModal, SetupWizardModal } from '../features/admin';
+import { FilesPage } from '../features/docs';
+import { HelpPage, ReleasesPage } from '../features/help';
+import { MessagesScreen } from './messages-screen';
+import { MyAiScreen } from './my-ai-screen';
+import { AdminScreen } from './admin-screen';
+import { MustChangePage } from '../features/login/pages/must-change-page';
+import { useProjects } from '../shared/api/queries';
+import { BoardPages } from './board-pages';
+import { Boot } from './boot';
+import { OverviewScreen } from './overview-screen';
+import { loginCode, switchCode } from './qr';
+import { Shell } from './shell/shell';
+import { TeamTodoLink } from './shell/team-todo-link';
+import { routePath } from './shell/logic';
+import { WorkScreen } from './work-screen';
+
+const BOOT_RETRY = 'aigile-boot-retry'; // 啟動失敗自動重試的次數（這個分頁）
+const isAuthFail = (e: ApiError) =>
+  e.status === 401 || e.code === 'INVALID_TOKEN' || e.code === 'TOKEN_EXPIRED';
+
+async function fetchMe() {
+  try {
+    return await api<Me>('/api/me');
+  } catch (e) {
+    if (!secondaryWorkspace || (e as ApiError).status !== 404) throw e;
+    sessionStore.del(WORKSPACE_KEY);
+    location.replace('/hub');
+    throw e;
+  }
+}
+/** 舊的登入方式（瀏覽器存著登入碼、或掃 QR Code 進來）自動換成「這台裝置」的登入 */
+async function toDeviceLogin() {
+  try {
+    const result = await api<DeviceToken>('/api/auth/code', { method: 'POST', body: { code: getToken() } });
+    rememberDevice(result.token);
+    return true;
+  } catch {
+    return false; // 換不成就照用原本的登入碼
+  }
+}
+async function askSwitchAccount(me: Me, code: string) {
+  const ok = await confirmDialog({
+    title: t('改用這個登入碼登入？'),
+    confirmText: t('改用它登入'),
+    message: t(
+      `你現在登入的是 ${me.name}。連結裡的登入碼會讓這台裝置換成另一個帳號；不是你自己產生的連結請按取消。`,
+    ),
+  });
+  if (!ok) return;
+  store.set(TOKEN_KEY, code);
+  location.replace('/');
+}
+
+function readHashCardId(): string | null {
+  const m = /^#card\/([\w%-]+)(?:\?|$)/.exec(location.hash);
+  if (!m) return null;
+  try {
+    return decodeURIComponent(m[1]!);
+  } catch {
+    return m[1]!;
+  }
+}
+
+function AuthenticatedApp({ me }: { me: Me }) {
+  const navigate = useNavigate();
+  const projData = useProjects().data;
+  const projects = useMemo(() => projData?.items ?? [], [projData?.items]);
+  const [hashCardId, setHashCardId] = useState<string | null>(readHashCardId);
+  const [recoveryProj, setRecoveryProj] = useState<string | null>(null);
+  // 預設管理員改完帳密後的第一次設定引導（伺服器做完才會把旗標拿掉）
+  const [wizard, setWizard] = useState(!!me.setupWizard);
+
+  useEffect(() => {
+    const onHash = () => setHashCardId(readHashCardId());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  useEffect(() => {
+    const onTour = (e: Event) => {
+      const { ch, el } = (e as CustomEvent<{ ch: number; el?: HTMLElement }>).detail ?? {};
+      if (!ch) return;
+      const tourCtx: TourContext = {
+        myProjects: me.projects ?? [],
+        isAdmin: projData?.adminId === me.participantId,
+        leadersOf: (pj: string) => projData?.leaders?.[pj] ?? [],
+        meId: me.participantId,
+        currentRoute: () => parseRoute(location.pathname, projects, me.projects ?? []),
+        goTo: next => navigate(routePath(next as Parameters<typeof routePath>[0], projects)),
+        goTop: page =>
+          navigate(
+            routePath(
+              {
+                view:
+                  page === 'myai' &&
+                  (me.projects ?? []).includes(
+                    parseRoute(location.pathname, projects, me.projects ?? []).view,
+                  )
+                    ? parseRoute(location.pathname, projects, me.projects ?? []).view
+                    : 'hub',
+                page: page as 'myai',
+              },
+              projects,
+            ),
+          ),
+      };
+      startHelpTour(ch, tourCtx, el ?? null);
+    };
+    window.addEventListener('aigile:start-tour', onTour);
+    return () => window.removeEventListener('aigile:start-tour', onTour);
+  }, [me.projects, me.participantId, projData?.adminId, projData?.leaders, projects, navigate]);
+
+  function openCard(cardId: string | null, step?: string | null) {
+    setHashCardId(cardId);
+    const qs = step ? `?step=${encodeURIComponent(step)}` : '';
+    const nextHash = cardId ? `#card/${encodeURIComponent(cardId)}${qs}` : '';
+    if (location.hash !== nextHash) {
+      history.replaceState(history.state, '', location.pathname + location.search + nextHash);
+    }
+  }
+
+  return (
+    <>
+      <Shell me={me} openCardId={hashCardId}>
+        {(route, adminDirectory) => {
+          if (route.page === 'hub' || route.page === 'inbox') {
+            return <BoardPages me={me} route={route} openCard={(id, step) => openCard(id, step)} />;
+          }
+          if (route.page === 'work' && route.view !== 'hub' && route.view !== 'cross') {
+            return (
+              <WorkScreen
+                me={me}
+                project={route.view}
+                openCard={id => openCard(id)}
+                goMessages={project => route.goTo({ view: project || route.view, page: 'messages' })}
+              />
+            );
+          }
+          if (route.page === 'overview' && route.view !== 'hub' && route.view !== 'cross') {
+            return <OverviewScreen me={me} route={route} openCard={id => openCard(id)} />;
+          }
+          if (route.page === 'myai') {
+            return <MyAiScreen me={me} route={route} />;
+          }
+          if (route.page === 'team') {
+            const projName = projects.find(p => p.id === route.view)?.name ?? route.view;
+            return (
+              <TeamPage
+                meId={me.participantId}
+                project={route.view}
+                projectName={projName}
+                todoLink={
+                  <TeamTodoLink
+                    me={me}
+                    project={route.view}
+                    onOpen={() => route.goTo({ view: route.view, page: 'inbox' })}
+                  />
+                }
+                onOpenCard={id => openCard(id)}
+                onOpenMessage={id => {
+                  const path = routePath({ view: route.view, page: 'messages' }, projects);
+                  void navigate(path + '#msg-' + encodeURIComponent(id));
+                }}
+                onOpenOwnedCards={participantId => {
+                  enterProject(route.view);
+                  setFilters({
+                    owners: [participantId],
+                    types: [],
+                    sts: [],
+                    time: '',
+                    dateFrom: '',
+                    dateTo: '',
+                  });
+                  void navigate(routePath({ view: route.view, page: 'work' }, projects));
+                }}
+                onMention={tag => {
+                  void navigate(routePath({ view: route.view, page: 'messages' }, projects));
+                  insertMentionInComposer(tag);
+                }}
+              />
+            );
+          }
+          if (route.page === 'messages') {
+            return <MessagesScreen me={me} view={route.view} onOpenCard={openCard} />;
+          }
+          if (route.page === 'files') {
+            const pj = route.view === 'hub' || route.view === 'cross' ? null : route.view;
+            return (
+              <FilesPage
+                me={me}
+                projectId={pj}
+                onOpenCard={id => openCard(id)}
+                onGoAdminAudit={() => route.goTo({ view: 'hub', page: 'perm', section: 'audit' })}
+                onGoKbSettings={p => route.goTo({ view: p, page: 'settings', section: 'knowledge' })}
+              />
+            );
+          }
+          if (route.page === 'releases') {
+            return <ReleasesPage />;
+          }
+          if (route.page === 'help') {
+            const tourCtx: TourContext = {
+              myProjects: me.projects ?? [],
+              isAdmin: projData?.adminId === me.participantId,
+              leadersOf: (pj: string) => projData?.leaders?.[pj] ?? [],
+              meId: me.participantId,
+              currentRoute: () => parseRoute(location.pathname, projects, me.projects ?? []),
+              goTo: next => route.goTo(next as Parameters<typeof route.goTo>[0]),
+              goTop: page => route.goTop(page as Parameters<typeof route.goTop>[0]),
+            };
+            return (
+              <HelpPage
+                chapterParam={route.section}
+                onSelectChapter={ch => route.setSection(ch ? String(ch) : '')}
+                canKbTour={!!canKbTour(tourCtx)}
+                onStartTour={(ch, el) => startHelpTour(ch, tourCtx, el)}
+                onTryAction={go => {
+                  if (go === 'myai') route.goTop('myai');
+                  else if (go === 'admin') route.goTop('perm');
+                  else if (go === 'kb' && projects[0]?.id)
+                    void navigate(routePath({ view: projects[0].id, page: 'files' }, projects) + '?tab=kb');
+                  else route.setView('hub');
+                }}
+              />
+            );
+          }
+          if (route.page === 'perm') {
+            return (
+              <AdminScreen
+                route={route}
+                me={me}
+                directoryTarget={adminDirectory}
+                section={route.section}
+                onSelectSection={sec => route.setSection(sec)}
+                onOpenProjectSettings={(pj, sec) =>
+                  route.goTo({ view: pj, page: 'settings', section: sec || 'basics' })
+                }
+                onGoHub={() => route.setView('hub')}
+              />
+            );
+          }
+          if (route.page === 'settings' && route.view !== 'hub' && route.view !== 'cross') {
+            return (
+              <ProjectSettingsShell
+                projectId={route.view}
+                section={route.section || 'basics'}
+                me={me}
+                onSelectSection={sec => route.setSection(sec)}
+                onOpenCard={id => openCard(id)}
+                onOpenRecovery={pj => setRecoveryProj(pj)}
+                onGoAdminSkills={() => route.goTo({ view: 'hub', page: 'perm', section: 'skills' })}
+              />
+            );
+          }
+          return undefined;
+        }}
+      </Shell>
+      <CardDrawer
+        cardId={hashCardId}
+        me={me}
+        onClose={() => openCard(null)}
+        onSelectCard={id => openCard(id)}
+      />
+      {wizard && <SetupWizardModal onClose={() => setWizard(false)} />}
+      {recoveryProj !== null && (
+        <RecoveryModal projectId={recoveryProj} onClose={() => setRecoveryProj(null)} />
+      )}
+    </>
+  );
+}
+
+function useMe(token: string | null) {
+  return useQuery({ queryKey: keys.me(token), queryFn: fetchMe, enabled: !!token, staleTime: Infinity });
+}
+
+/** 只有登入碼真的無效才登出；網路不通、伺服器忙時留著登入、自動重試 */
+function BootFailed({ error }: { error: ApiError }) {
+  const [tries] = useState(() => Number(sessionStore.get(BOOT_RETRY)) || 0);
+  useEffect(() => {
+    console.error('boot failed', error);
+    sessionStore.set(BOOT_RETRY, String(tries + 1));
+    if (tries >= 2) return;
+    const timer = setTimeout(() => location.reload(), 2000);
+    return () => clearTimeout(timer);
+  }, [error, tries]);
+  return <Boot error={tries < 2 ? '' : error.message} />;
+}
+
+export function AuthGate() {
+  const token = useToken();
+  const me = useMe(token);
+  const [tokenError, setTokenError] = useState('');
+  const data = me.data;
+  const error = me.error as ApiError | null;
+  const authFail = !!error && isAuthFail(error);
+  const ai = !!data && data.memberType !== 'human';
+  // 舊的登入方式要先換成「這台裝置」的登入才畫主畫面（照舊版）：換登入碼會整個重掛，
+  // 先畫的話，使用者剛打開的視窗、打到一半的字會不見
+  const [swapFailed, setSwapFailed] = useState(false);
+  const swapping = data?.authKind === 'code' && !data.mustChangeCredentials && !swapFailed;
+
+  // 登入碼不能用：記下原因、忘掉這台裝置，回登入頁
+  const rejected = !!token && (authFail || ai);
+  const reason = !rejected
+    ? ''
+    : ai
+      ? '這是 AI 的 Token，只能透過 API 存取，不能登入網頁。'
+      : loginCode
+        ? '這個登入碼無效或已換過，請在已登入的裝置重新複製。'
+        : '';
+  if (reason && t(reason) !== tokenError) setTokenError(t(reason));
+  useEffect(() => {
+    if (rejected) forgetDevice();
+  }, [rejected]);
+
+  useEffect(() => {
+    if (!data || data.memberType !== 'human') return;
+    sessionStore.del(BOOT_RETRY);
+    // 用到一半 Token 失效就登出
+    setApiHooks({ expired: () => void logout(false) });
+    if (data.mustChangeCredentials) return;
+    if (swapping) {
+      void toDeviceLogin().then(ok => !ok && setSwapFailed(true));
+      return;
+    }
+    rememberStyle(data.prefs?.style || 'a');
+    if (switchCode) void askSwitchAccount(data, switchCode);
+  }, [data, swapping]);
+
+  if (!token || authFail || ai)
+    return <JoinPage tokenError={tokenError} code={tokenError ? loginCode : ''} />;
+  if (error) return <BootFailed error={error} />;
+  if (!data || (data.memberType === 'human' && swapping)) return <Boot />;
+  return data.mustChangeCredentials ? (
+    <MustChangePage />
+  ) : (
+    <>
+      <ReauthHost directory={data.loginProvider === 'directory'} />
+      <AuthenticatedApp me={data} />
+    </>
+  );
+}

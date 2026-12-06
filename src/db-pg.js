@@ -104,10 +104,12 @@ export async function openPgDb(url, { legacyProjects = true, max, schema } = {})
     async get(sql, ...args) { return clean((await q(pool, sql, args)).rows)[0] ?? null; },
     async all(sql, ...args) { return clean((await q(pool, sql, args)).rows); },
     async run(sql, ...args) { return { changes: (await q(pool, sql, args)).rowCount ?? 0 }; },
-    async batch(stmts) {
+    async batch(stmts, { restoreLock } = {}) {
       const c = await pool.connect();
       try {
-        await c.query('BEGIN');
+        await c.query(restoreLock ? 'BEGIN ISOLATION LEVEL READ COMMITTED' : 'BEGIN');
+        if (restoreLock === 'shared') await c.query('SELECT pg_advisory_xact_lock_shared(764138, hashtext(current_schema()))');
+        if (restoreLock === 'exclusive') await c.query('SELECT pg_advisory_xact_lock(764138, hashtext(current_schema()))');
         const changes = [];
         for (const [sql, args] of stmts) changes.push((await q(c, sql, args)).rowCount);
         await c.query('COMMIT');

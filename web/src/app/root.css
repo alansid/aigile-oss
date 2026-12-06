@@ -1,0 +1,4 @@
+/* React 掛載點不佔版面：舊 style.css 的選擇器與高度照原樣套用 */
+#root {
+  display: contents;
+}

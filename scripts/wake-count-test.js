@@ -23,13 +23,8 @@ import { scriptHashes } from './script-hashes.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const MIG_DIR = path.join(ROOT, 'migrations');
 const SCHEMA = fs.readFileSync(path.join(ROOT, 'src/schema.sql'), 'utf8');
-// 1.0.x 的結構＝現在的 schema.sql 去掉 002 加的三欄與 018 的 doc_ids（有 git 與版本標籤時，再對一次 v1.0.0、v1.0.2 的原檔）
-const OLD = SCHEMA.split('\n').filter(l => !/^\s+(wake_(day|count|at)|doc_ids) /.test(l) && !/^CREATE INDEX IF NOT EXISTS (idx_files_message|idx_participants_name|idx_docs_name) /.test(l)).join('\n') // 003、011、021 加的索引也去掉
-  .replace(/  name TEXT NOT NULL COLLATE NOCASE,[^\n]*/, '  name TEXT NOT NULL UNIQUE COLLATE NOCASE,') // 011 拿掉的 UNIQUE 補回舊版
-  .replace(/\nCREATE TABLE IF NOT EXISTS project_descriptions \([\s\S]*?\n\);\nCREATE TABLE IF NOT EXISTS project_preferences \([\s\S]*?\n\);\n/, '') // 008 的兩張新表
-  .replace(/,\n\s*kb_status TEXT[\s\S]*?kb_card INTEGER[^\n]*(\n\s+in_kb [^\n]*)?/, '').replace(/-- 知識庫底層：[\s\S]*?CREATE INDEX IF NOT EXISTS idx_kb_pages [^\n]*\n/, '') // 004、005、006 知識庫加的欄位與表也去掉
-  .replace(/-- 審查者（migrations\/007_card_reviews\.sql）[\s\S]*?CREATE TABLE IF NOT EXISTS ai_models \([\s\S]*?\n\);\n/, '') // 007 審查者的表（含 ai_models）也去掉
-  .replace(/CREATE TABLE IF NOT EXISTS card_attachments \([\s\S]*/, ''); // 012 卡片附件的表也去掉
+// 保留發布時的結構，讓舊站升級測試也能在沒有 Git 標籤的 checkout 執行。
+const OLD = fs.readFileSync(new URL('./fixtures/schema-v1.0.0.sql', import.meta.url), 'utf8');
 assert.notEqual(OLD, SCHEMA, '測試用的舊結構真的少了叫醒欄位');
 for (const tag of ['v1.0.0', 'v1.0.2']) {
   const g = spawnSync('git', ['show', `${tag}:src/schema.sql`], { cwd: ROOT, encoding: 'utf8' });

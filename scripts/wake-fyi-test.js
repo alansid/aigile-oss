@@ -68,7 +68,7 @@ try {
     bells.length = 0;
     const m = (await send(b.tok, body)).body;
     assert.ok(m.messageId, label + '：發文成功 ' + JSON.stringify(m).slice(0, 150));
-    await sleep(20);
+    await app.flushBells();
     assert.equal(bells.includes(a.id), want, `${label}：${want ? '要' : '不'}按門鈴`);
     assert.equal(await wakeOf(a, m.messageId), want, `${label}：清單 wake=${want}`);
   }
@@ -125,7 +125,8 @@ try {
   assert.match(w.log(), /叫醒已達每小時上限 12 次/, '第 13 次才擋');
   await w.stop();
   const src = fs.readFileSync(WATCHER, 'utf8');
-  assert.match(src, /num\(env\.WAKE_MAX_PER_HOUR, BELL_ONLY \? 12 : 3\)/); assert.match(src, /num\(env\.WAKE_MAX_PER_DAY, BELL_ONLY \? 60 : 15\)/);
+  assert.match(src, /WAKE_DEFAULTS = \{ bell: \[12, 60\], codex: \[30, 180\], run: \[3, 15\] \}/);
+  assert.match(src, /ROLE_MAX = \{ PO: \{ bell: \[30, 150\], codex: \[30, 180\], run: \[6, 30\] \} \}/);
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
   assert.match(spec, /只寫門鈴的（Claude Code）每小時 12、每天 60 次/); assert.match(spec, /`wake`（[^\n]{0,80}`false`＝知會類/); assert.match(spec, /count\?wake=1/);
   console.log('wake-fyi-test：全部通過');

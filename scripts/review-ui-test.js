@@ -233,7 +233,7 @@ try {
     await size(w, h);
     await login(liu.token, '/p/main/inbox');
     await until(() => js(`!!${rvRow}?.getClientRects().length && !document.documentElement.classList.contains('i18n-wait')`), 15000, 'E 請你審查（畫出來了）');
-    assert.match(await js(`${rvRow}.innerText.replace(/\\s+/g, ' ').trim()`), new RegExp(`^🔍 請你審查：${K2} 報價單加上匯率換算 作者 示範PG AI · Claude · 模型不明 · 版本 a1b2c3d · 「加匯率換算；跑了 rate-test，全過。」 (?:看程式變更 › )?要改… ?通過$`), `E ${tag} 請你審查`);
+    assert.match(await js(`${rvRow}.innerText.replace(/\\s+/g, ' ').trim()`), new RegExp(`^請你審查：${K2} 報價單加上匯率換算 作者 示範PG AI · Claude · 模型不明 · 版本 a1b2c3d · 「加匯率換算；跑了 rate-test，全過。」 (?:看程式變更 › )?要改… ?通過$`), `E ${tag} 請你審查`);
     assert.ok(await js(`(() => { const r = ${rvRow}, m = r.querySelector('.sugg-main'), a = r.querySelector('.sugg-actions'); return m.getBoundingClientRect().width >= r.clientWidth - 40 && a.getBoundingClientRect().top >= m.getBoundingClientRect().bottom - 2; })()`), `E ${tag} 說明佔滿整列、按鈕在下面`);
     assert.match(await text('.wreview .wsugg-head'), /^請你審查 1 按「要改…」要寫一句意見才送得出去。$/, 'E 區塊標題');
     assert.ok(!(await hscroll()), `G ${tag} 請你審查不橫向捲動`);

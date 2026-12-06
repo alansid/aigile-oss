@@ -11,6 +11,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 
+// 舊畫面的測試固定打舊版（server.js 預設送 React 版 dist/）；全部轉完、舊測試刪掉後拿掉
+process.env.AIGILE_WEB_DIR ??= 'public';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // CI 的 macOS、Windows 機器比本機慢好幾倍：等畫面的限時一律乘 3（本機照原本的數字，測試不會變慢）
 export const WAIT_SCALE = process.env.CI ? 3 : 1;
@@ -175,7 +177,8 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
       await goto('/', '首頁');
       await js(`localStorage.setItem('aigile-switch-token', ${JSON.stringify(token)}); true`);
       await goto(page, '登入後的頁面');
-      await until(() => js("document.querySelector('#boot')?.hidden === true && document.querySelector('#app')?.hidden === false && (performance.getEntriesByName('aigile:shown').length > 0 || !!document.querySelector('[data-msg-reload]'))"), 20000, '登入完成'); // 外框先出、訊息後補：等整頁載好
+      // 舊版：外框先出、訊息後補，等整頁載好。React 版沒有 #boot，外框（data-testid=app）出來且網路靜下來就算
+      await until(() => js("(document.querySelector('#boot')?.hidden === true && document.querySelector('#app')?.hidden === false && (performance.getEntriesByName('aigile:shown').length > 0 || !!document.querySelector('[data-msg-reload]'))) || (!document.querySelector('#boot') && !!document.querySelector('#app[data-testid=app]') && !!document.querySelector('#page-work > :not(.muted)'))"), 20000, '登入完成');
     };
     const key = async (k, code = k) => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: k, code, windowsVirtualKeyCode: { ArrowDown: 40, ArrowUp: 38, ArrowLeft: 37, ArrowRight: 39, Home: 36, End: 35, Tab: 9, Enter: 13 }[k] || 0 }); };
     const on = fn => listeners.add(fn);
@@ -185,5 +188,14 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
     await stopBrowsers(ws, kids);
     await removeBrowserFixture(dir);
   }
-  return { BASE, call, aiToken, sql, get, browser, stop, dir }; // dir：測試另開一份伺服器讀同一個暫存庫
+  // 敏感操作要瀏覽器裝置再驗證：用帳密加入、以密碼登入取得裝置、先驗證一次（10 分鐘內有效）。回傳同 /api/join，token 換成裝置的
+  const deviceJoin = async (name, username, extra = {}, { verify = true } = {}) => {
+    const password = 'fixture-user-password';
+    const ok = r => { if (r.status >= 300) throw new Error(username + ' ' + r.status + ' ' + JSON.stringify(r.body?.error)); return r.body; };
+    const joined = ok(await call(null, '/api/join', 'POST', { name, username, password, passwordAgain: password, ...extra }));
+    const { token } = ok(await call(null, '/api/auth/password', 'POST', { username, password }));
+    if (verify) ok(await call(token, '/api/auth/reauth', 'POST', { password }));
+    return { ...joined, token };
+  };
+  return { BASE, call, deviceJoin, aiToken, sql, get, browser, stop, dir }; // dir：測試另開一份伺服器讀同一個暫存庫
 }

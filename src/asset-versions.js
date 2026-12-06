@@ -2,6 +2,20 @@
 // 讀不到 ETag 時用這個 isolate 自己的隨機版本號：只是多下載一次，不會拿到舊檔
 export const ASSET_FILES = ['/app.js', '/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
 export const LONG_CACHE = 'public, max-age=31536000, immutable';
+// React 版建置出來的檔（/assets/名稱-內容雜湊.js）：內容變了檔名就變，可以直接快取一年
+export const isHashedAsset = pathname => /^\/assets\/[^/]+-[\w-]{8}\.(js|css)$/.test(pathname);
+// Workers：靜態檔找不到時回的是 index.html（single-page-application），舊分頁要舊檔名時要回 404，不能把網頁當成程式快取一年
+export async function hashedAssetResponse(assets, request, extraHeaders = {}) {
+  const res = await assets.fetch(request);
+  if ((res.headers.get('content-type') || '').includes('text/html')) {
+    res.body?.cancel();
+    return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders } });
+  }
+  const h = new Headers(res.headers);
+  if (res.ok || res.status === 304) h.set('cache-control', LONG_CACHE);
+  for (const [k, val] of Object.entries(extraHeaders)) h.set(k, val);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h });
+}
 // worker.js 在最外層建立它；Workers 不准在全域範圍產生亂數，所以備用版本號等第一次處理請求才產生
 export function assetVersioner(fallback) {
   let cached = null;

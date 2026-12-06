@@ -53,7 +53,7 @@ export const PACK_MAX_FILES = 800;
 export const packMeta = r => { const s = r?.files ?? r?.pack_meta; if (typeof s !== 'string' || s[0] !== '{') return null; try { return JSON.parse(s).pack || null; } catch { return null; } };
 
 export function registerSkills({ route, db, ApiError, invalid, readJson, randId, nowIso, sha256, peopleMap, projectsOf, PROJECTS, nameOf,
-  loadLeaders, adminOf, assertNoSecret, writeDm, myAi, requireHuman, loadReadOnly = async () => ({}), roIn = () => false, readOnlyError = null, setupSha = '', roleDefsMap = async () => ({}), storage = null }) {
+  loadLeaders, adminOf, workspaceOf, workspaceAdmin, canDiscover, assertNoSecret, writeDm, myAi, requireHuman, loadReadOnly = async () => ({}), roIn = () => false, readOnlyError = null, setupSha = '', roleDefsMap = async () => ({}), storage = null }) {
   const bytes = s => new TextEncoder().encode(s).length;
   const TPL_HINT = `CASE WHEN substr(files, 1, 1) = '[' AND instr(files, '\\n  ${TEMPLATE_MARK}:') > 0 THEN substr(files, instr(files, '\\n  ${TEMPLATE_MARK}:'), 100) END AS tpl`; // 範本標記那一小段（JSON 裡 frontmatter 縮排那一行，其他檔隨口提到不算）
   // 這個技能發不發給這隻 AI——安裝、私訊主人、同名檢查、待允許數、安裝統計都用這一個判斷
@@ -84,10 +84,11 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     return { roles, ais };
   }
 
+  const isAdmin = (me, people) => me.kind === 'human' && (workspaceAdmin(me) || (workspaceOf(me) === 'default' && adminOf(people)?.id === me.id));
   async function canManage(ctx, me, pj) {
-    if (me.kind !== 'human') return false;
+    if (me.kind !== 'human' || !canDiscover(me, pj)) return false;
     const people = await peopleMap(ctx);
-    if (adminOf(people)?.id === me.id) return true;
+    if (isAdmin(me, people)) return true;
     return ((await loadLeaders())[pj] || []).includes(me.id);
   }
   const requireProject = pj => { if (!PROJECTS.includes(pj)) throw new ApiError(404, 'NOT_FOUND', '找不到這個專案'); };
@@ -95,7 +96,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // 唯讀成員（及他的 AI）不能上傳、核准、下架技能
   const assertWritable = async (me, pj) => { const map = await loadReadOnly(); if (roIn(me, pj, map)) throw readOnlyError ? readOnlyError(me, pj) : new ApiError(403, 'READ_ONLY', '你在這個專案是唯讀'); };
   // 能看＝在專案、或有 AI 在專案（主人要決定允不允許）、或能管理（管理員不在專案也算）
-  const canSee = async (ctx, me, pj) => inProject(me, pj) || await ownsAiIn(ctx, me, pj) || await canManage(ctx, me, pj);
+  const canSee = async (ctx, me, pj) => canDiscover(me, pj) && (inProject(me, pj) || await ownsAiIn(ctx, me, pj) || await canManage(ctx, me, pj));
   // 主人看得到自己 AI 所在專案的技能（要決定允不允許）
   const ownsAiIn = async (ctx, me, pj) => me.kind === 'human' && [...(await peopleMap(ctx)).values()].some(p => p.kind === 'ai' && p.owner_id === me.id && p.status === 'active' && projectsOf(p).includes(pj));
 
@@ -239,9 +240,9 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // ---------- 技能分頁：一次拿全部 ----------
   route('GET', '/api/skills', async ({ ctx, me }) => {
     const people = await peopleMap(ctx);
-    const admin = me.kind === 'human' && adminOf(people)?.id === me.id;
+    const admin = isAdmin(me, people);
     const leaders = await loadLeaders();
-    const pjs = PROJECTS.filter(pj => admin || inProject(me, pj));
+    const pjs = PROJECTS.filter(pj => canDiscover(me, pj) && (admin || inProject(me, pj)));
     if (!pjs.length) return { items: [], projects: [], roles: ROLES.map(r => r.key) };
     const ro = await loadReadOnly();
     const manageOf = pj => me.kind === 'human' && !roIn(me, pj, ro) && (admin || (leaders[pj] || []).includes(me.id));
@@ -516,7 +517,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     const people = await peopleMap(ctx);
     for (const ai of ais) await requestSync(people, me, ai, base, scope);
   }
-  const myActiveAis = async (ctx, me) => [...(await peopleMap(ctx)).values()].filter(p => p.kind === 'ai' && p.owner_id === me.id && p.status === 'active');
+  const myActiveAis = async (ctx, me) => [...(await peopleMap(ctx)).values()].filter(p => p.kind === 'ai' && p.owner_id === me.id && p.status === 'active' && workspaceOf(p) === workspaceOf(me));
   // 同步清單：主人名下每隻 AI 的技能狀態與同步進度（網頁開著清單時每幾秒讀一次）
   // ?ids=a,b：只看這幾隻（網頁跑同步時輪詢用，少讀幾列）
   route('GET', '/api/skill-sync', async ({ ctx, me, url }) => {

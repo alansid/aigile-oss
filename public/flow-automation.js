@@ -17,16 +17,85 @@
   const isHttp = u => /^\s*http:/i.test(u);
   const hostOf = u => { try { return new URL(String(u).trim()).host; } catch { return ''; } };
   const dist = (a, b) => { const d = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { let p = d[0]; d[0] = i; for (let j = 1; j <= b.length; j++) { const t = d[j]; d[j] = Math.min(d[j] + 1, d[j - 1] + 1, p + (a[i - 1] === b[j - 1] ? 0 : 1)); p = t; } } return d[b.length]; };
+  const scopeText = (t, T) => ({ builtin: T('內建', 'Built in'), platform: T('平台', 'Platform'), project: T('本專案', 'This project') })[t.scope];
+  const purposeText = (kind, T) => ({ notify: T('送通知', 'Send notifications'), act: T('請它做事', 'Run an action'), any: T('都可以', 'Either') })[kind];
+  const authText = T => ({ none: T('不用', 'None'), bearer: T('金鑰', 'Key'), basic: T('帳號密碼', 'User + password'), header: T('自訂標頭', 'Custom header'), hmac: T('簽章 HMAC', 'HMAC signature') });
+
+  function templateTable(items, own, T) {
+    const AUTH = authText(T);
+    return `<div class="fa-template-table"><table><thead><tr><th>${T('範本', 'Template')}</th><th>${T('驗證方式', 'Authentication')}</th><th>${T('用在', 'Used by')}</th><th class="fa-acts"><span class="sr-only">${T('操作', 'Actions')}</span></th></tr></thead>
+      <tbody>${[...items].sort((a, b) => (a.scope === 'builtin') - (b.scope === 'builtin')).map(t => `<tr><td><div class="fa-main"><span class="fa-ic" aria-hidden="true">${esc(t.name.slice(0, 1))}</span><div><b data-nt>${esc(t.name)}</b> <span class="pill-tag ${t.scope === 'builtin' ? 'grey' : 'blue'}">${scopeText(t, T)}</span><div class="muted small">${purposeText(t.kind, T)}${t.host || t.url ? ' · ' + esc(t.host || hostOf(t.url)) : ''}</div></div></div></td>
+        <td>${['slack', 'discord', 'teams'].includes(t.id) ? T('網址本身就是金鑰', 'The URL carries the key') : AUTH[t.auth] || T('五種都能選', 'Any authentication')}</td><td>${t.usedBy?.length ? `<details><summary>${T(`${t.usedBy.length} 條連線`, `${t.usedBy.length} connections`)}</summary>${t.usedBy.map(c => `<div data-nt>${esc(c.name)}</div>`).join('')}</details>` : '—'}</td>
+        <td class="fa-acts">${t.scope === own ? `<button type="button" class="btn small" data-fa-tpl-action="edit" data-id="${esc(t.id)}">${T('改', 'Edit')}</button> <button type="button" class="btn small danger-outline" data-fa-tpl-action="delete" data-id="${esc(t.id)}"${t.usedBy?.length ? ` disabled aria-describedby="fa-tpl-used-${esc(t.id)}"` : ''}>${T('刪除', 'Delete')}</button>
+          ${t.usedBy?.length ? `<div class="muted small" id="fa-tpl-used-${esc(t.id)}">${T(`還有 ${t.usedBy.length} 條連線在用`, `Still used by ${t.usedBy.length} connection(s)`)}</div>` : ''}` : `<button type="button" class="btn small" data-fa-tpl-action="copy" data-id="${esc(t.id)}">${T('複製', 'Copy')}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  function editTemplate(t, edit, endpoint, kit, saved) {
+    const { T, openModal, closeModal, api } = kit, a = authText(T), body = t?.body || { mode: 'fields', fields: DEF_FIELDS };
+    const options = (items, value) => Object.entries(items).map(([k, n]) => `<option value="${k}"${value === k ? ' selected' : ''}>${esc(n)}</option>`).join('');
+    const box = openModal(edit ? T('修改範本', 'Edit template') : T('新增範本', 'Add template'), `<form class="stack fa-template-form">
+      <label>${T('名稱', 'Name')}<input name="name" required maxlength="40" value="${esc(t ? edit ? t.name : t.name + T('（副本）', ' (copy)') : '')}"></label>
+      <label>${T('用途', 'Purpose')}<select name="kind">${options(Object.fromEntries(['notify', 'act', 'any'].map(k => [k, purposeText(k, T)])), t?.kind || 'notify')}</select></label>
+      <label>${T('網址格式', 'URL pattern')}<input name="url" required maxlength="1000" spellcheck="false" placeholder="https://example.com/job/{名稱}" value="${esc(t?.url || '')}"></label>
+      <p class="muted small">${T('主機固定。用 {名稱} 標出建連線時要填的格子。金鑰或密碼一律在建連線時填。', 'Use {name} for values entered when creating a connection. Keep the host fixed. Enter credentials only when making the connection.')}</p>
+      <label>${T('驗證方式', 'Authentication')}<select name="auth">${options(a, t?.auth || 'none')}</select></label>
+      <label data-fa-tpl-header>${T('標頭名稱', 'Header name')}<input name="header" maxlength="64" value="${esc(t?.header || '')}"></label>
+      <label>${T('預設送出內容', 'Default content')}<select name="mode">${options({ fields: T('勾欄位', 'Pick fields'), text: T('一行文字', 'One line of text'), json: 'JSON' }, body.mode)}</select></label>
+      <div class="fa-fields" data-fa-tpl-fields>${FIELDS.map(k => `<label class="chk"><input type="checkbox" name="field" value="${k}"${(body.fields || DEF_FIELDS).includes(k) ? ' checked' : ''}> {{${k}}}</label>`).join('')}</div>
+      <label data-fa-tpl-content>${T('內容', 'Content')}<textarea rows="3" spellcheck="false" name="content">${esc(body.text || '')}</textarea></label>
+      <label class="chk"><input type="checkbox" name="allow"${t?.allowBodyEdit ? ' checked' : ''}> ${T('建連線的人可以改送出內容', 'Allow editing the outgoing content')}</label>
+      ${edit && t.usedBy?.length ? `<p class="fa-warn">${T(`有 ${t.usedBy.length} 條連線使用這個範本。現有連線會保留原設定，直到負責人測試並換版。`, 'Existing connections keep their settings until their owner tests and upgrades.')}</p>` : ''}
+      <p class="error" role="alert"></p><div class="row"><button type="button" class="btn" data-close>${T('取消', 'Cancel')}</button><button class="btn primary" type="submit">${T('存範本', 'Save template')}</button></div></form>`, { size: 'form' });
+    const form = box.querySelector('form');
+    const show = () => {
+      const d = form.elements;
+      form.querySelector('[data-fa-tpl-header]').hidden = d.auth.value !== 'header';
+      form.querySelector('[data-fa-tpl-fields]').hidden = d.mode.value !== 'fields';
+      form.querySelector('[data-fa-tpl-content]').hidden = d.mode.value === 'fields';
+    };
+    form.addEventListener('change', show);
+    show();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const fd = new FormData(form), mode = fd.get('mode'), btn = form.querySelector('[type=submit]');
+      const payload = { name: fd.get('name'), kind: fd.get('kind'), url: fd.get('url'), auth: fd.get('auth'), header: fd.get('header'),
+        allowBodyEdit: fd.has('allow'), body: mode === 'fields' ? { mode, fields: fd.getAll('field') } : { mode, text: fd.get('content') } };
+      if (edit) payload.revision = t.revision;
+      btn.disabled = true;
+      try { await api(endpoint + (edit ? '/' + encodeURIComponent(t.id) : ''), { method: edit ? 'PUT' : 'POST', body: payload }); closeModal(); await saved(); }
+      catch (error) { form.querySelector('[role=alert]').textContent = error.message; btn.disabled = false; }
+    };
+  }
+  async function templateAction(button, items, endpoint, kit, saved) {
+    const { T, api, confirmDialog } = kit;
+    const t = items.find(x => x.id === button.dataset.id), action = button.dataset.faTplAction;
+    if (action !== 'delete') return editTemplate(t, action === 'edit', endpoint, kit, saved);
+    if (!t || !await confirmDialog({ title: T('刪除範本？', 'Delete template?'), message: esc(t.name), confirmText: T('刪除範本', 'Delete template'), danger: true })) return;
+    await api(endpoint + '/' + encodeURIComponent(t.id), { method: 'DELETE' });
+    await saved();
+  }
+  async function openPlatformTemplates(host, kit) {
+    const endpoint = '/api/flow-ext/templates', { T, api, toast } = kit;
+    let items;
+    const draw = async () => {
+      ({ items } = await api(endpoint));
+      if (host.isConnected) host.innerHTML = `<button type="button" class="btn small primary" data-fa-tpl-action="new">${T('＋ 新增全平台範本', '+ Add platform template')}</button>${templateTable(items, 'platform', T)}`;
+    };
+    host.onclick = async e => {
+      const button = e.target.closest('[data-fa-tpl-action]');
+      if (button) try { await templateAction(button, items, endpoint, kit, draw); } catch (error) { toast(error.message); }
+    };
+    await draw();
+  }
 
   // kit：app.js 給的共用工具；onCount(幾條連線) 更新左欄摘要
-  async function open({ host, pj, origin, cli, kit, onCount }) {
+  async function open({ host, pj, origin, cli, kit, onCount = () => {}, forStep = null, onCreated }) {
     const { api, T, toast, confirmDialog, openModal, closeModal, copyText, fmtTime, people } = kit;
     const KEPT = T('網址含金鑰，存了就不再顯示；留空沿用原本的，要換才貼新的。', 'The URL contains a key, so it is not shown after saving. Leave blank to keep it; paste a new one only to change it.');
     const shownUrl = c => c.urlHint || c.host || '';
     const base = '/api/projects/' + encodeURIComponent(pj) + '/flow-ext';
     const EV = { start: T('開始', 'starts'), done: T('做完', 'done'), back: T('被退回', 'sent back'), stuck: T('卡住', 'stuck') };
     const FIELD = { card: T('卡號', 'Card'), step: T('步驟', 'Step'), event: T('事件', 'Event'), status: T('狀態', 'Status'), link: T('卡片連結', 'Card link'), at: T('時間', 'Time'), title: T('標題', 'Title'), owner: T('負責人', 'Owner'), doer: T('誰做的', 'Done by'), message: T('訊息內文', 'Message text') };
-    const AUTH = { none: T('不用', 'None'), bearer: T('金鑰', 'Key'), basic: T('帳號密碼', 'User + password'), header: T('自訂標頭', 'Custom header'), hmac: T('簽章 HMAC', 'HMAC signature') };
+    const AUTH = authText(T);
     const PRESETS = {
       chat: { kind: 'notify', icon: I.chat, name: T('聊天軟體通知', 'Chat notifications'), note: 'Slack、Discord', body: { mode: 'text', text: T('{{card}}「{{step}}」{{event}} {{link}}', '{{card}} "{{step}}" {{event}} {{link}}') } },
       tool: { kind: 'notify', icon: I.bolt, name: T('自動化工具', 'Automation tools'), note: 'n8n、Zapier、Make', body: { mode: 'fields', fields: DEF_FIELDS } },
@@ -44,7 +113,7 @@
     };
     const loadFlows = async () => { try { const w = await api('/api/projects/' + encodeURIComponent(pj) + '/workflow'); flows = (w.flows || []).filter(f => f.steps?.some(s => s.version === 2)); } catch { flows = []; } };
     await loadFlows();
-    if (!host.isConnected) return;
+    if (host && !host.isConnected) return;
     const can = () => d.canManage;
     const stepName = (id, flow) => { for (const f of flows) if (!flow || f.id === flow) { const s = f.steps.find(x => x.id === id); if (s) return s.name; } return T('（已刪掉的步驟）', '(deleted step)'); };
     // 什麼時候用：連線勾的事件＋流程步驟上指到它的通知；請它做事＝哪幾步交給它
@@ -72,7 +141,7 @@
     const rowHtml = c => {
       const st = statusHtml(c);
       return `<li class="fa-row${st.cls === 'fail' ? ' fail' : ''}${sel === c.id ? ' sel' : ''}" data-fa-conn="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.name)}">
-        <div class="fa-main"><span class="fa-ic">${c.kind === 'act' ? I.send : I.link}</span><div><b data-nt>${esc(c.name)}</b>${c.insecure && can() ? ` <span class="pill-tag yellow">http</span>` : ''}<div class="muted small">${esc(kindText(c))}${c.host ? ` · <span data-nt>${esc(c.host)}</span>` : ''}</div></div></div>
+        <div class="fa-main"><span class="fa-ic">${c.kind === 'act' ? I.send : I.link}</span><div><b data-nt>${esc(c.name)}</b>${c.insecure && can() ? ` <span class="pill-tag yellow">http</span>` : ''}${c.templateUpdated ? ` <button type="button" class="linklike fa-template-update" data-fa-upgrade="${esc(c.id)}">${T('範本有新版', 'Template update')}</button>` : ''}<div class="muted small">${esc(kindText(c))}${c.host ? ` · <span data-nt>${esc(c.host)}</span>` : ''}${c.template ? ' · ' + esc(c.template.name) : ''}</div></div></div>
         <div class="fa-uses">${chips(c)}</div>
         <div class="fa-st ${st.cls}"><span>${esc(st.main)}</span>${st.sub ? `<span class="muted small" data-nt>${esc(st.sub)}</span>` : ''}</div>
         ${can() ? `<div class="fa-swc">${sw(c)}</div>` : ''}</li>`;
@@ -167,14 +236,19 @@
       onCount(d.connections.length);
       const c = sel && d.connections.find(x => x.id === sel);
       if (!c) sel = null;
-      host.innerHTML = `<div class="fa"><div class="fa-top"><div class="fa-tabs" role="tablist">${[['conns', T('連線', 'Connections'), d.connections.length], ['scripts', T('電腦上的腳本', 'Scripts on computers'), d.scripts.length], ['history', T('送出紀錄', 'Delivery history'), '']].map(([k, n, x]) => `<button type="button" role="tab" aria-selected="${tab === k}" data-fa-tab="${k}">${esc(n)} <span class="muted">${x}</span></button>`).join('')}</div>
-        ${can() ? `${tab === 'conns' && d.connections.length ? `<button type="button" class="btn small primary" data-fa="new">${esc(T('＋ 新增連線', '+ Add connection'))}</button>` : ''}<div class="fa-menu"><button type="button" class="ic" data-fa="menu" aria-haspopup="menu" aria-label="${esc(T('更多', 'More'))}">${I.more}</button></div>` : `<span class="muted small">${esc(T('只有管理員能改', 'Only admins can change this'))}</span>`}</div>
-        <div class="fa-two${c && tab === 'conns' ? '' : ' solo'}"><section class="fa-mainc">${tab === 'conns' ? listHtml() : tab === 'scripts' ? scriptsHtml() : historyHtml('')}</section>${c && tab === 'conns' ? drawerHtml(c) : ''}</div></div>`;
+      const tabs = [['conns', T('連線', 'Connections'), d.connections.length], ['scripts', T('電腦上的腳本', 'Scripts on computers'), d.scripts.length]];
+      if (can()) tabs.push(['templates', T('範本', 'Templates'), d.templates?.length || 0]);
+      tabs.push(['history', T('送出紀錄', 'Delivery history'), '']);
+      host.innerHTML = `<div class="fa"><div class="fa-top"><div class="fa-tabs" role="tablist">${tabs.map(([k, n, x]) => `<button type="button" role="tab" aria-selected="${tab === k}" data-fa-tab="${k}">${esc(n)} <span class="muted">${x}</span></button>`).join('')}</div>
+        ${tab === 'conns' ? `<button type="button" class="btn small${can() ? ' primary' : ''}" data-fa="new"${can() ? '' : ` disabled title="${T('只有管理員能建連線', 'Only admins can add connections')}"`}>${T('＋ 新增連線', '+ Add connection')}</button>` : ''}
+        ${tab === 'templates' ? `<button type="button" class="btn small primary" data-fa-tpl-action="new">${T('＋ 新增範本', '+ Add template')}</button>` : ''}
+        ${can() ? `<div class="fa-menu"><button type="button" class="ic" data-fa="menu" aria-haspopup="menu" aria-label="${esc(T('更多', 'More'))}">${I.more}</button></div>` : ''}</div>
+        <div class="fa-two${c && tab === 'conns' ? '' : ' solo'}"><section class="fa-mainc">${tab === 'conns' ? listHtml() : tab === 'scripts' ? scriptsHtml() : tab === 'templates' ? templateTable(d.templates || [], 'project', T) : historyHtml('')}</section>${c && tab === 'conns' ? drawerHtml(c) : ''}</div></div>`;
     }
-    const reload = async next => { d = next?.connections ? next : await api(base); if (host.isConnected) draw(); };
+    const reload = async next => { d = next?.connections ? next : await api(base); if (host?.isConnected) draw(); };
 
     // ---- 新增／修改對話框：四步 ----
-    function dialog({ conn = null, preset = null, only = null } = {}) {
+    function dialog({ conn = null, preset = null, only = null, upgrade = null } = {}) {
       const p = PRESETS[preset] || null;
       const f = conn ? { name: conn.name, kind: conn.kind || 'notify', url: '', host: conn.host, method: conn.method || 'POST', auth: { type: conn.auth?.type || 'none', user: conn.auth?.user || '', header: conn.auth?.header || '', secret: '' }, headers: (conn.headers || []).map(h => ({ name: h.name, value: '' })), events: (conn.events || []).map(e => ({ ...e })), body: conn.body ? structuredClone(conn.body) : { mode: 'fields', fields: DEF_FIELDS.slice() } }
         : { name: '', kind: p?.kind || 'notify', url: '', method: 'POST', auth: { type: 'none', user: '', header: '', secret: '' }, headers: [], events: [], body: structuredClone(p?.body || { mode: 'fields', fields: DEF_FIELDS }) };
@@ -182,8 +256,30 @@
       f.cardTypes = [...(conn?.cardTypes || [])];
       f.json = f.body.mode === 'json' ? f.body.text : '{"card":"{{card}}","event":"{{event}}"}';
       if (f.body.mode === 'json') f.body.text = PRESETS.chat.body.text;
-      let step = only || (conn ? 2 : p ? 2 : 1), kindName = p?.name || (conn ? kindText(conn) : ''), tested = null, nameTouched = !!conn, flowId = flows[0]?.id || '', err = {}, busy = false;
-      const moved = () => !!conn && !!f.url && hostOf(f.url) && hostOf(f.url) !== conn.host;
+      let step = only || (conn ? 2 : p ? 2 : 1), kindName = p?.name || (conn ? kindText(conn) : ''), tested = null, nameTouched = !!conn, flowId = forStep?.flowId || flows[0]?.id || '', err = {}, busy = false;
+      let chosen = null, values = {};
+      const applyTemplate = t => {
+        chosen = t; values = {}; tested = null; err = {};
+        kindName = t.name; f.kind = t.kind === 'any' ? (forStep ? 'act' : f.kind) : t.kind;
+        f.body = structuredClone(t.body); f.json = t.body.mode === 'json' ? t.body.text : '{"card":"{{card}}"}';
+        if (f.body.mode === 'json') f.body.text = PRESETS.chat.body.text;
+        f.auth = { type: t.auth === 'any' ? 'none' : t.auth, user: conn?.auth?.user || '', header: t.header || conn?.auth?.header || '', secret: '' };
+        f.url = ''; if (!conn) { f.name = t.name; nameTouched = true; } step = 2;
+      };
+      if (upgrade) applyTemplate(upgrade);
+      const locked = () => chosen || conn?.template;
+      const kindLocked = () => forStep || locked()?.kind && locked().kind !== 'any';
+      const authLocked = () => locked()?.auth && locked().auth !== 'any';
+      const bodyLocked = () => locked() && !locked().allowBodyEdit;
+      const secretSlot = k => /金鑰|密碼|token|secret|password|key/i.test(k);
+      const slotValue = k => Object.hasOwn(values, k) ? values[k] : '';
+      const slotUrl = () => chosen.url.replace(/\{([^{}]+)\}/g, (_, key) => slotValue(key) ? secretSlot(key) ? '••••' : slotValue(key) : `{${key}}`);
+      const hasUrl = () => chosen?.url ? chosen.slots.every(k => slotValue(k).trim()) : !!f.url || !!conn && !upgrade;
+      const chooseHtml = () => [['project', 'platform'], ['builtin']].map(scopes => {
+        const list = (d.templates || []).filter(t => scopes.includes(t.scope) && (!forStep || t.kind !== 'notify'));
+        return list.length ? `<h4>${scopes.length === 1 ? T('內建', 'Built in') : T('專案與平台範本', 'Project and platform templates')}</h4><div class="fa-presets">${list.map(t => `<button type="button" class="fa-preset" data-fa-template="${esc(t.id)}"><span class="fa-ic">${I.link}</span><b data-nt>${esc(t.name)}</b><span class="muted small">${purposeText(t.kind, T)}</span></button>`).join('')}</div>` : '';
+      }).join('');
+      const moved = () => !!conn && (chosen?.url ? hostOf(chosen.url) : hostOf(f.url)) && (chosen?.url ? hostOf(chosen.url) : hostOf(f.url)) !== conn.host;
       const title = () => conn ? (only ? { 2: T('連到哪裡', 'Where'), 3: f.kind === 'act' ? T('哪一步用它', 'Used by') : T('什麼時候送', 'Sends when'), 4: T('送什麼內容', 'Content') }[only] + ' · ' + conn.name : T('修改連線', 'Edit connection') + ' · ' + conn.name) : T('新增連線', 'Add connection') + (kindName ? ' · ' + kindName : '');
       const box = openModal(title(), '<div class="fa-dlg" data-fa-dlg></div>', { size: 'form', foot: '<div class="fa-dfoot" data-fa-dfoot></div>' });
       const M = box.modal || box.closest('.modal'), root = box.querySelector('[data-fa-dlg]'), foot = M.querySelector('[data-fa-dfoot]');
@@ -219,23 +315,26 @@
       function s2() {
         const a = f.auth, sec = (label, ph) => `<label>${esc(label)}<span class="pwd-wrap"><input data-ff="secret" type="password" autocomplete="new-password" value="${esc(a.secret)}" placeholder="${esc(ph)}"${err.secret ? ' aria-invalid="true"' : ''}><button type="button" class="pwd-eye" data-fa-eye>${esc(T('顯示', 'Show'))}</button></span></label>${fe('secret')}`;
         const keep = conn && conn.auth?.type === a.type && conn.auth?.hasSecret && !moved() ? T('不改就留空', 'Leave blank to keep') : '';
-        return `<div class="field"><label>${esc(T('網址', 'URL'))}<input data-ff="url" spellcheck="false" autocomplete="off" value="${esc(f.url)}" placeholder="${esc(conn ? T(`現在連到 ${shownUrl(conn)}；不改就留空`, `Now ${shownUrl(conn)}; leave blank to keep`) : 'https://')}"${err.url ? ' aria-invalid="true"' : ''}></label>${conn ? `<p class="muted small" data-fa-url-kept>${esc(KEPT)}</p>` : ''}${fe('url')}
+        return `${upgrade ? `<p class="fa-warn">${esc(T(`範本第 ${conn.template.revision} 版 → 第 ${upgrade.revision} 版。測試成功後才能換新版。`, `Template v${conn.template.revision} → v${upgrade.revision}. Test before switching.`))}</p><div class="fa-pv"><b>${T('原範本 → 新範本', 'Old template → New template')}</b><pre data-nt>${esc([conn.template, upgrade].map(t => [t.url, AUTH[t.auth] || t.auth, JSON.stringify(t.body)].join('\n')).join('\n→\n'))}</pre></div>` : ''}
+          ${chosen && !kindLocked() ? `<label>${T('用途', 'Purpose')}<select data-ff="kind">${['notify', 'act'].map(k => `<option value="${k}"${f.kind === k ? ' selected' : ''}>${purposeText(k, T)}</option>`).join('')}</select></label>` : ''}
+          <div class="field">${chosen?.url ? `${chosen.slots.map(k => `<label>${esc(k)}<input type="${secretSlot(k) ? 'password' : 'text'}" autocomplete="off" maxlength="500" data-fa-slot="${esc(k)}" value="${esc(slotValue(k))}"></label>`).join('')}<label>${T('網址（範本固定）', 'URL (set by template)')}<input data-fa-url-preview readonly value="${esc(slotUrl())}"></label>` : conn?.template?.url ? `<p class="muted small">${esc(T(`網址由範本固定：${conn.host}`, `Host is set by the template: ${conn.host}`))}</p>` : `<label>${esc(T('網址', 'URL'))}<input data-ff="url" spellcheck="false" autocomplete="off" value="${esc(f.url)}" placeholder="${esc(conn ? T(`現在連到 ${shownUrl(conn)}；不改就留空`, `Now ${shownUrl(conn)}; leave blank to keep`) : 'https://')}"${err.url ? ' aria-invalid="true"' : ''}></label>`}${conn ? `<p class="muted small" data-fa-url-kept>${esc(KEPT)}</p>` : ''}${fe('url')}
             ${isHttp(f.url) ? `<p class="fa-plain">${esc(T('http 沒有加密：內容和金鑰會被看到。存之前會再確認一次。', 'http is not encrypted: content and keys can be seen. You will confirm before saving.'))}</p>` : ''}</div>
           ${moved() ? `<p class="fa-warn" role="status">${esc(T(`主機換成 ${hostOf(f.url)}：金鑰和其他標頭要重填，舊的不會帶過去。`, `Host changed to ${hostOf(f.url)}: re-enter the key and headers; the old ones will not be sent there.`))}</p>` : ''}
-          <div class="field"><span class="fa-lbl">${esc(T('驗證方式', 'Authentication'))}</span><div class="fa-seg" role="radiogroup">${Object.entries(AUTH).map(([k, n]) => `<button type="button" role="radio" aria-checked="${a.type === k}" data-fa-auth="${k}">${esc(n)}</button>`).join('')}</div></div>
+          <div class="field"><span class="fa-lbl">${esc(T('驗證方式', 'Authentication'))}</span>${authLocked() ? `<span class="muted small">${AUTH[a.type]}</span>` : `<div class="fa-seg" role="radiogroup">${Object.entries(AUTH).map(([k, n]) => `<button type="button" role="radio" aria-checked="${a.type === k}" data-fa-auth="${k}">${esc(n)}</button>`).join('')}</div>`}</div>
           ${a.type === 'bearer' ? sec(T('金鑰（送 Authorization: Bearer）', 'Key (sent as Authorization: Bearer)'), keep) : ''}
           ${a.type === 'basic' ? `<label>${esc(T('帳號', 'User'))}<input data-ff="user" autocomplete="off" value="${esc(a.user)}"></label>${fe('user')}${sec(T('密碼', 'Password'), keep)}` : ''}
-          ${a.type === 'header' ? `<label>${esc(T('標頭名稱', 'Header name'))}<input data-ff="header" autocomplete="off" spellcheck="false" value="${esc(a.header)}" placeholder="X-Api-Key"></label>${fe('header')}${sec(T('值', 'Value'), keep)}` : ''}
+          ${a.type === 'header' ? `<label>${esc(T('標頭名稱', 'Header name'))}<input data-ff="header" autocomplete="off" spellcheck="false" value="${esc(a.header)}" placeholder="X-Api-Key"${locked()?.header ? ' readonly' : ''}></label>${fe('header')}${sec(T('值', 'Value'), keep)}` : ''}
           ${a.type === 'hmac' ? `${sec(T('簽章密碼（用 SHA-256 簽，放在 X-Aigile-Signature）', 'Signing secret (SHA-256, sent in X-Aigile-Signature)'), keep)}<button type="button" class="btn small" data-fa="gen">${esc(T('幫我產生一組', 'Generate one'))}</button><p class="muted small">${esc(T('產生的只顯示這一次，請複製到對方的設定。', 'It is shown only now; copy it to the other side.'))}</p>` : ''}
           <details class="fa-more"${f.method !== 'POST' || f.headers.length ? ' open' : ''}><summary>${esc(T('更多設定', 'More settings'))}</summary>
             <label>${esc(T('方法', 'Method'))}<select data-ff="method">${['POST', 'PUT', 'PATCH'].map(m => `<option${f.method === m ? ' selected' : ''}>${m}</option>`).join('')}</select></label>
             <div class="fa-lbl">${esc(T('其他標頭', 'More headers'))}</div>
             ${f.headers.map((h, i) => `<div class="fa-hrow"><input data-fh="${i}:name" value="${esc(h.name)}" placeholder="X-Team" aria-label="${esc(T('標頭名稱', 'Header name'))}"><input data-fh="${i}:value" value="${esc(h.value)}" placeholder="${esc(conn && !moved() && (conn.headers || []).some(y => y.name === h.name) ? T('不改就留空', 'Leave blank to keep') : T('值', 'Value'))}" aria-label="${esc(T('值', 'Value'))}"><button type="button" class="ic" data-fa-hdel="${i}" aria-label="${esc(T('刪掉', 'Remove'))}">${I.x}</button></div>${fe('h' + i)}`).join('')}
             <button type="button" class="btn small" data-fa="hadd"${f.headers.length >= 10 ? ' disabled' : ''}>${esc(T('加一個標頭', 'Add a header'))}</button>${f.headers.length >= 10 ? ` <span class="muted small">${esc(T('最多 10 個', 'Up to 10'))}</span>` : ''}</details>
-          <div class="fa-testrow"><button type="button" class="btn small" data-fa="dtest"${f.url || conn ? '' : ' disabled'}>${esc(T('送一則測試', 'Send a test'))}</button></div>${testBox(tested)}`;
+          <div class="fa-testrow"><button type="button" class="btn small" data-fa="dtest"${hasUrl() ? '' : ' disabled'}>${esc(T('送一則測試', 'Send a test'))}</button></div>${testBox(tested)}`;
       }
       function s3() {
         if (f.kind === 'act') {
+          if (forStep) return `<p>${T('建好後會選到目前的步驟。', 'The new connection will be selected for this step.')}</p><p data-nt>${esc(forStep.name)}</p>`;
           const u = conn ? uses(conn) : [];
           return `<p>${esc(T('請它做事的連線，在流程設定的步驟裡選「或交給自動」再挑這條連線；還能選「怎麼知道做完」：回成功就算，或等對方回報（N 分鐘沒回算卡住，回報的連結放到卡上）。', 'Pick this connection in a flow step under "Or run it automatically". There you also choose how it counts as done: when it accepts, or when it reports back.'))}</p>
             ${u.length ? `<ul class="fa-ul">${u.map(x => `<li data-nt>${esc(x.full)}</li>`).join('')}</ul>` : `<p class="muted small">${esc(T('還沒有步驟用它。', 'No step uses it yet.'))}</p>`}`;
@@ -259,30 +358,32 @@
       }
       function s4() {
         const b = f.body, terr = bodyError();
-        return `<div class="fa-seg" role="radiogroup">${[['fields', T('勾欄位', 'Pick fields')], ...(f.kind === 'act' ? [] : [['text', T('一行文字', 'One line of text')]]), ['json', T('自己寫 JSON', 'Write JSON')]].map(([k, n]) => `<button type="button" role="radio" aria-checked="${b.mode === k}" data-fa-mode="${k}">${esc(n)}</button>`).join('')}</div>
+        return `${bodyLocked() ? `<p class="muted small">${T('送出內容由範本指定。', 'Content comes from the template.')}</p>` : `<div class="fa-seg" role="radiogroup">${[['fields', T('勾欄位', 'Pick fields')], ...(f.kind === 'act' ? [] : [['text', T('一行文字', 'One line of text')]]), ['json', T('自己寫 JSON', 'Write JSON')]].map(([k, n]) => `<button type="button" role="radio" aria-checked="${b.mode === k}" data-fa-mode="${k}">${esc(n)}</button>`).join('')}</div>
           ${b.mode === 'fields' ? `<div class="fa-fields">${FIELDS.map(k => `<label class="chk"><input type="checkbox" data-ffield="${k}"${b.fields.includes(k) ? ' checked' : ''}> ${esc(FIELD[k])}</label>`).join('')}</div><p class="muted small">${esc(T('標題、負責人、誰做的預設不送；卡號一定要的話別拿掉。', 'Title, owner and done-by are off by default.'))}</p>`
             : `<label>${esc(b.mode === 'json' ? T('JSON 範本', 'JSON template') : T('要送的文字', 'Text to send'))}${b.mode === 'json'
               ? `<textarea data-ff="json" rows="5" spellcheck="false" aria-invalid="${!!terr}">${esc(f.json)}</textarea>`
               : `<input data-ff="text" value="${esc(b.text)}" spellcheck="false" aria-invalid="${!!terr}">`}</label>${terr ? `<p class="error" role="alert">${esc(terr)}</p>` : ''}
               ${b.mode === 'json' ? `<span class="muted small" data-fa-json-size>${bytes(f.json)} / 8192 B</span>` : ''}
-              <p class="muted small">${esc(T('可以用：', 'You can use: '))}${FIELDS.map(k => `<code>{{${k}}}</code>`).join(' ')}</p>`}
+              <p class="muted small">${esc(T('可以用：', 'You can use: '))}${FIELDS.map(k => `<code>{{${k}}}</code>`).join(' ')}</p>`}`}
           <div class="fa-pv"><span class="muted small">${esc(T('對方會收到（用 DEMO-1「開發 做完」當例子）', 'They will receive (example: DEMO-1 "Develop done")'))}</span><pre data-nt>${esc(preview())}</pre></div>
           ${only ? '' : `<label>${esc(T('名稱（流程裡看到的）', 'Name (shown in the flow)'))}<input data-ff="name" maxlength="40" value="${esc(f.name)}"></label>${fe('name')}`}
           ${fe('save')}`;
       }
       function render() {
-        const html = step === 1 ? `<p>${esc(T('想接什麼？', 'What do you want to connect?'))}</p>${presetCards()}` : step === 2 ? s2() : step === 3 ? s3() : s4();
+        const html = step === 1 ? `<p>${T('選一個連線範本', 'Choose a connection template')}</p>${chooseHtml()}` : step === 2 ? s2() : step === 3 ? s3() : s4();
         root.innerHTML = bar() + html;
         const terr = step === 4 ? bodyError() : '';
         const next = step === 2 ? (tested ? T('下一步', 'Next') : T('先不測，下一步', 'Skip the test, next')) : T('下一步', 'Next');
-        foot.innerHTML = only ? `<button class="btn" type="button" data-close>${esc(T('取消', 'Cancel'))}</button><button class="btn primary" type="button" data-fa-go="save"${busy || terr ? ' disabled' : ''}>${esc(T('儲存', 'Save'))}</button>`
+        const noSave = busy || terr || upgrade && !tested?.templateTest;
+        foot.innerHTML = only ? `<button class="btn" type="button" data-close>${esc(T('取消', 'Cancel'))}</button><button class="btn primary" type="button" data-fa-go="save"${noSave ? ' disabled' : ''}>${esc(upgrade ? T('換新版', 'Upgrade') : T('儲存', 'Save'))}</button>`
           : `${step > (conn || p ? 2 : 1) ? `<button class="btn" type="button" data-fa-go="back">${esc(T('上一步', 'Back'))}</button>` : `<button class="btn" type="button" data-close>${esc(T('取消', 'Cancel'))}</button>`}
-            ${step === 1 ? '' : step < 4 ? `<button class="btn primary" type="button" data-fa-go="next"${step === 2 && !f.url && !conn ? ' disabled' : ''}>${esc(next)}</button>` : `<button class="btn primary" type="button" data-fa-go="save"${busy || terr ? ' disabled' : ''}>${esc(conn ? T('儲存', 'Save') : T('完成並打開', 'Finish and turn on'))}</button>`}`;
+            ${step === 1 ? '' : step < 4 ? `<button class="btn primary" type="button" data-fa-go="next"${step === 2 && !hasUrl() ? ' disabled' : ''}>${esc(next)}</button>` : `<button class="btn primary" type="button" data-fa-go="save"${noSave ? ' disabled' : ''}>${esc(conn ? T('儲存', 'Save') : T('完成並打開', 'Finish and turn on'))}</button>`}`;
         const h = M.querySelector('#modal-title'); if (h) h.textContent = title();
       }
       const bodyOf = () => {
         const a = f.auth, out = { method: f.method, kind: f.kind };
         if (f.url) out.url = f.url.trim();
+        if (chosen) Object.assign(out, { templateId: chosen.id, templateRevision: chosen.revision, templateValues: values, ...(tested?.templateTest ? { templateTest: tested.templateTest } : {}) });
         if (a.type === 'none') out.auth = { type: 'none' };
         else if (a.secret || a.type !== conn?.auth?.type || moved() || a.user !== (conn?.auth?.user || '') || a.header !== (conn?.auth?.header || '')) out.auth = { type: a.type, ...(a.type === 'basic' ? { user: a.user.trim() } : {}), ...(a.type === 'header' ? { header: a.header.trim() } : {}), ...(a.secret ? { secret: a.secret.trim() } : {}) };
         out.headers = f.headers.filter(h => h.name.trim()).map(h => ({ name: h.name.trim(), ...(h.value ? { value: h.value } : {}) }));
@@ -294,6 +395,8 @@
       function check2() {
         err = {};
         const u = f.url.trim();
+        if (chosen && !hasUrl()) err.url = T('請補齊範本要求的網址欄位。', 'Fill all URL fields required by the template.');
+        if (chosen && u && !/^https:\/\//i.test(u)) err.url = T('範本連線的網址要從 https:// 開始。', 'Template connection URLs must start with https://.');
         if (u && !/^https?:\/\//i.test(u)) err.url = T('網址要從 https:// 開始。', 'The URL must start with https://.');
         const bad = [f.auth.type === 'header' ? f.auth.header : null, ...f.headers.map(h => h.name)].map((n, i) => [n, i - 1]).find(([n]) => n && (BAD_HEADERS.includes(n.trim().toLowerCase()) || /^(cf-|x-forwarded-|x-aigile-)/i.test(n.trim())));
         if (bad) err[bad[1] < 0 ? 'header' : 'h' + bad[1]] = T(`「${bad[0].trim()}」不能自己加，這個由平台處理。`, `"${bad[0].trim()}" is managed by the platform.`);
@@ -317,13 +420,23 @@
           closeModal();
           if (!conn) { sel = next.created; dtab = 'log'; }
           await reload(next);
-          if (sel && dtab === 'log') void loadLog(sel);
+          if (sel && dtab === 'log' && host) void loadLog(sel);
+          if (next.created) onCreated?.(next.created, next);
           toast(conn ? T('已儲存', 'Saved') : T('已打開，流程走到勾的地方就會送', 'Turned on; it sends when the flow gets there'));
         } catch (e) { busy = false; err = {}; serverErr(e); if (!only && (err.url || err.secret || err.user || err.header || Object.keys(err).some(k => /^h\d/.test(k)))) step = 2; render(); }
       }
       box.addEventListener('input', e => {
         const t = e.target, k = t.dataset.ff, h = t.dataset.fh;
-        if (k === 'url') { f.url = t.value; delete err.url; if (!nameTouched) f.name = hostOf(t.value); if (moved()) { f.auth.secret = ''; f.headers.forEach(x => { x.value = ''; }); } const b = foot.querySelector('[data-fa-go="next"]'); if (b) b.disabled = !f.url && !conn; const pl = root.querySelector('.fa-plain'), w = root.querySelector('.fa-warn'); if (!!pl !== isHttp(f.url) || !!w !== moved()) render(); }
+        if (upgrade && tested) { tested = null; foot.querySelector('[data-fa-go=save]').disabled = true; }
+        if (t.dataset.faSlot !== undefined) {
+          values = { ...values, [t.dataset.faSlot]: t.value };
+          root.querySelector('[data-fa-url-preview]').value = slotUrl();
+          const next = foot.querySelector('[data-fa-go=next]');
+          if (next) next.disabled = !hasUrl();
+          root.querySelector('[data-fa=dtest]').disabled = !hasUrl();
+          return;
+        }
+        if (k === 'url') { f.url = t.value; delete err.url; if (!nameTouched) f.name = hostOf(t.value); if (moved()) { f.auth.secret = ''; f.headers.forEach(x => { x.value = ''; }); } const b = foot.querySelector('[data-fa-go="next"]'); if (b) b.disabled = !hasUrl(); root.querySelector('[data-fa=dtest]').disabled = !hasUrl(); const pl = root.querySelector('.fa-plain'), w = root.querySelector('.fa-warn'); if (!!pl !== isHttp(f.url) || !!w !== moved()) render(); }
         else if (k === 'secret') f.auth.secret = t.value; else if (k === 'user') f.auth.user = t.value; else if (k === 'header') f.auth.header = t.value;
         else if (k === 'name') { f.name = t.value; nameTouched = true; }
         else if (k === 'text' || k === 'json') {
@@ -339,7 +452,8 @@
       });
       box.addEventListener('change', e => {
         const t = e.target;
-        if (t.dataset.ff === 'method') f.method = t.value;
+        if (t.dataset.ff === 'kind') { f.kind = t.value; render(); }
+        else if (t.dataset.ff === 'method') f.method = t.value;
         else if (t.dataset.ff === 'flow') { flowId = t.value; render(); }
         else if (t.dataset.fsubscription) {
           f.subscriptions = f.subscriptions.filter(key => key !== t.dataset.fsubscription);
@@ -358,6 +472,7 @@
       });
       M.addEventListener('click', async e => {
         const b = e.target.closest('button'); if (!b || b.hasAttribute('data-close')) return;
+        if (b.dataset.faTemplate) { applyTemplate(d.templates.find(t => t.id === b.dataset.faTemplate)); return render(); }
         if (b.dataset.faPreset) { const q = PRESETS[b.dataset.faPreset]; f.kind = q.kind; f.body = structuredClone(q.body); kindName = q.name; step = 2; return render(); }
         if (b.dataset.faAuth) { f.auth = { ...f.auth, type: b.dataset.faAuth, secret: '' }; delete err.secret; return render(); }
         if (b.dataset.faMode) { f.body = { fields: DEF_FIELDS.slice(), text: PRESETS.chat.body.text, ...f.body, mode: b.dataset.faMode }; return render(); } // 兩邊各自留著，切回來不會不見
@@ -372,7 +487,7 @@
           tested = await api(base + '/test', { method: 'POST', body: { ...bodyOf(), ...(conn ? { connId: conn.id } : {}) } }).catch(x => { serverErr(x); return { ok: false, error: x.message }; });
           return render();
         }
-        if (go === 'back') { step = step - 1; return render(); }
+        if (go === 'back') { step = step - 1; if (step === 1) { chosen = null; kindName = ''; } return render(); }
         if (go === 'next') { if (step === 2 && !check2()) return render(); step = step + 1; return render(); }
         if (go === 'save') return save();
       });
@@ -404,9 +519,21 @@
       toast(on ? T('已恢復', 'Resumed') : T('已全部暫停', 'All paused'));
     }
 
+    if (forStep) {
+      if (can()) dialog();
+      return;
+    }
     host.onclick = async e => {
       try {
         const t = e.target;
+        const tplAction = t.closest('[data-fa-tpl-action]');
+        if (tplAction) return await templateAction(tplAction, d.templates || [], base + '/templates', kit, reload);
+        const upgrade = t.closest('[data-fa-upgrade]');
+        if (upgrade) {
+          const c = d.connections.find(x => x.id === upgrade.dataset.faUpgrade);
+          const latest = d.templates?.find(t => t.id === c.template.id);
+          if (latest) return dialog({ conn: c, only: 2, upgrade: latest });
+        }
         const pre = t.closest('[data-fa-preset]'); if (pre && host.contains(pre)) return dialog({ preset: pre.dataset.faPreset });
         const onSw = t.closest('[data-fa-on]');
         if (onSw) { e.stopPropagation(); const c = d.connections.find(x => x.id === onSw.dataset.faOn), on = !c.enabled; onSw.disabled = true; await reload(await api(`${base}/connections/${encodeURIComponent(c.id)}`, { method: 'PUT', body: { enabled: on } })); return toast(on ? T('已打開', 'Turned on') : T('已暫停', 'Paused')); }
@@ -467,5 +594,5 @@
     };
     draw();
   }
-  window.AigileFlowExt = { open };
+  window.AigileFlowExt = { open, openPlatformTemplates };
 })();

@@ -1,7 +1,8 @@
-// 流程新版的「做法」：收件整理（intake）、先問問題（ask，含整理重點給人確認、鎖版）
+// PLAT-546：流程新版的「做法」：收件整理（intake）、先問問題（ask，含整理重點給人確認、鎖版）
 // 沒有自己的表：題目、答案、整理、確認、鎖版都記在 card_step_events（condition_id 放做法 id），退回／換版的作廢（resetsOf）自動適用。
 // 題目、答案、重點、草稿都是人或 AI 寫的字：只當資料存與顯示，不組成給 AI 照做的指令。
 import { lastEscalation } from './flow-v2.js';
+import { approvalActors, approvalSeats } from './flow-delegation.js';
 
 export const REMIND_MS = 24 * 3600_000, ESCALATE_MS = 48 * 3600_000;
 const ID = /^[A-Za-z0-9_-]{1,32}$/;
@@ -52,7 +53,7 @@ export function lockedVersions(events, live, who) {
 }
 
 // 這一步的做法狀態。open＝輪到這一步做（前置與開始前都過、還沒標完成、沒停掉）；laterTouched＝後面步驟已經有動
-export function computeActions({ step, events, resets, live, eligible, who, me, may, open, stopped, laterTouched }) {
+export function computeActions({ step, events, resets, live, eligible, who, me, may, open, stopped, laterTouched, delegations = {} }) {
   const human = me?.kind === 'human', idOf = x => x.by.participantId;
   let prevOk = true;
   return (step.actions || []).map(a => {
@@ -67,7 +68,14 @@ export function computeActions({ step, events, resets, live, eligible, who, me, 
       if (e.ev === 'ask') return { ...base, questions: v.questions || [], assumed: to('assume', e.seq).length > 0,
         answers: to('answer', e.seq).map(x => ({ by: who(x.by_id), at: x.at, items: valueOf(x.value).items || [] })) };
       return { ...base, ...(e.ev === 'draft' ? { text: v.text || '' } : { points: v.points || [] }),
-        confirms: to('confirm', e.seq).map(x => ({ by: who(x.by_id), at: x.at })), fixes: to('fix', e.seq).map(x => ({ by: who(x.by_id), at: x.at, reason: x.reason || '' })) };
+        confirms: to('confirm', e.seq).reduce((votes, x) => {
+          const { onBehalf } = valueOf(x.value);
+          const principal = onBehalf || x.by_id;
+          if (confirmPool.includes(principal) && !votes.some(vote => (vote.onBehalf || vote.by.participantId) === principal)) {
+            votes.push({ by: who(x.by_id), at: x.at, ...(onBehalf ? { onBehalf } : {}) });
+          }
+          return votes;
+        }, []), fixes: to('fix', e.seq).map(x => ({ by: who(x.by_id), at: x.at, reason: x.reason || '' })) };
     });
     const last = opened.at(-1), cur = rounds.at(-1);
     const lock = mine.filter(e => e.ev === 'lock').at(-1) || null;
@@ -79,17 +87,20 @@ export function computeActions({ step, events, resets, live, eligible, who, me, 
     const state = lock ? 'done' : esc?.ev === 'escalate' ? 'escalated'
       : last?.ev === 'ask' ? (!(cur.assumed || enough(askPool, cur.answers)) ? 'waiting' : a.restate ? 'answered' : 'done')
       : last ? (cur.fixes.length ? 'fix' : 'confirming') : 'todo';
-    const here = open && prevOk, waitingPool = state === 'confirming' ? confirmPool : askPool;
+    const here = open && prevOk;
+    const seats = approvalSeats(approvalActors(confirmPool, [], delegations), (cur?.confirms || []).map(vote => ({ ...vote.by, onBehalf: vote.onBehalf })), me, who);
+    const waitingPool = state === 'confirming' ? seats.pending : askPool;
     const openId = here && ['waiting', 'confirming'].includes(state) ? qaId(last.seq) : null;
     const locked = lock ? lockedVersions([lock], () => true, who)[0] || null : null;
     const changers = new Set([...confirmPool, ...eligible([{ kind: 'requester' }])]);
     const write = here && may.report(step) && (['todo', 'answered', 'fix'].includes(state) || (state === 'done' && ask && !a.restate && left(used)));
-    const out = { id: a.id, type: a.type, state, ...(ask ? { who: askPool.map(who), noAnswer: a.noAnswer, restate: a.restate } : {}), confirmers: ask && !a.restate ? [] : confirmPool.map(who),
+    const out = { id: a.id, type: a.type, state, ...(ask ? { who: askPool.map(who), noAnswer: a.noAnswer, restate: a.restate } : {}), confirmers: ask && !a.restate ? [] : seats.eligible,
+      confirmOwners: confirmPool, confirmPending: seats.pending, choices: seats.choices, ...(seats.delegates ? { delegates: seats.delegates } : {}),
       mode, maxRounds: max, roundsUsed: used, openId, rounds, locked, escalated: state === 'escalated' ? valueOf(esc.value).why || null : null,
       ...(openId && !waitingPool.length ? { warning: '現在沒有人能回答或確認' } : {}),
       canWrite: write, canAsk: write && ask && left(used),
       canAnswer: !!openId && state === 'waiting' && human && askPool.includes(me.id) && !cur.answers.some(x => idOf(x) === me.id),
-      canConfirm: !!openId && state === 'confirming' && human && confirmPool.includes(me.id) && !cur.confirms.some(x => idOf(x) === me.id),
+      canConfirm: !!openId && state === 'confirming' && human && seats.choices.length > 0,
       canNewVersion: !!locked && human && (may.manage || (changers.has(me.id) && !laterTouched && !stopped)),
       canEscalate: state === 'escalated' && human && may.manage };
     prevOk = prevOk && state === 'done';

@@ -1,6 +1,6 @@
 // 驗收測試（真的瀏覽器）：個人設定分四頁
-// 外觀／個人資料／我的專案／帳號與登入；電腦左邊、手機上方可滑；彈窗高度固定；記住上次分頁；
-// 有沒存的修改換頁先問；上下鍵切換、讀螢幕唸「分頁 N／4」
+// 外觀／個人資料／代理同意／我的專案／帳號與登入；電腦左邊、手機上方可滑；彈窗高度固定；記住上次分頁；
+// 有沒存的修改換頁先問；上下鍵切換、讀螢幕唸「分頁 N／5」
 // 需要本機有 Chrome 或 Edge；找不到就略過。用法：node scripts/settings-tabs-test.js
 import assert from 'node:assert';
 import { startKit, findBrowser, until, sleep } from './browser-kit.js';
@@ -34,8 +34,8 @@ try {
   await js("localStorage.removeItem('aigile-switch-set-tab'); true");
   await open();
   let s = await st();
-  assert.equal(s.n, 4, '四個分頁');
-  assert.deepEqual(s.labels, ['外觀，分頁 1／4', '個人資料，分頁 2／4', '我的專案，分頁 3／4', '帳號與登入，分頁 4／4'], '讀螢幕唸分頁 N／4');
+  assert.equal(s.n, 5, '五個分頁');
+  assert.deepEqual(s.labels, ['外觀，分頁 1／5', '個人資料，分頁 2／5', '代理同意，分頁 3／5', '我的專案，分頁 4／5', '帳號與登入，分頁 5／5'], '讀螢幕唸分頁 N／5');
   assert.deepEqual(s.sel, ['look'], '第一次開在外觀'); assert.deepEqual(s.vis, ['sp-look'], '只顯示一頁');
   assert.equal(s.focus, 'look', '焦點在目前分頁');
   assert.equal(s.dir, 'column', '電腦：分頁在左邊直排');
@@ -114,7 +114,8 @@ try {
   assert.ok(await js("(() => { const t = document.querySelector('.set-tabs'); return getComputedStyle(t).overflowX === 'auto'; })()"), '手機：分頁列可左右滑');
   assert.ok(await js("document.querySelector('.set-modal').getBoundingClientRect().width <= 390"), '手機：彈窗不超出畫面');
   assert.deepEqual(s.sel, ['me'], '手機也記得上次分頁（剛才停在個人資料）');
-  await key('ArrowRight'); assert.deepEqual((await st()).sel, ['proj'], '→ 切下一頁');
+  await key('ArrowRight'); assert.deepEqual((await st()).sel, ['delegation'], '→ 切到代理同意');
+  await key('ArrowRight'); assert.deepEqual((await st()).sel, ['proj'], '→ 切到我的專案');
   console.log('settings-tabs-test：全部通過');
 } catch (e) {
   console.error('settings-tabs-test 失敗：', e.message);

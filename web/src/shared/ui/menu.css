@@ -1,0 +1,19 @@
+/* 位置交給 Radix 算，舊類名自己的 fixed 定位取消 */
+[data-radix-popper-content-wrapper] > .av-menu {
+  position: static;
+}
+[data-radix-popper-content-wrapper] > .av-menu [data-highlighted] {
+  background: var(--surface-2);
+  outline: none;
+}
+[data-radix-popper-content-wrapper] > .ps-list {
+  position: static;
+}
+.ps-list > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+[data-radix-popper-content-wrapper] > .pm-addmenu {
+  position: static;
+}

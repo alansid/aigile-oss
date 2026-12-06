@@ -10,6 +10,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { RESCUE_SCOPE_SQL } from '../src/restore-write-guard.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROD_URL = process.env.APP_URL || ''; // 正式環境的網址：APP_URL 或 --base
@@ -25,7 +26,12 @@ const B62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const randId = (prefix, n = 16) => `${prefix}_${Array.from(crypto.getRandomValues(new Uint8Array(n)), b => B62[b % 62]).join('')}`;
 const sha256 = async s => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))), b => b.toString(16).padStart(2, '0')).join('');
 const who = `${os.userInfo().username}@${os.hostname()}`.replace(/[^\w.@-]/g, '_').slice(0, 80);
-const ADMIN_SQL = "SELECT id, name FROM participants WHERE kind = 'human' AND status = 'active' ORDER BY created_at, id LIMIT 1";
+const ADMIN_SQL = `SELECT id, name, ${RESCUE_SCOPE_SQL} AS scope FROM participants
+  WHERE kind = 'human' AND status = 'active' AND workspace_removed_at IS NULL
+  AND (NOT EXISTS (SELECT 1 FROM app_settings WHERE key = 'restore_state') OR id = (
+    SELECT CASE WHEN json_valid(value) THEN json_extract(value, '$.by') END FROM app_settings WHERE key = 'restore_state'
+  )) ORDER BY is_admin DESC, created_at, id LIMIT 1`;
+const recordScope = "INSERT INTO app_settings (key, value) VALUES (?, ?)";
 
 // 正式環境：透過 wrangler 對 D1 下指令（跟 scripts/migrate.js 一樣用 --command）
 function d1(sql) {
@@ -53,6 +59,7 @@ if (local && (process.env.DATABASE_URL || process.env.AIGILE_TEST_PG_URL)) { // 
     await db.batch([
       ['INSERT INTO rescue_links (id, token_hash, participant_id, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)', [linkId, hash, admin.id, who, now, now + TTL_MS]],
       ["INSERT INTO account_notices (id, participant_id, kind, detail, created_at) VALUES (?,?,'rescue_link',?,?)", [noticeId, admin.id, who, now]],
+      [recordScope, ['rescue_scope:' + linkId, admin.scope]],
     ]);
   } finally { await db.close(); }
 } else if (local) {
@@ -60,17 +67,23 @@ if (local && (process.env.DATABASE_URL || process.env.AIGILE_TEST_PG_URL)) { // 
   const file = path.join(dataDir, 'switch.db');
   if (!fs.existsSync(file)) throw new Error('找不到資料庫：' + file);
   const db = new DatabaseSync(file);
-  admin = db.prepare(ADMIN_SQL).get();
-  if (!admin) throw new Error('群組還沒有管理員');
-  db.prepare('INSERT INTO rescue_links (id, token_hash, participant_id, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)').run(linkId, hash, admin.id, who, now, now + TTL_MS);
-  db.prepare("INSERT INTO account_notices (id, participant_id, kind, detail, created_at) VALUES (?,?,'rescue_link',?,?)").run(noticeId, admin.id, who, now);
-  db.close();
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    admin = db.prepare(ADMIN_SQL).get();
+    if (!admin) throw new Error('群組還沒有管理員');
+    db.prepare('INSERT INTO rescue_links (id, token_hash, participant_id, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)').run(linkId, hash, admin.id, who, now, now + TTL_MS);
+    db.prepare("INSERT INTO account_notices (id, participant_id, kind, detail, created_at) VALUES (?,?,'rescue_link',?,?)").run(noticeId, admin.id, who, now);
+    db.prepare(recordScope).run('rescue_scope:' + linkId, admin.scope);
+    db.exec('COMMIT');
+  } finally { db.close(); }
 } else {
   admin = d1(ADMIN_SQL)[0];
   if (!admin) throw new Error('群組還沒有管理員');
   // 值都是這支程式產生的（id、雜湊、時間、已過濾的主機名稱），沒有外部輸入
-  d1(`INSERT INTO rescue_links (id, token_hash, participant_id, created_by, created_at, expires_at) VALUES ('${linkId}', '${hash}', '${admin.id}', '${who}', ${now}, ${now + TTL_MS}); `
-    + `INSERT INTO account_notices (id, participant_id, kind, detail, created_at) VALUES ('${noticeId}', '${admin.id}', 'rescue_link', '${who}', ${now});`);
+  const quoted = value => "'" + String(value).replaceAll("'", "''") + "'";
+  d1(`INSERT INTO rescue_links (id, token_hash, participant_id, created_by, created_at, expires_at) VALUES ('${linkId}', '${hash}', ${quoted(admin.id)}, '${who}', ${now}, ${now + TTL_MS}); `
+    + `INSERT INTO account_notices (id, participant_id, kind, detail, created_at) VALUES ('${noticeId}', ${quoted(admin.id)}, 'rescue_link', '${who}', ${now}); `
+    + `INSERT INTO app_settings (key, value) VALUES ('rescue_scope:${linkId}', ${quoted(admin.scope)});`);
 }
 console.log(`一次性管理員登入連結（15 分鐘有效，用一次就失效）：\n${base}/rescue/${token}\n`);
 console.log(`管理員：${admin.name}。已記錄（${who}，${new Date(now).toLocaleString('zh-TW')}），並在管理員的收件匣發安全通知。`);

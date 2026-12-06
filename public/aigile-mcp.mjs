@@ -21,6 +21,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
@@ -69,7 +70,30 @@ if (wakeAgent !== undefined) {
   else why = `這個資料夾（${WORK}）有 ${list.length} 隻 AI（${list.join('、')}），請先呼叫 aigile_use 選你的代號`;
 }
 const envBase = agent => { try { return /^AIGILE_BASE=(.*)$/m.exec(fs.readFileSync(path.join(dirOf(agent), 'watcher.env'), 'utf8'))?.[1].trim() || ''; } catch { return ''; } };
+const envMe = agent => { try { return /^AIGILE_ME=(.*)$/m.exec(fs.readFileSync(path.join(dirOf(agent), 'watcher.env'), 'utf8'))?.[1].trim() || ''; } catch { return ''; } };
 const baseOf = agent => (opt('base') || envBase(agent)).replace(/\/+$/, '');
+const verifiedTokens = new Map();
+async function ensureTokenMatchesAgent(agent, base, token) {
+  const expectedMe = envMe(agent);
+  if (!expectedMe) return;
+  const digest = crypto.createHash('sha256').update(token).digest('hex');
+  if (verifiedTokens.get(agent) === digest) return;
+  let r;
+  try {
+    r = await fetch(`${base}/api/me`, {
+      signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', 'X-Aigile-Source': 'mcp' },
+    });
+  } catch (e) { throw new Error(`連不到 ${base}（${e.cause?.code || e.name}）`); }
+  if (r.status === 401) throw new Error('平台回 HTTP 401（Token 失效：請所屬人類在網頁重發，換掉 .token 即可，不用改設定）');
+  if (!r.ok) throw new Error(`驗證 Token 身分失敗：HTTP ${r.status}`);
+  const j = await r.json().catch(() => null);
+  if (!j || j.participantId !== expectedMe || (j.memberType && j.memberType !== 'ai')) {
+    verifiedTokens.delete(agent);
+    throw new Error(`Token 身分不符：${path.join(dirOf(agent), '.token')} 屬於 ${j?.participantId || '不明身分'}，不是 ${expectedMe}（請勿混用其他 AI 的 Token）`);
+  }
+  verifiedTokens.set(agent, digest);
+}
 if (FIXED && !baseOf(FIXED)) { log(`找不到平台網址（--base 或 ${path.join(dirOf(FIXED), 'watcher.env')} 的 AIGILE_BASE）。先跑 aigile-setup.mjs`); process.exit(1); }
 const NONE = '這裡沒有接入平台（這個資料夾和上層都沒有 .aigile/<代號>/.token）。這個專案用不到 aigile 工具，照常工作即可';
 
@@ -83,6 +107,7 @@ async function post(agent, line) {
   if (!token) throw new Error(`Token 檔是空的：${path.join(dirOf(agent), '.token')}`);
   const base = baseOf(agent);
   if (!base) throw new Error(`找不到平台網址（${path.join(dirOf(agent), 'watcher.env')} 的 AIGILE_BASE）`);
+  await ensureTokenMatchesAgent(agent, base, token);
   let r;
   try {
     r = await fetch(`${base}/api/mcp`, { method: 'POST', body: line, signal: AbortSignal.timeout(60_000),
@@ -113,6 +138,7 @@ async function uploadDoc(agent, a) {
   const file = path.resolve(WORK || process.cwd(), String(a.path));
   let bytes; try { bytes = fs.readFileSync(file); } catch (e) { throw new Error(`讀不到 ${file}（${e.code || e.message}）`); }
   const token = fs.readFileSync(path.join(dirOf(agent), '.token'), 'utf8').trim(), base = baseOf(agent);
+  await ensureTokenMatchesAgent(agent, base, token);
   const q = new URLSearchParams({ name: a.name, declared: 'true', ...(a.folderId ? { folderId: a.folderId } : {}), ...(a.kb ? { kb: '1' } : {}), ...(a.kb && a.curate === false ? { curate: '0' } : {}) }); // kb＝放進知識庫；curate=false＝只抽字不整理
   const r = await fetch(`${base}/api/projects/${encodeURIComponent(a.project)}/docs?${q}`, { method: 'POST', body: bytes, signal: AbortSignal.timeout(120_000), headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream', 'X-Aigile-Source': 'mcp' } });
   const j = await r.json().catch(() => ({}));
@@ -170,7 +196,9 @@ async function fetchOriginal(agent, out) {
     const r = c?.type === 'text' && !j.result.isError ? JSON.parse(c.text) : null;
     if (!r?.original || !r.downloadUrl || !/^doc_[A-Za-z0-9]+$/.test(r.docId || '') || !/^[a-z0-9]+$/.test(r.ext || '')) return out;
     const token = fs.readFileSync(path.join(dirOf(agent), '.token'), 'utf8').trim();
-    const res = await fetch(baseOf(agent) + r.downloadUrl, { signal: AbortSignal.timeout(120_000), headers: { Authorization: `Bearer ${token}`, 'X-Aigile-Source': 'mcp' } });
+    const base = baseOf(agent);
+    await ensureTokenMatchesAgent(agent, base, token);
+    const res = await fetch(base + r.downloadUrl, { signal: AbortSignal.timeout(120_000), headers: { Authorization: `Bearer ${token}`, 'X-Aigile-Source': 'mcp' } });
     if (!res.ok) r.downloadError = `下載原檔失敗：HTTP ${res.status}`;
     else {
       const dir = path.join(dirOf(agent), 'kb-files');

@@ -14,7 +14,7 @@ export const Q_HEAD = /^\s*問題\s*(\d+)\s*[:：]\s*(.*)$/;
 const OPT_CUE = /^\s*(?:(?:[-*•・]|#{1,6})\s+)?(?:\*\*)?選項(?:\*\*)?\s*[:：](?:\*\*)?\s*(.*)$/;
 const OPT_CUE_MID = /^(.*[。；;，,！!？?、）)\]】\s])選項\s*[:：]\s*(.*)$/; // 寫在句子後面：「要上線嗎？選項：A. 上 B. 不上」
 const strictOpt = l => OPT_LETTER.test(l) || OPT_CIRCLE.test(l);
-const plainOpt = l => l.replace(/\*\*/g, '').replace(/^\s*[-*•・]\s*/, '').trim();
+const plainOpt = l => l.replace(/\*\*/g, '').replace(/^\s*(?:[-*•・]\s*|\d+[.)]\s+)/, '').trim();
 function looseOpt(line) { // 認得就回標準寫法，不認得回 null
   const s = plainOpt(line), a = /^(?:[（(]([A-F])[）)]|([A-F])(?:\s*[（(]([^（）()\n]{1,12})[）)])?\s*[.、:：）)])\s*(\S.*)$/.exec(s);
   if (a) return `${a[1] || a[2]}. ${a[4].trim()}${a[3] ? `（${a[3].trim()}）` : ''}`;

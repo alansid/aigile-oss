@@ -157,12 +157,15 @@
     for (let n = w.nextNode(); n; n = w.nextNode()) (n.nodeType === 3 ? fixText(n) : fixEl(n));
   }
   // 等英文字典載好才顯示畫面，避免先閃一下中文
-  document.documentElement.classList.add('i18n-wait');
+  // React 頁面（<html data-react>）自己呼叫 t()，不改 DOM：只載字典
+  const dom = !document.documentElement.hasAttribute?.('data-react');
+  if (dom) document.documentElement.classList.add('i18n-wait');
   const s = document.createElement('script');
   s.src = '/i18n/en.js';
   s.onload = () => {
     try { load(window.AIGILE_EN || {}); } catch (e) { console.error('i18n load failed:', e); }
     readyDone();
+    if (!dom) return;
     const start = () => {
       try {
         walk(document.head.querySelector('title') || document.head);

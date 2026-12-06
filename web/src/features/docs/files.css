@@ -1,0 +1,17 @@
+﻿.files-desktop-tools {
+  display: none;
+}
+.files-mobile-tools.row {
+  justify-content: space-between;
+}
+
+@media (min-width: 900px) {
+  .files-desktop-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .files-mobile-tools {
+    display: none;
+  }
+}

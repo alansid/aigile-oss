@@ -1,12 +1,12 @@
 // 英文介面字典檢查（不開瀏覽器）
-// 1. 介面上每段中文（app.js、index.html）和伺服器錯誤訊息都要在 public/i18n/en.js 有英文；新增介面文字忘了翻會在這裡列出來
+// 1. 介面上每段中文（app.js、index.html、React 版 web/src）和伺服器錯誤訊息都要在 public/i18n/en.js 有英文；新增介面文字忘了翻會在這裡列出來
 // 2. {0}{1} 變數英文裡也要有；協定標籤（[接單]、[完成]…）與「選項：」「建議：」不能被翻掉
 // 3. 用詞表在字典開頭
 // 4. 問候只對人名去掉姓：「管理員」不會變「理員」
 // 用法：node scripts/i18n-test.js
 import fs from 'node:fs';
 import assert from 'node:assert';
-import { scanUi, scanServer, loadEn, skipKey } from './i18n-scan.js';
+import { scanUi, scanServer, scanWeb, loadEn, skipKey } from './i18n-scan.js';
 
 try {
   const en = loadEn();
@@ -23,7 +23,9 @@ try {
   assert.equal(dup.length, 0, `en.js 字典有 ${dup.length} 個重複的鍵（只留一筆）：\n` + dup.join('\n'));
 
   // 1. 全部翻到
-  const keys = [...new Set([...scanUi(), ...scanServer()])].filter(k => !skipKey(k));
+  const web = scanWeb();
+  assert.equal(web.raw.length, 0, `React 版有 ${web.raw.length} 段中文直接寫在 JSX 上，不會被翻（包進 t() 或 <Trans>，刻意不翻的註明 i18n-ok）：\n` + web.raw.join('\n'));
+  const keys = [...new Set([...scanUi(), ...scanServer(), ...web.keys])].filter(k => !skipKey(k));
   const miss = keys.filter(k => !(k in en.dict));
   assert.equal(miss.length, 0, `${miss.length} 段中文還沒翻（加進 public/i18n/en.js）：\n` + miss.slice(0, 40).join('\n'));
 
@@ -32,7 +34,7 @@ try {
   for (const [k, v] of Object.entries(en.dict)) {
     assert.equal(typeof v, 'string', `「${k}」的英文要是字串`);
     assert.ok(v.trim(), `「${k}」的英文不能空白`);
-    for (const ph of k.match(/\{\d+\}/g) || []) assert.ok(v.includes(ph), `「${k}」的英文少了 ${ph}：${v}`);
+    for (const ph of k.match(/\{\w+\}|<\/?\d>/g) || []) assert.ok(v.includes(ph), `「${k}」的英文少了 ${ph}：${v}`);
     for (const tag of k.match(TAGS) || []) assert.ok(v.includes(tag), `「${k}」的協定標籤 ${tag} 不能翻：${v}`);
   }
   // 太寬的變數句（兩頭都是變數、中間只有一個字）不會拿來比對（在 i18n.js 擋）

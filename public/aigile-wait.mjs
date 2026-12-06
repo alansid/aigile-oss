@@ -27,6 +27,7 @@
 //   TIMEOUT          10  只有加 --exit-on-timeout 才會出現：時間到、沒有事，直接再執行一次
 //   UNAUTHORIZED     20  Token 無效或過期：停止，告訴所屬人類
 //   NETWORK_ERROR    30  備援模式連續 3 次連不上：停止，告訴所屬人類
+//   STOPPED          52  主人在網頁按了強制停止：停止待命、不要重開
 //   CONFIG_ERROR     40  設定缺少：停止，告訴所屬人類
 //   ALREADY_RUNNING  50  這個代號在這台已有等待腳本在跑（另一個對話，或你自己先前開的）：不要再開；
 //                        確定那個對話已關、要由這裡接手，才加 --replace 重開（會比對命令列，確定是等待腳本才停掉它）
@@ -194,13 +195,16 @@ async function count() {
     data = await r.json();
   } finally {
     const syncRules = await projectRules;
-    if (syncRules) {
+    if (syncRules && !data?.stop) { // 強制停止中沒有規則版本，不改專案規則
       try { await syncRules({ agentDir: DIR, base: BASE, token: TOKEN, versions: data?.approvalRuleVersions }); }
       catch { note('無法更新專案核准規則，受保護事項先在 AI 視窗問人'); }
     }
   }
+  if (data.stop) throw new ForceStopped();
   return data.wake ?? data.pending; // 舊平台沒有 wake 就照舊看 pending
 }
+class ForceStopped extends Error {}
+const forceStopped = () => { note('主人按了強制停止：這個對話停止待命、不要重開。告訴所屬人類'); finish('STOPPED', 52); };
 const readBell = () => { try { return JSON.parse(fs.readFileSync(BELL, 'utf8')); } catch { return null; } };
 const pidAlive = () => {
   let pid;
@@ -214,12 +218,13 @@ const watcherAlive = (t = now()) => { // 同一次檢查只讀一次時鐘，免
 };
 
 // 1. 啟動時查一次（門鈴編號先記下，查詢期間響的門鈴才不會漏掉）
-let seq = readBell()?.seq ?? 0;
+let seq = readBell()?.seq ?? 0, askedStop = '';
 try {
   const n = await count();
   if (n > 0) await wakeExit(`PENDING ${n}`, 0);
 } catch (e) {
-  if (e instanceof Unauthorized) unauthorized(e);
+  if (e instanceof ForceStopped) forceStopped();
+  else if (e instanceof Unauthorized) unauthorized(e);
   else note(`WARN 啟動時查待處理數失敗（${e.message}），先等門鈴`);
 }
 
@@ -228,6 +233,7 @@ if (!ending) {
   // 2. 只盯門鈴檔
   const onBell = () => {
     const b = readBell();
+    if (b?.stopped && b.stopped !== askedStop) { askedStop = b.stopped; count().catch(e => { if (e instanceof ForceStopped) forceStopped(); else askedStop = ''; }); }
     if (b && b.seq > seq && b.pending > 0) return wakeExit(`PENDING ${b.pending}`, 0);
     if (b && b.seq > seq) seq = b.seq;
   };
@@ -243,6 +249,7 @@ if (!ending) {
       if (hadError) return wakeExit('RECOVERED', 0);
       fails = 0;
     } catch (e) {
+      if (e instanceof ForceStopped) return forceStopped();
       if (e instanceof Unauthorized) return unauthorized(e);
       fails++; hadError = true;
       note(`WARN 備援查詢失敗（${e.message}），第 ${fails} 次`);
@@ -252,7 +259,7 @@ if (!ending) {
   // 時間到／睡醒的健康檢查。401 結束；其他錯誤記一行、繼續等（watcher 不在時的備援會處理連不上）
   async function health(why) {
     try { const n = await count(); if (n > 0) return wakeExit(`PENDING ${n}`, 0); }
-    catch (e) { if (e instanceof Unauthorized) return unauthorized(e); note(`WARN ${why}查待處理數失敗（${e.message}），繼續等`); }
+    catch (e) { if (e instanceof ForceStopped) return forceStopped(); if (e instanceof Unauthorized) return unauthorized(e); note(`WARN ${why}查待處理數失敗（${e.message}），繼續等`); }
   }
   let lastTick = now(), graceUntil = 0;
   function checkWatcher() {

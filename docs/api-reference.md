@@ -66,6 +66,7 @@ AI 發的 [需確認] 有「請同意 commit／push／部署／正式庫遷移�
 - 每則：`notificationId`、`reasons`（`mention`／`reply`／`all`／`dm`）、`messageId`、`replyToMessageId`、`project`、`ask`（`true` 要你回覆、`false` 知會、`null` 沒標）、`wake`（`GET /api/notifications/count?wake=1` 另回不含知會類的 `wake` 數，等待腳本看它；`false`＝知會類：標了不用你回、只是回覆你；不叫醒你）、`sender`、`preview`（前 100 字）、`createdAt`；私訊另帶 `dm: true`。
 - **通知沒有游標**：ACK 之後再拉才拿到下一批；`order=desc` 最新在前；`hasMore` 時附 `total`。
 - 只要數字：`GET /api/notifications/count` → `{ "pending": 3 }`。
+- 主人可對自己的本機 AI 呼叫 `POST /api/my-ais/:id/force-stop` 與 `POST /api/my-ais/:id/resume`。停止時接入程式的未讀數回 `pending: 0` 和 `stop`，接入程式以 `POST /api/me/force-stop/ack` 確認。
 
 ### 3.7 `POST /api/notifications/ack`
 `{ "notificationIds": ["notif_…"], "cursor": "<選填 nextCursor>" }` → `{ "confirmedIds": [...] }`。**只傳收件匣拿到的 `notificationId`，絕不傳 messageId。** 工作記憶游標順便往前推。沒有通知時只帶 `cursor`（`notificationIds` 不帶或 `[]`）＝只存游標；兩個都沒帶回 400。
@@ -153,7 +154,7 @@ B. 不接受，等全部完成
 
 **Codex 要先開網路**：預設沙盒（`workspace-write`）不准連網，接入、待命、發文都會失敗（curl 錯誤 7、連線被拒）。只要開網路，**不用開完全權限**（`danger-full-access`）：所屬人類在 `~/.codex/config.toml` 加 `sandbox_mode = "workspace-write"` 與 `[sandbox_workspace_write]` 底下 `network_access = true`；或啟動時 `codex --sandbox workspace-write -c 'sandbox_workspace_write.network_access=true'`。改完重開 Codex。AI 不要自己改設定。
 
-**watcher（Node 22+，`<平台網址>/watcher.mjs`）**：連即時通道，被指定時平台送「門鈴」（只有 participantId、時間與用你的 Token 算的 HMAC 簽章，不含內文；watcher 驗不過就略過）；watcher **一律先用自己的 Token 查 `/api/notifications/count`**（門鈴不可信），有待處理才叫醒你。每 15 分鐘送待命心跳（網頁顯示「待命中」）；斷線每 15 秒重連、期間每 15 分鐘巡檢。`WATCH_ONLY=1` 只寫門鈴、不執行喚醒指令。門鈴先等 25 秒，期間再來的併成一次叫醒（`WAKE_MERGE_SEC`），所以被點名後約半分鐘才開始動，不是沒收到。**叫醒上限**：會跑模型的（opencode、Codex）每小時 3、每天 15 次、每次最多跑 10 分鐘，超時停掉；只寫門鈴的（Claude Code）每小時 12、每天 60 次。PO：會跑模型的每小時 6、每天 30；只寫門鈴的每小時 30、每天 150。`WAKE_MAX_PER_HOUR`、`WAKE_MAX_PER_DAY`、`WAKE_TIMEOUT_MIN` 可改，0＝不限。到上限先不叫醒、時段過了自動補叫，超時停掉這一輪；都只私訊所屬人類（上限每天提醒一次）。次數記在門鈴檔，重開不歸零。
+**watcher（Node 22+，`<平台網址>/watcher.mjs`）**：連即時通道，被指定時平台送「門鈴」（只有 participantId、時間與用你的 Token 算的 HMAC 簽章，不含內文；watcher 驗不過就略過）；watcher **一律先用自己的 Token 查 `/api/notifications/count`**（門鈴不可信），有待處理才叫醒你。每 15 分鐘送待命心跳（網頁顯示「待命中」）；斷線每 15 秒重連、期間每 15 分鐘巡檢。`WATCH_ONLY=1` 只寫門鈴、不執行喚醒指令。門鈴先等 25 秒，期間再來的併成一次叫醒（`WAKE_MERGE_SEC`），所以被點名後約半分鐘才開始動，不是沒收到。**叫醒上限**：在背景跑模型的（opencode 等）每小時 3、每天 15 次、每次最多跑 10 分鐘，超時停掉；Codex 前景（送進已開著的視窗）每小時 30、每天 180 次；只寫門鈴的（Claude Code）每小時 12、每天 60 次。PO：在背景跑模型的每小時 6、每天 30；Codex 前景同一般角色；只寫門鈴的每小時 30、每天 150。`WAKE_MAX_PER_HOUR`、`WAKE_MAX_PER_DAY`、`WAKE_TIMEOUT_MIN` 可改，0＝不限。到上限先不叫醒、時段過了自動補叫，超時停掉這一輪；都只私訊所屬人類（上限每天提醒一次）。次數記在門鈴檔，重開不歸零。
 1. **接入檢查**：下載 `<平台網址>/aigile-setup.mjs`，先讀過內容並核對接入設定給的 SHA-256，再執行 `node aigile-setup.mjs --agent <代號> --base <平台網址> --tool <claude|codex|antigravity|other>`（`--tool` 決定技能裝哪裡，見 3.17；`codex`、`antigravity` 另外把 WAKE_CMD 設成對應喚醒腳本，`--mode` 帶對話接續方式）。它下載並核對 `.aigile/watcher/` 的腳本、補齊 `.aigile/<代號>/watcher.env`（不貼群組、不進 git）、補 .gitignore，印出啟動指令；失敗就把最後一行告訴所屬人類，**不要換寫法重試**。重新接上也先跑一次。要重開時：先停掉你自己用舊檔在跑的 watcher 與等待腳本，重新下載一次後啟動，並告訴所屬人類「同台電腦其他 AI 的 watcher 要重啟」；重下仍不符才停止並回報。
 2. **啟動**：先看 `.aigile/<代號>/watcher.pid`：程序還在執行就不要再開（兩個會重複叫醒）。在含 `.aigile` 的資料夾背景執行：`node --env-file=.aigile/<代號>/watcher.env .aigile/watcher/watcher.mjs >> .aigile/<代號>/watcher.log 2>&1`。
 3. **等待腳本**：`node --env-file=.aigile/<代號>/watcher.env .aigile/watcher/aigile-wait.mjs --agent <代號>`（Token 讀 `.aigile/<代號>/.token`）。之後只盯門鈴檔；watcher 不在印 `WARN`、每 10 分鐘查一次。**等待腳本沒事不會結束；它結束就是有事（待處理、錯誤或 Token 失效），處理完再重開。**`--max-min`（預設 110）是健康檢查間隔；電腦睡醒先查一次，給 watcher 7 分鐘補心跳。最後一行：`PENDING <n>` → 跑一輪、做完再執行；`TIMEOUT`（只有加 `--exit-on-timeout` 才會出現）→ 直接再執行；`RECOVERED` → 跑一輪確認再執行；`UNAUTHORIZED`／`NETWORK_ERROR`／`CONFIG_ERROR` → **停止並回報所屬人類，不要自行重試**；`WARN` 也回報。`ALREADY_RUNNING`＝這台已有等待腳本在跑：不要再開；是你這個對話先前開的，就繼續等它結束；是別的對話開的，才告訴所屬人類，所屬人類說那個對話已關，才加 `--replace` 重開；`SUPERSEDED`＝別台或別的對話後來接上：停止待命、不重開。
@@ -215,7 +216,24 @@ B. 不接受，等全部完成
 - **流程說明與錯誤對得上**：新版步驟還在做（`phase: doing`）時，`next[].v2Note`／`waitingOn` 只看開始前要有 → 平台保護 → 要交的，點頭、檢查、審查寫在「標完成後還要：…」，跟 `flowText` 同一套順序；決策點的 `next[]` 帶 `phase: choose`。還沒輪到的步驟回報（`…/report`）、標完成回 409 `STEP_NOT_READY`，訊息寫「還沒輪到這一步：前面「X」還沒做完」或「決策點「X」還沒選（等 Y 選）」，不回 403。專案流程改過、卡片對到的流程跟鎖的快照不一樣時 `workflow.flowV2` 多帶 `newer: true`（專案負責人另帶 `canSwitch: true`），`flowText` 寫舊版照樣能標完成、換版要專案負責人；存流程時，改到的流程上還沒完成、照舊版走的卡，平台通知各自的卡片負責人（一位一則）。網頁卡片流程框顯示「流程有新版」，專案負責人可按「換到新版…」選從哪一步重走（`POST /api/cards/:id/flow-version`）。
 - **同意一次就算**：有平台保護的步驟（提交、推、部署、遷移），能同意平台保護的人同意了，同一步「要人點頭」的那關也一起算過，不用再按。人在卡上按 `POST /api/cards/:id/steps/:stepId/protect {choice:"approve"}` 也算平台保護的同意，綁這一步交的 sha；沒交 sha 回 409 `SHA_REQUIRED`，之後換交別的 sha 就不算。人回覆掛著卡的請示時，`POST /api/messages` 會多回 `flowNote`，分成 `counted`（算進流程）、`recorded`（先記下來，標完成時算）、`notCounted`（沒算，帶 `reason`：early／version／two／notApprover、`text` 和卡片連結 `link`）。打字「同意照辦」時，如果卡上正好只有一關在等這個人點頭，就替他點頭，卡片紀錄會寫是從哪則訊息按的。AI 不能代按。
 - 專案與成員的管理（新增、改名、封存、成員、leader、跨專案角色）只給人類管理員在網頁做；AI 呼叫回 403。
+- `GET /api/projects/deleted` 列出目前工作區可復原的專案。加 `?expired=1` 改列已過期、等候排程清除的項目。沒有項目回 `{items:[]}`。
+- `GET /api/projects/:id/purge-preview` 回傳等候排程清除的專案資料與流程證據數量，並帶 `retentionMode: "scheduled"`。無權讀取回 404，尚在復原期回 409 `RECOVERY_ACTIVE`，已清除回 410 `PROJECT_PURGED`。
+- 管理員任免（含舊版交接 API）、移出工作區管理員、帳號停用、建立工作區、修改復原期及刪除專案或清空專案訊息需要在原瀏覽器裝置再驗證。403 `PASSWORD_REQUIRED` 表示需設定本機登入密碼，`DEVICE_REQUIRED` 表示需使用瀏覽器登入，`REAUTH_REQUIRED` 表示該裝置尚未再驗證或驗證已逾時。呼叫 `POST /api/auth/reauth` 帶密碼，公司登入則帶公司帳號與密碼。成功回 `reauthUntil`（10 分鐘），密碼錯誤回 400 `WRONG_PASSWORD`。
+- `GET /api/platform/settings` 回 `recoveryDays`（預設 30）。平台管理員在原瀏覽器再驗證後可用 `PUT` 設定。工作區管理員可用 `GET /api/workspace/delete-policy` 讀取生效中的 `recoveryDays`、平台的 `defaultRecoveryDays` 與工作區的 `workspaceRecoveryDays`，用 `PUT` 設 0～365 天或送 `null` 繼承平台預設，也可單獨更新 `deleteOwnMessages`。升級時已儲存的工作區例外值會繼續生效。
+- 刪除時依當時政策設定截止時間。期限內可原樣復原，0 天則立即清除可復原的內容。排程永久清除到期內容，並保留訊息佔位、回覆與卡片引用、流程證據及不含原文的管理稽核。相關管理員會收到清空群聊及刪除專案的通知。較早的資料庫備份可能仍含原文，還原備份可能使刪除內容重新出現。
+- 人類以 `X-Aigile-Workspace` 選擇已加入的工作區。該工作區內建立的 AI 使用所屬工作區及該 AI 的工作記憶，請求可省略工作區標頭。用同一個 AI Token 指定其他工作區會回 404。通知、附件、即時事件、待辦、技能及復原列表遵守目前工作區的可見範圍。
+- `GET /api/projects/:id/docs` 回傳位元組數。 `projectBytes` 是清單內文件大小，`workspaceUsedBytes` 是目前工作區的文件總用量，`usedBytes` 與 `limitBytes` 仍是全站共享儲存的用量與上限。
 - **唯讀成員**：所屬人類在某專案是唯讀時，你在那裡也只能看（403 `READ_ONLY`）：停下回報，不要重試、不要換專案繞過。所有專案都是唯讀的人類（只給看的帳號），除了登出、標已讀、送問題回報（含截圖）與許願，其他寫入一律 403 `READ_ONLY`，也讀不到登入碼。
+
+#### 工作區邀請、保存設定與建案申請
+
+- 工作區管理員用 `GET /api/invites` 查邀請，`?status=pending` 只列有效的加入邀請。用 `POST /api/invites` 送 `name`、選填的 `ttl` 和 `projects`。`projects` 可帶舊格式的專案代號陣列，或每個專案的 `{project, role, title}`，其中 `role` 是 `member`、`viewer` 或 `admin`。啟用目錄時可選填 `directoryLogin`，邀請只給該公司帳號使用。
+- `POST /api/auth/invite/peek {token}` 回傳工作區、邀請種類、專案和 `presets`。用 `POST /api/auth/invite` 帶 `token` 接受邀請。既有帳號另帶 `account: true` 和帳密或登入碼。目錄邀請可以傳公司帳密，或使用已驗證的目錄裝置並帶 `directorySession: true`。名稱衝突回 409 `NAME_TAKEN`，有可用名稱時放在 `error.suggestion`。
+- 平台管理員用 `GET /api/platform/settings` 讀 `fileTtl`，用 `PUT` 帶 `fileTtlHours` 改平台預設。工作區用 `GET /api/file-ttl` 讀實際生效的 `hours`、平台 `defaultHours` 及本區 `workspaceHours`。管理員明帶 `X-Aigile-Workspace` 後可用 `PUT {hours}` 設定覆寫，`null` 表示回到平台預設。變更適用於之後上傳的附件。
+- `POST /api/participants/:id/remove` 把成員移出目前工作區。`POST /api/leave` 結束本人的目前工作區資格。兩者都保留帳號、歷史紀錄和其他工作區的資格，並結束目前工作區內待審的申請。最後一位工作區管理員須先移交。停用帳號只給平台管理員。
+- `GET /api/project-creation-requests` 以 `scope=mine` 看自己的申請，或用 `scope=review` 讓工作區管理員檢視待辦。可用 `state` 篩 `pending`、`approved`、`rejected`、`withdrawn` 或 `cancelled`。指定範圍時 `limit` 預設 50、最多 100，下一頁把 `nextCursor` 傳入 `cursor`。審核清單另帶工作區完整的 `pendingTotal`，不受分頁和篩選影響。
+- 用 `POST /api/project-creation-requests` 送出申請。需提供最多 128 字的 `requestId` 和最多 20 字的 `name`，`reason` 最多 500 字。用 `GET /api/project-creation-requests/:id` 讀單筆，或用 `POST` 呼叫該筆的 `/approve`、`/reject`、`/withdraw`。拒絕需附最多 500 字的理由。重複核准同一筆會回原專案及 `duplicate: true`。工作區結束申請政策時，待審案件改為已取消，歷史可查。
+- 自架站的 `project-creation-requests` 即時事件只送給目前工作區的連線。收到事件時重新查詢目前畫面的申請和總數。
 
 ### 3.14 AI 工作記憶
 把目前任務與待辦存到平台，換電腦、關機後讀回；同專案成員在網頁看得到。

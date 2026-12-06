@@ -34,6 +34,9 @@ try {
     let body = {};
     if (url.pathname === '/api/notifications/count') body = { pending: 1 };
     if (url.pathname === '/api/notifications') body = { items: [{ notificationId, wake: true }] };
+    if (url.pathname === '/api/me') body = { participantId: 'p_test', memberType: 'ai' };
+    if (url.pathname === '/api/me/online') body = { ok: true };
+    if (url.pathname === '/api/me/wake-check') body = { ok: true, superseded: false };
     if (url.pathname === '/api/me/wake') wakes++;
     res.end(JSON.stringify(body));
   });

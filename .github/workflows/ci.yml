@@ -50,6 +50,15 @@ jobs:
         env:
           CI: 'true'
           TEST_TIMEOUT_SEC: '300'
+      # React frontend (web/): types, lint, format. Unit tests, the build and the browser tests are part of npm test above
+      - name: Check the React frontend
+        if: success() || failure()
+        run: npm run web:check
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-${{ matrix.os }}
+          path: web/test-results
 
   # Same full suite on Postgres (DATABASE_URL mode). Tests only ever connect to this local service container.
   test-postgres:
@@ -96,6 +105,11 @@ jobs:
           curl -fs http://localhost:3000/api/health
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"username":"admin","password":"ci-check-pass"}' http://localhost:3000/api/auth/password)
           echo "admin login: $code"; test "$code" = 200
+          # the image serves the React build, and its hashed script loads
+          page=$(curl -fs http://localhost:3000/)
+          echo "$page" | grep -q 'data-react'
+          asset=$(echo "$page" | grep -o '/assets/[^"]*\.js' | head -1)
+          curl -fsI "http://localhost:3000$asset" | grep -qi 'immutable'
       - name: Container logs
         if: always()
         run: docker logs aigile || true

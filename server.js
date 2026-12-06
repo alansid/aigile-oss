@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './src/core.js';
 import { nodeModelFetch } from './src/cloud-fetch-node.js'; // 雲端 AI：連線那一層擋雲端 metadata 位址
 import { openNodeDb } from './src/db-node.js';
+import { activateWorkspaceWrites, claimActivationRequested, workspaceSelectionRequested } from './src/workspace-activation.js';
+import { bindWorkspaceWrites } from './src/workspace-write-node.js';
 import { PAGE_HEADERS } from './src/security-headers.js';
+import { isHashedAsset, LONG_CACHE as LONG_CACHE_VALUE } from './src/asset-versions.js';
 import { createStaticCache, staticResponse, bufferEntry } from './src/static-files.js';
 import { dbStorage } from './src/storage-db.js';
 import { dirStorage } from './src/storage-dir.js'; // 本機的專案文件區（不需要 R2）
@@ -26,7 +29,11 @@ try {
   console.error(`啟動參數不對：${e.message}\n\n${SERVER_USAGE}`);
   process.exit(2);
 }
-const PUBLIC_DIR = path.join(ROOT, 'public');
+// 預設送 React 版 dist/（npm run web:build 產生）；還沒建置就先送舊版 public/ 並提醒。
+// AIGILE_WEB_DIR=public 指定送舊版（舊畫面的測試用，全部轉完後拿掉）
+const built = fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
+const PUBLIC_DIR = path.resolve(ROOT, process.env.AIGILE_WEB_DIR || (built ? 'dist' : 'public'));
+if (!process.env.AIGILE_WEB_DIR && !built) console.warn('找不到 dist/，先送舊版網頁；要用新版請先跑 npm run web:build');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 
 // 資料庫：沒設 DATABASE_URL＝SQLite（DATA_DIR/switch.db，照舊）；設了 postgres://…＝Postgres（要先 npm install）
@@ -35,7 +42,14 @@ const legacyProjects = process.env.AIGILE_TEST_PROJECTS === '1'; // 測試才先
 const flowNet = ['cloud', 'strict'].includes(process.env.FLOW_NET) ? process.env.FLOW_NET : 'lan';
 const flowTestOrigin = legacyProjects ? process.env.FLOW_EXT_TEST_ORIGIN : '';
 const usePg = !!(process.env.DATABASE_URL || process.env.AIGILE_TEST_PG_URL);
+const claimRequested = claimActivationRequested(process.env);
+const workspaceSelection = workspaceSelectionRequested(process.env);
+if (usePg && claimRequested) {
+  console.error('PROJECT_CLAIM_WRITES: drain-unprovable-engine');
+  process.exit(1);
+}
 let db;
+let claimActivation = null, withinWorkspaceWrite;
 try {
   if (usePg) {
     const { openPgDb, pgTarget, describeUrl } = await import('./src/db-pg.js');
@@ -43,7 +57,13 @@ try {
     db = await openPgDb(pg.url, { legacyProjects, schema: pg.schema });
     if (!pg.test) console.log(`資料庫：Postgres（${describeUrl(pg.url)}${pg.schema ? '，schema ' + pg.schema : ''}）`);
   } else {
-    db = openNodeDb(path.join(DATA_DIR, 'switch.db'), { legacyProjects });
+    db = openNodeDb(path.join(DATA_DIR, 'switch.db'), { legacyProjects, exclusive: claimRequested });
+    if (claimRequested) {
+      claimActivation = await activateWorkspaceWrites(db);
+      const bound = bindWorkspaceWrites(db, claimActivation);
+      db = bound.db;
+      withinWorkspaceWrite = bound.withinWrite;
+    }
   }
 } catch (e) {
   // 資料庫升級失敗（或資料庫比程式新）：印出原因就停，不帶著壞資料啟動
@@ -52,8 +72,13 @@ try {
 }
 // 內建即時通道：LIVE=0 關掉（網頁與 watcher 會退回輪詢）
 const live = process.env.LIVE === '0' ? null : createLiveHub({ maxConnections: Number(process.env.LIVE_MAX_CONNECTIONS) || 500 });
+const { createLdapsDirectory } = await import('./src/directory-ldaps.js');
+const directory = await createLdapsDirectory(process.env);
 const handle = createApp({
   db,
+  workspaceDeployment: legacyProjects && !process.env.DATABASE_URL && !claimRequested && !workspaceSelection ? null : {
+    selection: workspaceSelection, claimActivation, withinWorkspaceWrite,
+  },
   live,
   storage: dbStorage(db),
   docStorage: dirStorage(path.join(DATA_DIR, 'docs')),
@@ -66,6 +91,7 @@ const handle = createApp({
     : releaseData(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version,
         JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/releases-notes.json'), 'utf8'))),
   config: {
+    directory,
     roomCode: process.env.ROOM_CODE,
     openJoin: process.env.OPEN_JOIN, // 沒設＝開放自己註冊；設 0 才關（跟 Workers 一樣）
     defaultAdmin: process.env.AIGILE_TEST_PROJECTS === '1' ? '0' : '1', // 新站自動建預設管理員（測試模式不建，照舊第一位註冊＝管理員）
@@ -108,6 +134,18 @@ const scheduled = () => handle.runScheduled().catch(e => console.error('schedule
 scheduled();
 const scheduleMs = legacyProjects ? Number(process.env.SCHEDULE_EVERY_MS) : 0;
 setInterval(scheduled, scheduleMs > 0 ? scheduleMs : 10 * 60_000).unref();
+if (directory) {
+  let checkingDirectory = false;
+  const checkDirectory = async () => {
+    if (checkingDirectory) return;
+    checkingDirectory = true;
+    try { await handle.refreshDirectory(); }
+    catch { console.error('公司目錄狀態檢查未完成'); }
+    finally { checkingDirectory = false; }
+  };
+  void checkDirectory();
+  setInterval(checkDirectory, 60_000).unref();
+}
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json; charset=utf-8', '.webp': 'image/webp' }; // .json、.webp：說明頁的內容與畫面圖
@@ -119,7 +157,7 @@ const sendStatic = (res, r) => { res.writeHead(r.status, r.headers); res.end(r.b
 // ?v= 等於目前版本的請求快取一年，沒帶或舊版本的照舊每次問（沒變回 304）
 const ASSET_FILES = ['/app.js', '/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
 const assetVersions = () => Object.fromEntries(ASSET_FILES.map(f => { try { return [f, loadStatic(path.join(PUBLIC_DIR, f)).etag.replace(/[^\w-]/g, '').slice(0, 20)]; } catch { return [f, '']; } }));
-const LONG_CACHE = { 'Cache-Control': 'public, max-age=31536000, immutable' };
+const LONG_CACHE = { 'Cache-Control': LONG_CACHE_VALUE };
 
 function serveStatic(req, res, pathname, origin, v = null) {
   let rel;
@@ -135,7 +173,7 @@ function serveStatic(req, res, pathname, origin, v = null) {
   if (ext === '.html') { // 跟正式環境一樣：換上群組名與連結預覽
     return handle.pageHtml(fs.readFileSync(file, 'utf8'), origin, assetVersions()).then(html => sendStatic(res, staticResponse({ ...base, contentType: MIME['.html'], entry: bufferEntry(Buffer.from(html)) })));
   }
-  sendStatic(res, staticResponse({ ...base, ...(v && ASSET_FILES.includes(rel) && v === assetVersions()[rel] ? { extraHeaders: { ...PAGE_HEADERS, ...LONG_CACHE } } : {}), contentType: MIME[ext] || 'application/octet-stream', entry: loadStatic(file) }));
+  sendStatic(res, staticResponse({ ...base, ...(isHashedAsset(rel) || (v && ASSET_FILES.includes(rel) && v === assetVersions()[rel]) ? { extraHeaders: { ...PAGE_HEADERS, ...LONG_CACHE } } : {}), contentType: MIME[ext] || 'application/octet-stream', entry: loadStatic(file) }));
 }
 
 // 公開部署：
@@ -148,16 +186,26 @@ const MAX_BODY = (Number(process.env.MAX_BODY_MB) || 26) * 1048576;
 const firstOf = v => String(Array.isArray(v) ? v[0] : v || '').split(',')[0].trim();
 const sendJson = (res, status, code, message) => { if (!res.headersSent) res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: { code, message } })); };
 
-http.createServer(async (req, res) => {
+const directoryAuthRoutes = new Set(['/api/auth/directory', '/api/auth/invite', '/api/auth/reauth', '/api/auth/rescue']);
+async function receive(req, res, expectContinue = false) {
   try {
     const proto = TRUST_PROXY && /^https?$/.test(firstOf(req.headers['x-forwarded-proto'])) ? firstOf(req.headers['x-forwarded-proto']) : 'http';
     let url;
     try { url = new URL(req.url, `${proto}://${req.headers.host || 'localhost'}`); } catch { return sendJson(res, 400, 'BAD_REQUEST', '網址不合法'); }
     const base = APP_ORIGIN || url.origin;
+    if (directory && !directory.allowInsecureHttp && proto !== 'https' && req.method === 'POST') {
+      let pathname;
+      try { pathname = decodeURIComponent(url.pathname); } catch { return sendJson(res, 400, 'BAD_REQUEST', '網址不合法'); }
+      if (directoryAuthRoutes.has(pathname)) {
+        res.setHeader('Connection', 'close');
+        return sendJson(res, 403, 'HTTPS_REQUIRED', '公司登入需要 HTTPS');
+      }
+    }
     if (!url.pathname.startsWith('/api/') && !['/docs/ai-integration.md', '/docs/api-reference.md'].includes(url.pathname)) return await serveStatic(req, res, url.pathname, base, url.searchParams.get('v'));
 
     const len = Number(req.headers['content-length'] || 0);
     if (len > MAX_BODY) { req.resume(); return sendJson(res, 413, 'PAYLOAD_TOO_LARGE', '請求內容過大'); }
+    if (expectContinue) res.writeContinue();
     const chunks = [];
     let size = 0;
     for await (const c of req) {
@@ -190,7 +238,8 @@ http.createServer(async (req, res) => {
     console.error(`500 ${req.method} ${req.url}`, e);
     try { sendJson(res, 500, 'INTERNAL', '伺服器錯誤'); } catch {}
   }
-}).on('error', e => {
+}
+http.createServer(receive).on('checkContinue', (req, res) => { void receive(req, res, true); }).on('error', e => {
   console.error(e.code === 'EADDRINUSE' ? `埠號 ${PORT} 已經有程式在用，換一個：npm start -- -p 8080` : e.code === 'EADDRNOTAVAIL' ? `這台電腦沒有 ${HOST} 這個位址，--host 請填這台的 IP 或 0.0.0.0` : `啟動失敗：${e.message}`);
   process.exit(1);
 }).listen(PORT, ...(HOST ? [HOST] : []), async () => {

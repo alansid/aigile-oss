@@ -40,7 +40,7 @@ let mcpHits = 0; // 打到 /api/mcp 的次數（驗「沒接平台就不打網�
 const server = http.createServer(async (req, res) => {
   if (req.url === '/api/mcp') mcpHits++;
   fs.appendFileSync(REQ_LOG, req.url + String.fromCharCode(10));
-  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
+  const f = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-doctor|aigile-review|aigile-project-rules)\.mjs$/.exec(req.url);
   if (f) { res.writeHead(200, { 'Content-Type': 'text/javascript' }); return res.end(fs.readFileSync(pub(f[0].slice(1)))); }
   const chunks = []; for await (const c of req) chunks.push(c);
   const base = `http://${req.headers.host}`;
@@ -343,6 +343,8 @@ try {
   const onb = fs.readFileSync(path.join(QD, 'onboarding.md'), 'utf8');
   assert.ok(/9\. 接好就換新對話：[^\n]*打 \/clear（hook 會自動帶入/.test(onb) && !/重新貼接入提示/.test(onb), '一行啟動接的：第 9 步叫人打 /clear，不叫人重貼用過的接入提示');
   assert.ok(!onb.includes(qa.tok), 'onboarding.md 去掉 Token');
+  // Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI (mojibake); the BOM makes Get-Content decode it correctly
+  assert.equal(onb.charCodeAt(0) === 0xfeff, process.platform === 'win32', 'onboarding.md carries a UTF-8 BOM on Windows only');
   assert.match(onb, /（初次接入）/);
   assert.match(r.out, /✓ watcher 已在背景啟動/);
   const calls = fakeCalls();
@@ -369,6 +371,7 @@ try {
   assert.match(l2.args[0], new RegExp(`照 \\.aigile/${qa.agent}/reconnect\\.md 重新接上`), '第二次：重新接上');
   const rc = fs.readFileSync(path.join(QD, 'reconnect.md'), 'utf8');
   assert.ok(!rc.includes(qa.tok) && /（重新接上）/.test(rc), 'reconnect.md 不含 Token');
+  assert.equal(rc.charCodeAt(0) === 0xfeff, process.platform === 'win32', 'reconnect.md carries a UTF-8 BOM on Windows only');
   // PO 實測退回：Token 重發後，本機舊的 .token 401；新複製的一行帶著有效連結 → 用連結換新 Token、舊檔備份、照常接回
   assert.equal((await call(liu.token, `/api/my-ais/${qa.id}/reissue`, 'POST')).status, 200, '重發 Token');
   const link2 = await (await fetch(`${BASE}/api/my-ais/${qa.id}/onboarding-link`, { method: 'POST', headers: { Authorization: `Bearer ${liu.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: 'claude', autoStandby: true, start: true }) })).json();
