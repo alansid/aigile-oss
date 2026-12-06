@@ -1,6 +1,6 @@
-// PLAT-494：每人同意紀錄與每卡流程進度（規格 PLAT-491 v4 採用 6、8、12）
+// 每人同意紀錄與每卡流程進度
 // 同意由伺服器算：所屬／符合資格的人類回覆請示才記；同一人回幾次都只算 1 位；綁動作、程式庫、SHA。AI 不能代人同意。
-import { afterSteps, askFirst, byProtect, flowText, notReadyText } from './flow-guide.js'; // PLAT-573、PLAT-601
+import { afterSteps, askFirst, byProtect, flowText, notReadyText } from './flow-guide.js';
 import { BUILTIN_COMPLETION, ownersOf, WRITTEN } from './workflow.js';
 import { actionNext } from './flow-qa.js';
 import { choicesOf, routeTo, computeV2, protectSha, hasV2, isV2, PROTECT_ACTIONS, resetsOf, lastEscalation, stepTimeout } from './flow-v2.js';
@@ -13,7 +13,7 @@ import { activeDelegations, approvalEvent } from './flow-delegation.js';
 import { everClaimed } from './cards.js';
 
 const ACTION = { commit: 'commit', push: 'pushMain', 部署: 'deploy', 正式庫遷移: 'migrate' };
-// 請示一動作一行：「請同意 push：<40 碼 SHA>（程式庫名稱）」；程式庫可省略（專案只有一個庫時）。commit 也一樣（PLAT-595），版本可以是 40 碼 SHA／tree 或 64 碼指紋
+// 請示一動作一行：「請同意 push：<40 碼 SHA>（程式庫名稱）」；程式庫可省略（專案只有一個庫時）。commit 也一樣，版本可以是 40 碼 SHA／tree 或 64 碼指紋
 const ASK_RE = /^[ \t]*(?:[-*•][ \t]*)?請同意[ \t]*(commit|push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40}(?:[0-9a-f]{24})?)`?[ \t]*(?:[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/gm;
 // 回覆逐行看、整行要完全符合：「同意 push：<40 碼 SHA>（程式庫）」；只有第一行可以帶 [回覆]／代答前綴。引用、否定、SHA 多一碼都不算
 const LINE_RE = /^同意[ \t]*(commit|push|部署|正式庫遷移)[ \t]*[:：][ \t]*`?([0-9a-f]{40}(?:[0-9a-f]{24})?)`?(?:[ \t]*[（(][ \t]*([^）)\n]{1,80}?)[ \t]*[）)])?[ \t]*$/;
@@ -21,17 +21,17 @@ const PREFIX_RE = /^\[回覆\][ \t]*(?:(?:代答|代為暫緩)（[^）\n]{1,30}�
 const replyLines = text => { const lines = String(text || '').split(/\r?\n/).map(l => l.trim()); if (lines.length) lines[0] = lines[0].replace(PREFIX_RE, ''); return lines; };
 // 真的是打字回「同意照辦」：第一行就是這四個字（後面可以接句號再寫想法）
 export const typedOk = text => /^同意照辦(?:$|[。．.，,；;！!\s])/.test(replyLines(text)[0] || '');
-const CLOSED = new Set(['已封存']); // PLAT-592
+const CLOSED = new Set(['已封存']);
 const isAsk = text => /^\s*\[需確認\]/.test(text || '');
-const SHA_BOUND = new Set(['commit', 'pushMain', 'deploy', 'migrate']); // 要綁確切版本的動作（執行授權）；PLAT-595：commit 也要，不再從字面猜
-const EARLY = 'early'; // approvals 裡的提示列：卡片那一步還沒輪到就先同意（不算同意，repo＝動作、target＝那則回覆；PLAT-595）
+const SHA_BOUND = new Set(['commit', 'pushMain', 'deploy', 'migrate']); // 要綁確切版本的動作（執行授權）；commit 也要，不再從字面猜
+const EARLY = 'early'; // approvals 裡的提示列：卡片那一步還沒輪到就先同意（不算同意，repo＝動作、target＝那則回覆）
 const TYPED_OK = 'typedOk'; // approvals 裡的提示列：打字「同意照辦」碰到上線三項（不算同意，target＝那則回覆）
 const norm = url => String(url || '').trim().replace(/\/+$/, '').toLowerCase();
 const BUILTIN = new Set(BUILTIN_COMPLETION);
 const SHA40 = /^[0-9a-f]{40}$/;
-// PLAT-532：要審查的步驟標「不用審」（符合它設的不用審條件）時，原因前面加這個記號存在 card_steps.reason（不改表）
+// 要審查的步驟標「不用審」（符合它設的不用審條件）時，原因前面加這個記號存在 card_steps.reason（不改表）
 export const NO_REVIEW = '不用審：';
-// PLAT-543：撤回同意＝同一個人在這一步之前按的都不算
+// 撤回同意＝同一個人在這一步之前按的都不算
 const withdrawnLater = (events, e) => events.some(w => w.ev === 'withdraw' && w.by_id === e.by_id && w.seq > e.seq);
 const isNoReview = m => !!m && m.status === 'done' && String(m.reason || '').startsWith(NO_REVIEW);
 // 某一步的所有前置（含間接）
@@ -42,7 +42,7 @@ function ancestorsOf(flow, id) {
   return out;
 }
 
-// 一則請示要同意的項目：commit／push／部署／遷移各一行，沒有這種行就不是請示（PLAT-595：只提到 commit、提交不算）
+// 一則請示要同意的項目：commit／push／部署／遷移各一行，沒有這種行就不是請示（只提到 commit、提交不算）
 export function askItems(text, repos = []) {
   if (!isAsk(text)) return [];
   const out = [], seen = new Set();
@@ -69,18 +69,18 @@ export function repliedItems(replyText, items, repos = []) {
   const hit = i => known(i) && lines.some(l => same(l, i) && (l.label
     ? !!repoOf(l.label) && repoOf(l.label) === i.repo
     : items.filter(j => same(l, j)).length === 1));
-  // 都是執行授權：只認寫明的同意行（按鈕送的就是），打字的「同意照辦」不算（PO 第 9743 則；commit：PLAT-595）
+  // 都是執行授權：只認寫明的同意行（按鈕送的就是），打字的「同意照辦」不算（commit）
   return items.filter(hit);
 }
 
 export function registerApprovals({ releaseBatches, db, route, peopleMap, projectsOf, roIn, roleNamesIn = p => [p.role_key, p.role].filter(Boolean), memberReady = async () => {}, reposMap, workflowOf, reviewOf, cardSeqByKey, cardKey = c => 'C-' + (c.seq + 100), agentDir = p => `${p.role_key || 'AI'}_${p.code}`, assertWritable, ApiError, invalid, readJson, nowIso, isManager, v2On = async () => false, v2Projects = async () => [], projectActionWaivers = async () => null }) {
-  let v2hooks = null; // PLAT-550：缺件退回／轉負責人由 flow-v2 的卡片 API 提供（setV2Hooks 掛上）
+  let v2hooks = null; // 缺件退回／轉負責人由 flow-v2 的卡片 API 提供（setV2Hooks 掛上）
   const humansOf = (people, project) => [...people.values()].filter(p => p.kind === 'human' && p.status === 'active' && projectsOf(p).includes(project) && !roIn(p, project)).map(p => p.id);
   const repoItems = async project => (await reposMap())[project]?.items || [];
   const nameOf = (people, id) => ({ participantId: id, name: people.get(id)?.name || '?' });
 
   // 誰的同意算數、要幾位：照設定的流程就看該動作那一步；沒套流程照舊只認發請示的 AI 的所屬人類
-  // PLAT-600：鎖了新版流程的卡（v2＝{ flow 快照, leads, requester }）：平台保護只認那一步「@誰 同意」寫的人，沒寫就專案負責人
+  // 鎖了新版流程的卡（v2＝{ flow 快照, leads, requester }）：平台保護只認那一步「@誰 同意」寫的人，沒寫就專案負責人
   function ruleOf(definition, card, action, author, people, project, exceptions = [], v2 = null) {
     const flow = v2?.flow || (definition?.mode === 'configured' ? releaseBatches.flowFor(definition, card || {}, exceptions) : null);
     const step = flow?.steps.find(s => s.action === action);
@@ -129,7 +129,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
   async function forMessages(ctx, rows) {
     const asks = rows.filter(m => isAsk(m.text));
     if (!asks.length) return new Map();
-    await memberReady(); // PLAT-533：誰能同意要排除唯讀的人
+    await memberReady(); // 誰能同意要排除唯讀的人
     const ids = JSON.stringify(asks.map(m => m.id));
     const [recs, links, batches] = await Promise.all([
       db.all('SELECT message_id, action, repo, target, participant_id FROM approvals WHERE message_id IN (SELECT value FROM json_each(?))', ids),
@@ -141,14 +141,14 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const [defs, repos] = await Promise.all([workflowOf([...new Set(asks.map(m => m.project).filter(Boolean))]), reposMap()]); // 程式庫設定整批讀一次
     const seqs = [...new Set(links.filter(l => defs[asks.find(a => a.id === l.message_id)?.project]?.mode === 'configured').map(l => l.seq))];
     const exceptions = new Map(await Promise.all(seqs.map(async seq => [seq, await releaseBatches.except(seq)])));
-    const v2cards = new Map(); // PLAT-600
+    const v2cards = new Map();
     for (const l of links) {
       if (v2cards.has(l.seq) || !l.snapshot || !await v2On(l.project)) continue;
       let snap = null; try { snap = JSON.parse(l.snapshot); } catch {}
       if (hasV2(snap)) v2cards.set(l.seq, await v2Who(ctx, people, l, snap));
     }
     // 推、部署：卡上這一步交的 SHA，請示上也標出版本對不上（卡片那邊照樣擋）
-    // PLAT-543：卡上平台保護按的同意跟請示是同一筆，一起讀（只讀有平台保護請示的新版流程卡）
+    // 卡上平台保護按的同意跟請示是同一筆，一起讀（只讀有平台保護請示的新版流程卡）
     const wanted = new Set(asks.flatMap(m => askItems(m.text, repos[m.project]?.items || []).length ? links.filter(l => l.message_id === m.id).map(l => l.seq) : []));
     const shaSeqs = [...v2cards.keys()].filter(seq => wanted.has(seq));
     const shaEvents = shaSeqs.length ? await db.all("SELECT card_seq, seq, step_id, condition_id, ev, value, by_id, at FROM card_step_events WHERE card_seq IN (SELECT value FROM json_each(?)) AND (ev IN ('report', 'back', 'version', 'jump') OR condition_id = 'sys') ORDER BY seq", JSON.stringify(shaSeqs)) : [];
@@ -205,7 +205,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         }
         const early = mine.filter(r => r.action === EARLY && r.repo === i.action).map(r => ({ replyId: r.target, by: nameOf(people, r.participant_id) }));
         const want = card && ['pushMain', 'deploy'].includes(i.action) ? reported(card.seq, i.action) : null;
-        if (want && !items.some(j => j.action === i.action && j.sha === want)) return { ...x, done: false, shaMismatch: { asked: [i.sha], reported: want } }; // PLAT-600
+        if (want && !items.some(j => j.action === i.action && j.sha === want)) return { ...x, done: false, shaMismatch: { asked: [i.sha], reported: want } };
         return { ...x, ...(SHA_BOUND.has(i.action) && !x.done && typed.length ? { typedOkIgnored: typed } : {}), ...(!x.done && early.length ? { earlyIgnored: early } : {}) };
       }));
     }
@@ -235,7 +235,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }
     return cards;
   }
-  // PLAT-595：這則掛的卡，那一步都還沒輪到：提交＝前面沒做完；推、部署、遷移＝提交沒做完。有一張輪到了就照算
+  // 這則掛的卡，那一步都還沒輪到：提交＝前面沒做完；推、部署、遷移＝提交沒做完。有一張輪到了就照算
   async function earlyActions(items, askRow) {
     const out = new Set(), want = [...new Set(items.map(i => i.action))].filter(a => SHA_BOUND.has(a));
     if (!want.length) return out;
@@ -272,10 +272,10 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const cards = await cardsOfAsk(askRow);
     const pending = new Map(cards.map(c => [c.seq, null]));
     const note = await flowNoteOf(me, reply, askRow, items, early, cards, pending, ctx);
-    for (const [seq, previous] of pending) await syncFlow(seq, ctx, previous); // PLAT-566
+    for (const [seq, previous] of pending) await syncFlow(seq, ctx, previous);
     return note;
   }
-  // PLAT-592：在訊息上按同意之後，算進卡片流程了沒，當場告訴人：
+  // 在訊息上按同意之後，算進卡片流程了沒，當場告訴人：
   // counted＝算了（那一步過了／點頭了）；recorded＝先記下來（做的人還沒標完成，版本沒變就算）；notCounted＝沒算＋原因＋要去哪一步按
   // 一般的點頭（不是提交、推、部署）：打字或按「同意照辦」，那張卡正好只有一關在等你點頭，就替你在那一關點頭（記從哪則訊息按的）
   async function flowNoteOf(me, reply, askRow, items, early, cards, pending, ctx) {
@@ -329,9 +329,9 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
   async function loadFlow(c, ctx, previous = null) {
     const [definition, exceptions] = previous
       ? [previous.definition, previous.exceptions]
-      : await Promise.all([workflowOf([c.project]).then(definitions => definitions[c.project]), releaseBatches.except(c.seq), memberReady()]); // PLAT-533：唯讀名單、專案角色先載入
+      : await Promise.all([workflowOf([c.project]).then(definitions => definitions[c.project]), releaseBatches.except(c.seq), memberReady()]); // 唯讀名單、專案角色先載入
     let flow = definition?.mode === 'configured' ? releaseBatches.flowFor(definition, c, exceptions) : null;
-    // PLAT-550：開關打開才讀新表；卡片第一次用到新版流程時鎖版本（快照），之後照鎖的跑。開關關著＝完全照舊
+    // 開關打開才讀新表；卡片第一次用到新版流程時鎖版本（快照），之後照鎖的跑。開關關著＝完全照舊
     let v2 = null;
     if (await v2On(c.project)) {
       let lock = await db.get('SELECT * FROM card_flows WHERE card_seq = ?', c.seq), fresh = false;
@@ -343,8 +343,8 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       }
       const snap = lock ? JSON.parse(lock.snapshot) : null;
       if (hasV2(snap)) {
-        // PLAT-601：專案流程改過、這張卡對到的流程跟鎖的不一樣＝有新版（照舊版走，專案負責人可換）
-        // PLAT-621：比的是卡片鎖的那一條（可能換過流程，不一定是類型對到的那條）；那條不見了＝gone
+        // 專案流程改過、這張卡對到的流程跟鎖的不一樣＝有新版（照舊版走，專案負責人可換）
+        // 比的是卡片鎖的那一條（可能換過流程，不一定是類型對到的那條）；那條不見了＝gone
         const own = definition?.flows.find(f => f.id === snap.id);
         const newer = !own ? { from: lock.revision, to: definition.revision, gone: true } : lock.revision < definition.revision && hasV2(own) && JSON.stringify(own) !== lock.snapshot ? { from: lock.revision, to: definition.revision } : null;
         flow = parentFlow(snap);
@@ -356,7 +356,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       }
     }
     if (!flow) return { definition, flow: null, exceptions };
-    const needDiff = flow.steps.some(s => BUILTIN.has(s.completion)) || !!v2; // PLAT-503：有內建動作才讀送審比較，其他卡不多讀
+    const needDiff = flow.steps.some(s => BUILTIN.has(s.completion)) || !!v2; // 有內建動作才讀送審比較，其他卡不多讀
     const key = cardKey(c), leg = c.legacy_id || '';
     const queries = [
       ['SELECT step_id, name, status, revision, reason, sha, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', [c.seq, flow.id]],
@@ -380,18 +380,18 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const asks = rawAsks.filter(a => a._linked != null || asksThisCard(c, a.text)).slice(0, 30);
     const batches = await releaseBatches.batchRows(asks);
     const marks = v2 && !closedByHand(v2.events) ? savedMarks.filter(mark => !(mark.status === 'skipped' && mark.reason?.startsWith('直接結案略過：'))) : savedMarks;
-    const v2who = v2 ? await v2Who(ctx, people, c, flow) : null; // PLAT-600
+    const v2who = v2 ? await v2Who(ctx, people, c, flow) : null;
     return { definition, flow, people, marks, recs, asks, repos, review: reviewResult?.review ?? null, reviewResult, sets, requests, batches, exceptions, v2, v2who, waivers };
   }
 
-  // PLAT-532：審查規則用的「要審的那一步」：undefined＝卡片沒套設定好的流程（照審查頁）；null＝流程沒有步驟要審。
+  // 審查規則用的「要審的那一步」：undefined＝卡片沒套設定好的流程（照審查頁）；null＝流程沒有步驟要審。
   // 提交之前（含間接前置）的步驟優先；那一步標了不用審就換下一個要審的，都標了回 skipped
   async function reviewStepOf(c) {
     const definition = (await workflowOf([c.project]))[c.project];
     if (definition?.mode !== 'configured') return undefined;
     let flow = releaseBatches.flowFor(definition, c, await releaseBatches.except(c.seq));
     if (!flow) return undefined;
-    // PLAT-550：鎖了新版流程的卡照鎖的快照；審查條件被負責人放行的步驟當成不用再審
+    // 鎖了新版流程的卡照鎖的快照；審查條件被負責人放行的步驟當成不用再審
     let events = [];
     if (await v2On(c.project)) {
       const lock = await db.get('SELECT flow_id, snapshot FROM card_flows WHERE card_seq = ?', c.seq);
@@ -416,7 +416,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     return { id: pick.id, name: pick.name, review: pick.review, beforeCommit: before.has(pick.id), ...(live ? {} : { skipped: true }) };
   }
 
-  // PLAT-503：內建動作「比較已上傳（腳本）」：平台收到這版的比較（aigile-review.mjs 附上的差異；專案沒開上傳 diff 時只有檔名與行數也算）才算完成。
+  // 內建動作「比較已上傳（腳本）」：平台收到這版的比較（aigile-review.mjs 附上的差異；專案沒開上傳 diff 時只有檔名與行數也算）才算完成。
   // 要比的版本：前置步驟（含間接）裡「回報 SHA」標完成時帶的 SHA，取最近的；沒有才用卡上最新一次送審的版本
   function diffUploaded(step, f) {
     const byId = new Map(f.flow.steps.map(s => [s.id, s])), before = new Set();
@@ -428,12 +428,12 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const sets = f.sets.map(x => {
       let m = {};
       try { m = JSON.parse(x.manifest); } catch {}
-      if (m.source !== 'local') return null; // PLAT-503：平台自己從 Git 主機抓的差異不算「腳本上傳」
+      if (m.source !== 'local') return null; // 平台自己從 Git 主機抓的差異不算「腳本上傳」
       const r = reqs.get(x.round_id), files = Array.isArray(m.files) ? m.files : [], repos = Array.isArray(m.repositories) ? m.repositories : [];
       return { roundId: x.round_id, version: x.version, shas: [m.sha, ...repos.map(p => p.sha)].filter(Boolean), at: r?.at || m.uploadedAt || '', by: r?.actor_id || m.uploadedBy, upload: m.upload === true,
         repositories: repos.length || 1, files: files.length, added: files.reduce((n, p) => n + (p.added || 0), 0), removed: files.reduce((n, p) => n + (p.removed || 0), 0) };
     }).filter(Boolean).sort((a, b) => String(b.at).localeCompare(String(a.at)));
-    // PLAT-528：沒有「回報 SHA」時，要比的是卡上最新的那一版：最新一次送審，或之後只上傳（沒送審）的比較，傳了新版就換新版
+    // 沒有「回報 SHA」時，要比的是卡上最新的那一版：最新一次送審，或之後只上傳（沒送審）的比較，傳了新版就換新版
     const request = f.requests[0], upload = sets.find(x => x.upload);
     const latest = upload && (!request || String(upload.at) > String(request.at)) ? { version: upload.version, from: 'upload' } : request ? { version: request.version, from: 'review' } : null;
     const target = reported?.sha || latest?.version || null;
@@ -448,16 +448,16 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const code = me?.kind === 'ai' ? agentDir(me) : '<你的 AI 代號>';
     const primary = f.repos.find(r => r.primary) || f.repos[0];
     const base = /^[\w./-]{1,100}$/.test(primary?.branch || '') ? primary.branch : 'main';
-    // PLAT-503：target 可能是兩庫一起送審的指紋（64 碼，只用來比對送審紀錄），不能當 commit SHA 放進指令
+    // target 可能是兩庫一起送審的指紋（64 碼，只用來比對送審紀錄），不能當 commit SHA 放進指令
     const sha = SHA40.test(d.target || '') ? d.target : '<這個工作樹要送審的 40 碼 commit SHA>';
     const how = SHA40.test(d.target || '') ? '' : d.target
       ? '\n要比的版本 ' + d.target.slice(0, 12) + '… 是兩個程式庫一起送審的指紋，不是 commit SHA：每個 --repo 填各自工作樹要送審的 40 碼 commit SHA（在那個工作樹跑 git rev-parse HEAD）。'
       : '\n還沒有要比的版本：每個 --repo 填各自工作樹要送審的 40 碼 commit SHA（在那個工作樹跑 git rev-parse HEAD）。';
-    // PLAT-528／532：流程沒有步驟要審（或這張卡不用審）就只上傳比較（不挑審查者、不叫醒任何人）；有審查步驟照舊送審附比較
+    // 流程沒有步驟要審（或這張卡不用審）就只上傳比較（不挑審查者、不叫醒任何人）；有審查步驟照舊送審附比較
     if (!f.flow.steps.some(s => s.review) || f.review?.required === false) return `這一步要「上傳比較」（流程沒有審查：只上傳、不送審、不叫醒任何人）：在工作資料夾跑\nnode .aigile/watcher/aigile-review.mjs --agent ${code} --card ${cardKey(c)} --upload-only --repo <工作樹>=${base}..${sha} --note "改了什麼"${how}\n改到第二個程式庫就再加一個 --repo（例：開源工作樹）。平台收到這版的比較會自動把這步打勾，不用手動標；不要自己寫 diff。跑失敗就把錯誤訊息貼到群組 [受阻]。`;
     return `這一步要「送審附比較」：在工作資料夾跑\nnode .aigile/watcher/aigile-review.mjs --agent ${code} --card ${cardKey(c)} --repo <工作樹>=${base}..${sha} --note "改了什麼、怎麼驗證"${how}\n改到第二個程式庫就再加一個 --repo（例：開源工作樹）。平台收到這版的比較會自動把這步打勾，不用手動標；不要自己寫 diff。跑失敗就把錯誤訊息貼到群組 [受阻]。`;
   }
-  // PLAT-595：同意要在什麼時候之後才算。提交＝前面每一步最後一次做完（標完成、決策、同意…）之後、自己被退回之後；推、部署、遷移＝提交做完之後（REL 一則訊息一次問推和部署照舊）
+  // 同意要在什麼時候之後才算。提交＝前面每一步最後一次做完（標完成、決策、同意…）之後、自己被退回之後；推、部署、遷移＝提交做完之後（REL 一則訊息一次問推和部署照舊）
   // 回 null＝還不能算（提交還沒做完）；標記要是現在有效的（退回作廢的不算）
   function liveMark(f, id, resets) { const m = f.marks.find(x => x.step_id === id && ['done', 'skipped'].includes(x.status)); return m && !(resets.at.has(id) && String(m.at) <= String(resets.at.get(id))) ? m : null; }
   function readySince(f, step, resets) {
@@ -490,12 +490,12 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
   // 這則請示寫了卡號，就只算寫到的那幾張（別張卡的請示掛錯卡不算）
   const asksThisCard = (c, text) => { const key = cardKey(c), pre = key.replace(/-\d+$/, ''), keys = String(text).match(new RegExp(`\\b${pre}-\\d+\\b`, 'g')) || []; return !keys.length || keys.includes(key); };
   // 這一步的同意：照這一步的規則算。只看這張卡最新一則請這個動作的請示，逐項對程式庫＋確切 SHA，不同 SHA 或舊請示的人數不合算
-  // 已經標完成（現在有效）的步驟：標記之前記下的同意照當時的算法，不追溯退回（PLAT-595）；退回重做後照新的
-  // PLAT-592：卡上平台保護按的同意（card_step_events：condition 'sys'、ev 'approve'、value＝當時這一步交的 sha）。
+  // 已經標完成（現在有效）的步驟：標記之前記下的同意照當時的算法，不追溯退回；退回重做後照新的
+  // 卡上平台保護按的同意（card_step_events：condition 'sys'、ev 'approve'、value＝當時這一步交的 sha）。
   // 綁版本：之後改交別的 sha 就不算；退回作廢；提交照 595 要在前面做完之後按；已標完成的只算標完成之前按的
   function cardApprovers(f, step, rule) {
     if (!f.v2) return [];
-    const resets = resetsOf(f.v2.events), since = readySince(f, step, resets), kept = liveMark(f, step.id, resets), sha = protectSha(f.flow, step, f.v2.events, resets.seq); // PLAT-611：跟卡上那顆鈕綁同一個版本
+    const resets = resetsOf(f.v2.events), since = readySince(f, step, resets), kept = liveMark(f, step.id, resets), sha = protectSha(f.flow, step, f.v2.events, resets.seq); // 跟卡上那顆鈕綁同一個版本
     if (since === null || !sha) return [];
     const mine = f.v2.events.filter(e => e.step_id === step.id && e.condition_id === 'sys');
     return mine.flatMap(e => {
@@ -522,7 +522,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     let x = stepApprovalMsg(c, f, step);
     if (!x || x.items || !PROTECT_ACTIONS.has(step.action)) return x;
     const rule = ruleOf(f.definition, c, step.action, f.people.get(c.owner_id), f.people, c.project, f.exceptions, f.v2who);
-    const base = x.shaMismatch ? [] : x.by; // 版本對不上（PLAT-600）的訊息同意不算，卡上按的照算
+    const base = x.shaMismatch ? [] : x.by; // 版本對不上的訊息同意不算，卡上按的照算
     const extra = cardApprovers(f, step, rule);
     if (!extra.length) return x;
     const votes = new Map();
@@ -548,7 +548,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       const items = askItems(a.text, f.repos).filter(i => i.action === step.action);
       if (!items.length || !asksThisCard(c, a.text)) continue;
       const batch = releaseBatches.approvalState(a.text, c.project, f.batches, askItems(a.text, f.repos));
-      // PLAT-600：推、部署同意的版本要有這一步交的 SHA；兩個程式庫一起請示時，其中一項對上就算
+      // 推、部署同意的版本要有這一步交的 SHA；兩個程式庫一起請示時，其中一項對上就算
       const off = want && !items.some(i => i.sha === want) ? { shaMismatch: { asked: items.map(i => i.sha), reported: want } } : {};
       // 版本對不上不能佔掉卡上本人的票，也不能擋代理人核對後重按。
       const rows = batch?.valid === false || since === null || off.shaMismatch ? [] : f.recs.filter(r => r.message_id === a.id && String(r.at) > since);
@@ -559,7 +559,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     return { action: step.action, have: 0, need: rule.need, done: false, by: [], missing: rule.eligible.slice(0, 10).map(id => nameOf(f.people, id)), note: '還沒有請示' };
   }
 
-  // PLAT-600：推、部署這一步交的 SHA；部署沒交就看前面「推主分支」交的（PLAT-611 起跟卡上同一套）。新版流程才有，沒交回 null＝不比對
+  // 推、部署這一步交的 SHA；部署沒交就看前面「推主分支」交的（起跟卡上同一套）。新版流程才有，沒交回 null＝不比對
   function shaOf(f, step, resets) {
     if (!f.v2 || !['pushMain', 'deploy'].includes(step.action)) return null;
     return protectSha(f.flow, step, f.v2.events, resets.seq);
@@ -593,16 +593,16 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const builtin = new Map(flow.steps.filter(s => s.completion === 'diffUploaded' && !(f.v2 && isV2(s))).map(s => [s.id, diffUploaded(s, f)]));
     const auto = s => !(f.v2 && isV2(s)) && ((s.completion === 'reviewPassed' && review?.state === 'passed' && (!metadata.batch || metadata.batch.reviewChecks.every(c => c.state === 'passed'))) || (s.completion === 'acceptancePassed' && !!c.verified_at) || builtin.get(s.id)?.state === 'done');
     // 負責人顯示名字：指定角色就列專案裡擔任這個角色的成員（找不到人才只給角色）
-    const roleNames = id => [...people.values()].filter(p => p.status === 'active' && projectsOf(p).includes(c.project) && !roIn(p, c.project) && roleNamesIn(p, c.project).includes(id)).map(p => p.name); // PLAT-533：人類看專案角色
+    const roleNames = id => [...people.values()].filter(p => p.status === 'active' && projectsOf(p).includes(c.project) && !roIn(p, c.project) && roleNamesIn(p, c.project).includes(id)).map(p => p.name); // 人類看專案角色
     const who = a => a.kind === 'person' ? nameOf(people, a.id) : { role: a.id, names: roleNames(a.id) };
-    // PLAT-527：多位負責人（其中一位做完就算）、步驟說明、自己寫的條件；說明與條件是人寫的，只當參考
+    // 多位負責人（其中一位做完就算）、步驟說明、自己寫的條件；說明與條件是人寫的，只當參考
     const owners = s => {
       const list = ownersOf(s);
       return { assignee: who(list[0]), ...(list.length > 1 ? { assignees: list.map(who), anyOne: true } : {}) };
     };
     const texts = s => ({ ...(s.notes ? { notes: s.notes } : {}), ...(s.completion === WRITTEN ? { completionText: s.completionText } : {}),
       skipWhen: s.skipWhen, ...(s.skipWhen === WRITTEN ? { skipText: s.skipText } : {}) });
-    // PLAT-532：開了「要審查」的步驟標完成後，要審過才算完成：沒過顯示等審查（review），退回就回到進行中
+    // 開了「要審查」的步驟標完成後，要審過才算完成：沒過顯示等審查（review），退回就回到進行中
     // 審查是整張卡一輪一輪送（aigile_review_request），審查規則照這張卡要審的那一步；不用審（不是程式卡、標了不用審）就直接算完成
     const reviewNeeded = (s, m) => !!s.review && !isNoReview(m) && !!review && review.required !== false && review.state !== 'passed'; // 沒有審查資料＝這張卡不審
     const reviewInfo = (s, m) => {
@@ -633,7 +633,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       Object.assign(s, { status: 'notRun', phase: 'done', notRun: '已隨發布批次結案', conditions: [], actions: [], decision: null, auto: null });
     }
     const closed = new Set(steps.filter(s => s.status === 'done' || s.status === 'skipped').map(s => s.stepId));
-    // PLAT-550：這張卡不走的步驟（notRun）等它的前置都過了才算過，後面的步驟不會提早開始
+    // 這張卡不走的步驟（notRun）等它的前置都過了才算過，後面的步驟不會提早開始
     for (let grew = true; grew;) {
       grew = false;
       for (const s of steps) if (s.status === 'notRun' && !closed.has(s.stepId) && (s.branch || s.dependsOn.every(d => closed.has(d)))) { closed.add(s.stepId); grew = true; }
@@ -649,7 +649,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         needsApproval: !!approval, ...(approval ? { approval } : {}), ...(s.scope === 'batch' ? { note: '專案層級批次步驟：由負責人整批處理' } : {}),
         ...(cur.review ? { review: cur.review, reviewNote } : {}),
         ...(stepWaiver(f, s) ? { note: '依專案設定不用先問，仍須交齊這一步要求的資料與檢查' }
-          : s.action === 'commit' && !s.approval?.required ? { note: '這個流程的提交不用人同意：做完可以直接提交，不用先問' } : {}), // PLAT-538
+          : s.action === 'commit' && !s.approval?.required ? { note: '這個流程的提交不用人同意：做完可以直接提交，不用先問' } : {}),
         ...(d ? { builtin: d, instruction: diffInstruction(c, f, d, me) } : {}), ...(v2?.steps.has(s.id) ? v2Next(cur) : {}) };
     });
     const readyIds = new Set(ready.map(s => s.id));
@@ -684,12 +684,12 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       }
     }
     const mayRun = v2 && !released && !paused && !collection?.collecting && !manualStatus(f.v2.events)?.parent;
-    if (mayRun && v2hooks?.assign) await v2hooks.assign.run(c, f, steps, ctx, me, v2.leads, s => stepApproval(c, f, s)?.sha); // PLAT-646：同意通知要寫版本 // PLAT-578：誰做、叫醒誰（要在對外通知之前，同一位才不會收兩次）
-    if (mayRun && v2hooks?.ext) await v2hooks.ext.dispatch(c, f, steps, ctx, me); // PLAT-573：通知、自動步驟
-    if (mayRun && v2hooks?.joinBack) await v2hooks.joinBack(c, f.v2.events, ctx, me, flow); // PLAT-610 掛進來的卡：這張被退回要通知
+    if (mayRun && v2hooks?.assign) await v2hooks.assign.run(c, f, steps, ctx, me, v2.leads, s => stepApproval(c, f, s)?.sha); // 同意通知要寫版本 // 誰做、叫醒誰（要在對外通知之前，同一位才不會收兩次）
+    if (mayRun && v2hooks?.ext) await v2hooks.ext.dispatch(c, f, steps, ctx, me); // 通知、自動步驟
+    if (mayRun && v2hooks?.joinBack) await v2hooks.joinBack(c, f.v2.events, ctx, me, flow); // 掛進來的卡：這張被退回要通知
     if (v2 && !released) await v2Timeouts(c, f, steps);
     const state = released || (v2 ? await syncState(c, f, steps, v2, ctx, me, collection?.collecting, urgent?.marked ? urgent : null) : null);
-    // PLAT-640：確認人數已經夠但還沒鎖版（例如中途 503 中斷）時，自動補鎖版
+    // 確認人數已經夠但還沒鎖版（例如中途 503 中斷）時，自動補鎖版
     if (v2) {
       let repaired = false;
       for (const s of steps) for (const a of s.actions || []) {
@@ -726,7 +726,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       const actor = me || people.get(c.owner_id) || people.get(c.created_by);
       const advanced = await v2hooks?.gates(c, f, steps, actor, ctx, options);
       if (advanced) return actor === me ? advanced : cardWorkflow(c, ctx, await loadFlow(c, ctx, f), me, options);
-    } // PLAT-550 / PLAT-585：剛套上流程，第一步自動選時沿用寫入後結果（相同觀看者）
+    } // / 剛套上流程，第一步自動選時沿用寫入後結果（相同觀看者）
     if (options.onReview && f.reviewResult) options.onReview(f.reviewResult.review);
     // 驗證寫入仍走相同的步驟及保護判定，只有回完整流程時才組顯示用欄位。
     if (options.stepsOnly) return { steps };
@@ -741,21 +741,21 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     // 改流程拿掉的步驟：先前已完成／跳過的紀錄照樣列出，標 removed。
     const live = new Set(flow.steps.map(s => s.id));
     const removed = marks.filter(m => !live.has(m.step_id)).map(m => ({ stepId: m.step_id, name: m.name || m.step_id, status: m.status, revision: m.revision, at: m.at, by: nameOf(people, m.by_id), ...(m.reason ? { reason: m.reason } : {}), removed: true }));
-    // PLAT-573：只給 AI 的一段白話；對方回的話放 detail／lastError（列在 untrusted_content）
+    // 只給 AI 的一段白話；對方回的話放 detail／lastError（列在 untrusted_content）
     let guide = '', pickNext = [];
     if (v2 && me?.kind === 'ai') {
       const roles = ownersOf2 => ownersOf2.some(o => o.kind === 'person' ? o.id === me.id : roleNamesIn(me, c.project).includes(o.id));
       const ownerDoes = s => !!c.owner_id && ownersOf(s).some(o => o.kind === 'person' ? o.id === c.owner_id : roleNamesIn(people.get(c.owner_id) || {}, c.project).includes(o.id));
       const mine = s => { const st = flow.steps.find(x => x.id === s.stepId); return !!st && (s.doer ? s.doer.participantId === me.id : ownerDoes(st) ? c.owner_id === me.id : roles(ownersOf(st))); }; // 卡片負責人本來就擔任這一步＝輪到他；不是才看角色
       for (const s of steps) if (s.auto) { s.auto.deciderNames = Object.fromEntries((s.auto.deciders || []).map(id => [id, people.get(id)?.name || ''])); }
-      if (v2hooks?.assign) pickNext = await v2hooks.assign.forAi(c, f, steps, me, mine); // PLAT-578
+      if (v2hooks?.assign) pickNext = await v2hooks.assign.forAi(c, f, steps, me, mine);
       guide = collection?.collecting ? '集合卡收集中，等開始條件達成後才會派工。' : flowText({ pickNext, cardId: cardKey(c), flow, steps, events: f.v2.events, size: f.v2.size, me, mine, leads: v2.leads.map(id => nameOf(people, id)), newer: f.v2.newer });
       if (urgentBase) guide += `\n緊急 ${urgentBase.cardId} 已上線。整合測試的候選版本須包含 ${urgentBase.sha}，完成時交候選 SHA。`;
       for (const s of steps) if (s.auto) { delete s.auto.deciderNames; if (s.auto.result) { s.auto.detail = s.auto.result; delete s.auto.result; } }
       for (const s of [...steps, ...next]) if (s.decision) for (const k of ['assignee', 'assignees', 'anyOne']) delete s[k]; // 決策點是設定的人選，不是這裡的負責人
     }
     for (const s of steps) delete s.doerWoken;
-    const stage = v2 && v2hooks?.stage ? await v2hooks.stage(c, f.v2.events, me, ctx) : null; // PLAT-547 上一階段／下一階段
+    const stage = v2 && v2hooks?.stage ? await v2hooks.stage(c, f.v2.events, me, ctx) : null; // 上一階段／下一階段
     const canIntervene = me && v2?.leads.includes(me.id);
     const chosen = canIntervene ? Object.fromEntries([...choicesOf(flow, f.v2.events)].map(([id, value]) => [id, value.optionId])) : {};
     const jumpSteps = canIntervene ? flow.steps.map(({ id, name, dependsOn, action, kind, auto, via, decision }) => {
@@ -764,33 +764,33 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       return { id, name, dependsOn, action, ...(kind ? { kind } : {}), ...(auto ? { auto: true } : {}), ...(via ? { via } : {}), ...(decision ? { decision: { options: decision.options } } : {}), ...(otherBranch ? { otherBranch } : {}) };
     }) : [];
     return { ...(stage ? { stage } : {}), ...(collection ? { collection } : {}), ...(urgent ? { urgent } : {}), ...(guide ? { flowText: guide + (stage?.text ? '\n' + stage.text : '') } : {}), ...(pickNext.length ? { pickNext } : {}), flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next, ...(f.notices?.length ? { notices: f.notices } : {}), ...metadata, ...(removed.length ? { removed } : {}),
-      ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(canIntervene ? { canIntervene: true, jumpSteps } : {}), /* PLAT-621 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
+      ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(canIntervene ? { canIntervene: true, jumpSteps } : {}), /* 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
         currentRevision: definition.revision, ...(f.v2.newer ? { newer: true, ...(f.v2.newer.gone ? { gone: true } : {}), ...(me && v2.leads.includes(me.id) ? { canSwitch: true } : {}) } : {}), ...(v2.versions.length ? { requirement: v2.versions.filter(x => !x.void).at(-1) || null, versions: v2.versions } : {}), size: { size: v2.size.size, touchesDb: v2.size.touchesDb, set: f.v2.size.set, ...(f.v2.size.by ? { by: nameOf(people, f.v2.size.by), at: f.v2.size.at } : {}) } } } : {}) };
   }
 
-  // PLAT-550：新版步驟的狀態（條件、階段、退回計次），覆寫到 steps 上；回 computeV2 的結果
+  // 新版步驟的狀態（條件、階段、退回計次），覆寫到 steps 上；回 computeV2 的結果
   async function v2State(c, f, ctx, me, mark, reviewInfo, steps) {
     const { flow, people } = f;
     const manager = me ? await isManager(ctx, me, c.project) : false;
     const humans = new Set(humansOf(people, c.project));
     const leads = [];
     for (const id of humans) if (await isManager(ctx, people.get(id), c.project)) leads.push(id); // { kind: 'lead' }＝專案負責人裡的人類
-    const maker = people.get(c.created_by), requester = maker?.kind === 'ai' ? maker.owner_id : c.created_by; // PLAT-546：提出的人＝開卡的人，AI 開的算它的所屬人類；不在專案就找專案負責人
+    const maker = people.get(c.created_by), requester = maker?.kind === 'ai' ? maker.owner_id : c.created_by; // 提出的人＝開卡的人，AI 開的算它的所屬人類；不在專案就找專案負責人
     const eligible = who => [...new Set(who.flatMap(o => o.kind === 'requester' ? (humans.has(requester) ? [requester] : leads) : o.kind === 'person' ? (humans.has(o.id) ? [o.id] : []) : o.kind === 'lead' ? leads
       : [...humans].filter(id => roleNamesIn(people.get(id), c.project).includes(o.id))))];
-    // PLAT-559 檢查項目：能判的 AI（沒指定＝專案裡的 AI，QA 角色排前面）；做的 AI 由 computeV2 扣掉
+    // 檢查項目：能判的 AI（沒指定＝專案裡的 AI，QA 角色排前面）；做的 AI 由 computeV2 扣掉
     const ais = [...people.values()].filter(p => p.kind === 'ai' && p.status === 'active' && projectsOf(p).includes(c.project) && !roIn(p, c.project)), isQa = p => roleNamesIn(p, c.project).includes('QA');
     const aiEligible = who => ais.filter(p => !who || who.some(o => o.kind === 'person' ? o.id === p.id : roleNamesIn(p, c.project).includes(o.id))).sort((a, b) => Number(isQa(b)) - Number(isQa(a)) || a.name.localeCompare(b.name, 'zh-Hant')).map(p => p.id);
     const sets = f.sets.map(x => { let m = {}; try { m = JSON.parse(x.manifest); } catch {} return m.source === 'local' ? [x.version, m.sha, ...(Array.isArray(m.repositories) ? m.repositories.map(r => r.sha) : [])].filter(Boolean) : null; }).filter(Boolean);
     const diffDone = sha => sha ? sets.some(v => v.includes(sha)) : sets.length > 0;
-    const toOne = s => v2hooks?.assign?.given(c, f, s) || null; // PLAT-578 指定給一位之後，同角色的別人不能動
+    const toOne = s => v2hooks?.assign?.given(c, f, s) || null; // 指定給一位之後，同角色的別人不能動
     const owns = s => !!me && (toOne(s) ? toOne(s).id === me.id : c.owner_id === me.id || ownersOf(s).some(o => o.kind === 'person' ? o.id === me.id : roleNamesIn(me, c.project).includes(o.id)));
     const escalator = back => !!me && me.kind === 'human' && (manager || (!!back.escalate && (back.escalate.kind === 'person' ? back.escalate.id === me.id : back.escalate.kind === 'role' && roleNamesIn(me, c.project).includes(back.escalate.id))));
     // 退回之前送的審不算數，要重新送審（通過過的也一樣）
     const review = (s, m, resetAt) => { const st = reviewInfo(s, m)?.state; if (st === 'passed' && resetAt && String(f.review?.requestedAt || '') <= String(resetAt)) return 'waiting'; return !st || st === 'passed' || st === 'notNeeded' ? 'passed' : st === 'changes' ? 'rejected' : 'waiting'; };
-    const reviewOnly = (s, m, resetAt) => reviewInfo(s, m)?.state === 'passed' && review(s, m, resetAt) === 'passed'; // PLAT-584 要先符合「審查通過」：真的審過，不用審、退回、作廢前的都不算
+    const reviewOnly = (s, m, resetAt) => reviewInfo(s, m)?.state === 'passed' && review(s, m, resetAt) === 'passed'; // 要先符合「審查通過」：真的審過，不用審、退回、作廢前的都不算
     const protect = s => { const a = PROTECT_ACTIONS.has(s.action) ? stepApproval(c, f, s) : null; return a ? { have: a.have, need: a.need, done: a.done, by: a.by, missing: a.missing, asked: !a.note, messageId: a.messageId || null, ...(a.shaMismatch ? { shaMismatch: a.shaMismatch } : {}), eligible: ruleOf(f.definition, c, s.action, f.people.get(c.owner_id), f.people, c.project, f.exceptions, f.v2who).eligible } : null; };
-    const aiDown = id => { const p = people.get(id); return !p || p.status !== 'active' ? 'gone' : p.token_expires_at && p.token_expires_at < Date.now() ? 'token' : null; }; // PLAT-596 AI 直接選：叫不醒就改請人
+    const aiDown = id => { const p = people.get(id); return !p || p.status !== 'active' ? 'gone' : p.token_expires_at && p.token_expires_at < Date.now() ? 'token' : null; }; // AI 直接選：叫不醒就改請人
     const nowMs = Date.now();
     const today = new Date(nowMs + 8 * 3600_000).toISOString().slice(0, 10);
     const judgePresence = id => {
@@ -817,14 +817,14 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     r.leads = leads; r.eligible = eligible;
     return r;
   }
-  // PLAT-566：欄和那一句話由流程算，跟存的不一樣才寫（打開卡片也會走到這裡，漏掉的重算會自己補上）
+  // 欄和那一句話由流程算，跟存的不一樣才寫（打開卡片也會走到這裡，漏掉的重算會自己補上）
   // 只管開了新版流程、沒封存的卡；套上流程之前就完成的卡不動（舊卡不轉）
   async function syncState(c, f, steps, r, ctx, me, collecting = null, urgent = null) {
     const lock = f.v2.lock;
     if (['決策', '人類紀錄'].includes(c.type) || c.status === '已封存' || (c.status === '已完成' && !lock.state)) return lock.state ? stateView(lock.state, f.people) : null;
     const roleIds = id => [...f.people.values()].filter(p => p.status === 'active' && projectsOf(p).includes(c.project) && !roIn(p, c.project) && roleNamesIn(p, c.project).includes(id)).map(p => p.id);
     const doers = s => {
-      if (s.doer) return { ids: [s.doer.participantId], role: null }; // PLAT-578
+      if (s.doer) return { ids: [s.doer.participantId], role: null };
       const owners = ownersOf(f.flow.steps.find(x => x.id === s.stepId)), persons = owners.filter(o => o.kind === 'person').map(o => o.id), roles = owners.filter(o => o.kind === 'role').map(o => o.id);
       if (c.owner_id && (persons.includes(c.owner_id) || roles.some(x => roleIds(x).includes(c.owner_id)))) return { ids: [c.owner_id], role: null };
       return { ids: persons, role: roles[0] || null };
@@ -852,7 +852,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         Object.assign(st, { pickParent: true, parentOptions: f.flow.after });
       }
     }
-    const up = st && !manual && !['done', 'stageWait', 'paused'].includes(st.kind) ? await v2hooks?.upstreamWait?.(c) : null; // PLAT-613 上游改版：暫停等人選
+    const up = st && !manual && !['done', 'stageWait', 'paused'].includes(st.kind) ? await v2hooks?.upstreamWait?.(c) : null; // 上游改版：暫停等人選
     if (up) {
       const human = [c.owner_id, ...(st.waits || [])].find(id => f.people.get(id)?.kind === 'human');
       st = { column: '待確認', kind: 'upstream', card: up.card, waits: human ? [human] : r.leads.slice(0, 5), ...(st.stepId ? { stepId: st.stepId, stepName: st.stepName } : {}) };
@@ -902,7 +902,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const { ownerId, skillTurns: _skillTurns, ...state } = st;
     return { ...state, ...('ownerId' in st ? { owner: ownerId ? ref(ownerId) : null } : {}), ...(st.waits ? { waits: st.waits.map(ref) } : {}), ...(st.doers ? { doers: st.doers.map(ref) } : {}), ...(st.doneBy ? { doneBy: ref(st.doneBy) } : {}), ...(st.stoppedBy ? { stoppedBy: ref(st.stoppedBy) } : {}), ...(st.ai ? { ai: { ...st.ai, by: st.ai.by ? ref(st.ai.by) : null } } : {}) };
   }
-  // PLAT-640：清單上還寫著「等確認」、但有確認紀錄沒鎖版的卡，在這裡就算一次（算的時候會補鎖），不用等人打開卡
+  // 清單上還寫著「等確認」、但有確認紀錄沒鎖版的卡，在這裡就算一次（算的時候會補鎖），不用等人打開卡
   async function repairUnlocked(states, ctx) {
     const waiting = states.filter(r => stateView(r.state, new Map())?.act === 'confirm').map(r => r.card_seq);
     if (!waiting.length) return false;
@@ -951,7 +951,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       } catch (e) { console.error('flow status failed:', e.message); }
     }
   }
-  // PLAT-550：正在做或等關卡的步驟，有設逾時才算（沒設不多讀）。動靜＝卡片負責人、這一步負責的人、能點頭的人在卡上的訊息與紀錄
+  // 正在做或等關卡的步驟，有設逾時才算（沒設不多讀）。動靜＝卡片負責人、這一步負責的人、能點頭的人在卡上的訊息與紀錄
   async function v2Timeouts(c, f, steps) {
     const on = f.flow.steps.filter(s => isV2(s) && s.conditions.trouble?.timeout && ['ready', 'review'].includes(steps.find(x => x.stepId === s.id)?.status));
     if (!on.length) return;
@@ -969,7 +969,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
   // 給 AI 看的下一步：現在卡在哪一關、要交什麼、等誰（只用平台的固定句子與代號，不放人寫的字）
   const aiWhy = h => ({ none: '沒有可選的 AI', gone: 'AI 不在專案', token: 'AI 的登入碼過期', declined: 'AI 說不確定' + (h.reason ? '：' + String(h.reason).slice(0, 60) : ''), late: '時間到了還沒選' })[h.why] || h.why;
   function v2Next(cur) {
-    if (cur.decision) { // PLAT-596：AI 直接選的寫由誰選、改請人時寫原因
+    if (cur.decision) { // AI 直接選的寫由誰選、改請人時寫原因
       const d = cur.decision, people = d.who.map(p => p.name).join('、') || '專案負責人';
       const note = d.ai?.turn ? (d.canChoose ? `這個決策點設定由你直接選：aigile_step_decide 帶 optionId 與 reason（必填），哪個答案都能選；不確定就帶 result=decline 與 reason 交給人。${d.ai.waitMin} 分鐘沒選會改請人` : `等 ${d.ai.who?.name || 'AI'} 選（設定由它直接選，你不能代選）`)
         : d.rules?.unmatched ? `平台的規則都不符合，等人選：${people}`
@@ -977,9 +977,9 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       return { version: 2, kind: 'decision', phase: cur.phase || 'choose', decision: d, note };
     }
     if (cur.auto) return { version: 2, auto: cur.auto, note: cur.auto.state === 'failed' ? '自動步驟失敗，等人決定' : cur.phase === 'before' ? '開始前要有的東西還沒交齊' : '自動步驟，平台會跑，不用人做' };
-    const act = (cur.conditions || []).some(x => x.type === 'require' && x.state === 'missing') ? null : actionNext(cur.actions); // PLAT-546：做法排在開始前要有之後、做完要過之前
-    // PLAT-601：還在做（沒標完成）只等開始前要有、平台保護、要交的；點頭、檢查、審查要標完成後才輪到，先講「做完標完成」，跟 flowText 同一套順序
-    const conds = cur.conditions || [], open = x => !['passed', 'released'].includes(x.state), gates = conds.filter(x => ['judge', 'review', 'approve'].includes(x.type) && open(x) && !byProtect(cur, x)); // PLAT-592
+    const act = (cur.conditions || []).some(x => x.type === 'require' && x.state === 'missing') ? null : actionNext(cur.actions); // 做法排在開始前要有之後、做完要過之前
+    // 還在做（沒標完成）只等開始前要有、平台保護、要交的；點頭、檢查、審查要標完成後才輪到，先講「做完標完成」，跟 flowText 同一套順序
+    const conds = cur.conditions || [], open = x => !['passed', 'released'].includes(x.state), gates = conds.filter(x => ['judge', 'review', 'approve'].includes(x.type) && open(x) && !byProtect(cur, x));
     const waitOn = act ? null : cur.phase === 'doing' ? ['require', 'protect', 'check'].map(t => conds.find(x => x.type === t && open(x))).find(Boolean) : conds.find(open);
     const later = gates.length ? '；標完成後還要：' + gates.map(x => x.type === 'review' ? '審查通過' : x.type === 'judge' ? '檢查項目判過' : (x.eligible || []).map(p => p.name).join('、') + ' 同意').join(' → ') : '';
     const checkHint = cond => {
@@ -1016,37 +1016,37 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     if (!flow) throw new ApiError(409, 'NO_WORKFLOW', '這張卡沒套流程，不用標步驟');
     const step = flow.steps.find(s => s.id === body?.stepId);
     if (!step) throw invalid('stepId 不在這張卡的流程裡；可用的見 GET /api/cards/:id 的 workflow.steps');
-    await v2hooks?.blocked?.(c); // PLAT-613
+    await v2hooks?.blocked?.(c);
     if (!['done', 'skipped'].includes(body.status)) throw invalid('status 只能是 done 或 skipped');
-    const v2step = !!loaded.v2 && isV2(step); // PLAT-550：新版步驟不看舊的 completion，改看條件
+    const v2step = !!loaded.v2 && isV2(step); // 新版步驟不看舊的 completion，改看條件
     if (!v2step && body.status === 'done' && ['reviewPassed', 'acceptancePassed'].includes(step.completion)) throw invalid('這一步由平台依審查／驗收結果判斷，不能手動標完成');
     if (!v2step && body.status === 'done' && BUILTIN.has(step.completion)) throw invalid('這一步是內建動作，由平台收到腳本結果後自動完成，不能手動標完成');
-    // PLAT-503：「回報 SHA」的步驟標完成時可以帶 sha（40 碼），後面「比較已上傳」就比這一版
+    // 「回報 SHA」的步驟標完成時可以帶 sha（40 碼），後面「比較已上傳」就比這一版
     const sha = body.sha === undefined || body.sha === null || body.sha === '' ? null : String(body.sha).trim().toLowerCase();
     const shaStep = step.completion === 'shaReported' || v2step;
     if (sha && (!SHA40.test(sha) || !shaStep || body.status !== 'done')) throw invalid(!shaStep || body.status !== 'done' ? 'sha 只能在「回報 SHA」的步驟標完成時帶' : 'sha 要是 40 碼的 commit SHA');
     const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
     if (body.status === 'skipped' && (step.skipWhen === 'never' || !reason)) throw invalid(step.skipWhen === 'never' ? '這一步設定為不能跳過' : '跳過要寫 reason');
-    if (body.status === 'skipped' && v2step && (step.conditions?.pass || []).some(x => x.type === 'gate')) throw invalid('這一步有「要先符合」的條件，不能跳過'); // PLAT-584
-    // PLAT-532：要審查的步驟符合它設的不用審條件（不是程式卡／沒改畫面／沒改資料庫），標完成時帶 noReview＋reason 就不用審
+    if (body.status === 'skipped' && v2step && (step.conditions?.pass || []).some(x => x.type === 'gate')) throw invalid('這一步有「要先符合」的條件，不能跳過');
+    // 要審查的步驟符合它設的不用審條件（不是程式卡／沒改畫面／沒改資料庫），標完成時帶 noReview＋reason 就不用審
     const noReview = body.noReview === true;
     if (body.noReview !== undefined && typeof body.noReview !== 'boolean') throw invalid('noReview 需為 true／false');
     if (noReview && (body.status !== 'done' || !step.review || step.review.skipWhen === 'never' || !reason)) throw invalid(!step.review || step.review.skipWhen === 'never' ? '這一步設定為一定要審查' : body.status !== 'done' ? 'noReview 只能在標完成時帶' : '不用審要寫 reason');
-    const only = v2step ? v2hooks?.assign?.given(c, loaded, step) : null; // PLAT-578
-    const mine = only ? only.id === me.id : c.owner_id === me.id || ownersOf(step).some(o => o.kind === 'person' ? o.id === me.id : roleNamesIn(me, c.project).includes(o.id)); // PLAT-527：其中一位就能標
+    const only = v2step ? v2hooks?.assign?.given(c, loaded, step) : null;
+    const mine = only ? only.id === me.id : c.owner_id === me.id || ownersOf(step).some(o => o.kind === 'person' ? o.id === me.id : roleNamesIn(me, c.project).includes(o.id)); // 其中一位就能標
     if (!mine && !await isManager(ctx, me, c.project)) throw new ApiError(403, 'FORBIDDEN', only ? `這一步已經給 ${loaded.people.get(only.id)?.name || '別人'}，你不用動；要接手請那一位或專案負責人改派` : '只有卡片負責人、這一步的負責人或專案負責人能標；不是你的步驟就不用動，要接手先請負責人交接');
     await assertWritable(me, c.project); // 唯讀成員跟一般卡片寫入一樣擋
     // 門檻：前置步驟都過了才能標；要人同意的步驟，同意人數夠了才能標完成。已標過的可以改（例如跳過改完成）
     const now = await cardWorkflow(c, ctx, loaded, v2step ? me : null, { stepsOnly: true });
     const cur = now.steps.find(s => s.stepId === step.id);
     ctx?.mark?.('flow-check');
-    if (v2step && (step.kind === 'decision' || step.auto)) throw new ApiError(409, 'NOT_MARKABLE', step.auto ? '自動步驟由平台跑，不能手動標：成功會自己往下，失敗等人決定，你不用動' : '決策點要人選，不能手動標：請你建議的話用 aigile_step_decide 帶 optionId、reason，沒請你就不用動'); // PLAT-573
+    if (v2step && (step.kind === 'decision' || step.auto)) throw new ApiError(409, 'NOT_MARKABLE', step.auto ? '自動步驟由平台跑，不能手動標：成功會自己往下，失敗等人決定，你不用動' : '決策點要人選，不能手動標：請你建議的話用 aigile_step_decide 帶 optionId、reason，沒請你就不用動');
     if (cur.branch) throw new ApiError(409, 'STEP_NOT_READY', '這張卡沒選到這條，不走這一步：看 aigile_card_get 的 workflow.flowText 現在在哪一步');
-    // PLAT-550：新版步驟標完成前，開始前要有、交出檢查都要過；缺件照 onMissing：擋住／退回上一步／轉給專案負責人
+    // 新版步驟標完成前，開始前要有、交出檢查都要過；缺件照 onMissing：擋住／退回上一步／轉給專案負責人
     if (v2step && now.steps.some(s => s.stopped && s.stepId !== step.id)) throw new ApiError(409, 'CARD_STOPPED', '這張卡已整張停掉，要專案負責人處理');
     if (v2step && cur.status === 'stuck') throw cur.held ? new ApiError(409, 'STEP_HELD', '這一步有人先擋著，解除後才能繼續') : new ApiError(409, 'STEP_STOPPED', '這一步已整張停掉，要專案負責人處理');
     const used = v2step && body.status === 'done' && cur.status !== 'pending' ? await skillUse(db, c.project, step.skills, me, body.skills, ApiError) : [];
-    const act = v2step && body.status === 'done' && cur.status !== 'pending' ? (cur.actions || []).find(x => x.state !== 'done') : null; // PLAT-546
+    const act = v2step && body.status === 'done' && cur.status !== 'pending' ? (cur.actions || []).find(x => x.state !== 'done') : null;
     if (act) throw new ApiError(409, 'ACTIONS_PENDING', act.type === 'ask' ? '「先問問題」還沒做完' : '「收件整理」還沒確認');
     if (v2step && body.status === 'done' && cur.status !== 'pending') {
       const miss = (cur.conditions || []).filter(x => ['require', 'check'].includes(x.type) && x.state === 'missing');
@@ -1061,12 +1061,12 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         throw new ApiError(409, 'CONDITIONS_PENDING', '條件還沒過：' + miss.map(x => `${x.id}（缺 ${x.missing.join('、')}）`).join('；') + '。要交的用 aigile_step_report（conditionId 就是這個代號、key 就是缺的那個）' + diffHint + '，交齊再標完成；開始前要有的等前面的步驟交' + (done ? '；' + done : ''));
       }
     }
-    if (cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', notReadyText(now.steps, step.id)); // PLAT-601：說前面差哪一步（決策點寫等誰選）
-    // PLAT-584：要先符合的條件沒過就擋（人、AI、代標、改派後再標都走這裡），說缺什麼、下一步怎麼辦
+    if (cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', notReadyText(now.steps, step.id)); // 說前面差哪一步（決策點寫等誰選）
+    // 要先符合的條件沒過就擋（人、AI、代標、改派後再標都走這裡），說缺什麼、下一步怎麼辦
     const gates = v2step && body.status === 'done' ? (cur.conditions || []).filter(x => x.type === 'gate' && x.state === 'missing') : [];
     if (gates.length) throw new ApiError(409, 'GATE_NOT_MET', '要先符合的條件還沒過，不能標完成：' + gates.map(gateMissingText).join('；') + '。等那一步過了再標；真的要先往下，請專案負責人或卡片負責人（人類）在卡片上寫原因放行');
     const gate = body.status === 'done' ? stepApproval(c, loaded, step) : null; // 照這一步的規則算，不看畫面的下一步清單（跳過改完成也要過）
-    if (gate?.shaMismatch) throw new ApiError(409, 'APPROVAL_REQUIRED', `同意的版本（${gate.shaMismatch.asked.map(x => x.slice(0, 7)).join('、')}）跟這一步交的 SHA（${gate.shaMismatch.reported.slice(0, 7)}）不一樣，不算；請用交的 SHA 重新請示`); // PLAT-600
+    if (gate?.shaMismatch) throw new ApiError(409, 'APPROVAL_REQUIRED', `同意的版本（${gate.shaMismatch.asked.map(x => x.slice(0, 7)).join('、')}）跟這一步交的 SHA（${gate.shaMismatch.reported.slice(0, 7)}）不一樣，不算；請用交的 SHA 重新請示`);
     if (gate && !gate.done) throw new ApiError(409, 'APPROVAL_REQUIRED', `這一步要 ${gate.need} 位同意，目前 ${gate.have} 位${gate.missing.length ? '，還差 ' + gate.missing.map(p => p.name).join('、') : ''}`);
     const waiver = body.status === 'done' ? stepWaiver(loaded, step) : null;
     if (waiver?.recorded) {
@@ -1076,7 +1076,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const reportedSha = waiver ? protectSha(flow, step, loaded.v2.events, resetsOf(loaded.v2.events).seq) : null;
     if (reportedSha && sha && sha !== reportedSha) throw new ApiError(409, 'CONDITIONS_PENDING', '這次標完成的 SHA 跟已回報的 SHA 不符，請確認執行版本');
     const testedSha = v2step && body.status === 'done' ? await v2hooks?.urgent?.check(c, loaded, step, sha, s => stepApproval(c, loaded, s), !!waiver) : null;
-    const rows = v2step && v2hooks?.assign ? await v2hooks.assign.plan(c, loaded, now.steps, step.id, me, body.next) : []; // PLAT-578 下一步給誰
+    const rows = v2step && v2hooks?.assign ? await v2hooks.assign.plan(c, loaded, now.steps, step.id, me, body.next) : []; // 下一步給誰
     const at = nowIso();
     const guard = v2step ? v2hooks?.urgent?.stepGuard(c, loaded, step) : null;
     const settingsGuard = 'EXISTS (SELECT 1 FROM app_settings WHERE key = ? AND value = ?)';

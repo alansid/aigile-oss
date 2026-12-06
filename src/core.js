@@ -5127,7 +5127,7 @@ ${ending}`;
       await Promise.all([loadProjects(true), loadLeaders(true), loadReadOnly(true), loadProjectRoles(true)]);
     } });
   registerUpdateCheck({ route, db, requireAdmin, requireHuman, config });
-  registerDemo({ route, db, ApiError, randId, nowIso, requireAdmin, requireHuman, newCode, newToken,
+  registerDemo({ route, db, ApiError, randId, nowIso, requireAdmin, requireHuman, newCode, newToken, docStorage, sha256,
     afterChange: async () => { invalidatePeople(); await bumpPeopleVer(); await loadProjects(true); } });
   // 流程判斷「誰是這個角色」：人類看專案角色、AI 看 role_key；唯讀名單與專案角色是快取，讀卡（GET）也要先載入，不然重開後還沒寫入前會把唯讀的人算進去
   const roleNamesIn = (p, pj) => (p.kind === 'ai' ? [p.role_key, p.role] : [projRoles[p.id]?.[pj]]).filter(Boolean);
@@ -5177,6 +5177,7 @@ ${ending}`;
   });
   const reviewsApi = registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager: kbManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, isolatedFrom,
     roleNamesIn, loadRoles: () => loadProjectRoles(), repoOf: async pj => (await reposMap())[pj] || null, repoKeyOf, gitFetch: config.gitFetch, docStorage, audit, flowReviewOf: c => approvalsApi.reviewStepOf(c), syncFlow: approvalsApi.syncFlow, onReviewed: x => flowV2Api.reviewed(x),
+    flowReposOf: async pj => { const d = (await workflow.forProjects([pj]))[pj]; return d?.mode === 'configured' ? d.repositories : null; },
     projectFlowReview: async pj => { const d = (await workflow.forProjects([pj]))[pj]; return d?.mode === 'configured' ? { revision: d.revision, steps: d.flows.flatMap(f => f.steps.filter(s => s.review).map(s => ({ flowId: f.id, flowName: f.name, stepId: s.id, name: s.name, review: s.review }))) } : null; } }); // 審查規則看流程；讀取金鑰；測試可換假的 GitHub
   async function launcherSetupText(ai, base, tool, currentToken) {
     await assertToolOn(tool);

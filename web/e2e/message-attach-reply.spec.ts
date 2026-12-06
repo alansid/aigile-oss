@@ -1,0 +1,57 @@
+// 訊息帶附件：每個檔只出現一次，滑過出現的「回覆」不蓋到附件（PLAT-581；舊畫面的單一檔案卡片版面另算，這裡只測新版）
+import { expect } from '@playwright/test';
+import { openApp, setup } from './board-helpers';
+import { react, test } from './server';
+
+const PROJECT = encodeURIComponent('預設專案');
+
+test('帶附件的訊息：附件不重複、回覆列不疊在附件上', async ({ page, server }) => {
+  test.skip(!react, '舊畫面是另一種附件卡片版面');
+  const s = await setup(server);
+  const up = async (name: string) => {
+    const r = await fetch(
+      `${server.url}/api/files?name=${name}&declared=true&post=false&project=${PROJECT}`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/octet-stream' },
+        body: Buffer.from('hello'),
+      },
+    );
+    return ((await r.json()) as { file: { fileId: string } }).file.fileId;
+  };
+  const names = [
+    'quarterly-operations-report-and-budget-review-meeting-minutes-final.txt',
+    'customer-interview-transcripts-and-analysis-summary-revised-version.txt',
+    'release-checklist-and-rollback-plan-for-production.txt',
+  ];
+  const single = await up('single-note.txt');
+  const many = [];
+  for (const n of names) many.push(await up(n));
+  const post = (text: string, fileIds: string[], requestId: string) =>
+    fetch(`${server.url}/api/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${s.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project: '預設專案', text, fileIds, requestId }),
+    });
+  expect((await post('一個附件', [single], 'att-1')).status).toBe(201);
+  expect((await post('三個附件', many, 'att-3')).status).toBe(201);
+
+  await openApp(page, server, '/p/main/messages');
+  for (const [text, count] of [
+    ['一個附件', 1],
+    ['三個附件', 3],
+  ] as const) {
+    const row = page.locator('[data-testid="msg-item"]').filter({ hasText: text }).first();
+    await expect(row).toBeVisible();
+    await expect(row.locator('a[download]')).toHaveCount(count);
+    await row.hover();
+    const foot = (await row.locator('.msg-foot').boundingBox())!;
+    for (const chip of await row.locator('a[download]').all()) {
+      const b = (await chip.boundingBox())!;
+      const overlap =
+        Math.min(b.x + b.width, foot.x + foot.width) > Math.max(b.x, foot.x) &&
+        Math.min(b.y + b.height, foot.y + foot.height) > Math.max(b.y, foot.y);
+      expect(overlap, `${text}：回覆列蓋到附件`).toBe(false);
+    }
+  }
+});

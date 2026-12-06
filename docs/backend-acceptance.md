@@ -1,4 +1,4 @@
-# PLAT-682 非畫面測試對照
+# 後端與非畫面測試對照
 
 來源為證卷開源版 `v1.3.0-rc.4`，提交 `383132c8bf08778a90fc26a3e25b4292db67743d`。以下逐檔記錄 59 支相關的非畫面測試。對照基底是開源驗收候選 `2141370e6e6d242bdf832f653a89efa856af637c`。開源版沿用自己的流程、成員識別碼、工作區選取和遷移架構，因此用可觀察結果對照。
 
@@ -74,6 +74,6 @@
 | `second-pending-requests` | `workspace-admission` 驗離開取消目前工作區的申請，保留同帳號其他工作區的申請。待加入專案申請及其他成員的逐一對照。 |
 | `settings-atomic` | `workspace-admission` 在取消申請寫入故障時確認政策與待審申請一起回滾，重試後一起生效。工作區名稱及註冊開關由其他端點管理。 |
 | `settings` | `workspace-admission`、`file-ttl` 驗平台預設、覆寫、清除、舊檔保留到期時間。待其餘工作區設定。 |
-| `skills-kb-scope` | `workspace-content` 驗技能、文件與知識搜尋隔離。依第 15041 則，網頁可用 `workspaceUsedBytes` 顯示選中工作區的用量，`usedBytes` 與 `limitBytes` 仍用於全站共享容量。 |
+| `skills-kb-scope` | `workspace-content` 驗技能、文件與知識搜尋隔離。網頁可用 `workspaceUsedBytes` 顯示選中工作區的用量，`usedBytes` 與 `limitBytes` 仍用於全站共享容量。 |
 | `write-authority` | `workspace-admission` 驗管理員任免與申請審核權限，寫入時再核對邀請及建案權限。待其餘交易的權限撤銷測項。 |
 | `write-guards` | `workspace-content` 驗 AI 無法指定別區，`workspace-admission` 驗成員移出後的讀寫限制。待與部署啟用保護聯合驗收。 |

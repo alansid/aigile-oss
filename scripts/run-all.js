@@ -56,7 +56,7 @@ async function dropTestSchemas() {
 }
 if (PG_URL) { await dropTestSchemas(); console.log('資料庫：Postgres（AIGILE_TEST_PG_URL）\n'); }
 
-const failed = [], flaky = [];
+const failed = [], flaky = [], skippedBrowser = [];
 const t0 = Date.now();
 for (const f of files) {
   let r = await run('scripts/' + f);
@@ -65,12 +65,13 @@ for (const f of files) {
   let retried = null;
   if (!r.ok && !NO_RETRY) { retried = r; r = await run('scripts/' + f); }
   const shown = retried || r, flake = retried && r.ok;
+  if (r.ok && /(?:找不到\s*Chrome|Chrome or Edge required|browser unavailable|略過(?:畫面)?（找不到|略過：)/i.test(r.out)) skippedBrowser.push(f);
   console.log(`${r.ok ? (flake ? '⟳' : '✓') : '✗'} ${f.padEnd(28)} ${shown.sec.padStart(6)}s  ${r.ok && !flake ? last.slice(0, 80) : shown.timedOut ? `逾時（${TIMEOUT_MS / 1000} 秒）` : `exit ${shown.code}`}${flake ? `　→ 重跑通過（${r.sec}s），偶發` : ''}`);
   if (!r.ok || flake) console.log(shown.out.trim().split('\n').slice(-20).map(l => '    ' + l).join('\n'));
   if (flake) flaky.push(f); else if (!r.ok) failed.push(f);
 }
 const left = await sweepLeftovers(t0);
-console.log(`\n${files.length - failed.length - flaky.length}/${files.length} 通過，共 ${((Date.now() - t0) / 1000).toFixed(0)} 秒${failed.length ? `；沒過：${failed.join('、')}` : ''}${flaky.length ? `；偶發（重跑才過）：${flaky.join('、')}` : ''}${left}`);
+console.log(`\n${files.length - failed.length - flaky.length}/${files.length} 通過，共 ${((Date.now() - t0) / 1000).toFixed(0)} 秒${skippedBrowser.length ? `；略過 ${skippedBrowser.length} 支畫面測試（找不到 Chrome／Edge）` : ''}${failed.length ? `；沒過：${failed.join('、')}` : ''}${flaky.length ? `；偶發（重跑才過）：${flaky.join('、')}` : ''}${left}`);
 if (PG_URL) await dropTestSchemas();
 process.exitCode = failed.length || flaky.length ? 1 : 0;
 

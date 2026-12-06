@@ -1,7 +1,7 @@
 // 驗收測試：Docker 與 docker compose 一行啟動、發佈映像、CI 三平台（檔案內容檢查；測試不跑 Docker、不連 GitHub）
 // 實際 build 與啟動在開發時驗過：docker compose up 後 admin 登入、非 root、資料在 volume、重啟資料還在、ADMIN_PASSWORD、健康檢查
 // 1. Dockerfile：Node 22 官方映像、非 root 執行、資料在 /data volume、啟動 server.js、有健康檢查；只裝選用的 pg（npm ci 照 package-lock）
-// 2. docker-compose.yml：3000 埠、volume、ADMIN_PASSWORD 等環境變數有設才帶；docker-compose.postgres.yml 連 Postgres 一起起來（PLAT-369）
+// 2. docker-compose.yml：3000 埠、volume、ADMIN_PASSWORD 等環境變數有設才帶；docker-compose.postgres.yml 連 Postgres 一起起來
 // 3. .dockerignore 排除 data、.aigile、node_modules、密鑰檔
 // 4. README 的快速開始是 Docker，本機第二、Cloudflare 放後面
 // 5. 打 v* 標籤自動建 amd64／arm64 映像推到 ghcr.io，標版本號與 latest；README 中英文都有「不用 clone 直接用映像」（docker run 與 compose，資料掛 volume）
@@ -55,7 +55,7 @@ try {
 
   const di = read('.dockerignore').split(/\r?\n/).map(l => l.trim());
   for (const x of ['data/', '.aigile/', 'node_modules/', '.git/', '.env', '.dev.vars']) assert.ok(di.includes(x), '.dockerignore 排除 ' + x);
-  // PLAT-460：測試、說明圖不進映像；伺服器執行時讀的 scripts／docs 檔、README 寫的管理工具要留下
+  // 測試、說明圖不進映像；伺服器執行時讀的 scripts／docs 檔、README 寫的管理工具要留下
   for (const x of ['scripts/*', 'docs/*', '.github/']) assert.ok(di.includes(x), '.dockerignore 排除 ' + x);
   const server = read('server.js');
   const needed = new Set([

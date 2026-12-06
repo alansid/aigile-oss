@@ -1,4 +1,4 @@
-// PLAT-672 驗收測試：watcher roleDefaults 查失敗重試、日誌與 env 優先
+// 驗收測試：watcher roleDefaults 查失敗重試、日誌與 env 優先
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,4 +51,4 @@ const c2 = await runCase({ env: { WAKE_MAX_PER_HOUR: 5, WAKE_MAX_PER_DAY: 25 }, 
 assert.equal(c2.MAX_HOUR, 5);
 assert.equal(c2.MAX_DAY, 25);
 
-console.log('plat672-watcher-role-retry-test: all checks passed');
+console.log('watcher-role-retry-test: all checks passed');

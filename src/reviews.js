@@ -92,15 +92,26 @@ export function readReviewCfg(body, cur = REVIEW_DEFAULTS, invalid) {
   return out;
 }
 
-export function registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, roleNamesIn, loadRoles = async () => {}, isolatedFrom, repoOf = async () => null, repoKeyOf = async () => '', gitFetch = fetch, docStorage = null, audit = async () => {}, fetchChanges = fetchReviewChanges, flowReviewOf = async () => undefined, syncFlow = async () => {}, onReviewed = async () => null, projectFlowReview = async () => null }) {
+export function registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, roleNamesIn, loadRoles = async () => {}, isolatedFrom, repoOf = async () => null, repoKeyOf = async () => '', gitFetch = fetch, docStorage = null, audit = async () => {}, fetchChanges = fetchReviewChanges, flowReviewOf = async () => undefined, flowReposOf = async () => null, syncFlow = async () => {}, onReviewed = async () => null, projectFlowReview = async () => null }) {
   const notFound = () => new ApiError(404, 'NOT_FOUND', '找不到這張卡片');
   async function cfgOf(pj) { return normReviewCfg(((await getJson('review')) || {})[pj] || {}); }
   // 這張卡用的審查規則：卡片套到設定好的流程就照流程那一步，沒套流程照舊看審查頁
   async function cardCfg(c) {
-    const shared = await cfgOf(c.project);
+    const shared = await withContent(c.project, await cfgOf(c.project));
     const step = await flowReviewOf(c);
     return step === undefined ? shared : stepReviewCfg(shared, step);
   }
+  // 能不能傳逐行內容只有一處可設：流程設定裡每個程式庫的「可傳程式內容」。
+  // 專案沒開流程設定、或流程裡沒列到那個程式庫，才看舊的審查頁「送審附 diff」（升級不改變既有行為）。
+  async function contentAllowed(pj, urls = null, cfg = null) {
+    const legacy = !!(cfg || await cfgOf(pj)).diffUpload;
+    const flow = await flowReposOf(pj);
+    if (!Array.isArray(flow) || !flow.length) return legacy;
+    const targets = urls?.length ? urls : ((await repoOf(pj))?.items || []).map(item => item.url);
+    if (!targets.length) return legacy;
+    return targets.every(url => { const hit = flow.find(r => canonicalRepo(r.url) === canonicalRepo(url)); return hit ? hit.allowContent === true : legacy; });
+  }
+  async function withContent(pj, cfg, urls = null) { return { ...cfg, diffUpload: await contentAllowed(pj, urls, cfg) }; }
   async function logOf(pj) { return (((await getJson('review')) || {})[pj]?.log || []); }
   // 有設程式庫（GitHub）就給比較連結：有分支＝compare 預設分支...分支；只有 SHA＝那個 commit
   function githubRepo(repo) {
@@ -291,7 +302,8 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const ais = [...people.values()].filter(p => p.kind === 'ai' && p.status === 'active' && projectsOf(p).includes(pj)).map(p => person(people, p.id, maps)).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant'));
     // 開了流程的專案，審查頁只留共用設定；flow 列出流程裡開了要審查的步驟
     const flow = await projectFlowReview(pj);
-    return { project: pj, settings: cfg, canEdit, eligible: await eligibleList(pj, cfg, people, [], maps, await loads()), ais, ...(flow ? { flow, sharedKeys: SHARED_REVIEW_KEYS } : {}),
+    const flowRepos = await flowReposOf(pj), contentOn = await contentAllowed(pj, null, cfg);
+    return { project: pj, settings: { ...cfg, diffUpload: contentOn }, canEdit, ...(Array.isArray(flowRepos) && flowRepos.length ? { contentFromFlow: flowRepos.map(r => ({ url: r.url, allowContent: r.allowContent === true })), contentLegacy: !!cfg.diffUpload } : {}), eligible: await eligibleList(pj, cfg, people, [], maps, await loads()), ais, ...(flow ? { flow, sharedKeys: SHARED_REVIEW_KEYS } : {}),
       log, declaration: DIFF_DECLARATION, diffUploadDefault: REVIEW_DEFAULTS.diffUpload, github: githubRepo(await repoOf(pj)) };
   }
   route('GET', '/api/projects/:id/review-settings', async ({ ctx, me, params }) => {
@@ -379,7 +391,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     if (round.id !== params.roundId || round.req?.actor_id !== me.id || round.passes.length || round.changes || round.voided ||
         Date.now() - Date.parse(round.req.at) > 600000) throw new ApiError(409,'ROUND_CHANGED','這一輪目前不能補傳');
     const { fallback, origins, local } = requestDetails(round.req.comment);
-    const cfg = await cardCfg(c);
+    const cfg = await withContent(c.project, await cardCfg(c), origins);
     if (!(local ? cfg.diffUpload || cfg.localFallback : cfg.localFallback) || !fallback || !configuredOrigins(await repoOf(c.project),origins)) throw new ApiError(403,'FALLBACK_OFF','專案沒有允許這次補傳');
     const content = fallback === 'content' && cfg.diffUpload;
     const body = await readJson(req, 3 * 1024 * 1024);
@@ -416,7 +428,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const note = body.note === undefined || body.note === null ? '' : String(body.note).trim();
     if (note.length > 500) throw invalid('note 最多 500 字');
     if (!configuredOrigins(await repoOf(c.project), body.origins)) throw invalid('工作樹的 origin 不在專案的程式庫設定裡，請檢查程式庫網址');
-    const cfg = await cfgOf(c.project);
+    const cfg = await withContent(c.project, await cfgOf(c.project), body.origins);
     const mode = cfg.diffUpload ? 'content' : cfg.localFallback ? 'summary' : null;
     if (!mode) throw new ApiError(403, 'DIFF_UPLOAD_OFF', '這個專案沒有開「送審可以上傳 diff」，不能上傳比較。');
     const key = cardKey(c) || `C-${c.seq + 100}`;
@@ -466,7 +478,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     if (!row) return { manifest: null };
     const manifest = JSON.parse(row.manifest);
     manifest.contentExpired = Number.isFinite(manifest.expiresAt) && manifest.expiresAt <= Date.now();
-    if (!(await cfgOf(c.project)).diffUpload) manifest.contentAllowed = false;
+    if (!(await contentAllowed(c.project, (manifest.repositories || []).map(r => r.url).filter(Boolean)))) manifest.contentAllowed = false;
     if (manifest.contentExpired || manifest.contentAllowed === false) return { manifest };
     const parts = await db.all('SELECT file_index, lines FROM review_change_parts WHERE card_seq = ? AND round_id = ? AND expires_at > ? ORDER BY file_index, part', c.seq, params.roundId, Date.now());
     for (const part of parts) {
@@ -542,11 +554,12 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
         if (body.origin !== undefined && (!body.origin || canonicalRepo(selected.url) !== body.origin)) throw new Error('本機 origin 與專案程式庫無法核對，請檢查工作樹與程式庫設定');
         if (local) { // 不去主機抓：等轉接端附上腳本算的差異（「送審可以上傳 diff」開著＝同意附上）
           if (!configuredOrigins(config, body.origins)) throw new Error('送審工作樹的 origin 不在專案的程式庫設定裡，請檢查程式庫網址');
-          fallback = cfg.diffUpload ? 'content' : cfg.localFallback ? 'summary' : null;
+          const repoCfg = await withContent(c.project, cfg, body.origins);
+          fallback = repoCfg.diffUpload ? 'content' : cfg.localFallback ? 'summary' : null;
           if (!fallback) throw new Error('這個專案沒有開「送審可以上傳 diff」，這輪沒有附上差異');
         } else {
-          if (cfg.localFallback && configuredOrigins(config,body.origins)) fallback = !cfg.diffUpload ? 'summary' : 'content';
-          fetched = await fetchChanges(selected, version, { allowContent: cfg.diffUpload, token: await repoKeyOf(c.project, selected.url), fetchImpl: gitFetch }); // 有讀取金鑰就帶
+          if (cfg.localFallback && configuredOrigins(config,body.origins)) fallback = !(await contentAllowed(c.project, [selected.url], cfg)) ? 'summary' : 'content';
+          fetched = await fetchChanges(selected, version, { allowContent: await contentAllowed(c.project, [selected.url], cfg), token: await repoKeyOf(c.project, selected.url), fetchImpl: gitFetch }); // 有讀取金鑰就帶
           fallback = null;
         }
       } catch (error) {
@@ -578,7 +591,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
   route('POST', '/api/cards/:id/review-diff', async ({ ctx, me, req, url, params }) => {
     const c = await cardOf(params.id, me);
     if (!projectsOf(me).includes(c.project) || roIn(me, c.project)) throw new ApiError(403, 'FORBIDDEN', '你不在這個專案或是唯讀，不能送審。');
-    const cfg = await cfgOf(c.project);
+    const cfg = await withContent(c.project, await cfgOf(c.project));
     if (!cfg.diffUpload) throw new ApiError(403, 'DIFF_UPLOAD_OFF', '這個專案沒有開「送審可以上傳 diff」；請只附版本與分支，審查者自己到 git 看。');
     if (url.searchParams.get('declared') !== 'review-diff') throw invalid(`上傳 diff 前要聲明「${DIFF_DECLARATION}」（declared=review-diff）`);
     if (!docStorage) throw new ApiError(503, 'DOCS_OFF', '這個站沒有開專案文件區，不能上傳 diff。');

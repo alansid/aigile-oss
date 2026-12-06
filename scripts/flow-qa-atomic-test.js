@@ -57,6 +57,31 @@ try {
   assert.equal(repaired.state, 'done', '打開卡片要補鎖版');
   assert.ok(repaired.locked);
 
+  const versionCard = await card(intake);
+  await qa(versionCard, { op: 'draft', text: 'Confirmed deployment requirements' });
+  ok(await kit.call(lead.token, `/api/flow-qa/${(await actionOf(versionCard)).openId}/confirm`, 'POST', {}));
+  const versionPath = `/api/cards/${versionCard}`;
+  const wfPath = `/api/projects/${P}/workflow`;
+  const before = ok(await kit.call(lead.token, wfPath));
+  const current = before.flows.find(f => f.isDefault);
+  const [intakeStep] = current.steps;
+  const updated = ok(await kit.call(lead.token, wfPath, 'PUT', {
+    mode: 'configured', baseRevision: before.revision, repositories: [],
+    flows: [{ ...current, steps: [
+      { ...intakeStep, id: 'intake-next' },
+      { ...base, id: 'review-next', name: 'New review', dependsOn: ['intake-next'], assignee: intakeStep.assignee },
+    ] }],
+  }));
+  const upgraded = ok(await kit.call(lead.token, versionPath + '/flow-version', 'POST', {
+    revision: updated.revision, fromStepId: 'intake-next',
+  }));
+  assert.equal(upgraded.steps.find(step => step.stepId === 'intake-next').actions[0].state, 'done');
+  assert.equal(upgraded.steps.find(step => step.stepId === 'review-next').status, 'ready');
+  assert.equal(upgraded.steps.find(step => step.stepId === 'intake-next').actions[0].locked.text,
+    'Confirmed deployment requirements');
+  const versionLog = ok(await kit.call(lead.token, versionPath)).log;
+  assert.ok(versionLog.some(entry => entry.text.includes('保留') && entry.text.includes(intakeStep.name)));
+
   // 3. 要兩位都確認，其中一位是代理人代簽時卡一半，也要補得起來
   const c2 = await card({ id: 'a1', type: 'ask', who: people([leadId, twoId]), confirm: people([leadId, twoId]), mode: 'all', restate: true });
   await qa(c2, { op: 'ask', questions: [{ text: '哪一個？', options: ['甲', '乙'] }] });

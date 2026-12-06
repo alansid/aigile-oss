@@ -208,12 +208,12 @@ const V2_TOOLS = [
       points: { type: 'array', description: 'op=restate：1～20 點', maxItems: 20, items: obj({ text: str('一點', { minLength: 1, maxLength: 300 }), assumed: { type: 'boolean', description: '這點是先假設的' } }, ['text']) },
       text: str('op=draft：收件草稿', { maxLength: 4000 }) }, ['cardId', 'stepId', 'actionId', 'op']) },
   { name: 'aigile_step_done', description: '流程新版：把自己負責的步驟標完成（要交的先用 aigile_step_report 交齊）。標完成不代表過：後面的檢查、審查、同意由別人做。自動步驟、決策點不能標。跳過（status=skipped）只有設定允許的步驟可以，要寫 reason。',
-    inputSchema: obj({ cardId: CARD_ID, stepId: str('步驟 ID', { minLength: 1, maxLength: 64 }), status: { type: 'string', enum: ['done', 'skipped'] }, reason: str('跳過的原因', { maxLength: 300 }), sha: str('40 碼 commit SHA（步驟要求時）', { pattern: '^[0-9a-f]{40}$' }), skills: STEP_SKILLS,
+    inputSchema: obj({ cardId: CARD_ID, stepId: str('步驟 ID', { minLength: 1, maxLength: 64 }), assigneeId: str('Next assignee participantId', { pattern: '^p_' }), status: { type: 'string', enum: ['done', 'skipped'] }, reason: str('跳過的原因', { maxLength: 300 }), sha: str('40 碼 commit SHA（步驟要求時）', { pattern: '^[0-9a-f]{40}$' }), skills: STEP_SKILLS,
       next: { type: 'array', description: '下一步給誰：下一步是角色、不只一位時要帶（aigile_card_get 的 workflow.pickNext 有名單；只有一步要挑時 stepId 可不帶）', maxItems: 10, items: obj({ stepId: str('下一步的 ID', { minLength: 1, maxLength: 64 }), to: str('participantId', { pattern: '^p_' }) }, ['to']) } }, ['cardId', 'stepId']) },
   { name: 'aigile_step_assign', description: '流程新版：把指定給你的步驟改給同角色的別人（專案負責人也可以）：不在線、做不了時用，要寫原因。名單看 aigile_card_get 這一步的 candidates。',
     inputSchema: obj({ cardId: CARD_ID, stepId: str('步驟 ID', { minLength: 1, maxLength: 64 }), to: str('participantId', { pattern: '^p_' }), reason: str('為什麼要換人', { minLength: 1, maxLength: 300 }) }, ['cardId', 'stepId', 'to', 'reason']) },
   { name: 'aigile_step_decide', description: '流程新版：判一條檢查項目（approve＝符合、reject＝不符合；reason 必填，做的那隻 AI 不能判；「自己確認」的由做的人勾），或回覆「要審查」（跟 aigile_review 同一套，要帶 version）。「要人點頭」只有人能在網頁按，AI 不能代按。決策點請你先建議時帶 optionId（答案 ID）與 reason，不用 conditionId、result；人按了才算。決策點設定由你直接選（flowText 會寫）時，同樣帶 optionId 與 reason 就是選定；不確定就帶 result=decline 與 reason 交給人。',
-    inputSchema: obj({ cardId: CARD_ID, stepId: str('步驟 ID', { minLength: 1, maxLength: 64 }), conditionId: str('條件 ID', { minLength: 1, maxLength: 32 }), result: { type: 'string', enum: ['approve', 'reject', 'decline'] }, optionId: str('決策點：建議（或設定由你直接選時選定）的答案 ID', { minLength: 1, maxLength: 32 }), reason: str('意見（reject 必填）', { maxLength: 500 }),
+    inputSchema: obj({ cardId: CARD_ID, stepId: str('步驟 ID', { minLength: 1, maxLength: 64 }), assigneeId: str('Next assignee participantId', { pattern: '^p_' }), conditionId: str('條件 ID', { minLength: 1, maxLength: 32 }), result: { type: 'string', enum: ['approve', 'reject', 'decline'] }, optionId: str('決策點：建議（或設定由你直接選時選定）的答案 ID', { minLength: 1, maxLength: 32 }), reason: str('意見（reject 必填）', { maxLength: 500 }),
       version: str('送審的版本（審查必填）', { minLength: 7, maxLength: 80 }), roundId: str('這一輪的送審訊息 messageId', { pattern: '^msg_' }), model: MODEL }, ['cardId', 'stepId']) },
 ];
 const V2_TOOL = new Map(V2_TOOLS.map(t => [t.name, t]));
@@ -322,7 +322,7 @@ async function runTool(name, a, { api, me }) {
       return { cardId: a.cardId, stepId: a.stepId, actionId: a.actionId, state: x?.state, openId: x?.openId || null, roundsUsed: x?.roundsUsed, maxRounds: x?.maxRounds, waitingFor: (x?.state === 'waiting' ? x.who : x?.confirmers)?.map(p => p.name) || [], ...(x?.warning ? { warning: x.warning } : {}) };
     }
     case 'aigile_step_done': {
-      const w = ok(await api('POST', `/api/cards/${enc(a.cardId)}/steps`, { stepId: a.stepId, status: a.status || 'done', skills: a.skills, ...(a.reason ? { reason: a.reason } : {}), ...(a.sha ? { sha: a.sha } : {}), ...(a.next ? { next: a.next } : {}) }));
+      const w = ok(await api('POST', `/api/cards/${enc(a.cardId)}/steps`, { stepId: a.stepId, status: a.status || 'done', skills: a.skills, ...(a.reason ? { reason: a.reason } : {}), ...(a.sha ? { sha: a.sha } : {}), ...(a.next ? { next: a.next } : a.assigneeId ? { next: [{ to: a.assigneeId }] } : {}) }));
       const step = w.steps.find(x => x.stepId === a.stepId);
       return { cardId: a.cardId, stepId: a.stepId, status: step?.status, ...(step?.skillsUsed ? { skillsUsed: step.skillsUsed } : {}), ...(w.flowV2?.state?.pickParent ? { pickParent: true } : {}), ...(w.flowText ? { flowText: w.flowText } : {}) };
     }
@@ -332,7 +332,7 @@ async function runTool(name, a, { api, me }) {
     }
     case 'aigile_step_decide': {
       if (a.optionId || (a.result === 'decline' && !a.conditionId)) { // 決策點：AI 建議；設定由它直接選時就是選定，decline＝交給人
-        const w = ok(await api('POST', `/api/cards/${enc(a.cardId)}/steps/${enc(a.stepId)}/suggest`, a.result === 'decline' ? { decline: true, reason: a.reason } : { optionId: a.optionId, reason: a.reason }));
+        const w = ok(await api('POST', `/api/cards/${enc(a.cardId)}/steps/${enc(a.stepId)}/suggest`, a.result === 'decline' ? { decline: true, reason: a.reason } : { optionId: a.optionId, reason: a.reason, ...(a.assigneeId ? { next: [{ to: a.assigneeId }] } : {}) }));
         const d = w.steps.find(x => x.stepId === a.stepId)?.decision;
         return { cardId: a.cardId, stepId: a.stepId, ...(d?.ai ? { chosen: d.chosen || null, handoff: d.ai.handoff || null } : { suggestion: d?.suggestion }) };
       }
@@ -380,6 +380,7 @@ async function runTool(name, a, { api, me }) {
       const c = ok(r);
       return {
         cardId: c.cardId, title: c.title, status: c.status, owner: c.owner?.name || null,
+        ...(c.flowText ? { flowText: c.flowText } : {}),
         ...(c.template ? { template: c.template } : {}),
         ...(c.templateCheck?.failed?.length ? { failedChecks: c.templateCheck.failed.map(f => f.detail) } : {}),
         ...(c.duplicate ? { duplicate: true } : {}),

@@ -1,12 +1,12 @@
 import { manualStatus } from './flow-status.js';
-// PLAT-550：流程新版的卡片 API：交東西、點頭／退回、超過上限、換流程版本、卡片大小
+// 流程新版的卡片 API：交東西、點頭／退回、超過上限、換流程版本、卡片大小
 // 只有開關打開、卡片鎖了新版流程時才能用；開關關著回 409 FLOW_V2_OFF，舊的 API 照舊。
 // 人寫的字（退回原因、回報內容）只當資料：存表、記卡片紀錄、放進通知，不組成給 AI 照做的指令。
 import { registerFlowQa } from './flow-qa-cards.js';
 import { JUDGE_WAIT_MS, judgeVote } from './flow-judge.js';
-import { notReadyText } from './flow-guide.js'; // PLAT-601
+import { notReadyText } from './flow-guide.js';
 import { delegationPrincipals } from './flow-delegation.js';
-const PROTECT_LABEL = { commit: 'commit', pushMain: 'push', deploy: '部署', migrate: '正式庫遷移' }; // PLAT-592
+const PROTECT_LABEL = { commit: 'commit', pushMain: 'push', deploy: '部署', migrate: '正式庫遷移' };
 import { backTarget, choicesOf, countReportImages, deadOf, descendants, evalDecisionRules, hasV2, isDecision, isReportImage, isV2, pathState, routeTo, runsFor, resetsOf, sheetOf, DEFAULT_BACK, MAX_REPORT_DOCS, REMIND_MAX } from './flow-v2.js';
 import { skillUse, skillUseWrites } from './flow-skills.js';
 
@@ -37,12 +37,12 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!loaded.v2) throw off();
     const step = loaded.flow.steps.find(s => s.id === stepId);
     if (!step || !isV2(step)) throw invalid('stepId 不是這張卡流程裡的新版步驟；可用的見 GET /api/cards/:id 的 workflow.steps（version: 2）');
-    await approvals.blocked(c); // PLAT-613 上游改版：先讓人選
+    await approvals.blocked(c); // 上游改版：先讓人選
     const now = await approvals.cardWorkflow(c, ctx, loaded, me, { stepsOnly: true });
-    if (now.steps.some(s => s.stopped && s.stepId !== step.id)) throw new ApiError(409, 'CARD_STOPPED', '這張卡已整張停掉，要專案負責人處理'); // 好幾步同時走時，停掉是整張一起停（PLAT-571）
+    if (now.steps.some(s => s.stopped && s.stepId !== step.id)) throw new ApiError(409, 'CARD_STOPPED', '這張卡已整張停掉，要專案負責人處理'); // 好幾步同時走時，停掉是整張一起停
     return { loaded, step, cur: now.steps.find(s => s.stepId === step.id), steps: now.steps };
   }
-  // PLAT-640：一個動作要寫好幾筆時，用下面兩個組成語句交給 db.batch 一次寫完，中途斷掉就整個沒寫
+  // 一個動作要寫好幾筆時，用下面兩個組成語句交給 db.batch 一次寫完，中途斷掉就整個沒寫
   const EVENT_COLS = 'INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at)';
   const eventStmt = (c, stepId, conditionId, ev, round, value, reason, byId, at = nowIso()) => [`${EVENT_COLS} VALUES (?,?,?,?,?,?,?,?,?)`, [c.seq, stepId, conditionId, ev, round, value, reason, byId, at]];
   const logArgs = (c, me, t, at = nowIso()) => [c.seq, at, me.id, me.kind === 'human' ? '網頁' : 'API', t.slice(0, 500)];
@@ -109,7 +109,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
   // 退件或缺件退回：計次，超過上限就升級找人（不退）
   async function rejectAndBack(ctx, me, c, loaded, step, cond, reason, skip = []) {
     const back = { ...DEFAULT_BACK, ...(cond.back || {}) };
-    const round = (cond.backCount || 0) + 1; // back.max 是 null＝不設上限（PLAT-559）
+    const round = (cond.backCount || 0) + 1; // back.max 是 null＝不設上限
     const over = back.max !== null && back.max !== undefined && round > back.max, at = nowIso();
     const rejected = eventStmt(c, step.id, cond.id, 'reject', over ? null : round, null, reason, me.id, at); // 超過上限那次沒有退，不佔次數
     if (over) {
@@ -160,7 +160,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!me) return;
     if ((loaded.v2?.events || []).filter(e => e.ev === 'pause' || e.ev === 'resume').at(-1)?.ev === 'pause') return;
     const resets = resetsOf(loaded.v2.events);
-    // PLAT-573 輪到人選、輪到 AI 建議：一輪一次
+    // 輪到人選、輪到 AI 建議：一輪一次
     for (const s of steps) {
       const d = s.decision;
       if (!d?.open || d.chosen || s.status === 'notRun') continue;
@@ -175,7 +175,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
         }
         await notify(ctx, me, c, fresh, `[通知] ${key(c)}「${s.name}」${what}`, `flowv2_ask_${c.seq}_${s.stepId}_${cid}_${seq}_${fresh.join('_')}`.slice(0, 120));
       };
-      if (d.rules) { // PLAT-585：平台照規則選（有符合或預設答案＝直接選、不通知、往下走；都不符合交給人）
+      if (d.rules) { // 平台照規則選（有符合或預設答案＝直接選、不通知、往下走；都不符合交給人）
         const step = loaded.flow.steps.find(x => x.id === s.stepId);
         const atts = await db.all('SELECT d.ext FROM card_attachments a CROSS JOIN docs d WHERE d.id = a.doc_id AND a.card_seq = ? AND d.project = ? AND d.deleted_at IS NULL AND a.human_only = 0', c.seq, c.project);
         const people = await peopleMap(ctx), owner = c.owner_id ? people.get(c.owner_id) : null;
@@ -198,7 +198,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
           continue;
         }
       }
-      if (d.ai?.turn) { // PLAT-596：等 AI 直接選：記下開始等的時間（自己是那隻 AI 也記），叫醒它；人先不叫
+      if (d.ai?.turn) { // 等 AI 直接選：記下開始等的時間（自己是那隻 AI 也記），叫醒它；人先不叫
         const id = d.ai.who.participantId, v = JSON.stringify({ to: id });
         const r = await db.run(`INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?
           WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = 'aichoose' AND ev = 'ask' AND seq > ?)`,
@@ -247,7 +247,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     ctx?.mark?.('flow-notices');
     return advanced || w;
   }
-  // PLAT-607：自己動手之後，已經走過的步驟那幾則「輪到你做／輪到你選／請你點頭」從「要你處理」拿掉（只查自己待處理的通知）
+  // 自己動手之後，已經走過的步驟那幾則「輪到你做／輪到你選／請你點頭」從「要你處理」拿掉（只查自己待處理的通知）
   const likeEsc = t => String(t).replace(/[!%_]/g, m => '!' + m); // LIKE 用 ! 當跳脫字元
   const listValues = alias => db.kind === 'postgres' ? `json_array_elements_text(?::json) AS ${alias}(value)` : `json_each(?) AS ${alias}`;
   async function clearApprovalAsks(c, stepId, conditionId, ids) {
@@ -312,7 +312,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const receipt = async at => skillUseWrites(c, step, me, at,
       await skillUse(db, c.project, step.skills, me, body.skills, ApiError),
       loaded.v2.events, resetsOf(loaded.v2.events).seq.get(step.id) || 0);
-    // PLAT-611：沒有「要交 版本」的保護步驟，版本直接交在平台保護上
+    // 沒有「要交 版本」的保護步驟，版本直接交在平台保護上
     if (cond?.type === 'protect') {
       if (!cond.canReportSha) throw new ApiError(cur.status === 'pending' ? 409 : 403, cur.status === 'pending' ? 'STEP_NOT_READY' : 'FORBIDDEN', cur.status === 'pending' ? notReadyText(steps, step.id) : '現在不能在這裡交版本：只有做這一步的人能交，而且要在同意和標完成之前；步驟有「要交 版本」的交在那個條件');
       const item = Array.isArray(body.items) && body.items.length === 1 ? body.items[0] : null, value = String(item?.value || '').trim().toLowerCase();
@@ -324,11 +324,11 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
       return after(c, ctx, me);
     }
     if (!cond || cond.type !== 'check') throw invalid('conditionId 要是這一步「做完要過」裡的交出檢查（type: check）');
-    if (!cond.canReport && cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', notReadyText(steps, step.id)); // PLAT-601：還沒輪到不說成沒權限
+    if (!cond.canReport && cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', notReadyText(steps, step.id)); // 還沒輪到不說成沒權限
     if (!cond.canReport) throw new ApiError(cur.phase === 'done' || cur.phase === 'pass' ? 409 : 403, cur.phase === 'done' || cur.phase === 'pass' ? 'STEP_CLOSED' : 'FORBIDDEN', cur.phase === 'done' || cur.phase === 'pass' ? '這一步已標完成，要改先退回' : '只有卡片負責人、這一步的負責人或專案負責人能回報');
     if (!Array.isArray(body.items) || !body.items.length || body.items.length > 20) throw invalid('items 要是 1～20 筆 { key, value }');
     const refs = new Map(cond.items.map(x => [x.ref, x]));
-    // PLAT-605：每一項可以附專案文件區的檔（docIds，全部最多 4 個），下一步在卡上直接看到縮圖
+    // 每一項可以附專案文件區的檔（docIds，全部最多 4 個），下一步在卡上直接看到縮圖
     const docIds = [...new Set(body.items.flatMap(x => (x?.docIds === undefined ? [] : Array.isArray(x.docIds) ? x.docIds : [null])))];
     if (docIds.some(id => typeof id !== 'string' || !/^doc_[A-Za-z0-9_-]{1,64}$/.test(id))) throw invalid('docIds 要是專案文件區的 docId 陣列（doc_ 開頭）');
     if (docIds.length > MAX_REPORT_DOCS) throw invalid('附的文件全部最多 4 個');
@@ -415,14 +415,14 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me);
   });
 
-  // PLAT-573 決策點：人選（改選、專案負責人代選要寫原因）；改選＝後面做過的作廢重來
+  // 決策點：人選（改選、專案負責人代選要寫原因）；改選＝後面做過的作廢重來
   route('POST', '/api/cards/:id/steps/:stepId/choose', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
     await assertWritable(me, c.project);
     return choose(ctx, me, c, params, body);
   });
-  // PLAT-596：人選，或設定由這隻 AI 直接選（理由必填、哪個答案都能選；選了知會卡片負責人，不叫醒）
+  // 人選，或設定由這隻 AI 直接選（理由必填、哪個答案都能選；選了知會卡片負責人，不叫醒）
   async function choose(ctx, me, c, params, body) {
     const { loaded, step, cur, steps } = await stepOf(c, params.stepId, me, ctx);
     if (!isDecision(step)) throw invalid('這一步不是決策點');
@@ -439,7 +439,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (body.onBehalf && !choice) throw new ApiError(403, 'NOT_CHOOSER', '你不是指定的代理人');
     if (d.needsReason && !reason) throw invalid(byAi ? '要寫理由（reason，300 字內）；不確定就不要選，帶 result=decline 與 reason 交給人' : d.chosen ? '改選要寫原因（reason）' : '代選要寫原因（reason）');
     if (d.chosen?.optionId === opt.id) throw new ApiError(409, 'SAME_CHOICE', '已經選這個答案了');
-    const picks = approvals.assign() ? await approvals.assign().plan(c, loaded, steps, step.id, me, body.next, { choice: opt.id, must: false }) : []; // PLAT-578 選的人也可以順便指定下一步給誰，沒指定由平台挑
+    const picks = approvals.assign() ? await approvals.assign().plan(c, loaded, steps, step.id, me, body.next, { choice: opt.id, must: false }) : []; // 選的人也可以順便指定下一步給誰，沒指定由平台挑
     const at = nowIso(), range = [...descendants(loaded.flow, step.id)];
     const value = JSON.stringify({ optionId: opt.id, label: opt.label, ...(onBehalf ? { onBehalf, delegationId: choice.delegationId } : {}), ...(d.proxy ? { proxy: true } : {}), ...(byAi ? { ai: true } : {}), ...(d.suggestion ? { suggested: d.suggestion.label } : {}), ...(d.chosen ? { was: d.chosen.label, ...(d.chosen.ai ? { aiWas: { by: d.chosen.by?.name || '', reason: d.chosen.reason || '' } } : {}), ...(d.chosen.rules ? { rulesWas: { reason: d.chosen.ruleReason || '', index: d.chosen.ruleIndex || 0 } } : {}) } : {}) });
     // 兩個人同時按：讀到的那次選擇（或沒選過）還是最後一次才寫
@@ -462,7 +462,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
 人可以在卡片上改選（要寫原因）。`, `flowv2_aichoose_${c.seq}_${step.id}_${Date.parse(at)}`, false);
     return after(c, ctx, me);
   }
-  // AI 先建議：要寫理由，人按了才算（PLAT-596 起前一步做事的同一隻也能建議）
+  // AI 先建議：要寫理由，人按了才算（起前一步做事的同一隻也能建議）
   route('POST', '/api/cards/:id/steps/:stepId/suggest', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -472,7 +472,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!isDecision(step)) throw invalid('這一步不是決策點');
     const d = cur.decision, opt = step.decision.options.find(o => o.id === body?.optionId);
     if (!opt && !(d?.ai && body?.decline === true)) throw invalid('optionId 要是這一題的答案：' + step.decision.options.map(o => `${o.id}（${o.label}）`).join('、'));
-    if (d?.ai) { // PLAT-596：設定由 AI 直接選：被指定的那隻選或說不確定，其他 AI 擋
+    if (d?.ai) { // 設定由 AI 直接選：被指定的那隻選或說不確定，其他 AI 擋
       if (!d.open) throw new ApiError(409, 'CONDITION_NOT_READY', '還沒輪到這一題，等前面的步驟做完；現在在哪看 workflow.flowText');
       if (body.decline !== true) return choose(ctx, me, c, params, body);
       if (!d.ai.turn || d.ai.who?.participantId !== me.id) throw new ApiError(403, 'NOT_CHOOSER', d.ai.turn ? `這個決策點設定由 ${d.ai.who?.name || '指定的 AI'} 選，你不能代選，你不用動` : '這個決策點已經不等 AI 選了，你不用動');
@@ -490,7 +490,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me);
   });
 
-  // PLAT-573 自動步驟失敗：設定的人或專案負責人 再跑／放行／停掉
+  // 自動步驟失敗：設定的人或專案負責人 再跑／放行／停掉
   route('POST', '/api/cards/:id/steps/:stepId/auto', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -507,7 +507,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me);
   });
 
-  // PLAT-559 檢查項目：人和 AI 同一支；AI 判要寫理由、做的 AI 不能判，人最後勾（推翻要寫原因）。不符合就照這步的退回走，跟「不同意」共用次數
+  // 檢查項目：人和 AI 同一支；AI 判要寫理由、做的 AI 不能判，人最後勾（推翻要寫原因）。不符合就照這步的退回走，跟「不同意」共用次數
   route('POST', '/api/cards/:id/steps/:stepId/judge', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -535,7 +535,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me);
   });
 
-  // PLAT-571 審核單：同一個人的檢查和同意一次送。全部勾完（都符合）才能同意；推翻 AI 要寫原因；退回只算一次
+  // 審核單：同一個人的檢查和同意一次送。全部勾完（都符合）才能同意；推翻 AI 要寫原因；退回只算一次
   route('POST', '/api/cards/:id/steps/:stepId/sheet', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -572,7 +572,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me);
   });
 
-  // PLAT-571 平台保護不同意：退回前一步、先擋著（解除後回到等同意）、停掉；都要原因，只認人。同意照舊回請示
+  // 平台保護不同意：退回前一步、先擋著（解除後回到等同意）、停掉；都要原因，只認人。同意照舊回請示
   route('POST', '/api/cards/:id/steps/:stepId/protect', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -582,7 +582,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const { loaded, step, cur } = await stepOf(c, params.stepId, me, ctx);
     const cond = (cur.conditions || []).find(x => x.type === 'protect');
     if (!cond?.approval) throw invalid('這一步沒有平台保護');
-    // PLAT-592：卡上直接同意，綁這一步交的 sha（同時算這一步的點頭）；只有能同意的人，專案負責人不能代按
+    // 卡上直接同意，綁這一步交的 sha（同時算這一步的點頭）；只有能同意的人，專案負責人不能代按
     if (body.choice === 'approve') {
       if (cond.approval.done && cond.approval.by.some(p => p.participantId === me.id)) return after(c, ctx, me);
       if (!cond.open) throw new ApiError(409, 'CONDITION_NOT_READY', cur.phase === 'done' || cur.phase === 'pass' ? '這一步已標完成，不用再同意' : '還沒輪到這一步：前面的步驟做完才能同意');
@@ -595,7 +595,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
       await recordApproval(ctx, c, me, loaded, step, cond, choice, text(body.reason, 500) || null, sha);
       return after(c, ctx, me);
     }
-    // PLAT-543：撤回同意（只有提交、只能撤自己的、做的人標完成前）。卡上按的和請示按的是同一筆，一起撤
+    // 撤回同意（只有提交、只能撤自己的、做的人標完成前）。卡上按的和請示按的是同一筆，一起撤
     if (body.choice === 'withdraw') {
       if (!cond.canWithdraw) throw new ApiError(409, 'CONDITION_NOT_READY', '現在沒有可以撤回的同意：只有提交、你自己同意過、而且做的人還沒標完成');
       const sha = cond.sha || null;
@@ -631,7 +631,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     await assertWritable(me, c.project);
     const { loaded, step, cur } = await stepOf(c, params.stepId, me, ctx);
     const cond = (cur.conditions || []).find(x => x.id === body?.conditionId);
-    if (cond?.type === 'gate') { // PLAT-584 要先符合沒過：專案負責人或卡片負責人（人類）寫原因放行，留紀錄
+    if (cond?.type === 'gate') { // 要先符合沒過：專案負責人或卡片負責人（人類）寫原因放行，留紀錄
       if (body.choice !== 'release') throw invalid('要先符合的條件只能放行（choice: release）');
       if (cond.state !== 'missing') throw new ApiError(409, 'NOT_MISSING', cond.state === 'released' ? '已經放行過了' : '這個條件已經過了，不用放行');
       if (!cond.canRelease) throw new ApiError(403, 'FORBIDDEN', '只有專案負責人或卡片負責人（人類）能放行，而且要在這一步標完成之前');
@@ -648,19 +648,19 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (body.choice !== 'retry' && !reason) throw invalid('放行、整張停掉要寫原因（reason）');
     const decided = [eventStmt(c, step.id, cond.id, body.choice, null, null, reason || null, me.id),
       logStmt(c, me, `流程「${step.name}」升級處理：${{ retry: '再給一次', release: '放行', stop: '整張停掉' }[body.choice]}${reason ? '：' + reason : ''}`)];
-    if (body.choice === 'retry') await applyBack(ctx, me, c, loaded, step, cond.back, reason || '再給一次', (cond.backCount || 0) + 1, [], decided); // 上限加 1，接著算第 N+1 次（PLAT-571）
+    if (body.choice === 'retry') await applyBack(ctx, me, c, loaded, step, cond.back, reason || '再給一次', (cond.backCount || 0) + 1, [], decided); // 上限加 1，接著算第 N+1 次
     else await db.batch(decided);
     return after(c, ctx, me);
   });
 
-  // PLAT-612：換新版時把舊版同名步驟的完成紀錄與事件對應到新版 step_id，只有新版真的沒有的才留在「流程已拿掉」
+  // 換新版時把舊版同名步驟的完成紀錄與事件對應到新版 step_id，只有新版真的沒有的才留在「流程已拿掉」
   function mapOldStepIds(oldFlow, oldMarks, newFlow) {
     const map = new Map(), newById = new Map(newFlow.steps.map(s => [s.id, s])), used = new Set();
     const oldSteps = oldFlow?.steps || [];
     for (const s of oldSteps) if (newById.has(s.id)) { map.set(s.id, s.id); used.add(s.id); }
     for (const s of oldSteps) {
       if (map.has(s.id)) continue;
-      const m = newFlow.steps.find(x => !used.has(x.id) && x.name === s.name);
+      const m = newFlow.steps.find(x => !used.has(x.id) && (x.name === s.name && x.action === s.action));
       if (m) { map.set(s.id, m.id); used.add(m.id); }
     }
     for (const mk of oldMarks) {
@@ -680,7 +680,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!await v2On(c.project)) throw off();
     const definition = await workflowRead(c.project);
     if (body?.revision !== definition.revision) throw new ApiError(409, 'REVISION_CONFLICT', `只能換到目前的流程版本 v${definition.revision}`);
-    // PLAT-621：給 flowId＝換成清單裡任何一條；沒給照舊（類型對到的那條）
+    // 給 flowId＝換成清單裡任何一條；沒給照舊（類型對到的那條）
     const flow = definition.mode !== 'configured' ? null : body.flowId != null ? definition.flows.find(f => f.id === body.flowId) : flowFor(definition, c, await except(c.seq));
     if (!hasV2(flow)) throw invalid(body.flowId != null ? 'flowId 要是目前清單裡有新版步驟的流程' : '這張卡現在對到的流程沒有新版步驟');
     const from = body.fromStepId ?? flow.steps[0]?.id;
@@ -692,7 +692,22 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     ctx?.mark?.('flow-version-read');
     const idMap = old ? mapOldStepIds(oldFlow, oldMarks, flow) : new Map();
     const newById = new Map(flow.steps.map(s => [s.id, s]));
-    const range = [from, ...descendants(flow, from)];
+    const upgrading = !!old && (old.revision !== definition.revision || old.flow_id !== flow.id);
+    const preserved = new Set();
+    if (upgrading) {
+      const oldById = new Map((oldFlow?.steps || []).map(s => [s.id, s]));
+      const settings = ({ id, name, dependsOn, ...step }) => JSON.stringify(step);
+      for (const [oid, nid] of idMap) {
+        const previous = oldById.get(oid), next = newById.get(nid);
+        // Retain existing evidence only for equivalent requirements. Protected actions
+        // in the restarted range must still use the normal approval checks.
+        if (previous && !PROTECT_ACTIONS.has(next.action) && settings(previous) === settings(next)) {
+          preserved.add(nid);
+        }
+      }
+    }
+    const range = [from, ...descendants(flow, from)].filter(id => !preserved.has(id));
+    const retainedNames = [...preserved].map(id => newById.get(id).name);
     const at = nowIso();
     const stmts = [
       ['INSERT INTO card_flows (card_seq, flow_id, revision, snapshot, from_step, set_by, at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (card_seq) DO UPDATE SET flow_id = excluded.flow_id, revision = excluded.revision, snapshot = excluded.snapshot, from_step = excluded.from_step, set_by = excluded.set_by, at = excluded.at',
@@ -731,14 +746,14 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     }
     stmts.push(
       ['INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-        [c.seq, from, null, 'version', null, JSON.stringify({ from: old?.revision ?? null, to: definition.revision, fromStepId: from, range }), null, me.id, at]],
-      ['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, '網頁', `流程版本 ${old ? 'v' + old.revision : '（沒鎖）'} → v${definition.revision}${old && old.flow_id !== flow.id ? `，換流程「${oldFlow?.name || '已刪除'}」→「${flow.name}」` : ''}，從「${target.name}」重走`.slice(0, 500)]],
+        [c.seq, from, null, 'version', null, JSON.stringify({ from: old?.revision ?? null, to: definition.revision, fromStepId: from, range, ...(retainedNames.length ? { preserved: [...preserved] } : {}) }), null, me.id, at]],
+      ['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, '網頁', `流程版本 ${old ? 'v' + old.revision : '（沒鎖）'} → v${definition.revision}${old && old.flow_id !== flow.id ? `，換流程「${oldFlow?.name || '已刪除'}」→「${flow.name}」` : ''}，從「${target.name}」重走${retainedNames.length ? ` 保留：${retainedNames.join('、')}` : ''}`.slice(0, 500)]],
     );
     await db.batch(stmts);
     // 前面若有新版新增或尚未完成的步驟，補上跳過／決策預設值，確保選的 fromStepId 成為目前步驟
     const ancIds = ancestorsOf(flow, from);
     let loaded = null;
-    if (ancIds.size) {
+    if (ancIds.size && !upgrading) {
       loaded = await approvals.loadFlow(c, ctx);
       const now = await approvals.cardWorkflow(c, ctx, loaded, me);
       const stMap = new Map(now.steps.map(s => [s.stepId, s]));
@@ -765,7 +780,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me, loaded);
   });
 
-  // PLAT-576 人工介入：暫停／繼續（限人類專案負責人；暫停必填原因，不改步驟狀態、不往下推進）
+  // 人工介入：暫停／繼續（限人類專案負責人；暫停必填原因，不改步驟狀態、不往下推進）
   route('POST', '/api/cards/:id/flow-pause', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -911,7 +926,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return w;
   }
 
-  // PLAT-576 人工介入：跳到某一步（限人類專案負責人；保護動作不可當目的地也不可跨越；往前可跨決策點）
+  // 人工介入：跳到某一步（限人類專案負責人；保護動作不可當目的地也不可跨越；往前可跨決策點）
   route('POST', '/api/cards/:id/flow-jump', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -1029,7 +1044,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const cond = now.steps.find(s => s.stepId === stepId)?.conditions?.find(x => x.type === 'review');
     if (!cond || cond.state === 'escalated') return null;
     const r = await rejectAndBack(ctx, me, c, loaded, step, cond, reason, [authorId]);
-    await approvals.syncFlow(c.seq, ctx); // PLAT-566
+    await approvals.syncFlow(c.seq, ctx);
     return { text: r.escalated ? '退回超過上限，已找人決定' : `流程退回到「${loaded.flow.steps.find(s => s.id === r.back.to)?.name || r.back.to}」（第 ${r.round} 次）` };
   }
 
@@ -1060,7 +1075,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
         if (actor) { await gates(c, loaded, view.steps, actor, ctx); n++; }
       } catch (e) { console.error('flow judge timeout failed:', c.seq, e.message); }
     }
-    // PLAT-596：AI 直接選等太久就改請人（通知借卡片負責人的名義，不能是收件人自己）
+    // AI 直接選等太久就改請人（通知借卡片負責人的名義，不能是收件人自己）
     for (const c of await db.all(`SELECT c.* FROM card_flows f JOIN cards c ON c.seq = f.card_seq WHERE c.project IN (${on.map(() => '?').join(',')}) AND c.status IN ${OPEN} AND f.snapshot LIKE '%"ai":{%' ORDER BY c.seq DESC LIMIT 200`, ...on)) {
       try {
         const loaded = await approvals.loadFlow(c, {});
@@ -1137,6 +1152,6 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     }
     return { items };
   });
-  const qa = registerFlowQa({ route, db, approvals, after, v2Projects, ready, cardOf, stepOf, log, managers, key, projectsOf, projectName, peopleMap, assertWritable, createMessage, ApiError, invalid, readJson, nowIso }); // PLAT-546
+  const qa = registerFlowQa({ route, db, approvals, after, v2Projects, ready, cardOf, stepOf, log, managers, key, projectsOf, projectName, peopleMap, assertWritable, createMessage, ApiError, invalid, readJson, nowIso });
   return { createFlowLock, manualFlowStatus, after, reviewed, remindTimeouts, remindQa: qa.remind };
 }

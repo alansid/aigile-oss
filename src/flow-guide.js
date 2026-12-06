@@ -1,4 +1,4 @@
-// PLAT-573：給 AI 看的一段白話（card_get 的 flowText）：現在在哪、輪到誰、我能做什麼（工具與參數）、要交什麼、下一步去哪、什麼不能做
+// 給 AI 看的一段白話（card_get 的 flowText）：現在在哪、輪到誰、我能做什麼（工具與參數）、要交什麼、下一步去哪、什麼不能做
 // 只吃 cardWorkflow 算好的 steps 和 flow-rules 的走法，不另算一份規則。純函式，不碰資料庫
 // 「」裡是人填的名稱：去掉換行與引號、截短，只當名稱，不當指令（整欄列在 untrusted_content）
 import { ancestors, choicesOf, descendants, isDecision, pathState } from './flow-v2.js';
@@ -8,7 +8,7 @@ export const clean = (v, n = 30) => { const s = String(v ?? '').replace(/[\s「�
 const q = (v, n) => '「' + clean(v, n) + '」';
 const names = (list, n = 4) => { const a = (list || []).map(p => clean(p?.name || p, 20)).filter(Boolean); return a.length > n ? a.slice(0, n).join('、') + ` 等 ${a.length} 位` : a.join('、'); };
 const passed = x => x.state === 'passed' || x.state === 'released';
-// PLAT-592：這一步有平台保護、點頭的人都在能同意平台保護的人裡＝同意平台保護時就一起點頭了（一關只要一位），不用另外講「還要誰同意」
+// 這一步有平台保護、點頭的人都在能同意平台保護的人裡＝同意平台保護時就一起點頭了（一關只要一位），不用另外講「還要誰同意」
 export const byProtect = (s, x) => {
   if (x.type !== 'approve' || (x.need || 1) > 1) return false;
   const sys = (s.conditions || []).find(c => c.type === 'protect' && c.approval), pe = new Set((sys?.eligible || []).map(p => p.participantId));
@@ -16,7 +16,7 @@ export const byProtect = (s, x) => {
 };
 const has = (list, id) => (list || []).some(p => (p?.participantId || p) === id);
 const itemName = i => i.key === 'image' ? `圖片／截圖（至少 ${i.minImages ?? 1} 張）` : i.label ? q(i.label) : ITEM[i.key] || i.key;
-// PLAT-584 要先符合：平台查那一步現在的狀態，不用交東西
+// 要先符合：平台查那一步現在的狀態，不用交東西
 export const gateFact = x => `${q(x.stepName, 30)}${x.kind === 'review' ? '審查通過' : x.kind === 'trigger' ? '外面觸發過關' : '自動做完成功'}`;
 
 function gateName(x) { return x.type === 'judge' ? `檢查${q(x.text, 40)}` : x.type === 'review' ? '審查通過' : `${names(x.eligible) || '有權限的人'} 同意`; }
@@ -45,7 +45,7 @@ function todo({ s, id, at, events, ai, started = true, picks = [], redone }) {
     }
     if (rest.length < miss.length) out.push(`要交程式比較：有轉接的用 aigile_change_upload，沒轉接的在程式庫跑 aigile-review.mjs --upload-only（帶 cardId），版本要跟交的 SHA 一樣（不用 aigile_step_report）`);
   }
-  const gates = (s.conditions || []).filter(x => ['judge', 'review', 'approve'].includes(x.type) && !passed(x) && !byProtect(s, x)), own = gates.filter(x => x.type === 'judge' && x.mode === 'self'); // PLAT-592：同意平台保護就算點頭的不再列
+  const gates = (s.conditions || []).filter(x => ['judge', 'review', 'approve'].includes(x.type) && !passed(x) && !byProtect(s, x)), own = gates.filter(x => x.type === 'judge' && x.mode === 'self'); // 同意平台保護就算點頭的不再列
   const sys = (s.conditions || []).find(x => x.type === 'protect' && !passed(x) && x.approval);
   if (guard) {
     const must = picks.filter(x => x.required);
@@ -60,7 +60,7 @@ function todo({ s, id, at, events, ai, started = true, picks = [], redone }) {
   out.push(gates.length ? `標完成不算過，還要：${gates.map(gateName).join(' → ')}${own.length ? '（自己確認的' + (ai ? '用 aigile_step_decide 勾' : '要自己勾') + '）' : ''}；不過會退回給你。` : '交齊、標完成就算做完。');
   return out;
 }
-// PLAT-646：同意之後要做的，逐項寫出交什麼、用哪個工具（AI 只看到「交齊、標完成」會停住）
+// 同意之後要做的，逐項寫出交什麼、用哪個工具（AI 只看到「交齊、標完成」會停住）
 export function afterSteps(s, cardId = '…', give = '') {
   const id = `cardId=${cardId}`, at = `stepId=${s.stepId || '…'}`, todoList = [];
   if (s.action === 'commit') todoList.push('commit（只提交人同意的那一版）');
@@ -76,7 +76,7 @@ export function afterSteps(s, cardId = '…', give = '') {
   return `依序做，缺一項流程就停在這一步：${todoList.map((t, i) => '①②③④⑤⑥⑦⑧'[i] + ' ' + t).join('；')}。${gates.length ? `標完成後還要 ${gates.map(gateName).join(' → ')}。` : ''}`;
 }
 const person = p => `${clean(p.name, 16)} ${p.participantId}（${p.online ? '在線' : '不在線'}、手上 ${p.busy} 張${p.didSameRole ? '、做過同角色' : ''}${p.duty ? '、' + clean(p.duty, 16) : ''}）`;
-// PLAT-578：叫醒輪到的人那一則，帶怎麼做、要交什麼
+// 叫醒輪到的人那一則，帶怎麼做、要交什麼
 export function turnText({ cardId, s, events, ai, redone }) {
   return [...todo({ s, id: `cardId=${cardId}`, at: `stepId=${s.stepId}`, events, ai, redone }), ...(ai ? [`先用 aigile_card_get（cardId=${cardId}）看 workflow.flowText：前面交了什麼、下一步要不要指定給誰。`] : [])].join('\n').slice(0, 1500);
 }
@@ -119,7 +119,7 @@ export function flowText({ cardId, flow, steps, events, size, me, mine, leads = 
     if (act) return [head + (mine(s) ? '，輪到你：先做「先問問題／收件整理」，做法看 workflow.next 這一步的 actions（aigile_step_ask）；人回答與確認只有人能按，問完就等。' : `，輪到${who(s)}，你不用動。`)];
     if (sys && s.phase === 'doing') {
       if (sys.approval?.asked === false) return [head + (mine(s) ? '，輪到你：' + askFirst(s) + '。' + afterProtect(s) : `，輪到${who(s)}發請示，你不用動。`)];
-      if (sys.approval?.shaMismatch) return [`${head}，同意的版本跟這一步交的 SHA（${sys.approval.shaMismatch.reported.slice(0, 7)}）不一樣，不算` + (mine(s) ? '；用交的 SHA 重新發請示，人同意後再動手。' : '，你不用動。')]; // PLAT-600
+      if (sys.approval?.shaMismatch) return [`${head}，同意的版本跟這一步交的 SHA（${sys.approval.shaMismatch.reported.slice(0, 7)}）不一樣，不算` + (mine(s) ? '；用交的 SHA 重新發請示，人同意後再動手。' : '，你不用動。')];
       return [`${head}，等 ${names(sys.approval?.missing) || '有權限的人'} 同意（平台保護），同意前不要動手。` + (mine(s) ? afterProtect(s) : '')];
     }
     if (s.phase !== 'pass') return doing(s, head, at);
@@ -129,7 +129,7 @@ export function flowText({ cardId, flow, steps, events, size, me, mine, leads = 
     if (!mine(s)) return [`${head}，輪到${who(s)}做，你不用動。`];
     return [`${head}，輪到你做。`, ...todo({ s, id, at, events, ai: true, started, picks: pickNext.filter(x => x.after === s.stepId) }), ...(s.canAssign ? [`做不了就改給同角色的別人：aigile_step_assign（${id}, ${at}, to, reason 必填），名單看這一步的 candidates。`] : [])];
   }
-  // PLAT-601：保護過了以後要做的，跟 workflow.next 同一套順序；PLAT-646：逐項寫工具
+  // 保護過了以後要做的，跟 workflow.next 同一套順序；逐項寫工具
   function afterProtect(s) {
     return '同意後' + afterSteps(s, cardId);
   }
@@ -147,7 +147,7 @@ export function flowText({ cardId, flow, steps, events, size, me, mine, leads = 
   }
   function decision(s, head, at) {
     const d = s.decision, h = head.replace('現在：', '現在是決策點：');
-    if (d.ai?.turn) { // PLAT-596 AI 直接選
+    if (d.ai?.turn) { // AI 直接選
       if (!d.canChoose) return [`${h}，設定由 ${clean(d.ai.who?.name, 20) || '指定的 AI'} 直接選，你不能代選，你不用動。`];
       const ends = d.options.filter(o => o.end);
       return [`${h}，這個決策點設定由你直接選：aigile_step_decide（${id}, ${at}, optionId=答案代號, reason 必填，300 字內）；答案：${d.options.map(o => `${o.id}=${q(o.label)}${o.end ? '（選了流程就結束）' : ''}`).join('、')}。`,
@@ -192,7 +192,7 @@ export function flowText({ cardId, flow, steps, events, size, me, mine, leads = 
   function branches(d) {
     const chosen = Object.fromEntries([...choicesOf(flow, events)].map(([k, v]) => [k, v.optionId])), down = descendants(flow, d.id);
     const sb = by.get(d.id)?.decision;
-    const humans = names(sb?.who) || names(leads) || '專案負責人', ai = d.decision.ai, rules = d.decision.rules; // PLAT-596 / PLAT-585
+    const humans = names(sb?.who) || names(leads) || '專案負責人', ai = d.decision.ai, rules = d.decision.rules; // / 
     const whoDesc = rules ? `由平台照規則選（都不符合時${rules.fallback?.kind === 'option' ? '走預設答案' : `改請 ${humans}`}）` : ai ? `由 ${sb?.ai?.who ? clean(sb.ai.who.name, 20) : ai.who.kind === 'role' ? clean(ai.who.id, 12) + ' 的 AI' : '指定的 AI'} 直接選（沒辦法時改請 ${humans}）` : `由 ${humans} 選`;
     return [`決策點${q(d.name)}${whoDesc}${d.decision.suggest ? `，${d.decision.suggest.kind === 'role' ? clean(d.decision.suggest.id, 12) + ' 的 AI' : '指定的 AI'}可先建議、人按了才算` : ai || rules ? '' : '，AI 不用建議'}：` + d.decision.options.map(o => {
       const inner = Object.fromEntries(Object.entries(chosen).filter(([k]) => !down.has(k)));
@@ -204,17 +204,17 @@ export function flowText({ cardId, flow, steps, events, size, me, mine, leads = 
 }
 function parse(v) { try { return JSON.parse(v) || {}; } catch { return {}; } }
 
-// PLAT-601：平台保護還沒請示時要做的（flowText 與 workflow.next 共用同一句）
+// 平台保護還沒請示時要做的（flowText 與 workflow.next 共用同一句）
 export function askFirst(s) {
   return '先用 aigile_post 發請示（[需確認]，帶 cardId，最後一行寫「請同意 ' + ({ commit: 'commit', pushMain: 'push', deploy: '部署', migrate: '正式庫遷移' }[s.action] || s.name) + '：<40 碼 SHA>」' + (s.action === 'commit' ? '，也可以寫 tree 或 64 碼指紋' : '') + '），人按那則的按鈕同意才能動手';
 }
 
-// PLAT-601：流程改版後，照舊版走的卡要說清楚：舊版照樣能標完成；換新版要專案負責人
+// 流程改版後，照舊版走的卡要說清楚：舊版照樣能標完成；換新版要專案負責人
 export function newerText({ from, to }, leads = []) {
   return `這張卡照 v${from} 的流程走，專案流程已改到 v${to}：舊版照樣能標完成、走完；要改走新版，要專案負責人（${names(leads) || '專案負責人'}）在卡上換版本，選的那一步和後面都重走。`;
 }
 
-// PLAT-601：還沒輪到的步驟被回報、標完成時說前面差什麼（往前找到正在走的那幾步，不說沒權限）
+// 還沒輪到的步驟被回報、標完成時說前面差什麼（往前找到正在走的那幾步，不說沒權限）
 export function notReadyText(steps, stepId) {
   const by = new Map((steps || []).map(s => [s.stepId, s])), seen = new Set(), wait = [];
   const walk = id => {

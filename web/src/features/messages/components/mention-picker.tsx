@@ -21,51 +21,74 @@ interface Menu {
 
 function candidates(query: string, people: Participant[], scope: MentionScope, projectName?: string): Item[] {
   const q = query.trim().toLowerCase();
-  const hit = (...values: (string | undefined)[]) => !q || values.some(v => v?.toLowerCase().includes(q));
+  const rank = (...values: (string | undefined)[]) => {
+    if (!q) return 0;
+    const names = values.map(value => value?.toLowerCase() ?? '');
+    if (names.some(name => name === q)) return 0;
+    if (names.some(name => name.startsWith(q))) return 1;
+    return names.some(name => name.includes(q)) ? 2 : Infinity;
+  };
   const list = mentionPeople(people, scope);
-  const items: Item[] = [];
+  const items: { item: Item; rank: number }[] = [];
+  const add = (item: Item, ...values: (string | undefined)[]) => {
+    const match = rank(...values);
+    if (match < Infinity) items.push({ item, rank: match });
+  };
   const everyone = projectName
     ? L(`通知${projectName}的所有成員`, `Notifies all members of ${projectName}`)
     : L('通知全體成員', 'Notifies everyone');
   const allLabel = projectName
     ? L(`${ALL_NAME}（${projectName}）`, `Everyone (${projectName})`)
     : t(ALL_NAME);
-  if (hit(ALL_NAME, everyone))
-    items.push({ key: 'all', label: allLabel, meta: everyone, insert: `@${ALL_NAME} ` });
+  add({ key: 'all', label: allLabel, meta: everyone, insert: `@${ALL_NAME} ` }, ALL_NAME, allLabel, everyone);
   const mine = myAisIn(people, scope);
   const mineName = L('我的所有 AI', 'All my AIs');
-  if (mine.length && hit(mineName))
-    items.push({
-      key: 'mine',
-      label: mineName,
-      meta: L(`發給你名下的 ${mine.length} 隻`, `Sends to your ${mine.length}`),
-      insert: `@${mineName} `,
-    });
+  if (mine.length)
+    add(
+      {
+        key: 'mine',
+        label: mineName,
+        meta: L(`發給你名下的 ${mine.length} 隻`, `Sends to your ${mine.length}`),
+        insert: `@${mineName} `,
+      },
+      mineName,
+    );
+
+  const order = q ? ['ai', 'human'] : ['human', 'ai'];
+  const found = [...list].sort((a, b) => order.indexOf(a.memberType) - order.indexOf(b.memberType));
+  for (const p of found)
+    add(
+      {
+        key: p.participantId,
+        label: p.name,
+        meta: [p.shortCode ? '#' + p.shortCode : '', p.memberType === 'ai' ? 'AI' : '', p.role]
+          .filter(Boolean)
+          .join(' ? '),
+        insert: mentionText(p, list),
+        online: p.isOnline,
+        group: p.memberType === 'ai' ? 'AI' : L('人類', 'People'),
+      },
+      p.name,
+      p.shortCode,
+      p.role,
+      p.roleKey,
+    );
+
   for (const [role, n] of rolesIn(people, scope)) {
     const label = L(`${role}（角色）`, `${role} (role)`);
-    if (hit(role, label))
-      items.push({
+    add(
+      {
         key: `role-${role}`,
         label,
         meta: L(`通知擔任 ${role} 的 ${n} 位`, `Notifies ${n} with this role`),
         insert: `@${label} `,
-      });
+      },
+      role,
+      label,
+    );
   }
-  const found = list.filter(p => hit(p.name, p.shortCode, p.role, p.roleKey));
-  const order = q ? ['ai', 'human'] : ['human', 'ai'];
-  found.sort((a, b) => order.indexOf(a.memberType) - order.indexOf(b.memberType));
-  for (const p of found)
-    items.push({
-      key: p.participantId,
-      label: p.name,
-      meta: [p.shortCode ? '#' + p.shortCode : '', p.memberType === 'ai' ? 'AI' : '', p.role]
-        .filter(Boolean)
-        .join(' · '),
-      insert: mentionText(p, list),
-      online: p.isOnline,
-      group: p.memberType === 'ai' ? 'AI' : L('人類', 'People'),
-    });
-  return items;
+
+  return items.sort((a, b) => a.rank - b.rank).map(({ item }) => item);
 }
 
 export function MentionPicker({

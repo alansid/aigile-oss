@@ -94,5 +94,5 @@ try {
   assert.equal((await call(author,choice,'POST',{resolution:'accept'})).status,200);
   assert.equal((await call(author,path)).body.fields.find(r => r.field==='skills').value,'new');
   assert.ok((await call(author,choice,'POST',{resolution:'reject'})).status >= 400);
-  console.log('PLAT-487 access, notification, summary and suggestion checks passed');
+  console.log('Member intro access, notification, summary and suggestion checks passed');
 } finally { db.close(); }

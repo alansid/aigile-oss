@@ -24,6 +24,68 @@ import {
 import type { MsgItem } from '../types';
 import { cardKeyIn } from '../../../shared/auth-reply/review-commit';
 import { ChangeLink } from '../../../shared/ui/change-link';
+import { store, TOKEN_KEY, workspaceHeaders } from '../../../shared/auth/store';
+
+/** 專案文件要帶登入才下載得到：取 blob 顯示；失敗時顯示檔名，不顯示破圖 */
+function authFetch(url: string) {
+  const token = store.get(TOKEN_KEY);
+  return fetch(url, {
+    headers: { ...workspaceHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+}
+
+function DocImage({ src, name, className }: { src?: string; name: string; className?: string }) {
+  const [state, setState] = useState<{ src?: string; url: string; failed: boolean }>({
+    src,
+    url: '',
+    failed: !src,
+  });
+  if (state.src !== src) setState({ src, url: '', failed: !src });
+  useEffect(() => {
+    if (!src) return;
+    let active = true;
+    let created = '';
+    authFetch(src)
+      .then(res => (res.ok ? res.blob() : null))
+      .then(blob => {
+        if (!active) return;
+        if (!blob) {
+          setState(s => ({ ...s, failed: true }));
+          return;
+        }
+        created = URL.createObjectURL(blob);
+        setState(s => ({ ...s, url: created }));
+      })
+      .catch(() => {
+        if (active) setState(s => ({ ...s, failed: true }));
+      });
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [src]);
+  if (state.failed) return <span className="doc-img-name">{name}</span>;
+  if (!state.url) return <span className="doc-img-loading" aria-hidden="true" />;
+  return <img className={className} alt={name} src={state.url} />;
+}
+
+async function downloadDoc(url: string | undefined, name: string) {
+  if (!url) return;
+  try {
+    const res = await authFetch(url);
+    if (!res.ok) throw new Error(String(res.status));
+    const blobUrl = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+  } catch {
+    toast(L('下載失敗', 'Download failed'));
+  }
+}
 
 // AI 發的送審原文，比對用，不翻譯
 const REVIEW_MSG = /請你審查|審查：通過/; /* i18n-ok：比對訊息原文 */
@@ -140,7 +202,17 @@ export function MsgItemRow({
     return (
       <article className="msg" id={`msg-${msg.messageId}`}>
         <p className="muted">{L('這則訊息已刪除', 'This message was deleted')}</p>
-        <RecoveryButton msg={msg} meType={meType} busy={busy} onRun={deleteOrRestore} onMutated={onMutated} />
+        <div className="msg-foot">
+          <div className="msg-foot-right">
+            <RecoveryButton
+              msg={msg}
+              meType={meType}
+              busy={busy}
+              onRun={deleteOrRestore}
+              onMutated={onMutated}
+            />
+          </div>
+        </div>
       </article>
     );
   }
@@ -158,18 +230,14 @@ export function MsgItemRow({
   );
   if (msg.cardId && !cards.includes(msg.cardId)) cards.unshift(msg.cardId);
 
-  const allFiles = [...(msg.files ?? []), ...(msg.file ? [msg.file] : [])];
+  // 伺服器多檔時 file＝第一個、files＝全部：用 fileId 去重，不然第一個檔會出現兩次
+  const allFiles = [...(msg.files ?? []), ...(msg.file ? [msg.file] : [])].filter(
+    (f, i, all) => all.findIndex(x => x.fileId === f.fileId) === i,
+  );
   const rawBody = cardIdInGroup ? stripCardKey(msg.text ?? '', cardIdInGroup) : (msg.text ?? '');
   // 名字旁已經有標籤，內文不重寫（舊版 textHtml／groupMsgHtml）
   const untagged = tag ? rawBody.replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '') : rawBody;
   const displayBody = hasOptionButtons(msg) ? stripOptions(untagged) : untagged;
-  // 底下有授權列、選項或回覆時，滑過才出現的操作列會蓋住按鈕，不用浮動版（舊版 acts-only 同條件）
-  const hasAuthBelow =
-    replies.length > 0 ||
-    !!decisionCard ||
-    hasOptionButtons(msg) ||
-    !!msg.replyFrom?.length ||
-    /^\s*\[需確認\]|請同意/.test(msg.text ?? '');
 
   const isMine = msg.author?.participantId === meId;
   // AI 的訊息收成結論＋細節（舊版 aiTextHtml）；需確認、受阻不收
@@ -356,7 +424,7 @@ export function MsgItemRow({
                     }
                     onClick={() => setViewerIdx(i)}
                   >
-                    <img alt="" src={d.downloadUrl} />
+                    <DocImage src={d.downloadUrl} name={d.name} />
                   </button>
                 ))}
               </div>
@@ -364,14 +432,14 @@ export function MsgItemRow({
             {docOthers.length > 0 && (
               <div className="doc-refs">
                 {docOthers.map((d, i) => (
-                  <a
+                  <button
                     key={d.docId || `${d.name}-${i}`}
+                    type="button"
                     className="btn small doc-ref"
-                    href={d.downloadUrl}
-                    download={d.name}
+                    onClick={() => void downloadDoc(d.downloadUrl, d.name)}
                   >
                     📄 <span className="doc-ref-name">{d.name}</span>
-                  </a>
+                  </button>
                 ))}
               </div>
             )}
@@ -382,76 +450,6 @@ export function MsgItemRow({
             )}
           </div>
         ))}
-
-      {(onCollapse || longText || !(slimMode && authorPerson.memberType === 'human')) && (
-        <div
-          className={`msg-foot${
-            !onCollapse && !longText && !hasAuthBelow && (cardIdInGroup || cards.length === 0)
-              ? ' acts-only'
-              : ''
-          }`}
-        >
-          {longText && !onCollapse && (
-            <button
-              type="button"
-              className="link more"
-              aria-expanded={textExpanded}
-              onClick={() => setTextExpanded(expanded => !expanded)}
-            >
-              {textExpanded ? L('收合', 'Collapse') : L('展開全文', 'Show full text')}
-            </button>
-          )}
-          {onCollapse && (
-            <button type="button" className="link more" data-fold={msg.messageId} onClick={onCollapse}>
-              {L('收合 ▴', 'Collapse ▴')}
-            </button>
-          )}
-          {!(slimMode && authorPerson.memberType === 'human') && (
-            <>
-              <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
-                {L('回覆', 'Reply')}
-              </button>
-              <button type="button" className="btn small reply-btn newcard" onClick={() => onNewCard(msg)}>
-                {L('＋ 建卡', '+ Card')}
-              </button>
-              <RecoveryButton
-                msg={msg}
-                meType={meType}
-                busy={busy}
-                onRun={deleteOrRestore}
-                onMutated={onMutated}
-              />
-            </>
-          )}
-        </div>
-      )}
-
-      {viewerIdx !== null && docImgs[viewerIdx] && (
-        <div className="viewer" role="dialog" aria-modal="true" onClick={() => setViewerIdx(null)}>
-          <div className="vw-bar" onClick={e => e.stopPropagation()}>
-            <span className="vw-title">
-              {viewerIdx + 1} / {docImgs.length} · {docImgs[viewerIdx]!.name} · {authorPerson.name}
-            </span>
-            <a
-              className="btn small"
-              data-vw="dl"
-              href={docImgs[viewerIdx]!.downloadUrl}
-              download={docImgs[viewerIdx]!.name}
-            >
-              ⬇ {L('下載', 'Download')}
-            </a>
-            <button type="button" className="btn small" onClick={() => setViewerIdx(null)}>
-              ✕
-            </button>
-          </div>
-          <img
-            className="vw-img"
-            src={docImgs[viewerIdx]!.downloadUrl}
-            alt={docImgs[viewerIdx]!.name}
-            onClick={e => e.stopPropagation()}
-          />
-        </div>
-      )}
 
       {/* 送審與審查通過的訊息：附比較畫面入口（內文是 AI 發的原文） */}
       {onReviewChanges && REVIEW_MSG.test(msg.text ?? '') && cardKeyIn(msg.text ?? '') && (
@@ -468,6 +466,83 @@ export function MsgItemRow({
         decisionCard={decisionCard}
         onOpenCard={onOpenCard}
       />
+
+      {(onCollapse || longText || !(slimMode && authorPerson.memberType === 'human')) && (
+        <div className="msg-foot">
+          <div className="msg-foot-left">
+            {longText && !onCollapse && (
+              <button
+                type="button"
+                className="link more"
+                aria-expanded={textExpanded}
+                onClick={() => setTextExpanded(expanded => !expanded)}
+              >
+                {textExpanded ? L('收合', 'Collapse') : L('展開全文', 'Show full text')}
+              </button>
+            )}
+            {onCollapse && (
+              <button type="button" className="link more" data-fold={msg.messageId} onClick={onCollapse}>
+                {L('收合 ▴', 'Collapse ▴')}
+              </button>
+            )}
+            {!(slimMode && authorPerson.memberType === 'human') && (
+              <>
+                <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
+                  <span className="msg-act-ico" aria-hidden="true">
+                    ↩
+                  </span>
+                  {L('回覆', 'Reply')}
+                </button>
+                <button type="button" className="btn small reply-btn newcard" onClick={() => onNewCard(msg)}>
+                  <span className="msg-act-ico" aria-hidden="true">
+                    ⊞
+                  </span>
+                  {L('建卡', 'Card')}
+                </button>
+              </>
+            )}
+          </div>
+          {!(slimMode && authorPerson.memberType === 'human') && (
+            <div className="msg-foot-right">
+              <RecoveryButton
+                msg={msg}
+                meType={meType}
+                busy={busy}
+                onRun={deleteOrRestore}
+                onMutated={onMutated}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {viewerIdx !== null && docImgs[viewerIdx] && (
+        <div className="viewer" role="dialog" aria-modal="true" onClick={() => setViewerIdx(null)}>
+          <div className="vw-bar" onClick={e => e.stopPropagation()}>
+            <span className="vw-title">
+              {viewerIdx + 1} / {docImgs.length} · {docImgs[viewerIdx]!.name} · {authorPerson.name}
+            </span>
+            <button
+              type="button"
+              className="btn small"
+              data-vw="dl"
+              onClick={() => void downloadDoc(docImgs[viewerIdx]!.downloadUrl, docImgs[viewerIdx]!.name)}
+            >
+              ⬇ {L('下載', 'Download')}
+            </button>
+            <button type="button" className="btn small" onClick={() => setViewerIdx(null)}>
+              ✕
+            </button>
+          </div>
+          <div className="vw-stage" onClick={e => e.stopPropagation()}>
+            <DocImage
+              className="vw-img"
+              src={docImgs[viewerIdx]!.downloadUrl}
+              name={docImgs[viewerIdx]!.name}
+            />
+          </div>
+        </div>
+      )}
     </article>
   );
 }

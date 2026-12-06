@@ -100,9 +100,6 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
           {t('個人設定')}
           <span className="muted small">{t('裝置、登入碼')}</span>
         </Item>
-        <Item av="workspaces" onSelect={() => setShowWorkspaces(true)}>
-          {L('工作區', 'Workspaces')}
-        </Item>
         <Item icon="🤖" testid="menu-myai" av="myai" onSelect={() => route.goTop('myai')}>
           {t('我的 AI')}
           {myAiCount != null && <span className="av-n">{myAiCount}</span>}
@@ -122,6 +119,9 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
         <div className="av-group" aria-hidden="true">
           {t('平台')}
         </div>
+        <Item icon="🏢" av="workspaces" onSelect={() => setShowWorkspaces(true)}>
+          {L('工作區', 'Workspaces')}
+        </Item>
         <Item icon="📜" onSelect={() => route.goTop('releases')}>
           {t('版本紀錄')}
           <span className="muted small">v{version}</span>

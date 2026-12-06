@@ -6,7 +6,7 @@
   try { performance.mark('aigile:app-js'); } catch {}
   const bootMark = name => { if (name in BOOT.marks) return; BOOT.marks[name] = performance.now(); try { performance.mark('aigile:' + name); } catch {} };
   const $ = sel => document.querySelector(sel);
-  const APP_VERSION = '1.0.10'; // 要跟 package.json 一樣（version-test 會檢查）
+  const APP_VERSION = '1.0.11'; // 要跟 package.json 一樣（version-test 會檢查）
   const TOKEN_KEY = 'aigile-switch-token';
   const THEME_KEY = 'aigile-switch-theme';
   const FILTER_KEY = 'aigile-switch-only-mine';
@@ -1404,7 +1404,7 @@
           return `<button type="button" class="sha" data-sha="${h}" title="${h}（點一下複製）">${h.slice(0, 7)}</button>`;
         })
         .replace(CARD_REF_G, m => (isCardRef(m) ? capsuleHtml(m) : m))
-        .replace(/(^|[\s。，：:])(?:請開：)?\/ask\/(q_\d+)\b/g, (_, a, id) => `${a}<a href="/ask/${id}" data-flow-qa="${id}">${uiTxt('打開', 'Open')}</a>`)).join(''); // 回答頁
+        .replace(/(^|[\s。，：:])(?:請開(?:回答頁)?：)?\/ask\/(q_\d+)\b/g, (_, a, id) => `${a}<a href="/ask/${id}" data-flow-qa="${id}">${uiTxt('打開', 'Open')}</a>`)).join(''); // 回答頁
   }
   // 訊息內的卡號轉成膠囊：卡號＋狀態文字（不只靠顏色）；清單載入後找不到的卡號灰字不可點
   // 卡號一律是專案卡號（cardId＝MAIN-12）；舊訊息裡的 C-xxx 用卡片的 legacyId 對回專案卡號，原文不改
@@ -5825,8 +5825,8 @@
           if (change.responsibility !== null) details.push(pageText(name+' 改了你在「'+project+'」負責的事：'+(change.responsibility || '未填寫'),name+' changed what you\'re responsible for in "'+project+'": '+(change.responsibility || 'Not set')));
           preview = details.join(pageText('。',' · '));
         }
-        const askId = /\/ask\/(q_\d+)\s*$/.exec(preview)?.[1]; // 流程問答的通知，給一個「打開」
-        if (askId) preview = preview.replace(/(?:請開：)?\/ask\/q_\d+\s*$/, '');
+        const askId = /\/ask\/(q_\d+)(?=\s|$)/.exec(preview)?.[1]; // 流程問答的通知，給一個「打開」（提醒那種後面還接一行，連結不一定在最後）
+        if (askId) preview = preview.replace(/(?:請開(?:回答頁)?[：:])?\/ask\/q_\d+/, '');
         return `<div class="sugg-row fyi-row" id="fyi-${esc(n.notificationId)}"><span class="ndot" aria-hidden="true"></span>${avatar(who)}
           <button type="button" class="fyi-main" ${change ? 'data-role-project="'+esc(n.project)+'"' : ''} ${n.reasons.includes('profileIntro') ? 'data-profile-notice' : ''} data-note-goto="${esc(n.messageId)}" data-n="${esc(n.notificationId)}" aria-label="${esc(`未讀，${n.sender.name}，${fmtTime(n.createdAt)}：${preview}。查看`)}">
             <span class="fyi-top"><b data-nt="name">${esc(n.sender.name)}</b>${n.ask === false ? '<span class="apill fyi me">知會你</span>' : n.reasons.map(r => reason[r] || '').join('')}<span class="msg-time">${fmtTime(n.createdAt)}</span></span>
@@ -9172,6 +9172,17 @@
     try { return await attUpload(key, project); } finally { st.busy = false; }
   }
   const quickReqId = id => (quickState(id).requestId ||= newRequestId());
+  // [需確認] 輪到我回、但伺服器的「等人決定」清單已經沒有這則＝別處回過了（查不到、清單滿了都當沒回過）
+  async function alreadyAnswered(m) {
+    if (!/^\s*\[需確認\]/.test(m.text || '')) return false;
+    if (m.resolution) return false; // 被標「已處理（未回覆）」後重新開啟補答，不算回過
+    if (m.replyFrom?.length && !m.replyFrom.includes(meId())) return false;
+    const team = await api('/api/team-status').catch(() => null);
+    const open = team?.decisions || [];
+    if (!team || open.length >= 30 || open.some(d => d.messageId === m.messageId)) return false;
+    work.answered?.add(m.messageId);
+    return true;
+  }
   async function quickSend(id, kind, confirmed = false) {
     const m = state.byId.get(id), q = quickState(id);
     if (!m || q.busy) return;
@@ -9200,6 +9211,12 @@
     const text = textOnly ? `[回覆] ${proxy}${q.text.trim()}` : `[回覆] ${proxy}${head}${q.text.trim() ? (grants.length ? '\n' : '。') + q.text.trim() : ''}`;
     q.busy = true; q.error = ''; refreshMsg(id);
     try {
+      if (await alreadyAnswered(m)) { // 別處（訊息的「回覆」、另一個視窗）已經回過：不再多發一則
+        quickMap.delete(id); attClear('q:' + id); refreshMsg(id);
+        toast('這則你已經回覆過了，沒有再發一次');
+        await loadTeam().catch(() => {}); updateTodoBadge(); if (state.page === 'inbox' || state.page === 'hub') renderWork();
+        return;
+      }
       const fileIds = await quickFiles(id);
       const r = await postMsg({ text, requestId: quickReqId(id), replyToMessageId: id, recipientIds: [m.author.participantId], ...(fileIds ? { fileIds } : {}) });
       quickMap.delete(id); attClear('q:' + id);
@@ -15562,7 +15579,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (event.ev === 'request' && event.roundId) requests.set(event.roundId, event);
     }
     const rounds = [...requests.values()];
-    // PLAT-528：只上傳（沒送審）的比較也列進來，跟送審輪次照時間排；輪次編號只算送審
+    // 只上傳（沒送審）的比較也列進來，跟送審輪次照時間排；輪次編號只算送審
     const uploads = new Map((d.changeUploads || []).map(u => [u.roundId, { ...u, upload: true }]));
     const entries = [...rounds, ...uploads.values()].sort((a, b) => String(a.at).localeCompare(String(b.at)));
     if (!entries.length) return toast(cw('這張卡還沒有送審紀錄或上傳的比較','This card has no review rounds or uploaded comparisons yet'));
@@ -15587,11 +15604,11 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       history.replaceState(history.state, '', location.pathname + location.search + '#diff/' + encodeURIComponent(cardId) + '/' + encodeURIComponent(r.roundId));
       body.innerHTML = '<p>載入中…</p>';
       delete foot.dataset.changeAuth;
-      foot.className='modal-foot cc-readonly'; foot.textContent = ''; // PLAT-494：照新流程先 commit 再送審，不再提「沒有人請你同意 commit」
+      foot.className='modal-foot cc-readonly'; foot.textContent = ''; // 照流程先 commit 再送審，不再提「沒有人請你同意 commit」
       try {
         const { manifest } = await api('/api/cards/' + encodeURIComponent(cardId) + '/review-changes/' + encodeURIComponent(r.roundId));
         if (generation !== current || !body.isConnected) return;
-        if (r.upload) { // PLAT-528：只上傳比較：沒有審查意見，標明沒有送審
+        if (r.upload) { // 只上傳比較：沒有審查意見，標明沒有送審
           const banner = document.createElement('div');
           banner.className = 'change-banner neutral';
           banner.dataset.changeUpload = '';
@@ -15640,7 +15657,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         if (manifest) {
           const notices = [];
           if (manifest.contentExpired) notices.push(cw('已超過 30 天，只保留檔名、行數與審查紀錄。','Over 30 days old. File names, counts and review history are retained.'));
-          else if (!manifest.contentAllowed) notices.push(manifest.upload ? cw('此專案只顯示檔名與增刪行數。請在上傳的電腦查看內容。','Only file names and line counts are available. View the code on the uploading computer.') : cw('此專案只顯示檔名與增刪行數。請在送審電腦查看內容。','Only file names and line counts are available. View the code on the submitting computer.')); // PLAT-528：只上傳的版本不是送審
+          else if (!manifest.contentAllowed) notices.push(manifest.upload ? cw('此專案只顯示檔名與增刪行數。請在上傳的電腦查看內容。','Only file names and line counts are available. View the code on the uploading computer.') : cw('此專案只顯示檔名與增刪行數。請在送審電腦查看內容。','Only file names and line counts are available. View the code on the submitting computer.')); // 只上傳的版本不是送審
           if (manifest.byteLimit) notices.push(cw('這次差異超過 2 MB，部分檔案只保留檔名與行數。','The diff exceeded 2 MB. Some files have only names and line counts.'));
           const ranges = manifest.source === 'local' ? (manifest.repositories || []).filter(x => x.sha) : [];
           if (ranges.length) notices.push((manifest.upload ? cw('差異由上傳的電腦用腳本從已提交的版本算好附上：','Computed by the uploader\'s script from committed versions: ') : cw('差異由送審電腦的腳本從已提交的版本算好附上：','Computed by the submitter\'s script from committed versions: ')) +ranges.map(x => (ranges.length > 1 ? x.origin.replace(/^https:\/\/[^/]+\//, '') + ' ' : '') + (x.base ? x.base.slice(0,7) : cw('第一個提交','root')) + ' → ' + x.sha.slice(0,7)).join('；'));
@@ -16242,7 +16259,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
     const signedBy = list => (list || []).map(p => p.onBehalf ? uiTxt(`${p.name} 代 ${actorName(p.onBehalf)}`, `${p.name} on behalf of ${actorName(p.onBehalf)}`) : p.name).filter(Boolean).join('、');
     const protectOk = c => {
       if (!selectedApproval(c)) return '';
-      const sha = c.sha || '', act = PACT[s.action] || s.action; // PLAT-611：版本由伺服器算（部署可沿用推主分支交的）
+      const sha = c.sha || '', act = PACT[s.action] || s.action; // 版本由伺服器算（部署可沿用推主分支交的）
       return sha ? `<button type="button" class="btn small primary" data-act="flow-v2-papprove" data-step="${esc(s.stepId)}" data-cond="${esc(c.id)}">${esc(actionLabel(c, uiTxt('同意', 'Approve')))} ${esc(act)} <code>${esc(sha.slice(0, 7))}</code></button>`
         : `<button type="button" class="btn small" disabled title="${esc(uiTxt('做的人交了版本才能同意', 'Waiting for the version'))}">${uiTxt('同意 ', 'Approve ')}${esc(act)}${uiTxt('（還沒交版本）', ' (no version yet)')}</button>`;
     };
@@ -16389,9 +16406,9 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         reason = got[0];
       }
       path = 'judge'; body = { conditionId: condId, result: fail ? 'fail' : 'pass', ...(reason ? { reason } : {}) };
-    } else if (what === 'papprove') { path = 'protect'; body = { choice: 'approve', sha: c.sha }; // PLAT-592：卡上同意平台保護
-    } else if (what === 'withdraw') { path = 'protect'; body = { choice: 'withdraw' }; // PLAT-543
-    } else if (['pback', 'hold', 'unhold', 'pstop'].includes(what)) { // 平台保護不同意（PLAT-571）：都要寫原因
+    } else if (what === 'papprove') { path = 'protect'; body = { choice: 'approve', sha: c.sha }; // 卡上同意平台保護
+    } else if (what === 'withdraw') { path = 'protect'; body = { choice: 'withdraw' }; // 撤回同意
+    } else if (['pback', 'hold', 'unhold', 'pstop'].includes(what)) { // 平台保護不同意時都要寫原因
       const r = await why({ pback: uiTxt('退回前一步：', 'Back one step: '), hold: uiTxt('先擋著：', 'Hold: '), unhold: uiTxt('解除：', 'Release: '), pstop: uiTxt('停掉這張卡：', 'Stop this card: ') }[what], uiTxt('確定', 'OK'));
       if (!r) return;
       path = 'protect'; body = { choice: { pback: 'back', hold: 'hold', unhold: 'unhold', pstop: 'stop' }[what], reason: r[0] };
@@ -16882,7 +16899,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
           ${row(T('作者的主人','Author’s owner'), sw('notOwner', T('不能審自己 AI 寫的','Cannot review their own AI’s work'), T('多人團隊用：小明的 AI 寫的，要小華或小華的 AI 審。','For teams: work by one person’s AI is reviewed by someone else or their AI.')))}
           <p class="rv-lock">🔒 ${T('固定規則：審查者不能是作者，每個專案都一樣。','Fixed rule: the reviewer cannot be the author, in every project.')}</p>
           ${row(T('本機補傳','Local fallback'), sw('localFallback', T('允許 Git 主機找不到版本時由送審工具補傳','Let the review tool upload when the Git host cannot find the version')))}
-          ${row(T('送審附 diff','Include a diff'), sw('diffUpload', T('允許送審時附 diff 檔','Allow a diff file with review requests')))}
+          ${row(T('送審附 diff','Include a diff'), set.contentFromFlow ? contentFromFlowHtml() : sw('diffUpload', T('允許送審時附 diff 檔','Allow a diff file with review requests')))}
           ${row(T('人審通過時','When a human passes the review'), optList('humanPass', RV_HUMAN_PASS_OPTS, T('人審通過時','When a human passes the review')))}
           ${set.log?.length ? `<details class="ui-fold rv-fold rv-log" data-rv-log-fold${logOpen ? ' open' : ''}><summary><span>${T('審查紀錄','Review log')}</span><span class="muted small">${set.log.length}</span></summary><div class="rv-fold-body"><ul>${set.log.map(l => `<li>${rvTime(l.at)} · ${esc(l.byName || '')}${/^把/.test(l.text) ? ' ' : '：'}${esc(l.text)}</li>`).join('')}</ul></div></details>` : ''}` : `
         <div class="rv-grp-h">審哪些卡</div>
@@ -16926,6 +16943,14 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
         if (link) link.innerHTML = pickLinkLabel();
       }
     });
+    // 開了流程設定：能不能傳逐行內容看流程裡每個程式庫自己的「可傳程式內容」，這裡只顯示
+    function contentFromFlowHtml() {
+      const mism = set.contentFromFlow.some(r => r.allowContent !== set.contentLegacy);
+      return `<div data-rv-content-flow><p class="muted small">${T('由流程設定決定：每個程式庫各自設「可傳程式內容」，這裡不用再設。','Set per repository in the workflow settings ("Allow code content"); nothing to set here.')}</p>`
+        + `<ul class="muted small">${set.contentFromFlow.map(r => `<li>${esc(r.url)}：${r.allowContent ? T('可以傳逐行內容','line-by-line content allowed') : T('只列檔名與行數','file names and line counts only')}</li>`).join('')}</ul>`
+        + (mism ? `<p class="muted small" data-rv-content-mismatch>${esc(set.contentLegacy ? T('審查頁舊的「送審附 diff」是開，跟這裡不同；現在一律照流程設定。','The old "Include a diff" switch here is on, which differs; the workflow setting is used.') : T('審查頁舊的「送審附 diff」是關，跟這裡不同；現在一律照流程設定。','The old "Include a diff" switch here is off, which differs; the workflow setting is used.'))}</p>` : '')
+        + `<button type="button" class="link small" data-rv-to-flow>${T('到流程設定 ›','Open workflow settings ›')}</button></div>`;
+    }
     body.modal.addEventListener('click', async e => {
       if (e.target.closest('[data-rv-to-flow]')) { // 到流程看
         if (!settingsHost) closeModal();
@@ -16951,7 +16976,7 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       if (rolesIn) draft.roles = rolesIn.value.split(/[、,，\s]+/).map(s => s.trim()).filter(Boolean);
       try {
         const { log, ...all } = draft;
-        const send = flowMode ? Object.fromEntries(set.sharedKeys.map(k => [k, all[k]])) : all; // 開了流程只存共用設定
+        const send = flowMode ? Object.fromEntries(set.sharedKeys.filter(k => !(k === 'diffUpload' && set.contentFromFlow)).map(k => [k, all[k]])) : all; // 開了流程只存共用設定；能不能傳內容由流程裡的程式庫決定，不從這裡存
         await api(`/api/projects/${encodeURIComponent(pj)}/review-settings`, { method: 'PUT', body: send });
         if (settingsHost) await reloadProjectSettings(settingsHost); else closeModal();
         toast(flowMode ? T('已存審查共用設定','Shared review settings saved') : draft.cards === 'off' ? '已存：不審' : `已存：${{ code: '只有程式卡', all: '全部的卡' }[draft.cards]}要 ${draft.need} 位審查通過`);

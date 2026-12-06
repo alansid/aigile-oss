@@ -167,8 +167,8 @@ function IntroForm({ data, onLeave }: { data: IntroData; onLeave: () => void }) 
           </details>
           <p className="muted small">
             {L(
-              '所有共同專案的成員和 AI 都看得到。銀行或客戶業務的細節，請寫在「專案 ⚙ › 成員與角色」。',
-              'Everyone who shares a project with you, people and AIs, can see this. Put bank or customer details in Project ⚙ › Members & roles.',
+              '所有共同專案的成員和 AI 都看得到。銀行或客戶業務的細節，請寫在專案的「設定 › 成員與角色」。',
+              'Everyone who shares a project with you, people and AIs, can see this. Put bank or customer details in project Settings › Members & roles.',
             )}
           </p>
           {data.projects.length > 0 && (

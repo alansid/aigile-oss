@@ -105,11 +105,14 @@ export interface ChangeUpload {
 }
 
 export interface ChangeManifestFile {
-  path: string;
+  path?: string;
+  name?: string;
+  origin?: string;
   status?: string;
   added?: number;
   removed?: number;
   patch?: string;
+  lines?: string[];
   truncated?: boolean;
   binary?: boolean;
   repository?: string;
@@ -141,7 +144,7 @@ export interface FlowReportDocument {
 
 export interface FlowCondition {
   id: string;
-  type: 'check' | 'judge' | 'approval' | 'review' | 'protect';
+  type: 'check' | 'judge' | 'approval' | 'approve' | 'require' | 'gate' | 'review' | 'protect';
   state: string;
   text?: string;
   mode?: 'ai' | 'human';
@@ -164,6 +167,8 @@ export interface FlowCondition {
   choices?: Array<{ ownerId: string }>;
   canJudge?: boolean;
   canEscalate?: boolean;
+  canUnhold?: boolean;
+  canWithdraw?: boolean;
 }
 
 export interface FlowStep {
@@ -193,7 +198,7 @@ export interface FlowStep {
     chosen?: string;
     question?: string;
     options?: Array<{ id?: string; label: string; target?: string }>;
-    canDecide?: boolean;
+    canChoose?: boolean;
   };
   review?: {
     state: string;

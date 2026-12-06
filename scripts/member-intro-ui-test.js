@@ -47,9 +47,9 @@ try {
       assert.equal(fields.length, 4);
       for (let i = 0; i < 3; i++) assert.ok(Math.abs((fields[i + 1].top - fields[i].bottom) - 16) <= 1, 'intro field gap ' + i + ': ' + (fields[i + 1].top - fields[i].bottom));
     }
-    await capture('PLAT-487-editor-'+suffix);
+    await capture('member-intro-editor-'+suffix);
     assert.ok(await js("document.querySelector('.intro-suggestion').innerText.includes('UX') && document.querySelector('.intro-suggestion').nextElementSibling.matches('.intro-columns')"));
-    await capture('PLAT-487-suggestion-'+suffix);
+    await capture('member-intro-suggestion-'+suffix);
     assert.equal(await js("document.querySelectorAll('[data-my-intro] textarea').length"),4);
     await js("document.querySelector('[data-intro-project]').click()");
     await until(()=>js("!!document.querySelector('[data-edit-row]')"),8000,'members and roles');
@@ -59,7 +59,7 @@ try {
     const detail = lang==='zh'?'負責驗收範例':'Reviews demo releases';
     await js(`const form=document.querySelector('.intro-member form'); form.elements.role.value='QA';form.elements.responsibility.value=${JSON.stringify(detail)};form.requestSubmit();true`);
     await until(()=>js("!document.querySelector('.intro-member form') && document.querySelector('[data-role-list]').innerText.includes("+JSON.stringify(detail)+")"));
-    await capture('PLAT-487-roles-'+suffix);
+    await capture('member-intro-roles-'+suffix);
     await login(user.token,'/p/main/team');
     await until(()=>js("document.querySelectorAll('[data-team-intro]').length >= 2"),8000,'team members');
     const aiRole = await js(`document.querySelector('.project-member[data-tm-id="${proposer.id}"] summary b > small')?.textContent`);
@@ -75,7 +75,7 @@ try {
       assert.ok(tm && tm.overflow && tm.ellipsis && tm.nowrap && tm.clear, 'team long name ellipsis: ' + JSON.stringify(tm));
     }
     await js("document.querySelector('.intro-read').scrollIntoView({block:'center'});true");
-    await capture('PLAT-487-team-'+suffix);
+    await capture('member-intro-team-'+suffix);
 
   }
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
@@ -94,11 +94,11 @@ try {
   await until(()=>linkVisible(readerRow),8000,'ordinary member can edit own profile');
   await js("document.querySelector('[data-pset]').click()");
   await until(()=>js("!!document.querySelector('[data-settings-section=roles]')"),8000,'project settings entry');
-  await capture('PLAT-487-view-gear');
+  await capture('member-intro-view-gear');
   await js("document.querySelector('[data-settings-section=roles]').click()");
   await until(()=>js("document.querySelectorAll('.intro-member').length >= 2"));
   assert.deepEqual(await js("[...document.querySelectorAll('.intro-member')].filter(s=>s.querySelector('[data-edit-row]')).map(s=>s.querySelector('b').textContent)"),[]);
-  await capture('PLAT-487-view-member');
+  await capture('member-intro-view-member');
   assert.ok(await js("document.querySelector('.role-editors').textContent.includes('DemoLead')"));
   assert.ok(await js(`(() => {
     const headers = [...document.querySelectorAll('.role-list-head b')];
@@ -114,13 +114,13 @@ try {
   await js("document.querySelector('.intro-member textarea').value="+JSON.stringify(languages.includes('en')?'Check release notes':'核對版本說明')+";document.querySelector('.intro-member form').requestSubmit();true");
   await until(()=>js("[...document.querySelectorAll('[data-role-history]')].some(e=>e.textContent.includes('DemoLead'))"));
   assert.ok(await js("(()=>{const n=document.querySelector('.role-row b[title=DemoMemberWithALongDisplayName]');return n && n.scrollWidth>n.clientWidth && getComputedStyle(n).textOverflow==='ellipsis' && getComputedStyle(n).whiteSpace==='nowrap'})()"));
-  await capture('PLAT-487-view-lead');
+  await capture('member-intro-view-lead');
   await login(reader.token,teamUrl.replace(/team$/,'inbox'));
   await until(()=>js("!!document.querySelector('[data-role-project] .fyi-text')"),10000,'role update notification');
   const notice = await js("document.querySelector('[data-role-project] .fyi-text').textContent");
   assert.ok(notice.includes('DemoLead') && notice.includes(languages.includes('en') ? "changed what you're responsible for" : '改了你在') && notice.endsWith(languages.includes('en')?'Check release notes':'核對版本說明'),notice);
   await js("document.querySelector('[data-role-project]').scrollIntoView({block:'center'});true");
-  await capture('PLAT-487-view-notice');
+  await capture('member-intro-view-notice');
   await js("document.querySelector('[data-role-project]').click()");
   await until(()=>js("!!document.querySelector('[data-role-list] [data-edit-row]')"),8000,'open members and roles from notice');
   const denied = await kit.call(reader.token,'/api/participants/'+user.participant.participantId+'/intro','PATCH',{edits:[{field:'skills',value:'unauthorized'}]});

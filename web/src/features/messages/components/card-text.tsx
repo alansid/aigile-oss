@@ -1,8 +1,25 @@
-// 訊息內文裡提到的卡號換成膠囊（舊版 capsuleHtml）：看得到的卡帶狀態，認得專案代號但沒載到的點了再查
+// 訊息內文：@提及上色（.mention），並把提到的卡號換成膠囊（舊版 capsuleHtml）
 import { Fragment } from 'react';
-import { useProjects } from '../../../shared/api/queries';
+import { useParticipants, useProjects } from '../../../shared/api/queries';
 import { useCardsCache } from '../../../shared/cards';
-import { t } from '../../../shared/i18n';
+import { L, t } from '../../../shared/i18n';
+import { openFlowQa } from '../../../shared/flow-qa-open';
+import { splitMentions } from '../mention-segments';
+
+const ASK_REF = /(?:請開(?:回答頁)?[：:])?\/ask\/(q_\d+)(?![\d])/g;
+
+/** 把「請開：/ask/q_N」切出來，其餘文字照舊 */
+function splitAsk(seg: string): (string | { ask: string })[] {
+  const out: (string | { ask: string })[] = [];
+  let last = 0;
+  for (const found of seg.matchAll(ASK_REF)) {
+    if (found.index > last) out.push(seg.slice(last, found.index));
+    out.push({ ask: found[1]! });
+    last = found.index + found[0].length;
+  }
+  if (last < seg.length || !out.length) out.push(seg.slice(last));
+  return out;
+}
 
 const CARD_REF = /\b(?:C-\d{3,}|[A-Z]{2,5}-\d+)\b/g;
 
@@ -13,59 +30,94 @@ export function CardText({
   plain = false,
 }: {
   text: string;
-  onOpenCard: (cardId: string) => void;
+  onOpenCard?: (cardId: string) => void;
   plain?: boolean;
 }) {
+  const people = useParticipants().data ?? [];
   const cards = useCardsCache().data?.byId;
   const projects = useProjects().data?.items;
   const codes = new Set((projects ?? []).map(p => p.code).filter(Boolean));
-  const parts: React.ReactNode[] = [];
-  let last = 0;
-  for (const found of text.matchAll(CARD_REF)) {
-    const id = found[0];
-    const card = cards?.[id];
-    if (!card && !/^C-/.test(id) && !codes.has(id.split('-')[0])) continue;
-    parts.push(<Fragment key={last}>{text.slice(last, found.index)}</Fragment>);
-    if (plain) {
-      parts.push(
-        <button
-          key={`c${found.index}`}
-          type="button"
-          className="link card-ref-link"
-          data-cap={id}
+  const out: React.ReactNode[] = [];
+  const segments = splitMentions(text, people).flatMap<string | { mention: string } | { ask: string }>(seg =>
+    typeof seg === 'string' ? splitAsk(seg) : [seg],
+  );
+  segments.forEach((seg, si) => {
+    if (typeof seg !== 'string' && 'ask' in seg) {
+      out.push(
+        <a
+          key={`q${si}`}
+          className="link"
+          href={`/ask/${seg.ask}`}
+          data-flow-qa={seg.ask}
           onClick={e => {
-            e.stopPropagation();
-            onOpenCard(id);
+            e.preventDefault();
+            openFlowQa(seg.ask);
           }}
-          onKeyDown={e => e.stopPropagation()}
+        >
+          {L('打開', 'Open')}
+        </a>,
+      );
+      return;
+    }
+    if (typeof seg !== 'string') {
+      out.push(
+        <span key={`m${si}`} className="mention">
+          {seg.mention}
+        </span>,
+      );
+      return;
+    }
+    if (!onOpenCard) {
+      out.push(<Fragment key={`t${si}`}>{seg}</Fragment>);
+      return;
+    }
+    let last = 0;
+    for (const found of seg.matchAll(CARD_REF)) {
+      const id = found[0];
+      const card = cards?.[id];
+      if (!card && !/^C-/.test(id) && !codes.has(id.split('-')[0])) continue;
+      out.push(<Fragment key={`t${si}-${last}`}>{seg.slice(last, found.index)}</Fragment>);
+      if (plain) {
+        out.push(
+          <button
+            key={`c${si}-${found.index}`}
+            type="button"
+            className="link card-ref-link"
+            data-cap={id}
+            onClick={e => {
+              e.stopPropagation();
+              onOpenCard(id);
+            }}
+            onKeyDown={e => e.stopPropagation()}
+          >
+            {id}
+          </button>,
+        );
+        last = found.index + id.length;
+        continue;
+      }
+      out.push(
+        <button
+          key={`c${si}-${found.index}`}
+          type="button"
+          className={card ? 'cap' : 'cap cap-miss'}
+          data-cap={id}
+          data-st={card?.status}
+          title={card ? id : t('點一下查看')}
+          onClick={() => onOpenCard(id)}
         >
           {id}
+          {card && (
+            <>
+              <i className="cdot" aria-hidden="true" />
+              {t(card.statusName || card.status || '')}
+            </>
+          )}
         </button>,
       );
       last = found.index + id.length;
-      continue;
     }
-    parts.push(
-      <button
-        key={`c${found.index}`}
-        type="button"
-        className={card ? 'cap' : 'cap cap-miss'}
-        data-cap={id}
-        data-st={card?.status}
-        title={card ? id : t('點一下查看')}
-        onClick={() => onOpenCard(id)}
-      >
-        {id}
-        {card && (
-          <>
-            <i className="cdot" aria-hidden="true" />
-            {t(card.statusName || card.status || '')}
-          </>
-        )}
-      </button>,
-    );
-    last = found.index + id.length;
-  }
-  parts.push(<Fragment key="end">{text.slice(last)}</Fragment>);
-  return parts;
+    out.push(<Fragment key={`e${si}`}>{seg.slice(last)}</Fragment>);
+  });
+  return out;
 }

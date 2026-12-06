@@ -216,7 +216,7 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     await ready();
     const x = await extOf(pj), can = me.kind === 'human' && !roIn(me, pj) && await isManager(ctx, me, pj), st = await getJson(statKey(pj)) || {}, people = can ? await peopleMap(ctx) : null;
     const templates = can ? await templatesOf(pj) : [];
-    // PLAT-582：一般成員只看名稱、類型、什麼時候用、狀態（送不出去只寫已通知管理員）；看不到暫停的、主機、金鑰、標頭、內容
+    // 一般成員只看名稱、類型、什麼時候用、狀態（送不出去只寫已通知管理員）；看不到暫停的、主機、金鑰、標頭、內容
     const stat = (c, full) => { const t = st[c.id]; return !t ? { state: 'new' } : { state: t.ok ? 'ok' : 'fail', at: new Date(t.at).toISOString(), today: t.day === day() ? t.n : 0, ...(t.ok || !full ? {} : { error: t.err || '' }) }; };
     const conns = await Promise.all(x.conns.filter(c => can || !isOff(c)).map(async c => {
       const a = authOf(c), common = { id: c.id, name: c.name, ...(c.kind ? { kind: c.kind } : {}), events: c.events || [], subscriptions: c.subscriptions || [], enabled: !isOff(c), status: stat(c, can) };
@@ -265,7 +265,7 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     }
     return { mode: y.mode, text: t };
   }
-  // PLAT-582：新增、修改、測試共用。prev＝修改前；主機換了（或改成 http），沒重填的秘密不帶過去
+  // 新增、修改、測試共用。prev＝修改前；主機換了（或改成 http），沒重填的秘密不帶過去
   async function connIn(x, b, prev, base, test = false) {
     const c = prev ? structuredClone(prev) : { id: randId('con') };
     if (!test || b.name !== undefined) c.name = test ? text(b.name, 40) : nameIn(x, b.name ?? prev?.name, c.id);
@@ -516,7 +516,7 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     const b = await readJson(req), x = await extOf(pj), was = connOf(x, params.connId);
     const { conn: c } = await templateConn(pj, me, x, b, was, base);
     const changed = authOf(c).secretEnc !== authOf(was).secretEnc;
-    if (b.enabled !== undefined) { // PLAT-582：單條暫停／打開
+    if (b.enabled !== undefined) { // 單條暫停／打開
       if (typeof b.enabled !== 'boolean') throw invalid('enabled 需為 true／false');
       if (b.enabled) { if (isOff(was)) c.resumedAt = Date.now(); delete c.enabled; delete c.offBy; delete c.offAt; delete c.offAuto; } else if (!isOff(was)) Object.assign(c, { enabled: false, offBy: me.id, offAt: nowIso() });
     }

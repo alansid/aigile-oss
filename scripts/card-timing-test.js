@@ -160,6 +160,8 @@ try {
     assert.ok(await ui.js(query('.settings-panel') + '.innerText.includes("中位數")'));
     assert.equal(await ui.js('document.documentElement.scrollWidth'), 1280);
     await shot('04-project-timing');
+  } else {
+    console.log('card-timing-test：畫面略過（找不到 Chrome／Edge）');
   }
   console.log('PASS: card timing, project and AI visibility, reporting and 1280 px entry points');
 } finally {

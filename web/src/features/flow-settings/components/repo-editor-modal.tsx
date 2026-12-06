@@ -22,7 +22,7 @@ export function RepoEditorModal({
   const [repos, setRepos] = useState<WorkflowRepoConfig[]>(() =>
     initialRepos.length
       ? structuredClone(initialRepos)
-      : [{ url: '', branch: 'main', name: '', primary: true, diffSource: 'local', allowContent: true }],
+      : [{ url: '', branch: 'main', name: '', primary: true, diffSource: 'local', allowContent: false }],
   );
 
   function updateRepo(index: number, patch: Partial<WorkflowRepoConfig>) {
@@ -32,7 +32,7 @@ export function RepoEditorModal({
   function addRepo() {
     setRepos(prev => [
       ...prev,
-      { url: '', branch: 'main', name: '', primary: false, diffSource: 'local', allowContent: true },
+      { url: '', branch: 'main', name: '', primary: false, diffSource: 'local', allowContent: false },
     ]);
   }
 
@@ -133,10 +133,10 @@ export function RepoEditorModal({
               <label className="chk small">
                 <input
                   type="checkbox"
-                  checked={repo.allowContent !== false}
+                  checked={!!repo.allowContent}
                   onChange={e => updateRepo(idx, { allowContent: e.target.checked })}
                 />{' '}
-                {L('允許顯示程式碼內容', 'Show diff lines')}
+                {L('可傳程式內容', 'Allow code content')}
               </label>
               <label className="chk small">
                 <input

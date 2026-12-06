@@ -7,7 +7,7 @@ import { L, t } from '../../../shared/i18n';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
-import { shortSha } from '../logic';
+import { shortSha, shortTime } from '../logic';
 import { useCardAction, useReviewChangesManifest, useReviewSettings } from '../queries';
 import type { CardDetail, ReviewPerson } from '../types';
 
@@ -103,6 +103,7 @@ export function CardReviewSection({
 
   const r = card.review;
   const upload = card.changeUploads?.[0];
+  const uploadMore = (card.changeUploads?.length ?? 0) - 1;
   if (!r && !upload) return null;
 
   const canAnswer =
@@ -256,9 +257,21 @@ export function CardReviewSection({
           <p className="small">
             <code>{shortSha(upload.version)}</code> · {upload.files} {L('檔', 'files')} +{upload.added}／−
             {upload.removed}
+            {upload.by?.name ? ` · ${upload.by.name}` : ''}
+            {upload.at ? ` · ${shortTime(upload.at)}` : ''}
+            {uploadMore > 0 ? (
+              <>
+                {' '}
+                · <span className="muted">{L(`之前還有 ${uploadMore} 版`, `${uploadMore} earlier`)}</span>
+              </>
+            ) : null}
           </p>
           {upload.note && <p className="small">{upload.note}</p>}
-          <button type="button" className="link small" onClick={() => onOpenChanges(upload.roundId)}>
+          <button
+            type="button"
+            className="link small change-link"
+            onClick={() => onOpenChanges(upload.roundId)}
+          >
             {L('看比較 ›', 'View comparison ›')}
           </button>
         </div>
@@ -494,15 +507,22 @@ export function ReviewChangesModal({
       label: `${t('第 {n} 輪', { n: i + 1 })} · ${shortSha(r.version)}`,
       version: r.version,
       note: r.note,
+      at: r.at,
+      by: r.by,
+      upload: false,
     })),
     ...uploads.map(u => ({
       roundId: u.roundId,
-      label: `${L('只上傳比較', 'Comparison only')} · ${shortSha(u.version)}`,
+      label: `${L('只上傳比較', 'Comparison only')} · ${shortSha(u.version)}${u.at ? ` · ${shortTime(u.at)}` : ''}${u.summaryOnly ? L(' · 只有檔名', ' · names only') : ''}`,
       version: u.version,
       note: u.note,
+      at: u.at,
+      by: u.by,
+      upload: true,
     })),
-  ];
+  ].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
   const [roundId, setRoundId] = useState(initialRoundId || entries[entries.length - 1]?.roundId || '');
+  const activeEntry = entries.find(en => en.roundId === roundId);
   const { data, isLoading, error } = useReviewChangesManifest(card.cardId, roundId || null);
   const manifest = data?.manifest;
 
@@ -529,6 +549,24 @@ export function ReviewChangesModal({
         )}
         {isLoading && <p className="muted">{t('載入中…')}</p>}
         {error && <p className="error">{(error as Error).message}</p>}
+        {!isLoading && activeEntry?.upload && (
+          <>
+            <div className="change-banner neutral" data-change-upload="">
+              {L('只上傳比較（沒有送審）', 'Comparison only (not submitted for review)')} ·{' '}
+              {shortSha(activeEntry.version)} · {activeEntry.by?.name || ''}
+              {activeEntry.at ? ` ${shortTime(activeEntry.at)}` : ''}
+            </div>
+            <section className="cc-review">
+              {activeEntry.note && <p data-nt="">{activeEntry.note}</p>}
+              <small>
+                {L('上傳', 'Uploaded by')} · {activeEntry.by?.name || ''} ·{' '}
+                {activeEntry.at ? shortTime(activeEntry.at) : ''} ·{' '}
+                {manifest?.base ? `${shortSha(manifest.base)} → ` : ''}
+                {shortSha(activeEntry.version)}
+              </small>
+            </section>
+          </>
+        )}
         {!isLoading && manifest && (
           <>
             {manifest.contentExpired && (
@@ -539,6 +577,19 @@ export function ReviewChangesModal({
                 )}
               </p>
             )}
+            {!manifest.contentExpired && manifest.contentAllowed === false && (
+              <p className="cc-notice">
+                {manifest.upload || activeEntry?.upload
+                  ? L(
+                      '此專案只顯示檔名與增刪行數。請在上傳的電腦查看內容。',
+                      'Only file names and line counts are available. View the code on the uploading computer.',
+                    )
+                  : L(
+                      '此專案只顯示檔名與增刪行數。請在送審電腦查看內容。',
+                      'Only file names and line counts are available. View the code on the submitting computer.',
+                    )}
+              </p>
+            )}
             {manifest.byteLimit && (
               <p className="cc-warning">
                 {L(
@@ -547,26 +598,47 @@ export function ReviewChangesModal({
                 )}
               </p>
             )}
+            {manifest.source === 'local' && (manifest.repositories ?? []).filter(x => x.sha).length > 0 && (
+              <p className="cc-notice">
+                {manifest.upload || activeEntry?.upload
+                  ? L(
+                      '差異由上傳的電腦用腳本從已提交的版本算好附上：',
+                      "Computed by the uploader's script from committed versions: ",
+                    )
+                  : L(
+                      '差異由送審電腦的腳本從已提交的版本算好附上：',
+                      "Computed by the submitter's script from committed versions: ",
+                    )}
+                {(manifest.repositories ?? [])
+                  .filter(x => x.sha)
+                  .map(x => `${x.base ? shortSha(x.base) : L('第一個提交', 'root')} → ${shortSha(x.sha)}`)
+                  .join('；')}
+              </p>
+            )}
             <div className="stack">
-              {(manifest.files ?? []).map(f => (
-                <details
-                  key={f.path}
-                  className="cc-file"
-                  open={!!f.patch && (manifest.files?.length ?? 0) <= 5}
-                >
-                  <summary>
-                    <code>{f.path}</code>{' '}
-                    <span className="muted small">
-                      +{f.added ?? 0}／−{f.removed ?? 0}
-                    </span>
-                  </summary>
-                  {f.patch ? (
-                    <pre className="cc-patch">{f.patch}</pre>
-                  ) : (
-                    <p className="muted small">{t('（此檔僅保留檔名與行數）')}</p>
-                  )}
-                </details>
-              ))}
+              {(manifest.files ?? []).map((f, idx) => {
+                const fileName = f.name || f.path || '';
+                const patchText = f.lines?.length ? f.lines.join('\n') : f.patch;
+                return (
+                  <details
+                    key={`${f.origin || ''}:${fileName || idx}`}
+                    className="cc-file"
+                    open={!!patchText && (manifest.files?.length ?? 0) <= 5}
+                  >
+                    <summary>
+                      <code>{fileName}</code>{' '}
+                      <span className="muted small">
+                        +{f.added ?? 0}／−{f.removed ?? 0}
+                      </span>
+                    </summary>
+                    {patchText ? (
+                      <pre className="cc-patch">{patchText}</pre>
+                    ) : (
+                      <p className="muted small">{t('（此檔僅保留檔名與行數）')}</p>
+                    )}
+                  </details>
+                );
+              })}
             </div>
           </>
         )}

@@ -1,4 +1,4 @@
-// PLAT-460 靜態檔傳輸：gzip、ETag／304、Cache-Control
+// 靜態檔傳輸：gzip、ETag／304、Cache-Control
 // 1. 純函式：Accept-Encoding 判斷（q=0 不算）、If-None-Match（多個值、W/、*）、各類檔案的 Cache-Control
 // 2. 快取：檔案內容一改 ETag 就變（改版後瀏覽器不會拿到舊檔）；小檔、圖片不壓
 // 3. 真的伺服器：app.js 有送 gzip 才壓、解開後跟原檔一樣；帶 ETag 回 304 不傳內容；HTML 照舊 no-cache 也能壓；圖片快取 1 小時；HEAD 不傳內容

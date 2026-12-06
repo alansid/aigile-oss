@@ -106,8 +106,9 @@ function NoteRow({
     preview = details.join(L('。', ' · '));
   }
   // 流程問答的通知，給一個「打開」
-  const askId = /\/ask\/(q_\d+)\s*$/.exec(preview)?.[1];
-  if (askId) preview = preview.replace(/(?:請開：)?\/ask\/q_\d+\s*$/, '');
+  // 通知寫「請開：/ask/q_N」；提醒那種後面還接一行「（平台自動提醒）」，所以連結不一定在最後
+  const askId = /\/ask\/(q_\d+)(?=\s|$)/.exec(preview)?.[1];
+  if (askId) preview = preview.replace(/(?:請開(?:回答頁)?[：:])?\/ask\/q_\d+/, '');
   async function open() {
     await writes.ackNotes([n.notificationId]);
     if (n.reasons?.includes('profileIntro')) return actions.profile();

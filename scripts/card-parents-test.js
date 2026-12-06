@@ -78,7 +78,7 @@ try {
     if (shots) {
       fs.mkdirSync(shots, { recursive: true });
       const result = await cdp('Page.captureScreenshot', { format: 'png' });
-      fs.writeFileSync(path.join(shots, 'PLAT-679-after-' + width + '.png'), Buffer.from(result.data || result.result.data, 'base64'));
+      fs.writeFileSync(path.join(shots, 'card-parents-after-' + width + '.png'), Buffer.from(result.data || result.result.data, 'base64'));
     }
     const add = '#card-drawer [data-act="family-add"]';
     await js('document.querySelector(' + JSON.stringify(add) + ').click(); true');

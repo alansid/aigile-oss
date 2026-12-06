@@ -1,3 +1,4 @@
+import { FlowQaHost } from '../board/components/inbox/flow-qa-host';
 import { createPortal } from 'react-dom';
 import { badgeText, useTodo } from '../../shared/todo';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -497,7 +498,6 @@ export function MessagesPage({
           <div className="msg-desktop-tools">
             {search}
             {scopeTabs}
-            {search}
             {filterButton}
           </div>,
           topPage,
@@ -987,6 +987,8 @@ export function MessagesPage({
         onSent={updateCachedMessage}
         loading={msgsQ.isLoading}
       />
+
+      <FlowQaHost />
 
       {newCardFromMsg && projectForNewCard && (
         <NewCardModal

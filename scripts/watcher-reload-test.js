@@ -1,4 +1,4 @@
-// PLAT-375 測試：腳本或 watcher.env 更新後，watcher 自動檢查語法並換新重開（換檔、壞檔、叫醒中不換、pid 交接、不重複叫醒）
+// 腳本或 watcher.env 更新後，watcher 自動檢查語法並換新重開（換檔、壞檔、叫醒中不換、pid 交接、不重複叫醒）
 import { stopServer } from './test-process.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -119,7 +119,7 @@ try {
   trackedPid = pid4;
   assert.equal(fs.readFileSync(otherPidFile, 'utf8').trim(), '999999', '不碰其他代號的 pid 檔');
 
-  console.log('plat375-test：全部通過');
+  console.log('watcher-reload-test：全部通過');
 } finally {
   if (trackedPid && alive(trackedPid)) { try { process.kill(trackedPid, 'SIGKILL'); } catch {} }
   await stopServer(srv);

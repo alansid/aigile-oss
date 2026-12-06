@@ -17,6 +17,13 @@ const ICONS = {
     </>
   ),
   files: <path d="M5 2h7l4 4v12H5V2zm7 0v4h4" />,
+  settings: (
+    <>
+      <circle cx="10" cy="10" r="2.5" />
+      <path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6" />
+      <circle cx="10" cy="10" r="5.3" />
+    </>
+  ),
 };
 export function NavIcon({ name }: { name: keyof typeof ICONS }) {
   return (

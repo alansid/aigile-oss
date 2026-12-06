@@ -81,7 +81,9 @@ export function AdminModelsSection({
           </button>
         </div>
       )}
-      <p className="muted small">{t('金鑰改在「專案 ⚙ › 模型設定」設定，費用算在各專案自己的金鑰上。')}</p>
+      <p className="muted small">
+        {t('金鑰改在專案的「設定 › 模型設定」設定，費用算在各專案自己的金鑰上。')}
+      </p>
       <div className="pm-card">
         <table className="pm-table mc-over mc-wide">
           <thead>
@@ -131,7 +133,7 @@ export function AdminModelsSection({
           </div>
           <p className="muted small pm-pad">
             {t(
-              '這幾組沒有雲端 AI 在用，所以沒有搬。要用的話，請到那個專案的「⚙ › 模型設定」重貼金鑰，再把這裡刪掉。',
+              '這幾組沒有雲端 AI 在用，所以沒有搬。要用的話，請到那個專案的「設定 › 模型設定」重貼金鑰，再把這裡刪掉。',
             )}
           </p>
           {d.unassigned.map(c => (

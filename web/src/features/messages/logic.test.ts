@@ -12,6 +12,7 @@ import {
   parseMessageTag,
   resolveMentionTargets,
 } from './logic.ts';
+import { splitMentions } from './mention-segments.ts';
 
 describe('messages logic', () => {
   it('parses message tags and card IDs', () => {
@@ -85,5 +86,23 @@ describe('aiParts', () => {
   it('分成結論和細節', () => {
     assert.deepEqual(aiParts('[完成] 做好了\n第二行\n第三行'), { head: '做好了\n第二行', rest: '第三行' });
     assert.deepEqual(aiParts('結論\n\n細節一\n細節二'), { head: '結論', rest: '細節一\n細節二' });
+  });
+});
+
+describe('splitMentions', () => {
+  it('區分 @名字、@名字·短代碼與內建 @所有人', () => {
+    const ppl = [
+      { name: 'claude-PO', shortCode: '398H' },
+      { name: '小華', shortCode: 'AB12' },
+    ];
+    assert.deepEqual(splitMentions('請 @claude-PO 確認與 @小華·AB12 和 @所有人', ppl), [
+      '請 ',
+      { mention: '@claude-PO' },
+      ' 確認與 ',
+      { mention: '@小華·AB12' },
+      ' 和 ',
+      { mention: '@所有人' },
+    ]);
+    assert.deepEqual(splitMentions('不要誤切 @小華·XYZ9', ppl), ['不要誤切 @小華·XYZ9']);
   });
 });

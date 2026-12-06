@@ -27,18 +27,6 @@ export function ProjectCard({ projects, route, counts }: Props) {
         </button>
         <b>{label(v)}</b>
       </span>
-      {v !== 'cross' && projects.mine.includes(v) && (
-        <button
-          type="button"
-          className="ph-gear"
-          data-pset={v}
-          title={L('專案設定', 'Project settings')}
-          aria-label={L('專案設定', 'Project settings')}
-          onClick={() => route.goTo({ view: v, page: 'settings', section: 'basics' })}
-        >
-          <span aria-hidden="true">⚙</span>
-        </button>
-      )}
       <Menu
         label={t('切換專案')}
         className="ps-list"

@@ -416,7 +416,7 @@ node scripts/readme-shots.mjs   # retake the README screenshots (docs/images/rea
 
 Every push and pull request runs the full test suite (including real-browser UI tests) on Linux, Windows and macOS, plus a Docker build, on GitHub Actions (`.github/workflows/ci.yml`). Pushing a `v*` version tag builds amd64 / arm64 images and pushes them to `ghcr.io/alansid/aigile-oss`, tagged with the version and `latest` (`.github/workflows/release.yml`; the tag must match the version in `package.json`).
 
-Details in [CONTRIBUTING.md](CONTRIBUTING.md); security issues: [SECURITY.md](SECURITY.md); please follow our [Code of Conduct](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1).
+Details in [CONTRIBUTING.en.md](CONTRIBUTING.en.md) ([繁體中文](CONTRIBUTING.md)); security issues: [SECURITY.md](SECURITY.md); please follow our [Code of Conduct](CODE_OF_CONDUCT.md) (Contributor Covenant 2.1).
 
 ## License
 

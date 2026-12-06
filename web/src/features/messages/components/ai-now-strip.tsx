@@ -1,4 +1,4 @@
-// 訊息頁上方的 AI 現況列（舊版 drawAiNow／aiNowOf）
+// 訊息頁上方的 AI 現況列（精簡單排：只列在線工作中，其餘收進 ＋N）
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
@@ -10,6 +10,7 @@ import { aiNow } from '../dm-logic';
 import { useCardRefs } from './use-card-refs';
 
 const RANK = { work: 0, idle: 1, off: 2 };
+const MAX_INLINE_AI = 5;
 
 export function AiNowStrip({ view, on }: { view: string; on: boolean }) {
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -38,7 +39,7 @@ export function AiNowStrip({ view, on }: { view: string; on: boolean }) {
               : !m.lastSeenAt
                 ? t('還沒接入')
                 : L('離線', 'Offline');
-      return { id: m.participantId, name: m.name, kind: now.kind, text };
+      return { id: m.participantId, name: m.name, kind: now.kind, cardId: now.cardId ?? '', text };
     })
     .sort((a, b) => RANK[a.kind] - RANK[b.kind] || a.name.localeCompare(b.name, 'zh-Hant'));
   if (!list.length) return null;
@@ -47,7 +48,26 @@ export function AiNowStrip({ view, on }: { view: string; on: boolean }) {
     void navigate(window.location.pathname.replace(/messages\/?$/, 'team'));
     if (id) focusTeamMember(id);
   }
-  const rows = list.map(x => (
+  const activeWork = list.filter(x => x.kind === 'work');
+  const shown = activeWork.slice(0, MAX_INLINE_AI);
+  const hiddenCount = list.length - shown.length;
+
+  const compactRows = shown.map(x => (
+    <button
+      key={x.id}
+      type="button"
+      className={`an-ai ${x.kind}`}
+      data-ainow={x.id}
+      aria-label={L(`${x.name} ${x.text}，看團隊狀態`, `${x.name} ${x.text}, view team status`)}
+      onClick={() => toTeam(x.id)}
+    >
+      <span className="an-dot" aria-hidden="true" />
+      <span className="an-name">{x.name}</span>
+      <span className="an-card">{x.cardId || L('處理中', 'Working')}</span>
+    </button>
+  ));
+
+  const sheetRows = list.map(x => (
     <button
       key={x.id}
       type="button"
@@ -60,32 +80,38 @@ export function AiNowStrip({ view, on }: { view: string; on: boolean }) {
       <span className="an-name">{x.name}</span> <span className="an-st">{x.text}</span>
     </button>
   ));
-  const working = list.filter(row => row.kind === 'work').length;
+
+  const working = activeWork.length;
   return (
     <div id="ai-now" className="ai-now">
       <div className="an-strip" aria-label={t('AI 現況')}>
         <b className="an-lab">AI</b>
-        {on && (
-          <>
-            {rows}
-            <button type="button" className="link small an-team" data-ainow-team onClick={() => toTeam()}>
-              {L('團隊狀態 ›', 'Team status ›')}
-            </button>
-          </>
+        {compactRows}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            className="an-more"
+            data-ainow-more
+            aria-label={L(`還有 ${hiddenCount} 隻 AI，展開全部`, `${hiddenCount} more AIs, view all`)}
+            onClick={() => setSheetOpen(true)}
+          >
+            {L(`＋${hiddenCount}`, `+${hiddenCount}`)}
+          </button>
         )}
-      </div>
-      {on && (
-        <button type="button" className="an-chip" data-ainow-sheet onClick={() => setSheetOpen(true)}>
-          <span className={`an-dot ${working ? 'work' : 'idle'}`} aria-hidden="true" />
-          {working
-            ? L(`${working} 隻 AI 在做事`, `${working} AIs working`)
-            : L('AI 都沒在做事', 'No AIs working')}
-          <span aria-hidden="true">›</span>
+        <button type="button" className="link small an-team" data-ainow-team onClick={() => toTeam()}>
+          {L('團隊狀態 ›', 'Team status ›')}
         </button>
-      )}
+      </div>
+      <button type="button" className="an-chip" data-ainow-sheet onClick={() => setSheetOpen(true)}>
+        <span className={`an-dot ${working ? 'work' : 'idle'}`} aria-hidden="true" />
+        {working
+          ? L(`${working} 隻 AI 在做事`, `${working} AIs working`)
+          : L('AI 都沒在做事', 'No AIs working')}
+        <span aria-hidden="true">›</span>
+      </button>
       {sheetOpen && (
         <Modal title={t('AI 現況')} onClose={() => setSheetOpen(false)}>
-          <div className="an-sheet">{rows}</div>
+          <div className="an-sheet">{sheetRows}</div>
         </Modal>
       )}
     </div>

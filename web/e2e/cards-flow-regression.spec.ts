@@ -855,3 +855,93 @@ test('workflow-editor-dialog-ui: 流程編輯視窗展開狀態、新增步驟�
   );
   await page.locator('.confirm-root [data-close]:not(.modal-x)').click();
 });
+
+test('change-uploads-ui: 只上傳比較框與程式變更視窗', async ({ page, server }) => {
+  const human = await joinMember(server, '劉昱志', 'PO');
+  const pgRes = await apiJson(server, human.token, '/api/my-ais', 'POST', {
+    projects: ['預設專案'],
+    roleKey: 'PG',
+    role: '程式開發',
+    name: '上傳測試AI',
+    duties: 'test',
+    style: 'test',
+    autonomy: 'test',
+    mustConfirm: 'test',
+    handoff: 'test',
+  });
+  expect(pgRes.status).toBe(201);
+  const pg = pgRes.body as { participantId: string; token: string };
+
+  const origin = 'https://github.com/example/demo';
+  expect(
+    (
+      await apiJson(server, human.token, `/api/projects/${encodeURIComponent('預設專案')}/repo`, 'PUT', {
+        items: [{ url: origin, branch: 'main', name: 'Demo', primary: true }],
+      })
+    ).status,
+  ).toBe(200);
+  expect(
+    (
+      await apiJson(
+        server,
+        human.token,
+        `/api/projects/${encodeURIComponent('預設專案')}/review-settings`,
+        'PUT',
+        { cards: 'off', diffUpload: true },
+      )
+    ).status,
+  ).toBe(200);
+
+  const cardRes = await apiJson(server, pg.token, '/api/cards', 'POST', {
+    project: '預設專案',
+    title: '528 只上傳比較',
+    ownerId: pg.participantId,
+    requestId: 'u528-card',
+  });
+  expect(cardRes.status).toBe(201);
+  const cardId = String(cardRes.body.cardId);
+
+  const s1 = '1111111'.padEnd(40, 'a');
+  const s2 = '2222222'.padEnd(40, 'b');
+  expect(
+    (
+      await apiJson(server, pg.token, `/api/cards/${cardId}/change-upload`, 'POST', {
+        version: s1,
+        note: '第一版上傳',
+        origins: [origin],
+        files: [{ origin, name: 'a.js', status: 'M', added: 1, removed: 0, lines: ['+first'] }],
+        repositories: [{ origin, fingerprint: 'a'.repeat(64), base: null, sha: s1 }],
+      })
+    ).status,
+  ).toBe(201);
+  expect(
+    (
+      await apiJson(server, pg.token, `/api/cards/${cardId}/change-upload`, 'POST', {
+        version: s2,
+        note: '第二版上傳',
+        origins: [origin],
+        files: [{ origin, name: 'b.js', status: 'M', added: 2, removed: 1, lines: ['-old', '+new', '+two'] }],
+        repositories: [{ origin, fingerprint: 'b'.repeat(64), base: s1, sha: s2 }],
+      })
+    ).status,
+  ).toBe(201);
+
+  await tokenLogin(page, server, human.token);
+  await page.goto(`${server.url}/p/main/work`);
+  await openCard(page, server, cardId);
+
+  const box = page.locator(`[data-change-uploads="${cardId}"]`);
+  await expect(box).toBeVisible({ timeout: 10000 });
+  await expect(box).toContainText('只上傳比較，沒有送審');
+  await expect(box).toContainText('2222222 · 1 檔 +2／−1 · 上傳測試AI');
+  await expect(box).toContainText('之前還有 1 版');
+
+  await box.locator('.change-link').click();
+  const modal = page.locator('.modal');
+  await expect(modal.locator('[data-change-upload]')).toContainText(
+    '只上傳比較（沒有送審） · 2222222 · 上傳測試AI',
+  );
+  await expect(modal).toContainText('b.js');
+  await expect(modal).toContainText('差異由上傳的電腦用腳本從已提交的版本算好附上');
+  await expect(modal).not.toContainText('送審電腦');
+});

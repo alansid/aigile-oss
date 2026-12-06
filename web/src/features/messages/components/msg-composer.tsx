@@ -1,6 +1,8 @@
 import { ttlLabel } from '../../../shared/ui/file-ttl';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { api, type ApiError } from '../../../shared/api/api';
+import { keys } from '../../../shared/api/keys';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
 import { mentionBody, mentionPeople } from '../mention';
 import { ComposerHints, SendTo } from './composer-hints';
@@ -21,6 +23,7 @@ import { CardPicker } from '../../../shared/card-pick';
 import { L, t } from '../../../shared/i18n';
 import { useLive } from '../../../shared/live';
 import { Select } from '../../../shared/ui/select';
+import { markAnswered } from '../../../shared/todo';
 import { toast } from '../../../shared/ui/toast';
 import { MSG_TAGS } from '../logic';
 import type { MsgItem } from '../types';
@@ -49,6 +52,7 @@ export function MsgComposer({
   onSent: (msg: MsgItem) => void;
 }) {
   const live = useLive();
+  const qc = useQueryClient();
   const partQ = useParticipants();
   const att = useAttachments(COMPOSER_ATT);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -150,6 +154,12 @@ export function MsgComposer({
       onClearReply();
       onSent(msg);
       live?.pullSoon();
+      if (replyTo) {
+        // 回覆了某則訊息＝處理了它：「要你處理」「要你回覆」馬上移走，不等輪詢（伺服器同時把那則的通知標已讀）
+        markAnswered([replyTo.messageId]);
+        void qc.invalidateQueries({ queryKey: keys.team() });
+        void qc.invalidateQueries({ queryKey: keys.notifications() });
+      }
     } catch (err) {
       const { code, detail, raw } = err as ApiError;
       // 伺服器只給候選人；撞名的那個名字寫在原文的「@名字」裡

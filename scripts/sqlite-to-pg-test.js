@@ -1,4 +1,4 @@
-// PLAT-369 搬家工具（scripts/sqlite-to-pg.js）：SQLite 資料整份搬到 Postgres
+// Postgres 資料搬遷工具（scripts/sqlite-to-pg.js）：SQLite 資料整份搬到 Postgres
 // 1. 參數：--from、--to（或 DATABASE_URL）、--schema；目標不是 postgres:// 就停
 // 2. 有 AIGILE_TEST_PG_URL（只准本機）時實際搬：用伺服器 API 做一個有成員、訊息、卡片、頭像（BLOB）的站，
 //    搬完逐表筆數一樣、內容一樣、流水號接得下去，用 Postgres 啟動伺服器登入看得到原本的資料

@@ -65,7 +65,7 @@ try {
   assert.equal((await sys(c, 'commit')).state, 'passed', '寫的人同意才過');
   ok(await mark(c, 'commit'));
 
-  // ---- 3. 提交同意一次就過寫的人同意平台保護＝這一步的點頭，卡上不用再按；退回重做後保護重來由 plat595 第 2 段驗 ----
+  // ---- 3. 提交同意一次就過寫的人同意平台保護＝這一步的點頭，卡上不用再按；退回重做後保護重來由另一步測試驗 ----
   assert.equal((await wfOf(c)).steps.find(s => s.stepId === 'commit').status, 'done', '同意一次，標完成就過');
   ok(await decide(c, 'commit', 'ok', 'approve'), '再按一次照舊回卡片（不報錯）');
 

@@ -327,6 +327,13 @@ try {
   const tool = async (token, name, args) => { const x = await rpc(token, 'tools/call', { name, arguments: args }); return { err: !!(x.error || x.result?.isError), text: x.result?.content?.[0]?.text || x.error?.message }; };
   const names = async t => (await rpc(t, 'tools/list')).result.tools.map(x => x.name);
   assert.deepEqual((await names(pg.token)).slice(-5), ['aigile_step_report', 'aigile_step_ask', 'aigile_step_done', 'aigile_step_assign', 'aigile_step_decide'], '開了新版多四個工具');
+  const createdMcp = await tool(pg.token, 'aigile_card_create', { project: pj, title: 'MCP flow guide', requestId: 'mcp-flow-guide' });
+  assert.ok(!createdMcp.err, createdMcp.text);
+  assert.match(JSON.parse(createdMcp.text).flowText, /流程|輪到/);
+  const retryMcp = await tool(pg.token, 'aigile_card_create', { project: pj, title: 'MCP flow guide', requestId: 'mcp-flow-guide' });
+  assert.equal(JSON.parse(retryMcp.text).duplicate, true);
+  assert.ok(JSON.parse(retryMcp.text).flowText);
+
   const card7 = await newCard('MCP 的卡');
   let t = await tool(pg.token, 'aigile_step_report', { cardId: card7, stepId: 'dev', conditionId: 'c1', items: [{ key: 'sha', value: SHA_A }] });
   assert.ok(!t.err, t.text);
@@ -362,6 +369,35 @@ try {
   assert.equal(w.flowV2, undefined);
   assert.ok(logHas('流程新版已關，改照舊版走'), '卡片紀錄包含流程切換');
   assert.ok(kit.get('SELECT COUNT(*) n FROM card_step_events').n > 0, '新表的紀錄保留');
+  ok(await toggle(true));
+  const pg2 = await mkAi('PG二號', 'PG');
+  const simple1 = v2('pick-start', 'Start', 'custom', [], { assignee: { kind: 'person', id: pg.id } });
+  const simple2 = v2('pick-next', 'Next', 'custom', ['pick-start'], {});
+  ok(await put([simple1, simple2]));
+  const pickCard = await newCard('MCP pick next');
+  const selected = await tool(pg.token, 'aigile_step_done', { cardId: pickCard, stepId: 'pick-start', assigneeId: pg2.id });
+  assert.ok(!selected.err, selected.text);
+  assert.equal(st(await wfOf(pickCard), 'pick-next').doer.participantId, pg2.id);
+  const invalidCard = await newCard('MCP invalid next');
+  const invalidPick = await tool(pg.token, 'aigile_step_done', { cardId: invalidCard, stepId: 'pick-start', assigneeId: qaAi.id });
+  assert.ok(invalidPick.err, invalidPick.text);
+
+
+
+  const decStep = v2('mcp-decision', 'Decision', 'custom', [], {
+    kind: 'decision', decision: { options: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }],
+      who: [{ kind: 'person', id: ownerId }], ai: { who: { kind: 'person', id: pg.id }, waitMin: 10 } },
+  });
+  const nextDecision = v2('decision-next', 'Implementation', 'custom', ['mcp-decision'], { via: { 'mcp-decision': ['yes'] } });
+  ok(await put([decStep, nextDecision]));
+  const decisionCard = await newCard('MCP decision assignment');
+  const result = await tool(pg.token, 'aigile_step_decide', { cardId: decisionCard, stepId: 'mcp-decision', optionId: 'yes', reason: 'Choose yes', assigneeId: pg2.id });
+  assert.ok(!result.err, result.text);
+  assert.equal(st(await wfOf(decisionCard), 'decision-next').doer.participantId, pg2.id);
+  const invalidDecision = await newCard('MCP decision invalid assignment');
+  const rejected = await tool(pg.token, 'aigile_step_decide', { cardId: invalidDecision, stepId: 'mcp-decision', optionId: 'yes', reason: 'Choose yes', assigneeId: qaAi.id });
+  assert.ok(rejected.err, rejected.text);
+
   console.log('flow v2 test passed');
 } finally {
   await kit.stop();

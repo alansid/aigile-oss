@@ -21,7 +21,7 @@ const OPTION_EXAMPLE = '範例：\n問題1：要不要今天上線？\n選項：
 // 回 { blocks: [擋下的原因（含範例）], warnings: [只提醒的] }
 export function formatProblems(text, { replyFrom } = {}) {
   const blocks = [], warnings = [];
-  // PO msg_bZlNJxxk7GH2vWp7 選 A：只擋有 A./B. 條列卻變不成按鈕的 [需確認]；完全沒選項的（等人做事）照舊放行
+  // 只擋有 A./B. 條列卻變不成按鈕的 [需確認]；完全沒選項的（等人做事）照舊放行
   // 某一題沒解析到選項（可能是開放題）判斷模糊，照舊只警告（core 那邊的 optionWarnings）
   for (const w of optionWarnings(text)) if (w.includes(NO_BUTTONS)) blocks.push(`${w}${OPTION_EXAMPLE}`);
   if (Array.isArray(replyFrom) && new Set(replyFrom).size > 1) {

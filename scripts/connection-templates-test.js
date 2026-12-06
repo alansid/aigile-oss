@@ -46,7 +46,7 @@ async function testUpgrade() {
 
 await testUpgrade();
 
-const kit = await startKit('plat618');
+const kit = await startKit('conn-tpl');
 try {
   const send = (token, route, method, body) => kit.call(token, route, method, body);
   const ok = async request => {
@@ -182,7 +182,7 @@ try {
     assert.ok(await js('document.documentElement.scrollWidth <= innerWidth + 1'), '一般成員 1280 無橫捲');
     await shot('618-template-member');
   }
-  console.log('PLAT-618 權限、固定網址、版次、範本清單與建連線介面通過');
+  console.log('connection-templates 權限、固定網址、版次、範本清單與建連線介面通過');
 } finally {
   await kit.stop();
 }

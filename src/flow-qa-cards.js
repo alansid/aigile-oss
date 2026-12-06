@@ -1,4 +1,4 @@
-// PLAT-546：先問問題、收件整理的 API。做的人出題／整理（AI 可以）；回答、確認、說不對、開新版、找負責人之後的處理只收有帳號的人。
+// 先問問題、收件整理的 API。做的人出題／整理（AI 可以）；回答、確認、說不對、開新版、找負責人之後的處理只收有帳號的人。
 // 人寫的字只當資料：存表、顯示、放進 card_get 的 actions；通知只寫平台的固定句子，不帶題目和答案。
 import { descendants, isV2 } from './flow-v2.js';
 import { cleanAnswers, cleanPoints, cleanQuestions, ESCALATE_MS, OPENERS, qaId, REMIND_MS, valueOf } from './flow-qa.js';
@@ -15,8 +15,21 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
   // 通知：固定句子；失敗不影響已寫進表的結果。wake＝要 AI 接著做（標要回覆）
   async function tell(ctx, me, c, ids, body, requestId, wake = false) {
     const to = [...new Set(ids)].filter(id => id && id !== me.id);
-    if (to.length) await createMessage(ctx, me, { project: c.project, text: body, recipientIds: to, replyFrom: wake ? [to[0]] : [], requestId }, { systemNotice: true }).catch(e => console.error('flow qa notice failed:', e.message));
+    if (to.length) await createMessage(ctx, me, { project: c.project, text: body, recipientIds: to, replyFrom: wake ? [to[0]] : [], requestId }, { systemNotice: true }).then(r => linkToCard(c, r), e => console.error('flow qa notice failed:', e.message));
   }
+  // 通知要讓人一眼看懂是哪張卡、要看什麼：卡號、標題、一句需求摘要，後面接可點的回答頁連結。人寫的字只取前面一小段、壓成一行、拿掉會被當成連結或標籤的寫法
+  const oneLine = (v, max) => String(v ?? '').replace(/\/ask\/q_\d+/g, '').replace(/[\[\]「」]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const askNote = (c, lead, summary, id, tail = '請開：') => {
+    const about = oneLine(summary, 50);
+    return `[通知] ${key(c)}「${oneLine(c.title, 30)}」${lead}${about ? `（${about}）` : ''}。${tail}/ask/${id}`;
+  };
+  // 通知掛到那張卡上（跟人在卡片裡發的訊息一樣，卡片的訊息區看得到；一張卡最多 50 則，滿了就略過）
+  const linkToCard = async (c, r) => {
+    const id = r?.message?.messageId;
+    if (!id) return;
+    const n = (await db.get('SELECT COUNT(*) AS n FROM card_msgs WHERE card_seq = ?', c.seq)).n;
+    if (n < 50) await db.run('INSERT OR IGNORE INTO card_msgs (card_seq, message_id) VALUES (?,?)', c.seq, id);
+  };
   const actionOf = (cur, id) => (cur.actions || []).find(a => a.id === id);
   async function load(id, stepId, actionId, me, ctx) {
     const c = await cardOf(id, me);
@@ -47,8 +60,9 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     const cur = actionOf(workflow.steps.find(s => s.stepId === step.id), a.id);
     const pool = (body.op === 'ask' ? cur.who : cur.confirmers).map(p => p.participantId);
     const seq = r?.lastID ?? r?.meta?.last_row_id;
-    await tell(ctx, me, c, pool, body.op === 'ask' ? `[通知] 有 ${n} 個問題想請你回答（第 ${round} 輪${cur.maxRounds ? `，最多 ${cur.maxRounds} 輪` : ''}）。請開回答頁：/ask/${cur.openId}`
-      : `[通知] ${body.op === 'draft' ? '收件整理好了，請你看對不對' : '需求整理成幾點了，請你確認'}。請開：/ask/${cur.openId}`, `flowqa_${c.seq}_${seq ?? nowIso()}`);
+    await tell(ctx, me, c, pool, body.op === 'ask' ? askNote(c, `有 ${n} 個問題想請你回答（第 ${round} 輪${cur.maxRounds ? `，最多 ${cur.maxRounds} 輪` : ''}）`, value.questions[0].text, cur.openId, '請開回答頁：')
+      : body.op === 'draft' ? askNote(c, '收件整理好了，請你看對不對', value.text, cur.openId)
+        : askNote(c, '需求整理成幾點了，請你確認', value.points[0].text, cur.openId), `flowqa_${c.seq}_${seq ?? nowIso()}`);
     return workflow;
   });
 
@@ -224,7 +238,7 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
   async function auto(ctx, c, loaded, to, body, requestId, wake = false) {
     const people = loaded?.people || await peopleMap(ctx);
     const author = [c.owner_id, ...people.keys()].find(id => people.get(id)?.status === 'active' && people.get(id).kind !== 'system' && projectsOf(people.get(id)).includes(c.project) && !to.includes(id));
-    if (to.length && author) await createMessage(ctx, people.get(author), { project: c.project, text: body + '\n（平台自動提醒）', recipientIds: to, replyFrom: wake ? [to[0]] : [], requestId }, { systemNotice: true }).catch(e => console.error('flow qa notice failed:', e.message));
+    if (to.length && author) await createMessage(ctx, people.get(author), { project: c.project, text: body + '\n（平台自動提醒）', recipientIds: to, replyFrom: wake ? [to[0]] : [], requestId }, { systemNotice: true }).then(r => linkToCard(c, r), e => console.error('flow qa notice failed:', e.message));
   }
 
   // 鎖版後要改：開新版。這一步和後面的重來（跟換流程版本同一種作廢，退回次數歸零）
@@ -277,7 +291,7 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     await db.batch(stmts);
     const x = { c, step, e, loaded };
     const pool = (e.ev === 'ask' ? a.who : a.confirmers).map(p => p.participantId);
-    if (body.choice === 'retry' && why !== 'rounds') await tell(ctx, me, c, pool, `[通知] 還在等你${e.ev === 'ask' ? '回答' : '確認'}，請開：/ask/${qaId(e.seq)}`, `flowqa_retry_${e.seq}_${nowIso()}`);
+    if (body.choice === 'retry' && why !== 'rounds') await tell(ctx, me, c, pool, askNote(c, `還在等你${e.ev === 'ask' ? '回答' : '確認'}`, c.reason, qaId(e.seq)), `flowqa_retry_${e.seq}_${nowIso()}`);
     else if (body.choice !== 'stop') await tell(ctx, me, c, [doer(x)], `[通知] ${key(c)} 負責人決定好了，請看 card_get 的 next 接著做。`, `flowqa_decided_${e.seq}_${nowIso()}`, true);
     return after(c, ctx, me);
   });
@@ -319,7 +333,7 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     if (!x.changes) return 0;
     const did = new Set((ask ? r.answers : r.confirms).map(y => y.by.participantId)), to = (ask ? a.who : a.confirmers).map(p => p.participantId).filter(id => !did.has(id));
     await db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, nowIso(), 'system', '系統', `流程「${s.name}」1 天沒人${ask ? '回答' : '確認'}，提醒一次`);
-    await auto({}, c, loaded, to, `[通知] 還在等你${ask ? '回答問題' : '確認'}，請開：/ask/${a.openId}`, `flowqa_remind_${seq}_${since}`);
+    await auto({}, c, loaded, to, askNote(c, `還在等你${ask ? '回答問題' : '確認'}`, c.reason, a.openId), `flowqa_remind_${seq}_${since}`);
     return 1;
   }
   return { remind };

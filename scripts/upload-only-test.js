@@ -1,5 +1,5 @@
-// PLAT-528：只上傳比較、不送審（流程沒有審查步驟時用）
-// 1. card_get 的 next：流程沒有審查步驟 → 指令是 aigile-review.mjs --upload-only；有審查步驟照舊送審（plat503 驗）
+// 只上傳比較、不送審（流程沒有審查步驟時用）
+// 1. card_get 的 next：流程沒有審查步驟 → 指令是 aigile-review.mjs --upload-only；有審查步驟照舊送審
 // 2. aigile-review.mjs --upload-only：照現在算比較附到卡上；不挑審查者、不發訊息、不叫醒人或 AI，不算送審或通過
 // 3. 「比較已上傳」收到對應 SHA 就完成；沒有回報 SHA 時以最新上傳的版本為準，傳新版就換新版
 // 4. 卡片 changeUploads、看程式變更（逐行照專案設定）；專案沒開上傳 diff 只附檔名與行數、都沒開擋下；版本或 origin 對不上擋下
@@ -230,7 +230,7 @@ try {
     }
   } else console.log('（找不到 Chrome／Edge，略過畫面）');
 
-  console.log('plat528-upload-only-test：全部通過');
+  console.log('upload-only-test：全部通過');
 } finally {
   bridge?.kill();
   await kit.stop();

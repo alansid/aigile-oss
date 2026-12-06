@@ -39,6 +39,10 @@ interface ReviewData {
   ais?: RvPerson[];
   log?: { at: string; byName?: string; text: string }[];
   diffUploadDefault?: boolean;
+  /** 開了流程設定：能不能傳逐行內容改看流程裡每個程式庫自己的開關 */
+  contentFromFlow?: { url: string; allowContent: boolean }[];
+  /** 審查頁舊的「送審附 diff」值；跟流程設定不同時提醒 */
+  contentLegacy?: boolean;
 }
 
 type Option<V> = [V, string];
@@ -113,6 +117,42 @@ interface ViewProps {
   data: ReviewData;
   projectId: string;
   onOpenWorkflow?: () => void;
+}
+
+function ContentFromFlow({ data, onOpenWorkflow }: { data: ReviewData; onOpenWorkflow?: () => void }) {
+  return (
+    <div data-rv-content-flow>
+      <p className="muted small">
+        {L(
+          '由流程設定決定：每個程式庫各自設「可傳程式內容」，這裡不用再設。',
+          'Set per repository in the workflow settings ("Allow code content"); nothing to set here.',
+        )}
+      </p>
+      <ul className="muted small">
+        {(data.contentFromFlow ?? []).map(r => (
+          <li key={r.url}>
+            {r.url}：
+            {r.allowContent
+              ? L('可以傳逐行內容', 'line-by-line content allowed')
+              : L('只列檔名與行數', 'file names and line counts only')}
+          </li>
+        ))}
+      </ul>
+      {(data.contentFromFlow ?? []).some(r => r.allowContent !== data.contentLegacy) && (
+        <p className="muted small" data-rv-content-mismatch>
+          {L(
+            `審查頁舊的「送審附 diff」是${data.contentLegacy ? '開' : '關'}，跟這裡不同；現在一律照流程設定。`,
+            `The old "Include a diff" switch here is ${data.contentLegacy ? 'on' : 'off'}, which differs; the workflow setting is used.`,
+          )}
+        </p>
+      )}
+      {onOpenWorkflow && (
+        <button type="button" className="link small" onClick={onOpenWorkflow}>
+          {L('到流程設定 ›', 'Open workflow settings ›')}
+        </button>
+      )}
+    </div>
+  );
 }
 
 function FlowBox({ data, onOpenWorkflow }: { data: ReviewData; onOpenWorkflow?: () => void }) {
@@ -479,9 +519,10 @@ function ReviewForm({
     setError('');
     try {
       // 開了流程只存共用設定
-      const body = data.flow
+      const body: Record<string, unknown> = data.flow
         ? Object.fromEntries((data.sharedKeys ?? []).map(k => [k, next[k]]))
         : { ...next };
+      if (data.contentFromFlow) delete body.diffUpload; // 這項由流程設定的程式庫決定，不從這裡存
       await api(path, { method: 'PUT', body });
       await onSaved();
       const scope = next.cards === 'code' ? '只有程式卡' : '全部的卡';
@@ -553,12 +594,16 @@ function ReviewForm({
               {lock}
               <Row label={t('本機補傳')}>{fallback}</Row>
               <Row label={t('送審附 diff')}>
-                <Switch
-                  name="diffUpload"
-                  label={t('允許送審時附 diff 檔')}
-                  checked={draft.diffUpload}
-                  onChange={v => set('diffUpload', v)}
-                />
+                {data.contentFromFlow ? (
+                  <ContentFromFlow data={data} onOpenWorkflow={onOpenWorkflow} />
+                ) : (
+                  <Switch
+                    name="diffUpload"
+                    label={t('允許送審時附 diff 檔')}
+                    checked={draft.diffUpload}
+                    onChange={v => set('diffUpload', v)}
+                  />
+                )}
               </Row>
               {humanPass}
             </>
@@ -678,35 +723,41 @@ function ReviewForm({
                   <div className="rv-grp-h">{t('送審與通過')}</div>
                   <Row label={t('本機補傳')}>{fallback}</Row>
                   <Row label={t('送審附 diff')}>
-                    <Switch
-                      name="diffUpload"
-                      label={t('允許送審時附 diff 檔')}
-                      checked={draft.diffUpload}
-                      onChange={v => set('diffUpload', v)}
-                    />
-                    <p className="muted small">
-                      {t('關閉時審查者自己到 git 看版本，打開後 diff 存在專案文件。')}
-                      <button
-                        type="button"
-                        className="link rv-pick-link"
-                        data-rv-diff-help
-                        onClick={() => setDiffHelp(v => !v)}
-                      >
-                        {t('說明')}
-                      </button>
-                    </p>
-                    {diffHelp && (
-                      <p className="muted small rv-diff-more">
-                        {t(
-                          `${t(data.diffUploadDefault ? '關閉' : '關閉（預設）')}：審查者自己到 git 看這個版本；專案有設程式庫的話，卡片上有「比較」連結。`,
+                    {data.contentFromFlow ? (
+                      <ContentFromFlow data={data} onOpenWorkflow={onOpenWorkflow} />
+                    ) : (
+                      <>
+                        <Switch
+                          name="diffUpload"
+                          label={t('允許送審時附 diff 檔')}
+                          checked={draft.diffUpload}
+                          onChange={v => set('diffUpload', v)}
+                        />
+                        <p className="muted small">
+                          {t('關閉時審查者自己到 git 看版本，打開後 diff 存在專案文件。')}
+                          <button
+                            type="button"
+                            className="link rv-pick-link"
+                            data-rv-diff-help
+                            onClick={() => setDiffHelp(v => !v)}
+                          >
+                            {t('說明')}
+                          </button>
+                        </p>
+                        {diffHelp && (
+                          <p className="muted small rv-diff-more">
+                            {t(
+                              `${t(data.diffUploadDefault ? '關閉' : '關閉（預設）')}：審查者自己到 git 看這個版本；專案有設程式庫的話，卡片上有「比較」連結。`,
+                            )}
+                            <br />
+                            {t(
+                              `${t(data.diffUploadDefault ? '打開（預設）' : '打開')}：只有送審能附 diff，存在專案文件、不會自動刪除。其他地方照樣不能上傳程式。`,
+                            )}
+                            <br />
+                            {t('改這項會記在審查紀錄。')}
+                          </p>
                         )}
-                        <br />
-                        {t(
-                          `${t(data.diffUploadDefault ? '打開（預設）' : '打開')}：只有送審能附 diff，存在專案文件、不會自動刪除。其他地方照樣不能上傳程式。`,
-                        )}
-                        <br />
-                        {t('改這項會記在審查紀錄。')}
-                      </p>
+                      </>
                     )}
                   </Row>
                   {humanPass}

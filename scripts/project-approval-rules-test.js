@@ -69,6 +69,8 @@ try {
       const { result } = await cdp('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.resolve(process.env.APPROVAL_RULES_SHOT), Buffer.from(result.data, 'base64'));
     }
+  } else {
+    console.log('project-approval-rules-test：畫面略過（找不到 Chrome／Edge）');
   }
   const ai = await kit.call(owner.token, '/api/my-ais', 'POST', {
     projects: [project.id], roleKey: 'PG', role: 'PG', name: '規則同步測試AI', duties: '測試', style: '清楚', autonomy: '本機測試', mustConfirm: '推主分支', handoff: '交給驗收',

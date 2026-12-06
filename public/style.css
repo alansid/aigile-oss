@@ -523,8 +523,8 @@ hr { border: 0; border-top: 1px solid var(--border); width: 100%; margin: 4px 0;
 .lead-light { background: #eef1f5; color: #374151; }
 .sha { background: #f4f6f9; border: 1px solid #dde3ec; border-radius: 5px; padding: 1px 6px; font-size: 13px; color: #111827; }
 .msg-foot { gap: 6px 16px; }
-.msg-foot .reply-btn { border: 0; background: none; padding: 4px 0; font-size: 13px; font-weight: 500; color: var(--muted); }
-.msg-foot .reply-btn:hover, .msg-foot .link:hover { color: var(--text); text-decoration: underline; }
+.msg-foot .reply-btn, .msg-foot [data-message-permission] { border: 0; background: none; padding: 4px 0; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: none; }
+.msg-foot .reply-btn:hover, .msg-foot [data-message-permission]:hover, .msg-foot .link:hover { color: var(--text); text-decoration: underline; }
 .msg-foot .link.more { color: var(--primary); font-size: 13px; }
 .msg-foot .link.thread { color: var(--muted); font-size: 13px; }
 
@@ -3106,7 +3106,7 @@ html, body { overflow-x: clip; }
 .del-list .pill-tag { justify-self: start; }
 .flow-delegate-note { padding: .4rem .65rem; border-radius: 6px; background: var(--surface-2); border-inline-start: 3px solid #9673d9; }
 .flow-delegate-tag { padding: .1rem .4rem; border-radius: 5px; background: #e9ddff; color: #4d2c80; font-size: .8em; }
-.sy-banner.wait, .sy-banner .sy-wait-txt { color: var(--muted); } /* PLAT-242：已通知、等上線（沒有按鈕） */
+.sy-banner.wait, .sy-banner .sy-wait-txt { color: var(--muted); } /* 已通知、等上線（沒有按鈕） */
 .sy-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
 .sy-list { display: flex; flex-direction: column; }
 .sy-row { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
@@ -3725,8 +3725,10 @@ button.ob-toggle:focus-visible { outline: 2px solid var(--primary); }
 #messages.slim-view > .msg:not(.to-me):not(.need-me) { border-color: transparent; background: transparent; box-shadow: none; }
 /* 「回覆」滑過才出現；觸控裝置（沒有滑過）一直顯示 */
 @media (hover: hover) {
-  .msg:not(:hover):not(:focus-within) > .msg-foot .reply-btn { opacity: 0; }
-  .msg > .msg-foot .reply-btn { transition: opacity .12s; }
+  .msg:not(:hover):not(:focus-within) > .msg-foot .reply-btn,
+  .msg:not(:hover):not(:focus-within) > .msg-foot [data-message-permission] { opacity: 0; }
+  .msg > .msg-foot .reply-btn,
+  .msg > .msg-foot [data-message-permission] { transition: opacity .12s; }
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .to-h.to-you { color: #fdba74; }
@@ -5955,3 +5957,9 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
   .react-board-body { padding-top: 10px; }
 }
 .flow-report-preview { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; margin: auto; }
+
+/* 左側選單「設定」（取代專案名旁的 ⚙）：跟「文件」隔一條細線；一般成員右邊灰色「只能看」 */
+.nav-sep { border: 0; border-top: 1px solid var(--sb-line, var(--border)); margin: 6px 4px; }
+.sheet-panel > .nav-sep { margin: 4px 0; border-top-color: var(--border); }
+.nav-ro { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
+@media (min-width: 900px) { .narrow .nav-ro { display: none; } }

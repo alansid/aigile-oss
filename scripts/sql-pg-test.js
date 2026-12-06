@@ -1,4 +1,4 @@
-// PLAT-369 Postgres 轉接：SQL 轉譯（純函式）＋ SQLite 版與 Postgres 版的資料表對得上
+// Postgres 轉接：SQL 轉譯（純函式）＋ SQLite 版與 Postgres 版的資料表對得上
 // 1. 查詢轉譯：? → $n（字串裡的不動）、json_each → ANY／ALL（參數改陣列）、FROM json_each → json_array_elements、INSERT OR IGNORE、LIKE、索引提示、PRAGMA、json_extract
 // 2. 建表轉譯：型別、AUTOINCREMENT、NOCASE、每張表加隱藏 rowid；欄位叫 text 的不會被當成型別
 // 3. migrations/pg/ 的取代檔都要對到 migrations/ 的同名檔

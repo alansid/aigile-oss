@@ -1,7 +1,7 @@
 // 群組輸入框送出前的提示：發到哪、誰要回覆、會叫醒誰、同名要叫誰
 import { expect } from '@playwright/test';
 import { call, openApp, setup } from './board-helpers';
-import { test } from './server';
+import { react, test } from './server';
 
 const PROJECT = '預設專案';
 
@@ -49,3 +49,54 @@ test('誰要回覆可切換、我的所有 AI 說明叫不叫得醒、篩選沒�
   await search.fill('');
   await expect(page.locator('#messages')).toContainText('看一下');
 });
+
+for (const lang of ['zh', 'en'] as const) {
+  test(`mention picker orders and ranks members and roles (${lang})`, async ({ page, server }) => {
+    test.skip(!react, 'The legacy composer has an independent mention picker');
+    const { token } = await setup(server);
+    const { participant } = await server.post('/api/join', { name: 'MentionMember' });
+    await call(server, token, '/api/members/matrix', 'PUT', {
+      changes: [{ id: participant.participantId, projects: [PROJECT] }],
+    });
+    for (const name of ['PGWatcher', 'WatchPG']) {
+      await call(server, token, '/api/my-ais', 'POST', {
+        projects: [PROJECT],
+        roleKey: 'QA',
+        role: 'QA',
+        name,
+        duties: 'x',
+        style: 'x',
+        autonomy: 'x',
+        mustConfirm: 'x',
+        handoff: 'x',
+      });
+    }
+    await openApp(page, server, '/p/main/messages', lang);
+    const input = page.locator('#input');
+    const menu = page.locator('.mention-list:visible');
+    const labels = menu.getByRole('option').locator('b');
+    const role = (code: string) => (lang === 'en' ? `${code} (role)` : `${code}（角色）`);
+    const seed = '程式助手';
+
+    await input.fill('@');
+    await expect(labels).toHaveText([
+      lang === 'en' ? /^Everyone/ : /^所有人/,
+      lang === 'en' ? 'All my AIs' : '我的所有 AI',
+      'MentionMember',
+      ...[seed, 'PGWatcher', 'WatchPG'].sort((a, b) => a.localeCompare(b)),
+      role('PG'),
+      role('QA'),
+    ]);
+
+    await input.fill('@PG');
+    await expect(labels).toHaveText([seed, role('PG'), 'PGWatcher', 'WatchPG']);
+    const selected = menu.locator('[aria-selected="true"] b');
+    await input.press('ArrowDown');
+    await expect(selected).toHaveText(role('PG'));
+    await input.press('ArrowUp');
+    await expect(selected).toHaveText(seed);
+    await input.press('Enter');
+    await expect(input).toHaveValue(`@${seed} `);
+    await expect(menu).toHaveCount(0);
+  });
+}

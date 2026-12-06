@@ -37,10 +37,8 @@ function TextWithShas({ text, onOpenCard }: { text: string; onOpenCard?: (cardId
       {parts.map((part, i) =>
         i % 2 === 1 ? (
           <ShaChip key={`${part}-${i}`} sha={part} />
-        ) : onOpenCard ? (
-          <CardText key={i} text={part} onOpenCard={onOpenCard} plain />
         ) : (
-          <Fragment key={i}>{part}</Fragment>
+          <CardText key={i} text={part} onOpenCard={onOpenCard} plain />
         ),
       )}
     </>

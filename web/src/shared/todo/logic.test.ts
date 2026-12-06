@@ -83,7 +83,7 @@ test('申請先給 leader，管理員超過一天才算', () => {
   assert.equal(dueForMe(['me'], 'me', false, '2026-01-02T12:00:00Z', now), true);
 });
 
-test('PLAT-674：流程等我核准時列入待辦，並可對到步驟', () => {
+test('流程等我核准時列入待辦，並可對到步驟', () => {
   const items = todoItems(
     input({
       cards: [

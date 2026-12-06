@@ -1,6 +1,7 @@
 import { FlowReportFiles } from './flow-report-files';
 // 卡片抽屜內的流程進度條、步驟條件、決策點、暫停／跳轉／結案／改大小介入操作
 import { useState, type FormEvent } from 'react';
+import { ApiError } from '../../../shared/api/api';
 import { useParticipants } from '../../../shared/api/queries';
 import { NOTE_TYPE } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
@@ -10,6 +11,7 @@ import { toast } from '../../../shared/ui/toast';
 import { groupFlowColumns, shortSha } from '../logic';
 import { useCardAction, useProjectWorkflow } from '../queries';
 import type { CardDetail, FlowStep } from '../types';
+import { FlowCondActions, condStateText, condTypeText } from './flow-cond-actions';
 import { FlowAssignModal, FlowReviseModal, FlowStepAskModal, FlowStepReportModal } from './card-flow-modals';
 
 type FlowModalMode = 'pause' | 'close' | 'jump' | 'switch' | 'size' | null;
@@ -39,6 +41,7 @@ export function CardFlowSection({
     label: string;
   } | null>(null);
   const [reason, setReason] = useState('');
+  const [closeError, setCloseError] = useState('');
   const [closeResult, setCloseResult] = useState<'done' | 'dropped'>('done');
   const [jumpStepId, setJumpStepId] = useState('');
   const [switchFlowId, setSwitchFlowId] = useState('');
@@ -118,11 +121,24 @@ export function CardFlowSection({
       });
       toast(t('已暫停流程'));
     } else if (modal === 'close') {
-      await action.mutateAsync({
-        cardId: card.cardId,
-        path: 'flow-close',
-        body: { result: closeResult, reason: reason.trim() },
-      });
+      setCloseError('');
+      try {
+        await action.mutateAsync({
+          cardId: card.cardId,
+          path: 'flow-jump',
+          body: { stepId: '__close__', result: closeResult, reason: reason.trim() },
+        });
+      } catch (err) {
+        setCloseError(
+          err instanceof ApiError && err.status === 404
+            ? L(
+                '無法結案：找不到卡片或結案功能，請重新整理後再試。',
+                'Could not close the card. The card or close action was not found. Refresh and try again.',
+              )
+            : (err as Error).message,
+        );
+        return;
+      }
       toast(t('已結案'));
     } else if (modal === 'jump' && jumpStepId) {
       await action.mutateAsync({
@@ -256,7 +272,14 @@ export function CardFlowSection({
                 {L('改需求', 'Revise')}
               </button>
               {!closedCard && (
-                <button type="button" className="btn small" onClick={() => setModal('close')}>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => {
+                    setCloseError('');
+                    setModal('close');
+                  }}
+                >
                   {L('結案', 'Close')}
                 </button>
               )}
@@ -324,7 +347,7 @@ export function CardFlowSection({
             {step.decision?.open && step.decision.options && (
               <div className="flow-stepbox-acts">
                 <span>{step.decision.question || step.name}</span>
-                {step.decision.canDecide &&
+                {step.decision.canChoose &&
                   step.decision.options.map(opt => (
                     <button
                       key={opt.label}
@@ -334,8 +357,8 @@ export function CardFlowSection({
                       onClick={() =>
                         void runStep(
                           step.stepId,
-                          'decide',
-                          { choice: opt.id || opt.label },
+                          'choose',
+                          { optionId: opt.id || opt.label },
                           t('已選擇「{label}」', { label: opt.label }),
                         )
                       }
@@ -349,7 +372,8 @@ export function CardFlowSection({
             {step.conditions?.map(cond => (
               <div key={cond.id} className="flow-cond">
                 <span>
-                  {cond.text || cond.items?.map(i => i.label || i.key).join('、')} ({cond.state})
+                  {condTypeText(cond.type)}：{cond.text || cond.items?.map(i => i.label || i.key).join('、')}{' '}
+                  ({condStateText(cond.state)})
                 </span>
                 {cond.canReportSha && (
                   <button
@@ -388,6 +412,7 @@ export function CardFlowSection({
                       : L(`同意 ${step.name}（還沒交版本）`, `Approve ${step.name} (no version yet)`)}
                   </button>
                 )}
+                <FlowCondActions card={card} step={step} cond={cond} meId={meId} />
                 {cond.canReport && cond.items?.length ? (
                   <div className="flow-stepbox-acts">
                     {cond.items
@@ -582,6 +607,11 @@ export function CardFlowSection({
           }
         >
           <form id="flow-intervene-form" className="stack" onSubmit={e => void handleModalSubmit(e)}>
+            {modal === 'close' && closeError && (
+              <p role="alert" className="error">
+                {closeError}
+              </p>
+            )}
             {modal === 'close' && (
               <label>
                 {t('結案結果')}

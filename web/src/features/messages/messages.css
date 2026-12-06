@@ -86,12 +86,195 @@
 .messages-shell > .ai-now {
   flex: none;
 }
+.ai-now .an-strip {
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding: 4px 8px;
+  min-height: 32px;
+  overflow: hidden;
+}
+.ai-now .an-strip .an-ai {
+  min-height: 22px;
+  height: 22px;
+  padding: 0 7px;
+  gap: 5px;
+  border-radius: 11px;
+  font-size: 0.78rem;
+  line-height: 1;
+  min-width: 0;
+  max-width: 200px;
+  white-space: nowrap;
+}
+.ai-now .an-strip .an-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ai-now .an-strip .an-card {
+  flex: none;
+  font-weight: 600;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.ai-now .an-strip .an-more {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ai-now .an-strip .an-more:hover {
+  color: var(--text);
+}
+.ai-now .an-strip .an-team {
+  flex: none;
+  white-space: nowrap;
+}
 .messages-body > #messages > * {
   flex-shrink: 0;
 }
 .messages-body > .jump-latest {
   align-self: center;
   flex: none;
+}
+
+/* 訊息底部固定操作列：常駐顯示、不遮內文與附件，右收訊息操作選單 */
+.messages-shell .msg > .msg-foot,
+.messages-shell .msg:not(:hover):not(:focus-within) > .msg-foot {
+  position: static;
+  inset: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+.messages-shell .msg-foot-left {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.messages-shell .msg-foot-right {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.messages-shell .msg > .msg-foot .reply-btn,
+.messages-shell .msg > .msg-foot .newcard,
+.messages-shell .msg > .msg-foot [data-message-permission],
+.messages-shell .msg:not(:hover):not(:focus-within) > .msg-foot .reply-btn,
+.messages-shell .msg:not(:hover):not(:focus-within) > .msg-foot .newcard,
+.messages-shell .msg:not(:hover):not(:focus-within) > .msg-foot [data-message-permission] {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  border: 1px solid transparent;
+  background: none;
+  border-radius: 6px;
+  padding: 4px 8px;
+  min-height: 28px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration: none;
+  cursor: pointer;
+}
+.messages-shell .msg > .msg-foot .reply-btn:hover,
+.messages-shell .msg > .msg-foot .newcard:hover,
+.messages-shell .msg > .msg-foot [data-message-permission]:hover,
+.messages-shell .msg > .msg-foot .link:hover {
+  color: var(--text);
+  background: var(--surface-2);
+  text-decoration: underline;
+}
+.messages-shell .msg > .msg-foot .reply-btn:focus-visible,
+.messages-shell .msg > .msg-foot .newcard:focus-visible,
+.messages-shell .msg > .msg-foot [data-message-permission]:focus-visible,
+.messages-shell .msg > .msg-foot [data-message-permission][aria-expanded='true'] {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+  color: var(--text);
+  background: var(--surface-2);
+}
+.messages-shell .msg-act-ico {
+  font-size: 13px;
+  line-height: 1;
+}
+.messages-shell .msg-actions-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.messages-shell .msg-actions-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  min-width: 170px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  z-index: 12;
+  display: grid;
+  gap: 2px;
+}
+.messages-shell .msg-menu-item {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  border-radius: 7px;
+  padding: 8px 10px;
+  min-height: 36px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  cursor: pointer;
+}
+.messages-shell .msg-menu-item:hover,
+.messages-shell .msg-menu-item:focus-visible {
+  background: var(--surface-2);
+  outline: none;
+}
+.messages-shell .msg-menu-item.danger {
+  color: var(--bad);
+}
+.messages-shell .msg-menu-empty {
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.messages-shell .msg > .auth-box {
+  margin-top: 10px;
+}
+@media (hover: none), (pointer: coarse) {
+  .messages-shell .msg > .msg-foot .reply-btn,
+  .messages-shell .msg > .msg-foot .newcard,
+  .messages-shell .msg > .msg-foot [data-message-permission] {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
 }
 
 /* The mobile filter sheet uses the legacy overlay level. Its portaled selects sit above it. */

@@ -364,9 +364,28 @@ test('message-docs-ui: 訊息引用專案文件縮圖、燈箱與刪除提示', 
   });
   await expect(page.locator(`#msg-${msgId1} .msg-docs .fgrid`)).toHaveClass(/fg-1/);
   await expect(page.locator(`#msg-${msgId2} .doc-ref`)).toContainText('驗收清單.md');
+  // 縮圖要真的載入（帶登入取圖），不能是破圖
+  await expect
+    .poll(
+      () =>
+        page
+          .locator(`#msg-${msgId1} .fgrid img`)
+          .evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
+      { timeout: 10000 },
+    )
+    .toBe(true);
 
   await page.locator(`#msg-${msgId1} [data-dg-open]`).first().click();
   await expect(page.locator('.viewer .vw-img')).toBeVisible({ timeout: 5000 });
+  await expect
+    .poll(
+      () =>
+        page
+          .locator('.viewer .vw-img')
+          .evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
+      { timeout: 10000 },
+    )
+    .toBe(true);
   await expect(page.locator('.viewer .vw-title')).toContainText('搜尋頁-1280.png');
   await page.keyboard.press('Escape');
   await expect(page.locator('.viewer')).toHaveCount(0);
@@ -374,9 +393,10 @@ test('message-docs-ui: 訊息引用專案文件縮圖、燈箱與刪除提示', 
   // Delete id1 and verify deleted message notice
   await apiJson(server, liu.token, `/api/projects/${encodeURIComponent('預設專案')}/docs/${id1}`, 'DELETE');
   await page.reload();
-  await expect(page.locator(`#msg-${msgId1} .file-card.gone`)).toContainText('文件已從專案文件區刪除', {
-    timeout: 10000,
-  });
+  await expect(page.locator(`#msg-${msgId1} .file-card.gone`)).toContainText(
+    /文件已從專案文件區刪除|Document deleted from project docs|Removed from the project docs/,
+    { timeout: 10000 },
+  );
 });
 
 test('help-ui: 新手上路、說明目錄、第 2 章與英文介面', async ({ page, server }) => {

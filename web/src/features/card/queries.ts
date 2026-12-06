@@ -161,6 +161,10 @@ export function useCardAction() {
       keepLinks: true,
       onSuccess: (_res, args) => {
         if (args.path.startsWith('steps/')) ackFlowNotices(queryClient, args.cardId);
+        if (args.path === 'flow-jump' && args.body?.stepId === '__close__') {
+          void queryClient.invalidateQueries({ queryKey: keys.team() });
+          void queryClient.invalidateQueries({ queryKey: keys.notifications() });
+        }
       },
     },
   );

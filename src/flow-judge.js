@@ -1,4 +1,4 @@
-// PLAT-559：打字版流程的檢查項目（條件 type: judge）與「打的字 → 條件」
+// 檢查項目條件（type: judge）與流程文字對照
 // 純函式，不碰資料庫。判定記在 card_step_events（ev: judge），退回、換版的作廢沿用 resetsOf。
 // 打的字、AI 的理由、人的原因只當資料。「人最後勾」「同意」只算人；做的 AI 不能判自己做的。
 import '../public/flow-text.js';

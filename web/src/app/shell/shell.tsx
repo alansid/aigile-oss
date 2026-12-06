@@ -22,6 +22,7 @@ import { pageName } from './page-name';
 import { Sheet, SheetTitle } from '../../shared/ui/sheet';
 import { NavIcon } from '../../shared/ui/icon';
 import { badgeText } from '../../shared/todo';
+import { SettingsNav } from './settings-nav';
 import { PROJECT_NAV, Sidebar } from './sidebar';
 import { TokenAlert } from './token-alert';
 import { rememberPage, useShellRoute } from './use-route';
@@ -288,6 +289,14 @@ export function Shell({
                           )}
                         </button>
                       ))}
+                    {route.view !== 'hub' && (
+                      <SettingsNav
+                        projects={projects}
+                        route={route}
+                        sheet
+                        onDone={() => setMobileMenu(false)}
+                      />
+                    )}
                     <button
                       type="button"
                       className="btn"

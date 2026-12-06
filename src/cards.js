@@ -557,7 +557,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     if (!requestId || requestId.length > 128) throw invalid('requestId 為必填，長度 1～128');
     const people = await peopleMap(ctx);
     const dup = await db.get('SELECT * FROM cards WHERE created_by = ? AND request_id = ?', me.id, requestId);
-    if (dup) return { __status: 200, ...view(dup, people), duplicate: true };
+    if (dup) return { __status: 200, ...view(dup, people), ...(me.kind === 'ai' ? { flowText: (await workflowOf(dup, ctx, me))?.flowText } : {}), duplicate: true };
 
     const mine = projectsOf(me);
     let project = body.project;
@@ -667,6 +667,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     if (type !== NOTE) await syncFlow(c.seq, ctx, null, me); // 開卡後立即通知首步負責人
     return {
       __status: 201, ...view(await load(cardNo(c.seq)), people),
+      ...(me.kind === 'ai' ? { flowText: (await workflowOf(c, ctx, me))?.flowText } : {}),
       ...(parent ? { parent: parents.ref(parent, people) } : {}),
       ...(tpl ? { template: tpl.name } : {}),
       ...(tplCheck ? { templateCheck: { passed: tplCheck.passed, total: tplCheck.total, failed: tplCheck.failed.map(f => ({ section: f.section, label: f.label, detail: f.detail })) } } : {}),

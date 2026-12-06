@@ -371,7 +371,7 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
           set = null;
         }
       },
-      find: () => (set !== undefined ? shownEl(`.ph-gear[data-pset="${CSS.escape(proj)}"]`) : null),
+      find: () => (set !== undefined ? shownEl(`[data-nav-pset][data-pset="${CSS.escape(proj)}"]`) : null),
       ready: () => set !== undefined && !!filesTab('kb'),
       pause: () => ctx.currentRoute().page === 'settings',
       pauseTip: '回到知識庫後就能繼續。',
@@ -380,8 +380,8 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
       },
       get text() {
         return set?.aiId
-          ? '這個專案已經指定好了。要換人，再從 ⚙ ›「知識庫整理 AI」改。'
-          : '按 ⚙，選「知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。';
+          ? '這個專案已經指定好了。要換人，再從左側選單「設定」›「知識庫整理 AI」改。'
+          : '按左側選單的「設定」，選「知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。';
       },
       alt: {
         find: () => filesTab('kb'),

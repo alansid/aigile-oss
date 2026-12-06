@@ -1,4 +1,4 @@
-// PLAT-460 靜態檔傳輸：gzip（瀏覽器有送 Accept-Encoding: gzip 才壓）、ETag／If-None-Match 回 304、Cache-Control。
+// 靜態檔傳輸：gzip（瀏覽器有送 Accept-Encoding: gzip 才壓）、ETag／If-None-Match 回 304、Cache-Control。
 // 沒帶版本號的網址（/app.js、/style.css），js、css 一律 no-cache：每次都問一下伺服器，沒變就回 304（不傳內容），
 // 改版後內容雜湊變了，ETag 跟著變，瀏覽器一定拿到新檔。網頁裡帶 ?v=內容版本的那幾個檔由 server.js 改成快取一年。圖片很少變，快取 1 小時。
 import fs from 'node:fs';

@@ -10,6 +10,7 @@ import {
   useAttachments,
 } from '../attachments';
 import { L, t } from '../i18n';
+import { alreadyAnswered } from './already-answered';
 import { useLive } from '../live';
 import { toast } from '../ui/toast';
 import {
@@ -111,6 +112,12 @@ function Quick({ message, me, people, onSent, onFlowNote }: Props) {
     setBusy(true);
     setError('');
     try {
+      if (await alreadyAnswered(message, me.id)) {
+        toast(t('這則你已經回覆過了，沒有再發一次'));
+        setPicks([]);
+        onSent?.();
+        return;
+      }
       const project = message.project || 'all';
       const fileIds = await uploadAttachments(key, project);
       const sent = await api<{ flowNote?: FlowNote }>('/api/messages', {

@@ -4,6 +4,7 @@ import { upsertCardInCache, type Card, type Suggestion } from '../../../../share
 import { t } from '../../../../shared/i18n';
 import { uploadAttachments } from '../../../../shared/attachments';
 import type { InlineSubmitPayload } from '../../../../shared/inline-answer';
+import { alreadyAnswered } from '../../../../shared/auth-reply/already-answered';
 import { markAnswered } from '../../../../shared/todo';
 import { toast } from '../../../../shared/ui/toast';
 import type { InboxWrites } from '../../inbox-queries';
@@ -18,9 +19,18 @@ export async function answerConfirm(
   meId: string,
   writes: InboxWrites,
 ) {
-  const message = await api<{ project?: string; author: { participantId: string } }>(
-    `/api/messages/${encodeURIComponent(messageId)}`,
-  );
+  const message = await api<{
+    project?: string;
+    text?: string;
+    replyFrom?: string[];
+    resolution?: unknown;
+    author: { participantId: string };
+  }>(`/api/messages/${encodeURIComponent(messageId)}`);
+  if (await alreadyAnswered({ messageId, ...message }, meId)) {
+    toast(t('這則你已經回覆過了，沒有再發一次'));
+    await writes.refresh();
+    return;
+  }
   const project = message.project || 'all';
   const fileIds = await uploadAttachments(payload.itemKey, project);
   await writes.postMessage({

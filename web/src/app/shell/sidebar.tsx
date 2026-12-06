@@ -9,6 +9,7 @@ import { NavIcon } from '../../shared/ui/icon';
 import { Logo } from '../../shared/ui/logo';
 import { HubNav } from './hub-nav';
 import { ProjectCard } from './project-card';
+import { SettingsNav } from './settings-nav';
 import type { ShellRoute } from './use-route';
 
 const KEY = 'aigile-sidebar-collapsed';
@@ -201,6 +202,7 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
               )}
             </button>
           ))}
+          <SettingsNav projects={projects} route={route} />
         </nav>
       )}
     </aside>

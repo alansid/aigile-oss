@@ -1,6 +1,6 @@
-# PLAT-682 開源版畫面驗收對照
+# 開源版畫面驗收對照
 
-下表列出 39 項畫面驗收，依群組 14997、14998 提供的文字情境逐項對照。平台設定採 PO 的 15004 更正，回歸卡採 15005、15009 的操作說明，邀請、平台保存設定與審核分頁採 15022、15023 的開源契約。`scripts/` 可用 `node scripts/run-all.js --no-retry <檔名>` 單獨執行，`web/e2e/` 可用 `npx playwright test -c web/playwright.config.ts <檔名>` 執行。瀏覽器案例需要已安裝 Chrome 或 Edge，公司目錄案例另需 OpenSSL 與 LDAP 相依套件。
+下表列出 39 項畫面驗收情鏡的對應測試與核對行為。`scripts/` 可用 `node scripts/run-all.js --no-retry <檔名>` 單獨執行，`web/e2e/` 可用 `npx playwright test -c web/playwright.config.ts <檔名>` 執行。瀏覽器案例需要已安裝 Chrome 或 Edge，公司目錄案例另需 OpenSSL 與 LDAP 相依套件。
 
 | 原驗收檔（省略 `-ui-test.js`） | 開源測試 | 核對行為 |
 |---|---|---|
@@ -12,7 +12,7 @@
 | workspace-invite | workspace-invite-ui-test.js | 同一邀請分別選唯讀與專案管理員。清單與受邀頁顯示專案權限、職稱，加入後回讀兩個專案的角色，並核對房間碼標籤。 |
 | workspace-second-invite | web/e2e/workspace-admission.spec.ts | 英文受邀頁顯示次工作區與邀請角色；既有帳號遇重名改用伺服器建議後加入，新帳號設帳密後直接進次區。 |
 | workspace-full-app | web/e2e/workspace-navigation.spec.ts、web/e2e/workspace-requests.spec.ts | 實際切區、看專案／看板／群聊／待處理、建案和審查後返回。 |
-| plat388-workspace-pending | web/e2e/workspace-navigation.spec.ts | 依 15009 攔住主區尚未完成的 ACK，切次區沒有該通知，切回主區重新看到並確認同一筆通知。 |
+| workspace-pending | web/e2e/workspace-navigation.spec.ts | 攔住主區尚未完成的 ACK，切次區沒有該通知，切回主區重新看到並確認同一筆通知。 |
 | roster | web/e2e/project-membership.spec.ts | 核對成員角色控制、啟用狀態、AI 與所屬人類。 |
 | project-roles | web/e2e/project-membership.spec.ts | 加成員、改為唯讀、重新登入後成員寫入按鈕隱藏；唯讀看板也沒有可見的新增卡片入口。 |
 | project-visibility | web/e2e/project-membership.spec.ts | 非成員先看到公開專案，改私有後消失，另一公開專案仍可見。 |
@@ -39,7 +39,7 @@
 | message-clear | message-recovery-ui-test.js | 取消清空保留原文，輸入專案名並再驗證後清空，再批次復原。 |
 | message-delete | message-recovery-ui-test.js | 單則刪除可取消，確認後顯示佔位，復原後顯示原文。 |
 | message-poll | message-recovery-ui-test.js | 另一端刪除／復原後，本頁不重新整理也同步。以 LIVE=0 驗證輪詢。 |
-| plat76 | blocked-card-ui-test.js | 要求補充後計數移除、決策卡清單與左側數字一致、受阻原因展開並取得焦點。 |
-| plat381 | web/e2e/project-leader.spec.ts | 頭像與齒輪選單、leader 專案範圍、加入／技能審核延遲轉交及版面寬度。 |
-| plat388-stale-read | inbox-read-race-ui-test.js、web/e2e/inbox-read-race.spec.ts | 延遲真實清單回應，先標讀、交錯標讀、失敗回復、新信仍顯示。 |
-| plat388-unseen-read | inbox-read-race-ui-test.js | 未顯示新通知前直接開對話，再釋放舊清單，僅其他對話仍未讀。 |
+| blocked-card | blocked-card-ui-test.js | 要求補充後計數移除、決策卡清單與左側數字一致、受阻原因展開並取得焦點。 |
+| project-leader | web/e2e/project-leader.spec.ts | 頭像與齒輪選單、leader 專案範圍、加入／技能審核延遲轉交及版面寬度。 |
+| inbox-stale-read | inbox-read-race-ui-test.js、web/e2e/inbox-read-race.spec.ts | 延遲真實清單回應，先標讀、交錯標讀、失敗回復、新信仍顯示。 |
+| inbox-unseen-read | inbox-read-race-ui-test.js | 未顯示新通知前直接開對話，再釋放舊清單，僅其他對話仍未讀。 |

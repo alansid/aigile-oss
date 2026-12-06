@@ -19,7 +19,7 @@ assert.match(f('[通知] x', { replyFrom: ['p_a', 'p_b'] }).blocks[0], /replyFro
 assert.deepEqual(f('[通知] x', { replyFrom: ['p_a', 'p_a'] }).blocks, [], '重複的同一位不算兩位');
 assert.deepEqual(f('[通知] x', { replyFrom: ['p_a'] }).blocks, [], '一位不擋');
 assert.deepEqual(f('[通知] x 請 @RVVW 處理', { replyFrom: [] }).blocks, [], '正文點名沒 replyFrom 不擋（條件 C）');
-// [需確認] 選項（PO msg_bZlNJxxk7GH2vWp7 選 A）
+// [需確認] 選項（僅攔截含 A./B. 條列卻無法轉按鈕的情況）
 assert.match(f('[需確認] 要哪個\n\nA. 甲\nB. 乙\n\n請選').blocks[0] || '', /沒有變成按鈕[\s\S]*範例/, '有 A./B. 卻變不成按鈕：擋');
 assert.deepEqual(f('[需確認] 要哪個\n\n選項：\nA. 甲\nB. 乙').blocks, [], '正確寫法不擋');
 assert.deepEqual(f('[需確認] 等你重發 Token').blocks, [], '完全沒選項（等人做事）不擋');
