@@ -49,8 +49,8 @@ export function CardSearch({ top = false }: { top?: boolean }) {
     <SearchInput
       id="card-q"
       className={classes}
-      placeholder={t('找標題、下一步或編號')}
-      aria-label={t('找卡片')}
+      placeholder={t('篩選本頁：標題、下一步或編號')}
+      aria-label={t('篩選本頁的卡片')}
       value={state.q}
       onValue={q => setFilters({ q })}
     />

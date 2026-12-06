@@ -72,31 +72,3 @@ export function WhoLine({ card, row = false }: { card: Card; row?: boolean }) {
     </span>
   );
 }
-
-type Collection = NonNullable<NonNullable<Card['flow']>['collection']>;
-export function CollectionProgress({ value: { count, limit, expectedAt } }: { value: Collection }) {
-  const cards = limit ? `${count}／${limit}` : String(count);
-  const time = expectedAt
-    ? new Intl.DateTimeFormat(L('zh-TW', 'en'), {
-        timeZone: 'Asia/Taipei',
-        month: 'numeric',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-        hourCycle: 'h23',
-      }).format(new Date(expectedAt))
-    : '';
-  return (
-    <>
-      <b>{L(`已收 ${cards} 張`, `${cards} cards collected`)}</b>
-      {time && (
-        <>
-          {' '}
-          <time className="muted" dateTime={expectedAt!}>
-            {L('預計開始', 'Expected start')} {time}
-          </time>
-        </>
-      )}
-    </>
-  );
-}

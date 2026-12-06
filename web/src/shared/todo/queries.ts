@@ -70,25 +70,19 @@ export function useNotes(me: Me) {
   });
 }
 
-const NO_FLOW: FlowTodo = { qa: [], late: [], collections: [], delegated: [] };
-const FLOW_URLS = [
-  '/api/flow-qa',
-  '/api/flow-v2/overdue',
-  '/api/flow-collections/late',
-  '/api/flow-v2/delegated',
-];
+const NO_FLOW: FlowTodo = { qa: [], late: [], delegated: [] };
+const FLOW_URLS = ['/api/flow-qa', '/api/flow-v2/overdue', '/api/flow-v2/delegated'];
 /** 流程新版要我處理的：打開「要你處理」才讀（enabled），其他地方只讀快取；最多每 30 秒一次 */
 export function useFlowTodo(enabled: boolean) {
   const q = useQuery({
     queryKey: [...keys.team(), 'flow-todo'] as const,
     queryFn: async (): Promise<FlowTodo> => {
-      const [a, b, c, d] = await Promise.all(
+      const [a, b, d] = await Promise.all(
         FLOW_URLS.map(path => api<{ items?: FlowTodoItem[] }>(path).catch(() => ({ items: [] }))),
       );
       return {
         qa: a!.items ?? [],
         late: b!.items ?? [],
-        collections: c!.items ?? [],
         delegated: d!.items ?? [],
       };
     },

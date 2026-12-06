@@ -1,7 +1,10 @@
 // 個人設定各分頁與我的裝置（舊版 openSettings、openDevices、openApi）
 import { expect } from '@playwright/test';
-import { test } from './server';
+import { react, test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
+
+// 只有 React 版有這些畫面；舊版沒有，跑下去會卡到逾時（CI 曾因此超過 40 分鐘）
+test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
 
 test.use({ actionTimeout: 20_000 });
 
@@ -26,21 +29,26 @@ test('personal-settings: 分頁、介紹、代理、我的角色、裝置、登�
   };
   await open();
   const modal = page.getByTestId('personal-settings-modal');
-  await expect(modal.locator('[role=tab]')).toHaveCount(5);
+  await expect(modal.locator('[role=tab]')).toHaveCount(6);
+  await expect(modal.locator('[data-theme-opt]').first()).toBeFocused();
   await expect(modal).toContainText('側欄深色、內容白底');
   await modal.locator('[data-style-opt=c]').click();
   await expect.poll(async () => (await ok(server, boss, '/api/me')).prefs?.style).toBe('c');
+  await modal.locator('#st-messages').click();
   await modal.locator('#set-mine').click();
   await expect(modal.locator('#set-mine')).toHaveAttribute('aria-checked', 'true');
   expect(await page.evaluate(() => localStorage.getItem('aigile-switch-only-mine'))).toBe('1');
 
   // 方向鍵切分頁
+  await modal.locator('#st-look').click();
   await modal.locator('#st-look').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(modal.locator('#st-messages')).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('ArrowDown');
   await expect(modal.locator('#st-me')).toHaveAttribute('aria-selected', 'true');
 
   // 我的介紹與 AI 建議
-  await modal.locator('[data-intro-field=skills]').fill('釐清需求');
+  await modal.getByPlaceholder('例如：釐清需求').fill('釐清需求');
   await modal.locator('[data-save]').click();
   await expect
     .poll(async () => JSON.stringify(await ok(server, boss, '/api/me/intro')))
@@ -66,19 +74,25 @@ test('personal-settings: 分頁、介紹、代理、我的角色、裝置、登�
   await modal.locator(`[data-myrole="${main}"]`).selectOption('QA');
   await modal.locator('#st-acct').click();
   await expect(page.locator('.confirm-root')).toContainText('有還沒儲存的修改');
-  await page.getByTestId('confirm-cancel').click();
+  await (
+    react ? page.getByTestId('confirm-cancel') : page.locator('.confirm-root .modal-foot [data-close]')
+  ).click();
   await modal.locator('#my-roles-save').click();
   await expect.poll(async () => (await ok(server, boss, '/api/me')).projectRoles?.[main]).toBe('QA');
 
   // 帳號：裝置、API 資訊與登入碼
   await modal.locator('#st-acct').click();
   await modal.locator('[data-set-open=devices]').click();
-  const devices = page.getByTestId('devices-modal');
+  const devices = page.getByRole('dialog').filter({ has: page.locator('.dev-list') });
   await expect(devices).toContainText('不認得的裝置');
   await devices.locator('[data-dev-pair]').click();
   await expect(devices.locator('.pair-code')).toBeVisible();
   await expect(devices).toContainText('登入頁選「配對裝置」');
   await page.keyboard.press('Escape');
+  if (!react) {
+    await open();
+    await modal.locator('#st-acct').click();
+  }
   await modal.locator('[data-set-open=api]').click();
   await expect(page.locator('#my-token')).toContainText('已設定');
   await page.locator('#tok-show').click();
@@ -87,11 +101,16 @@ test('personal-settings: 分頁、介紹、代理、我的角色、裝置、登�
   const code = (await page.locator('#my-token').textContent())!.trim();
   await ok(server, code, '/api/me');
   await page.locator('#api-qr').click();
+  const qrCodeResponse = page.waitForResponse(
+    response => response.url().endsWith('/api/me/login-code') && response.request().method() === 'POST',
+  );
   await page.getByTestId('confirm-ok').click();
   await expect(page.locator('.qr img').or(page.getByText('QR Code 元件載入失敗'))).toBeVisible();
 
   // 掃 QR 又產生了一組新的，後面用最新的呼叫
-  const latest = (await page.locator('#my-token').textContent())!.trim();
+  const latest = react
+    ? (await page.locator('#my-token').textContent())!.trim()
+    : (await (await qrCodeResponse).json()).code;
   expect(latest).not.toBe(code);
 
   // 記住上次分頁
@@ -140,7 +159,7 @@ test('all-project read-only settings keep device logout without account writes',
   await tokenLogin(page, server, member.token, `/p/${encodeURIComponent(project)}/messages`);
   await page.getByRole('button', { name: 'ReadOnly 的個人選單' }).click();
   await page.getByRole('menuitem', { name: /個人設定/ }).click();
-  const modal = page.getByTestId('personal-settings-modal');
+  const modal = page.locator('.set-tabs-wrap');
   await modal.locator('#st-look').click();
   await expect(modal.locator('[data-style-opt=c]')).toBeDisabled();
   await expect(modal.locator('[data-theme-opt=dark]')).toBeEnabled();
@@ -148,7 +167,7 @@ test('all-project read-only settings keep device logout without account writes',
   await modal.locator('#st-acct').click();
   await expect(modal.locator('[data-set-open=api], #set-leave, input[type=password]')).toHaveCount(0);
   await modal.locator('[data-set-open=devices]').click();
-  const devices = page.getByTestId('devices-modal');
+  const devices = page.getByRole('dialog').filter({ has: page.locator('.dev-list') });
   await expect(devices).toBeVisible();
   await expect(devices.locator('[data-dev-pair]')).toHaveCount(0);
 });

@@ -6,7 +6,7 @@ import { L, t } from '../../../shared/i18n';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
-import { buildNewCardBody, evalTemplateChecks, plainName, suggestionBody } from '../logic';
+import { buildNewCardBody, evalTemplateChecks, suggestionBody, templateLabel } from '../logic';
 import { useApplySuggestion, useCreateCard, useProjectCardTemplates, useProjectWorkflow } from '../queries';
 import type { CardTemplate, TemplateCheckFailure } from '../types';
 
@@ -235,7 +235,7 @@ export function NewCardModal({
                   aria-pressed={selectedTpl?.id === tpl.id}
                   onClick={() => applyTemplate(tpl)}
                 >
-                  {tpl.builtin ? plainName(tpl.name) : tpl.name}
+                  {templateLabel(tpl)}
                 </button>
               ))}
             </div>
@@ -293,7 +293,7 @@ export function NewCardModal({
             {[
               ['工作', t('工作')],
               ...(suggestion ? [] : [['決策', t('決策')]]),
-              [NOTE_TYPE, t('人的紀錄')],
+              [NOTE_TYPE, L('備忘', 'Note')],
             ].map(([val, lbl]) => (
               <button
                 key={val}
@@ -338,6 +338,16 @@ export function NewCardModal({
 
         <details className="ui-fold" open={isDecision || isNote || !!selectedTpl || !!sourceMessage}>
           <summary>
+            <svg
+              className="ui-chev"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="m9 5 7 7-7 7" />
+            </svg>
             {t('更多欄位')} <small className="muted">{t('原因、狀態、下一步、完成條件、等誰')}</small>
           </summary>
           <div className="stack nc-more-body">

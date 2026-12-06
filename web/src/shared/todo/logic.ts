@@ -254,8 +254,8 @@ export function todoItems(input: TodoInput, tr: Tr): TodoItem[] {
     });
   const flowProject = (project: string) =>
     input.projects.find(p => p.id === project || p.name === project)?.id ?? null;
-  const { qa, late, collections, delegated } = input.flow;
-  for (const x of [...qa, ...late, ...collections, ...delegated])
+  const { qa, late, delegated } = input.flow;
+  for (const x of [...qa, ...late, ...delegated])
     items.push({ p: flowProject(x.project), kind: '流程', title: x.title || '', key: 'f:' + flowKey(x) });
   return items.filter(x => !x.p || input.mine.includes(x.p));
 }

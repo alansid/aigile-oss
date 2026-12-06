@@ -274,12 +274,10 @@
 
     // ---------- 清單：白話流程 ----------
     const waitNames = s => depsIn(steps(), s).map(id => stName(stepOf(id)));
-    const releaseBadge = s => flow.collection?.stepId === s.id
-      ? `${flow.collection.start ? `<span class="fe-collecting-node">${T('收集中', 'Collecting')}</span>` : ''}<span class="fe-release-tag">${T('拍版', 'Release point')}</span>` : '';
 
     function cardHtml(s, by) {
       const i = idx(s), on = edit && st.cur === s.id, b = (rid, cls, html) => (edit ? `<button type="button" class="fe-ln ${cls}${on && st.open === rid ? ' on' : ''}" data-go="${esc(s.id)}" data-rid="${esc(rid)}">${html}</button>` : `<span class="fe-ln ${cls}">${html}</span>`);
-      return `<article class="fe-card${s.opts ? ' q' : ''}${on ? ' on' : ''}" data-id="${esc(s.id)}"${edit && root ? ' draggable="true"' : ''}><h3>${s.opts ? `<span class="fe-dia">${I.fork}</span>` : `<span class="fe-no">${numOf(s)}</span>`}${b('', 'name', `<span data-nt>${esc(stName(s))}</span>`)}${releaseBadge(s)}<span class="fe-who">${b('who', 'side', `<span data-nt>${esc(s.opts ? decWho(s) : whoText(s)) + (s.opts || s.raw.auto || !s.who.length ? '' : T(' 做', ''))}</span>${s.when === 'always' || s.opts ? '' : ' · ' + WHEN[s.when]}`)}</span>${by.has(s.id) ? `<span class="fe-mark">${T('看一下', 'Look')}</span>` : ''}</h3>
+      return `<article class="fe-card${s.opts ? ' q' : ''}${on ? ' on' : ''}" data-id="${esc(s.id)}"${edit && root ? ' draggable="true"' : ''}><h3>${s.opts ? `<span class="fe-dia">${I.fork}</span>` : `<span class="fe-no">${numOf(s)}</span>`}${b('', 'name', `<span data-nt>${esc(stName(s))}</span>`)}<span class="fe-who">${b('who', 'side', `<span data-nt>${esc(s.opts ? decWho(s) : whoText(s)) + (s.opts || s.raw.auto || !s.who.length ? '' : T(' 做', ''))}</span>${s.when === 'always' || s.opts ? '' : ' · ' + WHEN[s.when]}`)}</span>${by.has(s.id) ? `<span class="fe-mark">${T('看一下', 'Look')}</span>` : ''}</h3>
         <ul>${!root && depsIn(steps(), s).length ? `<li>${b('who', 'side', esc(T('等 ', 'After ') + join(waitNames(s)) + T(' 做完才開始', '')))}</li>` : ''}${entries(s).map(e => `<li>${b(e.id, ['ok', 'guard'].includes(e.k) ? 'gate' : e.k === 'late' ? 'side' : e.k === 'bad' ? 'bad' : '', `<span data-nt>${entryHtml(s, e)}</span>`)}</li>`).join('')}</ul></article>`;
     }
     const insBtn = (q, i) => `${L.seqs.indexOf(q)}:${i}`;
@@ -339,7 +337,7 @@
       const r0 = run?.(s), pv0 = s._prop;
       if (s.opts) {
         const free = edit && !run && !pv0 && root, st2 = r0 ? r0.t : decWho(s);
-        return `<div class="fe-node dec${tight ? ' tight' : ''}${st.cur === s.id && !run && !pv0 ? ' on' : ''}${r0 ? ' s-' + r0.c : ''}${pv0 ? ' prop-' + pv0 : ''}" data-id="${esc(s.id)}"${free ? ' draggable="true"' : ''} data-drop="${T('決策點不能同時做', 'A decision cannot run in parallel')}" role="button" tabindex="0" title="${esc([stName(s), decWho(s), r0?.t].filter(Boolean).join('\n'))}" aria-label="${esc(stName(s))}">${!run && by.has(s.id) ? `<span class="fe-wn">${T('看一下', 'Look')}</span>` : ''}<h3><span class="fe-dia">${I.fork}</span><b data-nt>${esc(stName(s))}</b>${releaseBadge(s)}</h3><p${r0 ? ' class="st"' : ''} data-nt>${esc(st2)}</p>${hooks(s).length && !r0 ? `<p>${T('通知 ', 'Notify ')}${hooks(s).length}</p>` : ''}${free ? `<button type="button" class="pl b" data-plus="opt" title="${T('多一個答案', 'Add an answer')}">${T('＋ 答案', '＋ Answer')}</button>` : ''}</div>`;
+        return `<div class="fe-node dec${tight ? ' tight' : ''}${st.cur === s.id && !run && !pv0 ? ' on' : ''}${r0 ? ' s-' + r0.c : ''}${pv0 ? ' prop-' + pv0 : ''}" data-id="${esc(s.id)}"${free ? ' draggable="true"' : ''} data-drop="${T('決策點不能同時做', 'A decision cannot run in parallel')}" role="button" tabindex="0" title="${esc([stName(s), decWho(s), r0?.t].filter(Boolean).join('\n'))}" aria-label="${esc(stName(s))}">${!run && by.has(s.id) ? `<span class="fe-wn">${T('看一下', 'Look')}</span>` : ''}<h3><span class="fe-dia">${I.fork}</span><b data-nt>${esc(stName(s))}</b></h3><p${r0 ? ' class="st"' : ''} data-nt>${esc(st2)}</p>${hooks(s).length && !r0 ? `<p>${T('通知 ', 'Notify ')}${hooks(s).length}</p>` : ''}${free ? `<button type="button" class="pl b" data-plus="opt" title="${T('多一個答案', 'Add an answer')}">${T('＋ 答案', '＋ Answer')}</button>` : ''}</div>`;
       }
       const bits = [], n = (k, z) => { const c = k === 'give' ? rs(s, 'give').flatMap(x => x.t.split(/[、，,]/)).filter(v => v.trim()).length : rs(s, k).filter(x => x.t?.trim()).length; if (c) bits.push(z + ' ' + c); };
       const skillBadge = skillBadgeOf(s);
@@ -350,7 +348,7 @@
       if (s.guard && s.guard.required !== false) gate.push(T('平台保護', 'Protected'));
       const whoTxt = whoText(s), l1 = whoTxt + (s.when === 'always' ? '' : ' · ' + WHEN[s.when]), l2 = bits.join(' · '), l3 = join(gate), tip = [stName(s), l1, l2, l3 && T('同意：', 'Approval: ') + l3, r?.t].filter(Boolean).join('\n');
       const free = edit && !run && !pv && root;
-      return `<div class="fe-node${tight ? ' tight' : ''}${st.cur === s.id && !run && !pv ? ' on' : ''}${r ? ' s-' + r.c : ''}${pv ? ' prop-' + pv : ''}" data-id="${esc(s.id)}"${free ? ' draggable="true"' : ''} data-drop="${T('放這裡：同時做', 'Drop here: same time')}" role="button" tabindex="0" title="${esc(tip)}" aria-label="${esc(stName(s))}">${!run && !pv && by.has(s.id) ? `<span class="fe-wn">${T('看一下', 'Look')}</span>` : ''}${pv === 'new' ? `<span class="fe-wn ai">${T('AI 提的', 'From AI')}</span>` : ''}<h3><span class="fe-no">${pv === 'new' ? '＋' : s._n || numOf(s)}</span><b data-nt>${esc(stName(s))}</b>${releaseBadge(s)}<span class="w" data-nt>${esc(l1)}</span></h3>${skillBadge}${r ? `<p class="st" data-nt>${esc(r.t)}</p>` : `${l2 ? `<p>${esc(l2)}</p>` : ''}${l3 && !(tight && l2) ? `<p class="g">${I.lock}<span data-nt>${esc(l3)}</span></p>` : ''}`}${free ? `<button type="button" class="pl r" data-plus="after" title="${T('接在後面加一步', 'Add a step after')}" aria-label="${T('接在後面加一步', 'Add a step after')}">＋</button><span class="pl b two2"><button type="button" data-plus="with" title="${T('加一步跟它同時做', 'Add a step at the same time')}">${T('＋ 同時做', '＋ Same time')}</button><button type="button" data-plus="dec" title="${T('後面問一題，答案不同走不同步驟', 'Ask a question; each answer takes its own steps')}">${T('＋ 決策點', '＋ Decision')}</button></span>` : ''}</div>`;
+      return `<div class="fe-node${tight ? ' tight' : ''}${st.cur === s.id && !run && !pv ? ' on' : ''}${r ? ' s-' + r.c : ''}${pv ? ' prop-' + pv : ''}" data-id="${esc(s.id)}"${free ? ' draggable="true"' : ''} data-drop="${T('放這裡：同時做', 'Drop here: same time')}" role="button" tabindex="0" title="${esc(tip)}" aria-label="${esc(stName(s))}">${!run && !pv && by.has(s.id) ? `<span class="fe-wn">${T('看一下', 'Look')}</span>` : ''}${pv === 'new' ? `<span class="fe-wn ai">${T('AI 提的', 'From AI')}</span>` : ''}<h3><span class="fe-no">${pv === 'new' ? '＋' : s._n || numOf(s)}</span><b data-nt>${esc(stName(s))}</b><span class="w" data-nt>${esc(l1)}</span></h3>${skillBadge}${r ? `<p class="st" data-nt>${esc(r.t)}</p>` : `${l2 ? `<p>${esc(l2)}</p>` : ''}${l3 && !(tight && l2) ? `<p class="g">${I.lock}<span data-nt>${esc(l3)}</span></p>` : ''}`}${free ? `<button type="button" class="pl r" data-plus="after" title="${T('接在後面加一步', 'Add a step after')}" aria-label="${T('接在後面加一步', 'Add a step after')}">＋</button><span class="pl b two2"><button type="button" data-plus="with" title="${T('加一步跟它同時做', 'Add a step at the same time')}">${T('＋ 同時做', '＋ Same time')}</button><button type="button" data-plus="dec" title="${T('後面問一題，答案不同走不同步驟', 'Ask a question; each answer takes its own steps')}">${T('＋ 決策點', '＋ Decision')}</button></span>` : ''}</div>`;
     }
     function seqHtml(seq, by, run, tight, pick) {
       return `<div class="fe-lane">${seq.map(x => (x.par ? `<div class="fe-stage par"><span class="tag">${T('同時做，都過才往下', 'At the same time; all must pass')}</span>${x.par.map(l => seqHtml(l, by, run, tight || x.par.length >= 3, pick)).join('')}</div>` : x.opts ? `<div class="fe-dbox">${nodeHtml(x, by, run, tight)}<div class="fe-brs">${x.opts.map(o => { const c = pick?.[x.id]; return `<div class="fe-br${c ? (c === o.id ? ' pk' : ' dim') : ''}"><button type="button" class="fe-pill" data-o="${esc(o.id)}" data-dec="${esc(x.id)}" title="${esc(o.t) + (run ? '' : '\n' + T('拖一格到這裡，就放進這條', 'Drop a step here to put it on this branch'))}"><span data-nt>${esc(o.t || '？')}</span></button>${o.seq.length ? seqHtml(o.seq, by, run, tight, pick) : run || !edit || x._prop ? '' : `<button type="button" class="fe-pl0" data-ins="${insBtn(o.seq, 0)}" title="${T('這條加一步', 'Add a step')}" aria-label="${T('這條加一步', 'Add a step')}">＋</button>`}${o.end ? `<span class="fe-endp" data-end="${esc(o.id)}">${T('結束', 'End')}</span>` : ''}</div>`; }).join('')}</div></div>` : nodeHtml(x, by, run, tight))).join('')}</div>`;
@@ -439,7 +437,7 @@
         act: () => field(x.type === 'ask' ? T('先問誰（只能選人）', 'Who to ask (people only)') : T('誰確認（只能選人）', 'Who confirms (people only)'), whoChips(x.type === 'ask' ? x.who : x.confirm, 'actw', { humanOnly: true, special: [LEAD, REQ] })) + (x.type === 'ask' ? field(T('最多幾輪', 'Rounds'), seg(x.maxRounds || 0, 'rounds', [[1, '1'], [2, '2'], [3, '3'], [0, T('不限', 'No limit')]])) + field(T('沒人答的時候', 'If nobody answers'), seg(x.noAnswer, 'noans', [['wait', T('一直等', 'Wait')], ['assume', T('照建議做', 'Go with the suggestion')]])) : ''),
         late: () => field(T('幾天沒動', 'After how long'), daysSeg(x.hours, 'd')) + field(T('提醒誰', 'Remind'), whoChips([x.notify], 'lw', { special: [LEAD, REQ] })) + (x.then ? field(T('再過多久找別人', 'Then after'), daysSeg(x.then.hours, 'd2')) + field(T('找誰', 'Find'), whoChips([x.then.who], 'lw2', { special: [LEAD, REQ] })) + `<button type="button" class="link" data-c="rm2">${T('拿掉第二段', 'Remove the second reminder')}</button>` : `<button type="button" class="link" data-c="add2">${T('＋ 再找第二個人（選配）', '＋ Then find someone else (optional)')}</button>`),
         review: () => { const r = s.raw.review, roleIds = (opts.roles || []).map(z => ({ v: z.id, l: z.name })), mem = (opts.people || []).map(z => ({ v: z.id, l: z.name })), pick = (list, key) => { const sel = r[key] || [], { show, left } = tooMany(key, list, sel); return `<div class="fe-chips">${show.map(z => chip(sel.includes(z.v), z.l, 'rv-' + key, z.v)).join('')}${left ? `<button type="button" class="fe-chip more" data-c="more" data-v="${key}">${T(`其他 ${left} 位…`, `${left} more…`)}</button>` : ''}</div>`; };
-          return field(T('誰可以審', 'Who can review'), seg(r.who || 'any', 'rvw', Object.entries(RW))) + (r.who === 'roles' ? field(T('哪些角色', 'Which roles'), pick(roleIds, 'roles')) : r.who === 'members' ? field(T('哪些成員', 'Which members'), pick(mem, 'members')) : '') + field(T('要幾位', 'How many'), seg(r.need, 'rvn', [[1, '1'], [2, '2']]) + (r.need === 2 && r.who !== 'ai' ? ` <label class="fe-inl"><input type="checkbox" data-rvh${r.needHuman ? ' checked' : ''}> ${T('至少 1 位是人', 'at least 1 person')}</label>` : '')) + field(T('要多不一樣', 'How different'), seg(r.differ || 'any', 'rvd', Object.entries(RD))) + field(T('什麼時候不用審', 'When to skip'), seg(r.skipWhen || 'never', 'rvs', Object.entries(RS))) + `<p class="muted small">${T('🔒 審查的人不能是做的人。共用設定留在專案設定 › 審查。', '🔒 The doer cannot review. Shared settings are in Project settings › Review.')}</p>`; },
+          return field(T('誰可以審', 'Who can review'), seg(r.who || 'any', 'rvw', Object.entries(RW))) + (r.who === 'roles' ? field(T('哪些角色', 'Which roles'), pick(roleIds, 'roles')) : r.who === 'members' ? field(T('哪些成員', 'Which members'), pick(mem, 'members')) : '') + field(T('要幾位', 'How many'), seg(r.need, 'rvn', [[1, '1'], [2, '2']]) + (r.need === 2 && r.who !== 'ai' ? ` <label class="fe-inl"><input type="checkbox" data-rvh${r.needHuman ? ' checked' : ''}> ${T('至少 1 位是人', 'at least 1 person')}</label>` : '')) + field(T('審查者要跟作者不同', 'How different'), seg(r.differ || 'any', 'rvd', Object.entries(RD))) + field(T('什麼時候不用審', 'When to skip'), seg(r.skipWhen || 'never', 'rvs', Object.entries(RS))) + `<p class="muted small">${T('🔒 審查的人不能是做的人。共用設定留在專案設定 › 審查。', '🔒 The doer cannot review. Shared settings are in Project settings › Review.')}</p>`; },
         hook: () => { const h = e.h, p = POOL(), tos = [{ kind: 'lead' }, ...p.humans.map(z => ({ kind: 'person', id: z.id })), ...p.roles.map(z => ({ kind: 'role', id: z.id }))], list = [{ v: 'group:', l: T('專案群組', 'Project group') }, ...ext().connections.map(c => ({ v: 'conn:' + c.id, l: c.name })), ...tos.map(w => ({ v: keyOf(w), l: at(w) }))], on = h.to ? [keyOf(h.to)] : [], { show, left } = tooMany('hto', list, on);
           return field(T('什麼時候', 'When'), seg(h.ev, 'hev', Object.entries(EV))) + field(T('通知誰', 'Notify'), `<div class="fe-chips">${show.map(z => chip(on.includes(z.v), z.l, 'hto', z.v)).join('')}${left ? `<button type="button" class="fe-chip more" data-c="more" data-v="hto">${T(`其他 ${left} 位…`, `${left} more…`)}</button>` : ''}</div><span class="muted small">${ext().connections.length ? T('連線的網址和金鑰在專案設定，這裡只挑名稱。', 'URLs and keys live in project settings.') : T('要送到外面（webhook、API），先到專案設定 › 連線與腳本加一個。', 'Add a connection in project settings first.')}${T('通知不擋流程，送失敗會記在卡片上。', ' Notifications never block; failures are logged on the card.')}</span>`); },
         bad: () => { const p = problemOf(s, x); return field(T('這一條', 'This line'), `<input type="text" data-raw maxlength="200" value="${esc(x.line.text)}">`) + `<p class="fe-warn">${esc(p?.message || '')}</p><div class="fe-chips">${(p?.fixes || []).map((f, i) => `<button type="button" class="btn small" data-c="fix" data-v="${i}">${esc(f.label)}</button>`).join('')}</div>`; },
@@ -512,54 +510,6 @@
       return field(T('規則（從上往下，第一條符合的算）', 'Rules (top to bottom, first match wins)'), `<div class="fe-rlist">${rows}</div>${cfg.items.length < 10 ? `<button type="button" class="fe-addstep" data-c="radd">${T('＋ 加一條規則', '＋ Add a rule')}</button>` : ''}<p class="muted small">${T('照卡片上查得到的資料選，不經過 AI，選了馬上往下走。', 'Evaluated from card data without AI; moves on immediately when matched.')}</p>`)
         + field(T('都不符合時', 'If no rule matches'), seg(fb.kind, 'fbkind', [['human', T('交給人選', 'Ask a person')], ['option', T('固定選答案', 'Fixed answer')]]) + (fb.kind === 'option' ? `<div class="fe-fbopt">${sel('fbopt', 0, s.opts.map(o => [o.id, (o.t || '？') + (o.end ? T('（結束）', ' (End)') : '')]), fb.optionId, fbMiss)}</div>` : ''));
     }
-    function collectionTriggerFields(config, people) {
-      const start = config.start || {}, schedule = start.schedule;
-      const lock = opts.collectionManager === false ? ' disabled' : '';
-      const checked = on => on ? ' checked' : '';
-      const choice = (value, label, current) => `<option value="${esc(value)}"${value === current ? ' selected' : ''}>${esc(label)}</option>`;
-      const check = (key, label, on) => `<label class="fe-collection-option"><input type="checkbox" data-batch="${key}"${checked(on)}${lock}> ${label}</label>`;
-      const targets = opts.emergencyFlows?.() || [], urgent = config.urgent;
-      return `<fieldset><legend>${T('什麼時候開始這一批', 'When this batch starts')}</legend>
-        <p class="small muted">${T('可多選。第一個達成的條件會鎖住名單並開始派工。', 'Select any. The first match freezes the list and starts the workflow.')}</p>
-        ${check('count', T('湊滿指定張數', 'Reach the card count'), start.count)}
-        ${start.count ? `<label class="field"><span>${T('張數', 'Cards')}</span><input data-batch="limit" type="number" min="1" max="500" value="${start.count}"${lock}></label>` : ''}
-        ${check('schedule', T('固定時間（台灣時間）', 'At a set time (Taiwan time)'), schedule)}
-        ${schedule ? `<div class="fe-collection-time"><select data-batch="period" aria-label="${T('頻率', 'Frequency')}"${lock}>${choice('daily', T('每天', 'Daily'), schedule.period)}${choice('weekly', T('每週', 'Weekly'), schedule.period)}</select><input type="time" data-batch="time" aria-label="${T('時間', 'Time')}" value="${esc(schedule.time)}"${lock}></div>
-          ${schedule.period === 'weekly' ? `<div class="fe-collection-days">${[T('日','Sun'), T('一','Mon'), T('二','Tue'), T('三','Wed'), T('四','Thu'), T('五','Fri'), T('六','Sat')].map((key, day) => `<label><input type="checkbox" data-batch="day" value="${day}"${checked(schedule.days?.includes(day))}${lock}>${key}</label>`).join('')}</div>` : ''}` : ''}
-        ${check('manual', T('由指定的人手動開始', 'A designated person starts it'), start.manual)}
-        ${start.manual ? `<select data-batch="who" aria-label="${T('誰能開批', 'Who can start the batch')}"${lock}>${choice('lead', T('專案負責人', 'Project lead'), start.manual)}${people.map(p => choice(p.id, p.name, start.manual)).join('')}</select>` : ''}
-      </fieldset>${opts.emergencyWorkFlow ? '' : `<fieldset><legend>${T('緊急路線', 'Emergency route')}</legend>
-        ${check('urgent', T('允許從卡片標緊急', 'Allow marking cards urgent'), urgent)}
-        ${urgent ? `<label class="field"><span>${T('緊急卡走哪條流程', 'Emergency workflow')}</span><select data-batch="flow"${lock}>${choice('', T('選擇流程', 'Select a workflow'), urgent.flowId)}${targets.map(f => choice(f.id, f.name, urgent.flowId)).join('')}</select></label>
-        <label class="field"><span>${T('誰能標緊急', 'Who can mark urgent')}</span><select data-batch="permission"${lock}>${choice('lead', T('專案負責人', 'Project lead'), urgent.who)}${choice('members', T('有編輯權的成員', 'Members with write access'), urgent.who)}</select></label>` : ''}
-      </fieldset>`}`;
-    }
-
-    function collectionFields(s) {
-      if (!opts.collections) return '';
-      const config = flow.collection, on = config?.stepId === s.id;
-      const canVerify = steps().some(step => step.raw.action === 'deploy');
-      const people = POOL().humans;
-      const radio = (field, value, label, selected, disabled = false) => `<label class="fe-collection-option"><input type="radio" name="collection-${esc(s.id)}-${field}" data-collection="${field}" value="${value}"${selected ? ' checked' : ''}${disabled ? ' disabled' : ''}> <span>${label}</span></label>`;
-      return `<div class="fe-collection-edit"><label><input type="checkbox" data-collection="point"${on ? ' checked' : ''}> ${T('這一步算拍版', 'This step is the release point')}</label>
-        <p class="muted small">${T('走過這一步時記下納入的子卡。一條流程只能有一個拍版點。', 'Records the included child cards. A workflow can have one release point.')}</p>
-        ${!on ? '' : `<h4>${T('集合卡設定', 'Collection settings')}</h4>
-          <fieldset><legend>${T('後到的卡', 'Cards added later')}</legend>
-            ${config.start ? `<p class="small muted">${T('開批後收到的卡會自動移到下一批。', 'Cards that arrive after the batch starts move to the next one.')}</p>
-              <label class="field"><span>${T('下一批標題（選填）', 'Next batch title (optional)')}</span><input data-collection-title maxlength="100" value="${esc(config.title || '')}"${opts.collectionManager === false ? ' disabled' : ''}></label>` : `
-            ${radio('late', 'keep', T('留在這張，等下次拍版', 'Keep here until the next release point'), config.late === 'keep')}
-            ${radio('late', 'move', T('移到下一張集合卡', 'Move to the next collection card'), config.late === 'move')}
-            ${config.late === 'move' ? `<label class="field"><span>${T('新集合卡標題（選填）', 'New collection title (optional)')}</span><input data-collection-title maxlength="100" value="${esc(config.title || '')}"></label>` : ''}
-            ${radio('late', 'ask', T('問人', 'Ask someone'), config.late === 'ask')}
-            ${config.late === 'ask' ? `<label class="field"><span>${T('問誰', 'Who decides')}</span><select data-collection="askId"><option value="">${T('請選擇', 'Select')}</option>${people.map(p => `<option value="${esc(p.id)}"${p.id === config.askId ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>` : ''}
-            `}</fieldset><fieldset><legend>${T('納入核對（選用）', 'Inclusion check (optional)')}</legend>
-            ${radio('verify', 'none', T('不核對', 'No check'), config.verify !== 'commit')}
-            ${radio('verify', 'commit', T('子卡的 commit 要在部署的 SHA 裡', 'Child card commit must be in the deployed SHA'), config.verify === 'commit', !canVerify)}
-            ${canVerify ? '' : `<p class="muted small">${T('需要部署步驟才能核對。', 'A deployment step is required to check commits.')}</p>`}
-          </fieldset>${collectionTriggerFields(config, people)}`}
-      </div>`;
-    }
-
     function decDrawer(s) {
       const inPar = root && loc(s).inPar, row = e => (st.open === e.id ? editorHtml(s, e) : `<div class="fe-r hook"><button type="button" class="sum" data-open="${esc(e.id)}">${I.send}<span data-nt>${entryHtml(s, e)}</span></button></div>`);
       const ais = [...POOL().ais.map(x => ({ kind: 'person', id: x.id })), ...(opts.roles || []).filter(r => r.ais).map(r => ({ kind: 'role', id: r.id }))], cur = s.suggest ? keyOf(s.suggest) : '', { show, left } = tooMany('sug', ais.map(w => ({ v: keyOf(w), l: at(w) })), cur ? [cur] : []);
@@ -571,7 +521,7 @@
         ${s.mode !== 'suggest' ? '' : field(T('哪隻 AI 先建議', 'Which AI suggests'), `<div class="fe-chips">${show.map(z => chip(cur === z.v, z.l, 'sug', z.v)).join('')}${left ? `<button type="button" class="fe-chip more" data-c="more" data-v="sug">${T(`其他 ${left} 位…`, `${left} more…`)}</button>` : ''}</div><span class="muted small">${T('AI 要寫理由，人按了才算。前一步是它做的也能建議。', 'The AI gives a reason; a person decides. It may suggest even if it did the previous step.')}</span>`)}
         ${field(T('答案，各走哪些步驟', 'Answers and their steps'), s.opts.map(o => `<div class="fe-ans"><div class="ah"><input type="text" data-ot="${esc(o.id)}" maxlength="30" value="${esc(o.t)}" placeholder="${T('例如：會', 'e.g. Yes')}" aria-label="${T('答案', 'Answer')}">${(s.mode === 'ai' || s.mode === 'rules') && o.end ? `<span class="fe-endtag">${T('結束', 'End')}</span>` : ''}<button type="button" class="ic" data-c="rmopt" data-v="${esc(o.id)}"${s.opts.length > 2 ? '' : ' disabled'} title="${s.opts.length > 2 ? T('刪掉這個答案', 'Delete this answer') : T('至少要兩個答案', 'At least two answers')}" aria-label="${T('刪掉這個答案', 'Delete this answer')}">${I.trash}</button></div><div class="small" data-nt>${o.seq.length ? o.seq.map(x => (x.par ? T('同時做 ', 'Together: ') + esc(join(flat([x]).map(stName))) : esc(stName(x)))).join(' → ') : `<span class="muted">${T('沒有步驟', 'No steps')}</span>`} ${root ? `<button type="button" class="link small" data-c="addin" data-v="${esc(o.id)}">${T('＋ 加一步', '＋ Add a step')}</button>` : ''}</div>${inPar || !root ? '' : seg(`${o.id}:${o.end ? 1 : ''}`, 'end', [[o.id + ':', T('走完接回後面', 'Joins back')], [o.id + ':1', T('走完就結束', 'Card ends')]])}</div>`).join('') + (s.opts.length < 10 ? `<button type="button" class="fe-addstep" data-c="addopt">${T('＋ 加一個答案', '＋ Add an answer')}</button>` : ''))}
         ${inPar ? `<p class="muted small">${T('這個決策點在「同時做」裡面，所以每條都要接回後面。', 'Inside a parallel block every answer joins back.')}</p>` : ''}<p class="muted small">${T('退回到這裡或更前面，就要重選，後面做過的重來。', 'Going back here or earlier means choosing again.')}</p>
-        ${collectionFields(s)}${hookGrp(s, row)}<button type="button" class="fe-addstep" data-add="hook">${T('＋ 加一條通知', '＋ Add a notification')}</button></div></aside>`;
+        ${hookGrp(s, row)}<button type="button" class="fe-addstep" data-add="hook">${T('＋ 加一條通知', '＋ Add a notification')}</button></div></aside>`;
     }
     // 誰做：人、AI、角色，或交給自動（呼叫 API、跑腳本）
     const canAuto = s => s.raw.action === 'custom' && s.raw.scope !== 'batch' && !s.guard;
@@ -616,7 +566,7 @@
       return `<aside class="fe-drawer" aria-label="${T('修改這一步', 'Edit this step')}" data-drawer="${esc(s.id)}">${headHtml(s, `<span class="fe-no">${numOf(s)}</span>`, T('這一步叫什麼', 'Step name'))}<div class="db">
         ${who ? `<div class="fe-r open" data-rule="who">${field(T('誰做', 'Who does it'), whoChips(s.raw.auto ? [] : s.who, 'who'))}${autoFields(s)}${field(T('什麼時候走', 'When it runs'), seg(s.when, 'when', Object.entries(WHEN)))}${field(T('給做的人或 AI 的說明（選填）', 'Notes for whoever does it (optional)'), `<textarea data-note rows="2" maxlength="300" placeholder="${T('做什麼、附什麼', 'What to do, what to attach')}">${esc(s.raw.notes || '')}</textarea>`)}<div class="fe-rf"><span></span><button type="button" class="btn small" data-c="done">${T('好了', 'Done')}</button></div></div>` : `<div class="fe-r"><button type="button" class="sum" data-open="who">${I.user}<span>${s.raw.auto ? `<b data-nt>${esc(autoName(s.raw.auto))}</b>` : s.who.length ? `<b data-nt>${esc(join(s.who.map(at)))}</b>${T(' 做', '')}` : T('選誰做', 'Pick who does it')}${root && loc(s).opt ? `${T(' · ', ' · ')}<span data-nt>${esc(T(`選「${loc(s).opt.t || '？'}」才走`, `only when “${loc(s).opt.t || '?'}”`))}</span>${s.when === 'always' ? '' : T('，', ', ') + WHEN[s.when]}` : `${T('，', ', ')}${WHEN[s.when]}${T(s.when === 'always' ? '都走' : '才走', '')}`}${s.raw.notes ? `<br><small class="muted" data-nt>${esc(s.raw.notes)}</small>` : ''}</span></button></div>`}
         ${st.open === 'pair' ? `<div class="fe-r open" data-rule="pair">${root ? field(T('跟誰同時做', 'At the same time as'), withChips(s)) + pathChips(s) : field(T('等哪幾步做完', 'Waits for'), depChips(s))}<div class="fe-rf"><span></span><button type="button" class="btn small" data-c="done">${T('好了', 'Done')}</button></div></div>` : `<button type="button" class="link fe-pair" data-open="pair"><span data-nt>${esc(pair)}</span></button>`}
-        ${!s.raw.auto ? skillFields(s) : ''}${grp(T('看不懂的', 'Cannot read'), ['bad'])}${grp(T('開始前', 'Before it starts'), ['need', 'act'])}${grp(T('做完要過', 'To finish'), ['gate', 'give', 'review', 'check', 'ok', 'back', 'extra', 'guard'])}${grp(T('太久沒動', 'No activity'), ['late'])}${collectionFields(s)}${hookGrp(s, row)}
+        ${!s.raw.auto ? skillFields(s) : ''}${grp(T('看不懂的', 'Cannot read'), ['bad'])}${grp(T('開始前', 'Before it starts'), ['need', 'act'])}${grp(T('做完要過', 'To finish'), ['gate', 'give', 'review', 'check', 'ok', 'back', 'extra', 'guard'])}${grp(T('太久沒動', 'No activity'), ['late'])}${hookGrp(s, row)}
         ${add ? `<div class="fe-menu" role="menu">${MENU.map(([k, t, d]) => `<button type="button" role="menuitem" data-add="${k}">${t}${d ? `<small>${d}</small>` : ''}</button>`).join('')}</div>` : `<button type="button" class="fe-addstep" data-c="add">${T('＋ 加一條', '＋ Add a rule')}</button>`}
         ${s.raw.auto ? '' : `<details class="fe-adv"${ask ? ' open' : ''}><summary>${T('進階做法（選配，平常不用）', 'Advanced (optional)')}</summary><label><input type="checkbox" data-adv="ask"${ask ? ' checked' : ''}><span>${T('先問問題', 'Ask first')}<small>${T('做之前先問人，整理重點給人確認', 'Ask people before starting, then confirm the summary')}</small></span></label></details>`}${guardOff(s)}</div></aside>`;
     }
@@ -797,7 +747,6 @@
       else if ('ot' in el.dataset) { s.opts.find(o => o.id === el.dataset.ot).t = el.value.trim(); refresh(); changed(); }
       else if ('t' in el.dataset) { ruleOf(s).t = el.value; refresh(); changed(); }
       else if ('note' in el.dataset) { const v = el.value.trim(), { notes, ...r } = s.raw; s.raw = v ? { ...r, notes: v } : r; changed(); }
-      else if ('collectionTitle' in el.dataset && flow.collection) { flow.collection.title = el.value; changed(); }
       else if ('raw' in el.dataset) { const x = ruleOf(s); x.line = { ...x.line, text: el.value }; changed(); }
     };
     host.onchange = e => {
@@ -810,38 +759,7 @@
         return changeSkills(s, refs);
       }
       if (el.dataset.skillVersion) return changeSkills(s, s.skills.map(ref => ref.name === el.dataset.skillVersion ? { ...ref, version: Number(el.value) || null } : ref));
-      if (el.dataset.batch && flow.collection) {
-        const config = flow.collection, start = { ...config.start };
-        const key = el.dataset.batch, schedule = { ...start.schedule };
-        if (key === 'count') { if (el.checked) start.count = 10; else delete start.count; }
-        if (key === 'limit') start.count = Math.max(1, Math.min(500, Math.floor(Number(el.value)) || 1));
-        if (key === 'schedule') { if (el.checked) start.schedule = { period: 'daily', time: '14:00' }; else delete start.schedule; }
-        if (key === 'period') start.schedule = { ...schedule, period: el.value, days: el.value === 'weekly' ? schedule.days || [2, 4] : undefined };
-        if (key === 'time') start.schedule = { ...schedule, time: el.value || '14:00' };
-        if (key === 'day') {
-          const days = new Set(schedule.days);
-          if (el.checked) days.add(Number(el.value)); else if (days.size > 1) days.delete(Number(el.value));
-          start.schedule = { ...schedule, days: [...days].sort() };
-        }
-        if (key === 'manual') { if (el.checked) start.manual = 'lead'; else delete start.manual; }
-        if (key === 'who') start.manual = el.value;
-        if (key === 'urgent') {
-          if (el.checked) config.urgent = { flowId: opts.emergencyFlows?.()[0]?.id || '', who: 'lead' };
-          else delete config.urgent;
-        }
-        if (key === 'flow') config.urgent = { ...config.urgent, flowId: el.value };
-        if (key === 'permission') config.urgent = { ...config.urgent, who: el.value };
-        if (Object.keys(start).length) config.start = start; else delete config.start;
-        changed(); draw();
-      }
-      else if (el.dataset.collection) {
-        const key = el.dataset.collection;
-        if (key === 'point') flow.collection = el.checked ? { late: 'keep', verify: 'none', ...flow.collection, stepId: s.id } : null;
-        else if (flow.collection) flow.collection[key] = el.value;
-        changed();
-        draw();
-      }
-      else if (el.dataset.adv) { if (el.checked) { const x = { id: uid(), k: 'act', type: 'ask', who: [], mode: 'any', restate: true, noAnswer: 'wait' }; s.rules.push(x); fresh.add(x.id); st.open = x.id; } else s.rules = s.rules.filter(x => !(x.k === 'act' && x.type === 'ask')); changed(); draw(); }
+      if (el.dataset.adv) { if (el.checked) { const x = { id: uid(), k: 'act', type: 'ask', who: [], mode: 'any', restate: true, noAnswer: 'wait' }; s.rules.push(x); fresh.add(x.id); st.open = x.id; } else s.rules = s.rules.filter(x => !(x.k === 'act' && x.type === 'ask')); changed(); draw(); }
       else if ('rvh' in el.dataset) { s.raw = { ...s.raw, review: { ...s.raw.review, needHuman: el.checked } }; changed(); draw(); }
       else if ('rc' in el.dataset && s.decRules) {
         const rc = el.dataset.rc, i = Number(el.dataset.ri), r = s.decRules.items[i];

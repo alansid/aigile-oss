@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
-import { L, t } from '../../../shared/i18n';
+import { L, aiRoleName, t } from '../../../shared/i18n';
 import { toast } from '../../../shared/ui/toast';
 
 interface KbCandidate {
   participantId: string;
   name: string;
   role: string;
+  builtinRoleEn?: string;
   working?: number;
   standby?: boolean;
   kbSkill?: 'installed' | 'sent' | 'missing';
@@ -86,7 +87,7 @@ export function SettingsKnowledgeSection({
       <div className="kb-ai-list" role="radiogroup" aria-label={L('知識庫整理 AI', 'Knowledge base AI')}>
         {data.candidates.map(c => {
           const sub =
-            c.role +
+            aiRoleName(c) +
             (c.working
               ? L(` · ${c.working} 張進行中`, ` · ${c.working} in progress`)
               : c.standby
@@ -145,7 +146,7 @@ export function SettingsKnowledgeSection({
         </div>
       )}
       {dirty && (
-        <div className="row">
+        <div className="row save-sticky">
           <button
             type="button"
             className="btn primary"

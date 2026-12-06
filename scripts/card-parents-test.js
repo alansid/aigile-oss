@@ -159,5 +159,45 @@ try {
   assert.equal((await get(skipped)).workflow.flowV2.state.pickParent, undefined);
   assert.equal((await kit.call(token, '/api/cards/' + spare.cardId + '/collection/start', 'POST', {})).status, 404);
   assert.equal((await kit.call(token, '/api/cards/' + spare.cardId + '/collection/urgent', 'POST', {})).status, 404);
+
+  // Legacy collection config upgrades cleanly without error and strips collection on workflow save.
+  const deployFlow = {
+    id: 'target',
+    name: 'Deploy Flow',
+    isDefault: false,
+    emergency: false,
+    cardTypes: [],
+    steps: [
+      { ...custom, id: 'prep', name: 'Prepare', dependsOn: [] },
+      { ...custom, id: 'ship', name: 'Ship', dependsOn: ['prep'] },
+    ],
+    collection: { stepId: 'prep', late: 'keep', verify: 'none', start: { count: 3, schedule: { period: 'daily', time: '14:00' } } },
+  };
+  const savedDef = ok(await kit.call(token, workflow, 'PUT', {
+    mode: 'configured',
+    baseRevision: ok(await kit.call(token, workflow)).revision,
+    repositories: [],
+    flows: [flow('source', true, { next: { flowId: 'target', join: true } }), deployFlow],
+  }));
+  const savedTarget = savedDef.flows.find(f => f.id === 'target');
+  assert.equal(savedTarget.collection, undefined);
+
+  // Legacy card locked with flow.collection keeps its children, runs steps/jump immediately, and shows one-time upgrade ack.
+  const legacyParent = ok(await make('Legacy batch card'));
+  const legacyChild = ok(await make('Legacy attached child', legacyParent.cardId));
+  const legacySeq = kit.get('SELECT seq FROM cards WHERE project = ? AND title = ?', project.id, 'Legacy batch card').seq;
+  const legacySnap = JSON.stringify({ ...savedTarget, collection: { stepId: 'prep', late: 'keep', verify: 'none', start: { count: 5 } } });
+  kit.sql('UPDATE card_flows SET flow_id = ?, snapshot = ?, state = ? WHERE card_seq = ?',
+    'target', legacySnap, JSON.stringify({ column: '待處理', kind: 'collecting' }), legacySeq);
+  const upgraded = await get(legacyParent);
+  assert.equal(upgraded.children.length, 1);
+  assert.equal(upgraded.children[0].cardId, legacyChild.cardId);
+  assert.equal(upgraded.workflow.collection, undefined);
+  assert.notEqual(upgraded.workflow.flowV2.state.kind, 'collecting');
+  assert.equal(upgraded.workflow.flowV2.upgradedFromCollection, true);
+  ok(await kit.call(token, '/api/cards/' + legacyParent.cardId + '/steps', 'POST', { stepId: 'prep', status: 'done' }));
+  ok(await kit.call(token, '/api/cards/' + legacyParent.cardId + '/flow-jump', 'POST', { stepId: 'prep', reason: 'Re-run after upgrade' }));
+  ok(await kit.call(token, '/api/cards/' + legacyParent.cardId + '/collection-upgrade-ack', 'POST', {}));
+  assert.equal((await get(legacyParent)).workflow.flowV2.upgradedFromCollection, undefined);
   console.log('card-parents-test passed');
 } finally { await kit.stop(); }

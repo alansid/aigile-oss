@@ -38,11 +38,11 @@ try {
     const user = await kit.call(null, '/api/join', 'POST', { name: '測試使用者', role: 'PO' });
     const releases = await kit.call(user.body.token, '/api/releases');
     assert.equal(releases.status, 200);
-    assert.deepEqual(releases.body.items.map(r => r.version), notes.releases.map(r => r.version).sort().reverse());
+    assert.deepEqual(releases.body.items.map(r => r.version), notes.releases.map(r => r.version).sort((x, y) => { const p = x.split('.').map(Number), q = y.split('.').map(Number); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; }).reverse());
   } finally { await kit.stop(); }
   execFileSync('node', ['scripts/releases.mjs'], { cwd: bare, encoding: 'utf8', env: { ...process.env, GIT_DIR: path.join(bare, 'no-git'), GIT_CEILING_DIRECTORIES: path.dirname(bare) } });
   const jb = JSON.parse(fs.readFileSync(path.join(bare, 'generated', 'releases.json'), 'utf8'));
-  assert.deepEqual(jb.items.map(r => r.version), notes.releases.map(r => r.version).sort().reverse(), '沒有 git：版本照發行說明');
+  assert.deepEqual(jb.items.map(r => r.version), notes.releases.map(r => r.version).sort((x, y) => { const p = x.split('.').map(Number), q = y.split('.').map(Number); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; }).reverse(), '沒有 git：版本照發行說明');
   fs.rmSync(bare, { recursive: true, force: true });
 
   // 不放 public（外人讀不到）；要登入才讀得到

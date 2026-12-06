@@ -330,7 +330,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
   // 卡片列表（合併搜尋 /api/search 也用；quota: false 由呼叫端算次數）
   async function listCards({ ctx, me, url }, { quota = true, searchProject = null } = {}) {
     await maybeArchive(ctx);
-    const q = url.searchParams, limit = (q.get('q') || '').trim() ? Math.min(parseLimit(url, 100, 200), 20) : parseLimit(url, 100, 200); // 有關鍵字最多 20 筆
+    const q = url.searchParams, limit = parseLimit(url, 100, 200); // 關鍵字搜尋不另設筆數上限：用 limit／offset 分頁往下抓
     const offset = Math.max(0, Math.min(Number.parseInt(q.get('offset') || '0', 10) || 0, 100_000)); // 已封存分頁
     const canReadProject = `NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = cards.project AND (p.deleted_at IS NOT NULL
       OR p.workspace_id <> ? OR (p.visibility = 'private' AND p.id NOT IN (SELECT value FROM json_each(?)))))`;
@@ -369,7 +369,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     const numberProject = searchProject ?? q.get('project');
     const number = /^\d+$/.test(kw) ? Number(kw) : 0;
     const numberArgs = Number.isSafeInteger(number) && number > 0 && projectsOf(me).includes(numberProject) ? [numberProject, number] : [];
-    if (kw) { // 關鍵字搜尋卡片（人類、AI 都算）：至少 2 字、算進每人每分鐘 10 次、最多 20 筆
+    if (kw) { // 關鍵字搜尋卡片（人類、AI 都算）：至少 2 字、算進每人每分鐘 10 次
       if ([...kw].length < 2 && !numberArgs.length) throw invalid('搜尋至少 2 個字');
       if (quota) await searchQuota(me);
     }
@@ -438,7 +438,9 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     const nextSince = (hasMore && lastItem ? `${lastItem.updated_at}|${lastItem.seq}` : items.reduce((m, c) => (c.updated_at > m ? c.updated_at : m), sinceAt || '')) || sinceAt || null;
     const noFlow = me.kind !== 'human' && q.get('project') && projectsOf(me).includes(q.get('project')) ? await flowWarning(q.get('project')) : null;
     const parentInfo = await parents.summaries(out.filter(c => projectsOf(me).includes(c.project)));
-    return { ...(noFlow ? { flowWarning: noFlow } : {}), items: out.map(c => ({ ...withStale(view(c, people), c, stale), ...fields.get(c.seq), ...parentInfo.get(c.seq), lastActivityAt: maxAt(c.updated_at, msgTimes.get(c.seq), stale.get(c.seq)?.latestMessageAt), ...(flows.has(c.seq) ? { flow: flows.get(c.seq) } : {}), ...(sums.has(c.seq) ? { linkSum: sums.get(c.seq) } : {}), ...(claims.get(c.seq) ? { claim: mark(people, claims.get(c.seq).by, claims.get(c.seq).at) } : {}), ...(reports.has(c.seq) ? { report: reports.get(c.seq) } : {}), ...(noteMap ? { notes: noteMap.get(c.seq) || [] } : {}) })), hasMore, ...(counts ? { counts } : {}), nextSince };
+    // 關鍵字搜尋回真正的總數（畫面顯示「共 N 張」，往下分頁看完）
+    const total = kw ? (await db.get(`SELECT COUNT(*) AS n FROM cards WHERE ${where.join(' AND ')}`, ...args)).n : undefined;
+    return { ...(noFlow ? { flowWarning: noFlow } : {}), items: out.map(c => ({ ...withStale(view(c, people), c, stale), ...fields.get(c.seq), ...parentInfo.get(c.seq), lastActivityAt: maxAt(c.updated_at, msgTimes.get(c.seq), stale.get(c.seq)?.latestMessageAt), ...(flows.has(c.seq) ? { flow: flows.get(c.seq) } : {}), ...(sums.has(c.seq) ? { linkSum: sums.get(c.seq) } : {}), ...(claims.get(c.seq) ? { claim: mark(people, claims.get(c.seq).by, claims.get(c.seq).at) } : {}), ...(reports.has(c.seq) ? { report: reports.get(c.seq) } : {}), ...(noteMap ? { notes: noteMap.get(c.seq) || [] } : {}) })), hasMore, ...(total !== undefined ? { total } : {}), ...(counts ? { counts } : {}), nextSince };
   }
   // brief=1 回給 AI 的精簡版（跟 MCP 同一份）；網頁不帶，照舊
   route('GET', '/api/cards', async args => (isBrief(args.url) ? slimCardList(await listCards(args)) : listCards(args)));
@@ -1526,7 +1528,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
   async function createCardBy(me, { project, title, reason = '', next = '', criteria = '', ownerId, requestId, initialFlow }) {
     const at = nowIso(), uid = randId('card');
     if (initialFlow) {
-      const { flow, revision, collectionVersion } = initialFlow;
+      const { flow, revision } = initialFlow;
       const [added] = await db.batch([
         [`INSERT INTO cards (uid, type, title, reason, owner_id, status, next, blocker, wait_for_id, criteria, created_by, request_id, created_at, updated_at, project)
           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (created_by, request_id) DO NOTHING`, [uid, '工作', title.slice(0, CARD_LIMITS.title),
@@ -1534,10 +1536,8 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
         [ASSIGN_PROJ_NO_SQL, [uid]],
         [`INSERT INTO card_flows (card_seq, flow_id, revision, snapshot, from_step, set_by, at)
           SELECT seq,?,?,?,?,?,? FROM cards WHERE uid = ?`, [flow.id, revision, JSON.stringify(flow), null, 'system', at, uid]],
-        ...(collectionVersion ? [[`INSERT INTO card_step_events (card_seq, step_id, ev, round, value, by_id, at)
-          SELECT seq,'_stage','collectionBatch',?,'{}','system',? FROM cards WHERE uid = ?`, [collectionVersion, at, uid]]] : []),
         [`INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT seq,?,?,?,? FROM cards WHERE uid = ?`,
-          [at, me.id, '系統', '建立下一張集合卡', uid]],
+          [at, me.id, '系統', '建立卡片（類型：工作）', uid]],
       ]);
       const c = added ? await db.get('SELECT * FROM cards WHERE uid = ?', uid)
         : await db.get('SELECT * FROM cards WHERE created_by = ? AND request_id = ?', me.id, requestId);

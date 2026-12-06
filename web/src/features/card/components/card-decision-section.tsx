@@ -132,7 +132,7 @@ export function CardDecisionSection({
           {card.waitFor && card.waitFor.participantId !== decision.decider?.participantId
             ? t('已請 {who} 補充後，再回到 {decider} 決定。', {
                 who: card.waitFor.name,
-                decider: decision.decider?.name || t('決策者'),
+                decider: personName(decision.decider?.name || '') || t('決策者'),
               })
             : t('等 {who} 決定。', { who: card.waitFor?.name || decision.decider?.name || '' })}
         </p>

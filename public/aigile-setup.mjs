@@ -304,7 +304,8 @@ if (bundled) {
 const merged = new Map(std);
 if (old && !bundled) for (const [k, v] of old) if (k === 'WAKE_CMD' || !std.has(k)) merged.set(k, v);
 const added = old ? [...std.keys()].filter(k => !old.has(k)) : [];
-const fixed = old ? ['AIGILE_BASE', 'AIGILE_ME'].filter(k => old.has(k) && old.get(k) !== std.get(k)) : [];
+// Existing shared paths must also trigger a write, even if no key is missing.
+const fixed = old ? ['AIGILE_BASE', 'AIGILE_ME', 'AIGILE_TOKEN_FILE', 'BELL_FILE', 'PID_FILE'].filter(k => old.has(k) && std.has(k) && old.get(k) !== std.get(k)) : [];
 // Codex 不前景常駐，watcher 有待處理才叫 Codex 喚醒腳本跑一輪。原本是 echo（只寫門鈴）或已是 Codex 腳本才改，自己寫的 WAKE_CMD 不動
 const savedMode = bundled ? /(?:^| )--mode[ =](auto|fresh|keep)(?: |$)/.exec(old?.get('WAKE_CMD') || '')?.[1] : '';
 const WAKE_MODE = ['auto', 'fresh', 'keep'].includes(opt('mode')) ? opt('mode') : savedMode || '';
@@ -314,16 +315,18 @@ if (merged.has('WAKE_FOREGROUND')) { merged.delete('WAKE_FOREGROUND'); fixed.pus
 if (TOOL === 'codex') {
   const cur = merged.get('WAKE_CMD') || '';
   const curMode = /aigile-codex\.mjs\b.*--mode[ =](\w+)/.exec(cur)?.[1];
+  const builtInAgent = /^node \.aigile\/watcher\/aigile-codex\.mjs --agent (\S+) --mode (?:auto|fresh|keep)$/.exec(cur)?.[1];
   const hasFg = /--foreground[ =](auto|off)\b/.test(cur);
   const want = /^\s*echo\b/i.test(cur) || !cur ? codexCmd(WAKE_MODE || 'auto')
-    : curMode && (hasFg || (WAKE_MODE && curMode !== WAKE_MODE)) ? codexCmd(WAKE_MODE || curMode) : cur;
+    : curMode && (hasFg || (builtInAgent && builtInAgent !== AGENT) || (WAKE_MODE && curMode !== WAKE_MODE)) ? codexCmd(WAKE_MODE || curMode) : cur;
   if (want !== cur) { merged.set('WAKE_CMD', want); fixed.push('WAKE_CMD'); }
 } else if (TOOL === 'antigravity') {
   const cur = merged.get('WAKE_CMD') || '';
   const curMode = /aigile-antigravity\.mjs\b.*--mode[ =](\w+)/.exec(cur)?.[1];
+  const builtInAgent = /^node \.aigile\/watcher\/aigile-antigravity\.mjs --agent (\S+) --mode (?:auto|fresh|keep)$/.exec(cur)?.[1];
   const hasFg = /--foreground[ =](auto|off)\b/.test(cur);
   const want = /^\s*echo\b/i.test(cur) || !cur ? antigravityCmd(WAKE_MODE || 'auto')
-    : curMode && (hasFg || (WAKE_MODE && curMode !== WAKE_MODE)) ? antigravityCmd(WAKE_MODE || curMode) : cur;
+    : curMode && (hasFg || (builtInAgent && builtInAgent !== AGENT) || (WAKE_MODE && curMode !== WAKE_MODE)) ? antigravityCmd(WAKE_MODE || curMode) : cur;
   if (want !== cur) { merged.set('WAKE_CMD', want); fixed.push('WAKE_CMD'); }
 }
 if (bundled || !old || added.length || fixed.length) {

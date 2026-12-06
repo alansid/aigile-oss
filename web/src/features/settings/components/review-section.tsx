@@ -211,7 +211,7 @@ function FlowBox({ data, onOpenWorkflow }: { data: ReviewData; onOpenWorkflow?: 
         <b>{L('搬去流程了', 'Moved to the flow')}</b>
         <span className="muted small">
           {L(
-            '哪些卡要審、誰可以審、要幾位通過、要多不一樣',
+            '哪些卡要審、誰可以審、要幾位通過、審查者要跟作者不同',
             'Which cards, eligible reviewers, required passes, how different',
           )}
         </span>
@@ -236,7 +236,7 @@ function ReviewReadOnly({ data, projectId, onOpenWorkflow }: ViewProps) {
   const members = useMembers(projectId, s.who === 'members');
   const yes = (value: boolean) => L(value ? '是' : '否', value ? 'Yes' : 'No');
   const shared: [string, string][] = [
-    [L('作者的主人不能審', 'Exclude author’s owner'), yes(s.notOwner)],
+    [L('作者的負責人不能審', 'Exclude author’s owner'), yes(s.notOwner)],
     [L('本機補傳', 'Local fallback'), yes(s.localFallback)],
     [L('送審附 diff', 'Include a diff'), yes(s.diffUpload)],
     [L('人審通過時', 'When a human passes the review'), labelOf(HUMAN_PASS, s.humanPass)],
@@ -260,7 +260,7 @@ function ReviewReadOnly({ data, projectId, onOpenWorkflow }: ViewProps) {
               [L('誰可以審', 'Eligible reviewers'), audience],
               [L('要幾位通過', 'Required approvals'), String(s.need)],
               [L('至少一位是人', 'Require a human'), yes(s.needHuman)],
-              [L('要多不一樣', 'Reviewer diversity'), labelOf(DIFFER, s.differ)],
+              [L('審查者要跟作者不同', 'Reviewer diversity'), labelOf(DIFFER, s.differ)],
               ...shared,
             ] as [string, string][])),
       ];
@@ -570,7 +570,7 @@ function ReviewForm({
     </Row>
   );
   const notOwner = (
-    <Row label={t('作者的主人')}>
+    <Row label={t('作者的負責人')}>
       <Switch
         name="notOwner"
         label={t('不能審自己 AI 寫的')}
@@ -709,10 +709,10 @@ function ReviewForm({
                       </div>
                     )}
                   </Row>
-                  <Row label={t('要多不一樣')}>
+                  <Row label={t('審查者要跟作者不同')}>
                     <OptionList
                       name="differ"
-                      label={t('審查者要多不一樣')}
+                      label={t('審查者要跟作者不同')}
                       options={DIFFER}
                       value={draft.differ}
                       onPick={v => set('differ', v)}

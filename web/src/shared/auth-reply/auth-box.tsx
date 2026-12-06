@@ -6,6 +6,7 @@ import { L, t } from '../i18n';
 import { useLive } from '../live';
 import { toast } from '../ui/toast';
 import { Answered, FlowNotes } from './answered';
+import { useFlowNoteOf } from './flow-note-store';
 import { fileNote, grantAsks, parseGitAuth, parseMessageTag } from './logic';
 import { QuickReply, type DecisionCardRef } from './quick-reply';
 import { ChangeLink } from '../ui/change-link';
@@ -81,7 +82,9 @@ export function AuthBox(props: Props) {
     onReviewChanges,
   } = props;
   const live = useLive();
-  const [flowNote, setFlowNote] = useState<FlowNote>();
+  const [localNote, setFlowNote] = useState<FlowNote>();
+  const storedNote = useFlowNoteOf(message.messageId); // 在訊息頁底下的「回覆」框回的，也算在這則上
+  const flowNote = localNote ?? storedNote;
   const [reopen, setReopen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [authPending, setAuthPending] = useState<{ kind: 'commit' | 'push'; sha?: string } | null>(null);

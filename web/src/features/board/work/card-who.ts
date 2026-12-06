@@ -93,8 +93,6 @@ function flowState(card: Card, f: CardFlowSummary, w: FlowText, ctx: WhoContext)
       return { me: mine, text: need(`決定上游 ${f.card} 的改版`, `decide on the change in ${f.card}`) };
     case 'stageWait':
       return { text: L(`等下一段：${f.card} 結案`, `Waiting for ${f.card} to close`) };
-    case 'collecting':
-      return { text: L('收集中', 'Collecting') };
     case 'autoOffline':
       return red(
         L(`電腦「${f.launcher || ''}」離線，等它上線跑`, `waiting for the computer ${f.launcher || ''}`),
@@ -238,7 +236,11 @@ export function cardWho(c: Card, ctx: WhoContext): Who {
   const wait = c.waitFor;
   const me = wait?.participantId === meId;
   if (column === '受阻') {
-    const need = wait ? (me ? L('等你', 'needs you') : L(`等 ${wait.name}`, `needs ${wait.name}`)) : '';
+    const need = wait
+      ? me
+        ? L('等你', 'needs you')
+        : L(`等 ${ctx.nameOf(wait)}`, `needs ${ctx.nameOf(wait)}`)
+      : '';
     const why = [need, c.blocker].filter(Boolean).join(L('，', ', ')) || L('沒寫原因', 'no reason given');
     return { p: c.owner, cls: 'bad', text: L('卡住：', 'Blocked: ') + why };
   }
@@ -247,7 +249,7 @@ export function cardWho(c: Card, ctx: WhoContext): Who {
     if (wait)
       return me
         ? { p: wait, cls: 'me', text: L('等你回覆', 'Your reply') }
-        : { p: wait, text: L(`等 ${wait.name}`, `Waiting on ${wait.name}`) };
+        : { p: wait, text: L(`等 ${ctx.nameOf(wait)}`, `Waiting on ${ctx.nameOf(wait)}`) };
     const before = c.linkSum?.waiting ?? []; // 前置卡還沒做完
     if (before.length)
       return {

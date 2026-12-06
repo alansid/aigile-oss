@@ -1,4 +1,4 @@
-// [需確認] 在講一張等我決定的決策卡：這裡只留言或先擱著，要決定到卡上按（舊版 quickHtml 的決策卡分支）
+// [需確認] 在講一張等我決定的決策卡：這裡只留言或先放著，要決定到卡上按（舊版 quickHtml 的決策卡分支）
 import { useRef, useState } from 'react';
 import { api } from '../api/api';
 import { inlineAttachments, uploadAttachments, AttachmentHint, pasteInto } from '../attachments';
@@ -113,7 +113,7 @@ export function DecisionNote({ message, card, onOpenCard, onSent }: Props) {
           disabled={busy}
           onClick={() => void send(true)}
         >
-          {t('先擱著')}
+          {t('先放著')}
         </button>
         <button
           type="button"
@@ -126,7 +126,7 @@ export function DecisionNote({ message, card, onOpenCard, onSent }: Props) {
         </button>
       </div>
       <p className="muted small inl-note">
-        {t('留言會通知提案人；先擱著會移出「要你處理」，之後可在工作頁恢復。')}
+        {t('留言會通知提案人；先放著會移出「要你處理」，之後可在工作頁恢復。')}
       </p>
       {error && (
         <p className="error small" role="alert">

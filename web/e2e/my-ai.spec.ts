@@ -340,6 +340,7 @@ test('雲端分頁：每輪上限和再跑一輪送對內容', async ({ page, se
 });
 
 test('雲端出錯：管理員看到「到模型設定」並開到那個專案', async ({ page, server }) => {
+  test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
   const cloud = {
     state: 'error',
     stateNote: '金鑰失效',
@@ -361,7 +362,14 @@ test('雲端出錯：管理員看到「到模型設定」並開到那個專案',
   await row.getByText('小幫手').first().click();
   await expect(row.locator('.cl-alert')).toContainText('金鑰失效');
   await row.locator('.cl-alert').getByRole('button', { name: '到模型設定' }).click();
-  await expect(page).toHaveURL(/settings.*models|models.*settings/);
+  if (react) {
+    await expect(page).toHaveURL(/settings.*models|models.*settings/);
+  } else {
+    await expect(page.locator('#mc-proj')).toBeVisible();
+    await expect(page.locator('.modal').filter({ has: page.locator('#mc-proj') })).toContainText(
+      '模型設定 · 預設專案',
+    );
+  }
 });
 
 test('直接打開這頁：上方列的按鈕馬上就在', async ({ page, server }) => {

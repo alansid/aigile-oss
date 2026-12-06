@@ -42,7 +42,7 @@ const GROUPS: [string, string, [string, string, string][]][] = [
     'How we work',
     [
       ['workflow', '流程', 'Workflow'],
-      ['approval-rules', '要先問的事', 'Approval rules'],
+      ['approval-rules', '核准規則', 'Approval rules'],
       ['review', '審查', 'Review'],
       ['automation', '連線與腳本', 'Connections & scripts'],
       ['templates', '卡片範本', 'Card templates'],

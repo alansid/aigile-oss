@@ -83,14 +83,14 @@ try {
     await click('[data-rv-eligible-fold] summary');
     const chips = await text('.rv-chips');
     assert.ok(chips.includes('示範AG AI · 工具不明 · 模型不明') && chips.includes('示範Codex AI · Codex · 模型不明') && chips.includes('小華 人'), 'A 現在符合的審查者：' + chips);
-    assert.match(await text('.rv-set'), /要多不一樣 不限 不是作者就好（預設） 不同模型 同一家也可以，新舊版本算不同 不同家 例如 Claude 寫、Codex 審/, 'A 要多不一樣三段');
+    assert.match(await text('.rv-set'), /審查者要跟作者不同 不限 不是作者就好（預設） 不同模型 同一家也可以，新舊版本算不同 不同家 例如 Claude 寫、Codex 審/, 'A 審查者要跟作者不同三段');
     assert.equal(await js(`document.querySelector('[data-rv-set="differ"][aria-checked="true"]')?.dataset.v`), '"any"', 'A 預設不限');
     assert.ok(await js("document.querySelector('[data-rv-set=\"diffUpload\"]')?.getAttribute('role') === 'switch'"), 'A 送審附 diff 是開關');
     await click('[data-rv-diff-help]');
     assert.match(await text('.rv-diff-more'), /打開（預設）：只有送審能附 diff/, 'A 點說明展開長說明（開源預設打開）');
     assert.match(await text('.rv-set'), /人審通過時 分開按 通過後再按一次「同意 commit」（預設） 一起算 通過就等於同意 commit/, 'A 人審通過時');
     const rows = await js("[...document.querySelectorAll('.rv-set .rv-row > .rv-row-l b')].map(b => b.textContent)");
-    assert.deepEqual(rows, ['哪些卡要審', '誰可以審', '要幾位通過', '要多不一樣', '作者的主人', '本機補傳', '送審附 diff', '人審通過時'], 'A v2 欄位順序：' + rows);
+    assert.deepEqual(rows, ['哪些卡要審', '誰可以審', '要幾位通過', '審查者要跟作者不同', '作者的負責人', '本機補傳', '送審附 diff', '人審通過時'], 'A v2 欄位順序：' + rows);
     assert.ok(!(await hscroll()), `G ${tag} 展開後不橫向捲動`);
     await js("document.querySelector('.rv-set .rv-row:nth-of-type(4)')?.scrollIntoView({ block: 'center' }); true");
     await shot(`01a-${tag}-專案設定-審查-只有程式卡`);

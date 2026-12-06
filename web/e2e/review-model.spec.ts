@@ -85,8 +85,8 @@ test('審查設定與團隊頁的工具・模型：三段、選作者試算、�
   ] as const) {
     await page.setViewportSize({ width, height });
     await openSettings();
-    expect(squash(await row('要多不一樣').innerText())).toBe(
-      '要多不一樣 不限 不是作者就好（預設） 不同模型 同一家也可以，新舊版本算不同 不同家 例如 Claude 寫、Codex 審',
+    expect(squash(await row('審查者要跟作者不同').innerText())).toBe(
+      '審查者要跟作者不同 不限 不是作者就好（預設） 不同模型 同一家也可以，新舊版本算不同 不同家 例如 Claude 寫、Codex 審',
     );
     for (const [name, checked] of [
       ['any', 'true'],
@@ -200,9 +200,9 @@ test('審查設定與團隊頁的工具・模型：三段、選作者試算、�
   await page.evaluate(() => localStorage.setItem('aigile-lang', 'en'));
   await openSettings();
   await expect
-    .poll(async () => squash(await row('How different').innerText()))
+    .poll(async () => squash(await row('Reviewer must differ from the author').innerText()))
     .toBe(
-      'How different Any Anyone but the author (default) Different model Same vendor OK; versions count as different Different vendor e.g. Claude writes, Codex reviews',
+      'Reviewer must differ from the author Any Anyone but the author (default) Different model Same vendor OK; versions count as different Different vendor e.g. Claude writes, Codex reviews',
     );
   await expect(page.locator('[data-rv-set="notOwner"]')).toHaveAttribute('role', 'switch');
   await page.locator('[data-rv-eligible-fold] summary').click();

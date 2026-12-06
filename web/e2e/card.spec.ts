@@ -67,19 +67,19 @@ test('決策卡可透過行內回答元件記錄決定', async ({ page, server }
   await expect(drawer.locator('.dresult')).toContainText('方案 A');
 });
 
-test('決策卡可先擱著再恢復', async ({ page, server }) => {
+test('決策卡可先放著再恢復', async ({ page, server }) => {
   await setupWithCard(page, server, {
     title: '是否暫緩測試',
     type: '決策',
-    question: '要先擱著嗎？',
+    question: '要先放著嗎？',
     options: ['同意'],
   });
   const drawer = page.locator('#card-drawer');
   await expect(drawer.locator('.ddecision')).toBeVisible();
-  await drawer.locator('.ddecision button', { hasText: '先擱著' }).click();
+  await drawer.locator('.ddecision button', { hasText: '先放著' }).click();
   await expect(drawer.locator('.dresult')).toContainText('暫緩中');
   await drawer.locator('.ddecision button', { hasText: '恢復' }).click();
-  await expect(drawer.locator('.ddecision button', { hasText: '先擱著' })).toBeVisible();
+  await expect(drawer.locator('.ddecision button', { hasText: '先放著' })).toBeVisible();
 });
 
 test('卡片抽屜行內回覆可送出訊息', async ({ page, server }) => {

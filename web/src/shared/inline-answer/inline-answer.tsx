@@ -238,7 +238,7 @@ export function InlineAnswer({
           />
         </div>
         <div className="inl-actions">
-          <span className="inl-why">{L('灰色的要先寫說明', 'Write a note first')}</span>
+          <span className="inl-why">{L('灰色按鈕要先寫說明', 'Write a note first')}</span>
           <button
             type="button"
             className="btn small"
@@ -269,7 +269,7 @@ export function InlineAnswer({
     kind === 'card'
       ? t('想說什麼都可以寫在這裡，打 @ 可以指定人')
       : kind === 'decision'
-        ? t('說明可選填；不同意或要求補充一定要寫；先擱著可寫原因')
+        ? t('說明可選填；不同意或要求補充一定要寫；先放著可寫原因')
         : t('想說什麼都可以寫在這裡');
 
   const hint =
@@ -376,7 +376,7 @@ export function InlineAnswer({
       {kind === 'decision' && (
         <>
           <div className="inl-actions">
-            <span className="inl-why">{L('灰色的要先寫說明', 'Write a note first')}</span>
+            <span className="inl-why">{L('灰色按鈕要先寫說明', 'Write a note first')}</span>
             <button
               type="button"
               className="btn small"
@@ -385,7 +385,7 @@ export function InlineAnswer({
               data-testid={`inl-defer-${itemKey}`}
               onClick={() => void runAction('defer')}
             >
-              {isBusy('defer') ? t('送出中…') : t('先擱著')}
+              {isBusy('defer') ? t('送出中…') : t('先放著')}
             </button>
             <button
               type="button"
@@ -441,7 +441,7 @@ export function InlineAnswer({
             ))}
           </div>
           <p className="muted small inl-note">
-            {t('留言會通知提案人；先擱著會移出「要你處理」，之後可在工作頁恢復。')}
+            {t('留言會通知提案人；先放著會移出「要你處理」，之後可在工作頁恢復。')}
           </p>
         </>
       )}

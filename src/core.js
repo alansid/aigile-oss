@@ -1,4 +1,5 @@
 import { registerWorkflow } from './workflow.js';
+import { FLOW_TEMPLATE_IDS, buildSet } from './flow-templates.js';
 import { registerForceStop } from './force-stop.js';
 import { registerProjectApprovalRules } from './project-approval-rules.js';
 import { registerApprovals } from './approvals.js';
@@ -1799,7 +1800,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.2' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.3' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -2858,6 +2859,17 @@ ${ending}`;
       ...insertColumns(id, columns),
       ["INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ['slug:' + id, slug]]];
     if (code) stmts.push(["INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", ['pcode:' + id, code]]);
+    // PLAT-662：畫面建專案時帶 flowTemplates，就直接套新版流程（開關打開、流程存好），不用再開試用開關；API 不帶就維持原樣
+    if (body.flowTemplates !== undefined) {
+      if (!Array.isArray(body.flowTemplates) || !body.flowTemplates.every(x => FLOW_TEMPLATE_IDS.includes(x))) throw invalid('flowTemplates 要選 ' + FLOW_TEMPLATE_IDS.join('、'));
+      const { flows } = buildSet(body.flowTemplates, { roles: new Set(ROLES.map(r => r.key)) });
+      if (flows.length) {
+        const definition = { project: id, revision: 1, mode: 'configured', flows, repositories: [], reviewUpgraded: true };
+        const upsert = 'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
+        stmts.push([upsert, ['workflow:' + id, JSON.stringify({ definition, retired: [], changeId: randId('wf') })]],
+          [upsert, ['flowV2:' + id, JSON.stringify({ on: true, by: me.id, at })]]);
+      }
+    }
     stmts.push(["INSERT INTO project_identity_claims (kind, value, project_id) VALUES ('slug', ?, ?)", [slug, id]]);
     if (code) stmts.push(["INSERT INTO project_identity_claims (kind, value, project_id) VALUES ('code', ?, ?)", [code, id]]);
     // 新專案只含建立者＋目前的跨專案角色（不一定是 PO、SM，可在成員與權限開關）；其他人由管理員在專案成員勾選加入
@@ -4183,31 +4195,48 @@ ${ending}`;
   }
   // 頂欄搜尋訊息（按 Enter 才查一次）。看得到的範圍跟訊息列表一樣；只查最近 5000 則，控制資料庫讀取量
   // 網頁頂欄搜尋一次查卡片＋訊息，只算 1 次
+  // 分頁往下抓：cardOffset＝卡片已拿幾張；before＝訊息往前找的起點（上一頁回的 nextBefore）；only=cards／messages 只更新那一段
+  // 沒有「最多 N 筆」：卡片回真正總數（cardTotal）；訊息每次最多掃 4 段、每段 5000 則（控制讀取量），沒掃完就回 nextBefore 讓人按「載入更多」
   route('GET', '/api/search', async ({ ctx, url, me }) => {
     const kw = (url.searchParams.get('q') || '').trim();
     const project = url.searchParams.get('project');
+    const only = url.searchParams.get('only');
     const oneDigit = /^[1-9]$/.test(kw) && projectsOf(me).includes(project);
     if ((!oneDigit && kw.length < 2) || kw.length > 50) throw invalid('q 需為 2～50 字');
-    await searchQuota(me);
-    const sub = path => new URL(`http://local${path}?q=${encodeURIComponent(kw)}&limit=20`);
+    const continued = !!url.searchParams.get('before') || Number(url.searchParams.get('cardOffset')) > 0; // 「載入更多」接著上一次的搜尋，不另外算次數
+    if (!continued) await searchQuota(me);
+    const page = Math.min(parseLimit(url, 20, 50), 50), cardOffset = Math.max(0, Number.parseInt(url.searchParams.get('cardOffset') || '0', 10) || 0);
+    const sub = (path, extra = '') => new URL(`http://local${path}?q=${encodeURIComponent(kw)}&limit=${page}${extra}`);
     const [cards, messages] = await Promise.all([
-      cardsApi.listCards({ ctx, me, url: sub('/api/cards') }, { quota: false, searchProject: project }),
-      oneDigit ? { items: [] } : searchMessages(ctx, me, sub('/api/search/messages'), { quota: false }),
+      only === 'messages' ? { items: [], hasMore: false } : cardsApi.listCards({ ctx, me, url: sub('/api/cards', `&offset=${cardOffset}`) }, { quota: false, searchProject: project }),
+      oneDigit || only === 'cards' ? { items: [], nextBefore: null } : searchMessages(ctx, me, sub('/api/search/messages', url.searchParams.get('before') ? `&before=${encodeURIComponent(url.searchParams.get('before'))}` : ''), { quota: false }),
     ]);
-    return { cards: cards.items, messages: messages.items };
+    return { cards: cards.items, cardTotal: cards.total ?? cards.items.length, cardsMore: !!cards.hasMore, messages: messages.items, messagesMore: !!messages.nextBefore, nextBefore: messages.nextBefore ?? null };
   });
   route('GET', '/api/search/messages', ({ ctx, url, me }) => searchMessages(ctx, me, url));
   async function searchMessages(ctx, me, url, { quota = true } = {}) {
     const kw = (url.searchParams.get('q') || '').trim();
     if (kw.length < 2 || kw.length > 50) throw invalid('q 需為 2～50 字');
     if (quota) await searchQuota(me);
-    const limit = Math.min(parseLimit(url, 20, 50), 20); // 最多 20 筆
+    const limit = parseLimit(url, 20, 50); // 一頁幾則（不是總數上限）
     const pf = projectFilter(url.searchParams.get('project'), me), scope = await messageScope(me);
     const where = (pf ? ` AND ${pf.sql}` : '') + (scope ? ` AND ${scope.sql}` : ''), args = [...(pf ? pf.args : []), ...(scope ? scope.args : [])];
     const top = (await db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM messages')).s;
     const like = '%' + kw.replace(/[%_\\]/g, m => '\\' + m) + '%';
-    const rows = await db.all(`SELECT * FROM messages WHERE deleted_at IS NULL AND seq > ? AND text LIKE ? ESCAPE '\\'${where} ORDER BY seq DESC LIMIT ?`, top - 5000, like, ...args, limit + 1);
-    return { items: await serializeMessages(ctx, rows.slice(0, limit)), hasMore: rows.length > limit, scanned: Math.min(top, 5000) };
+    const WINDOW = 5000, ROUNDS = 4;
+    let hi = Number.parseInt(url.searchParams.get('before') || '', 10) || top + 1; // 往前找：seq < hi
+    const found = [];
+    let scanned = 0, nextBefore = null;
+    for (let round = 0; round < ROUNDS && hi > 1; round++) {
+      const lo = Math.max(1, hi - WINDOW);
+      const rows = await db.all(`SELECT * FROM messages WHERE deleted_at IS NULL AND seq >= ? AND seq < ? AND text LIKE ? ESCAPE '\\'${where} ORDER BY seq DESC LIMIT ?`, lo, hi, like, ...args, limit + 1 - found.length);
+      found.push(...rows);
+      scanned += hi - lo;
+      if (found.length > limit) { nextBefore = found[limit - 1].seq; break; }
+      hi = lo;
+      nextBefore = hi > 1 ? hi : null;
+    }
+    return { items: await serializeMessages(ctx, found.slice(0, limit)), hasMore: nextBefore !== null, nextBefore: nextBefore === null ? null : String(nextBefore), scanned };
   }
   route('GET', '/api/messages/:id/around', async ({ ctx, me, params, url }) => {
     const m = await db.get('SELECT * FROM messages WHERE id = ?', params.id);

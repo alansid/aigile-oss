@@ -3,7 +3,7 @@ import { createContext, useContext, useMemo } from 'react';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
 import type { Me, Participant } from '../../../shared/api/types';
 import { emptyCardsCache, useCardsCache, type Card, type ParticipantRef } from '../../../shared/cards';
-import { L } from '../../../shared/i18n';
+import { L, personName } from '../../../shared/i18n';
 import { isReadOnly } from '../../../shared/permissions/members';
 import { cardTitle } from '../../../shared/todo';
 import { cardWho } from './card-who';
@@ -38,7 +38,11 @@ export function useWorkData(me: Me, project: string) {
     person: (p: ParticipantRef): Participant => byId.get(p.participantId) ?? { memberType: 'human', ...p },
     title: (c: Card) => cardTitle(c, projects?.items ?? []),
     who: (c: Card) =>
-      cardWho(c, { meId: me.participantId, nameOf: p => byId.get(p.participantId)?.name || p.name, L }),
+      cardWho(c, {
+        meId: me.participantId,
+        nameOf: p => personName(byId.get(p.participantId)?.name || p.name),
+        L,
+      }),
   };
 }
 export type WorkData = ReturnType<typeof useWorkData>;

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { test, type Server } from './server';
+import { react, test, type Server } from './server';
 
 async function tokenLogin(page: Page, server: Server, token: string, path = '/') {
   await page.goto(`${server.url}/login`);
@@ -710,6 +710,50 @@ test('workflow-editor-dialog-ui: 流程編輯視窗展開狀態、新增步驟�
   const owner = await joinMember(server, '林小安', 'PO');
   await tokenLogin(page, server, owner.token);
 
+  // 舊畫面的範本都是新版流程（另一種編輯畫面）；這個測舊編輯器的步驟操作，改用舊格式預先存好三步
+  if (!react) {
+    const P = encodeURIComponent('預設專案');
+    const wfPath = `/api/projects/${P}/workflow`;
+    const cur = await apiJson(server, owner.token, wfPath);
+    const base = { skipWhen: 'never', assignee: { kind: 'role', id: 'PG' }, completion: 'manual' };
+    const approval = (required: boolean) => ({ required, count: 1, allowAuthor: true, eligibleIds: [] });
+    const saved = await apiJson(server, owner.token, wfPath, 'PUT', {
+      mode: 'configured',
+      baseRevision: cur.body.revision,
+      repositories: [],
+      flows: [
+        {
+          id: 'main',
+          name: '預設流程',
+          isDefault: true,
+          emergency: false,
+          cardTypes: ['工作'],
+          steps: [
+            { ...base, id: 'dev', name: '開發', action: 'develop', dependsOn: [], approval: approval(false) },
+            {
+              ...base,
+              id: 'commit',
+              name: '提交',
+              action: 'commit',
+              dependsOn: ['dev'],
+              approval: approval(true),
+            },
+            {
+              ...base,
+              id: 'push',
+              name: '推主分支',
+              action: 'pushMain',
+              dependsOn: ['commit'],
+              approval: approval(true),
+            },
+          ],
+        },
+      ],
+    });
+    expect(saved.status).toBe(200);
+  }
+  const commitEn = react ? 'Commit' : '提交'; // 舊畫面的英文介面不翻使用者存下的步驟名
+  const gone = react ? '開發（無畫面）' : '推主分支';
   const M = '.workflow-form';
   const openEditor = async (lang: 'zh' | 'en') => {
     await page.evaluate(l => localStorage.setItem('aigile-lang', l), lang);
@@ -719,7 +763,7 @@ test('workflow-editor-dialog-ui: 流程編輯視窗展開狀態、新增步驟�
     await editBtn.click();
     await expect(page.locator(M)).toBeVisible({ timeout: 8000 });
     if ((await page.locator(`${M} button[data-step-id]`).count()) === 0) {
-      await page.locator('[data-flow-template="platform"]').click();
+      await page.locator('[data-flow-template="dev-full"]').click();
       await expect(page.locator(`${M} button[data-step-id]`).first()).toBeVisible({ timeout: 5000 });
     }
   };
@@ -808,22 +852,22 @@ test('workflow-editor-dialog-ui: 流程編輯視窗展開狀態、新增步驟�
   await expect(page.locator(`${M} aside legend`).first()).toContainText(/新步驟$/);
 
   // 3+4. Step actions row & remove step confirm
-  await pickStep('推主分支');
-  await expect(page.locator(`${M} aside legend`).first()).toContainText(/推主分支$/);
+  await pickStep(gone);
+  await expect(page.locator(`${M} aside legend`).first()).toContainText(new RegExp(`${gone}$`));
   const actTexts = await page.locator(`${M} aside .wf-step-actions button`).allTextContents();
   expect(actTexts).toEqual(['上移', '下移', '移除步驟']);
 
   await page.locator(`${M} aside [data-wf-remove-step]`).click();
   await expect(page.locator('.confirm-root .confirm-msg')).toHaveText(
-    '移除步驟「推主分支」？存檔前都還能取消。',
+    `移除步驟「${gone}」？存檔前都還能取消。`,
   );
   await page.locator('.confirm-root [data-close]:not(.modal-x)').click();
   await expect(page.locator('.confirm-root')).toHaveCount(0);
-  expect(await stepNames()).toContain('推主分支');
+  expect(await stepNames()).toContain(gone);
 
   await page.locator(`${M} aside [data-wf-remove-step]`).click();
   await page.locator('.confirm-root [data-ok]').click();
-  await expect.poll(stepNames).not.toContain('推主分支');
+  await expect.poll(stepNames).not.toContain(gone);
 
   // Remove flow confirm
   const flowName = await page.evaluate(
@@ -848,10 +892,10 @@ test('workflow-editor-dialog-ui: 流程編輯視窗展開狀態、新增步驟�
   await openEditor('en');
   await expect(page.locator(`${M} [data-wf-add]`)).toHaveText('＋ Add step');
   await pickStep('Commit');
-  await expect(page.locator(`${M} .wf-add-row small`)).toHaveText('Adds after "Commit"');
+  await expect(page.locator(`${M} .wf-add-row small`)).toHaveText(`Adds after "${commitEn}"`);
   await page.locator(`${M} aside [data-wf-remove-step]`).click();
   await expect(page.locator('.confirm-root .confirm-msg')).toHaveText(
-    'Remove step "Commit"? You can still cancel until you save.',
+    `Remove step "${commitEn}"? You can still cancel until you save.`,
   );
   await page.locator('.confirm-root [data-close]:not(.modal-x)').click();
 });

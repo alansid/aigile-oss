@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { HASHED_SCRIPTS } from './script-hashes.mjs';
 
 const here = fileURLToPath(new URL('..', import.meta.url));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-editions-')));
@@ -62,6 +63,17 @@ git(oss, 'checkout', '--quiet', 'main');
 const ok = pack(full);
 assert.equal(ok.status, 0, ok.stderr);
 const root = path.join(pkg, 'runtime');
+// 實際 npm 發行清單必須包含伺服器可要求的所有腳本（含 setup 與 extras）。
+const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+const manifestResult = spawnSync(npm, ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+  cwd: pkg, encoding: 'utf8', shell: process.platform === 'win32',
+  env: { ...process.env, npm_config_cache: path.join(tmp, 'npm-cache') },
+});
+assert.equal(manifestResult.status, 0, manifestResult.stderr);
+const manifest = new Set(JSON.parse(manifestResult.stdout)[0].files.map(f => f.path));
+for (const edition of ['site', 'oss']) for (const name of HASHED_SCRIPTS) {
+  assert.ok(manifest.has(`runtime/${edition}/${name}`), `${edition} npm manifest missing ${name}`);
+}
 for (const [ed, dir, base] of [['site', site, SITE], ['oss', oss, '']]) {
   const e = JSON.parse(fs.readFileSync(path.join(root, ed, 'edition.json'), 'utf8'));
   assert.equal(e.commit, git(dir, 'rev-parse', 'HEAD')); assert.equal(e.base, base);

@@ -242,7 +242,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const loaded = await approvals.loadFlow(c, ctx, previous);
     const w = await approvals.cardWorkflow(c, ctx, loaded, me, options);
     ctx?.mark?.('flow-refresh');
-    const advanced = loaded.v2 && !w.collection?.collecting && await gates(c, loaded, w.steps, me, ctx, options);
+    const advanced = loaded.v2 && await gates(c, loaded, w.steps, me, ctx, options);
     await clearAsks(c, w.steps, me);
     ctx?.mark?.('flow-notices');
     return advanced || w;
@@ -809,6 +809,18 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return after(c, ctx, me);
   });
 
+  route('POST', '/api/cards/:id/collection-upgrade-ack', async ({ ctx, me, params }) => {
+    const c = await cardOf(params.id, me);
+    await assertWritable(me, c.project);
+    const loaded = await approvals.loadFlow(c, ctx);
+    if (!loaded.v2) throw off();
+    if (!loaded.v2.events.some(e => e.ev === 'collectionUpgradeAck')) {
+      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
+        c.seq, '__flow__', '__upgrade__', 'collectionUpgradeAck', null, null, null, me.id, nowIso());
+    }
+    return { ok: true };
+  });
+
   async function createFlowLock(project, type, chosen, me, uid, at) {
     const enabled = await v2On(project);
     if (!enabled && chosen === undefined) return null;
@@ -942,7 +954,6 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!reason) throw invalid('跳轉一定要寫原因（reason）');
 
     const now = await approvals.cardWorkflow(c, ctx, loaded, me);
-    if (now.collection?.collecting) throw new ApiError(409, 'COLLECTION_COLLECTING', '請先開始這一批再操作步驟');
     const stMap = new Map(now.steps.map(s => [s.stepId, s]));
     const targetCur = stMap.get(target.id);
     const closedCard = ['已完成', '已封存'].includes(c.status);
@@ -962,7 +973,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const redo = closedCard || ['done', 'skipped', 'ready', 'review', 'stuck'].includes(targetCur?.status) || hasActiveDesc;
     const isBackward = redo && !switches.length; // 換分支一律照往前跳處理（新分支前面沒做的要標略過）
     const pathSteps = isBackward ? [] : loaded.flow.steps.filter(s => ancIds.has(s.id) && (pending(s) || switches.includes(s)));
-    const blocked = pathSteps.find(s => PROTECT_ACTIONS.has(s.action) || s.auto || (now.collection?.urgentBase && s.action === 'integrate'));
+    const blocked = pathSteps.find(s => PROTECT_ACTIONS.has(s.action) || s.auto);
     if (blocked) throw new ApiError(409, 'JUMP_BLOCKED', `中間有「${blocked.name}」要先經過，不能直接跳過`);
     const at = nowIso();
     const stmts = [];

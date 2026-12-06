@@ -19,8 +19,14 @@ function useArchivedSearch(q: string) {
   const search = useQuery({
     queryKey: [...keys.cards(), 'archived-search', late],
     queryFn: async () => {
-      const params = `status=${encodeURIComponent('已封存')}&q=${encodeURIComponent(late)}&limit=50`;
-      return (await api<{ items: Card[] }>(`/api/cards?${params}`)).items;
+      // 沒有筆數上限：一頁 50 張，接著往下抓到沒有為止
+      const all: Card[] = [];
+      for (let offset = 0; ; offset += 50) {
+        const params = `status=${encodeURIComponent('已封存')}&q=${encodeURIComponent(late)}&limit=50&offset=${offset}`;
+        const page = await api<{ items: Card[]; hasMore?: boolean }>(`/api/cards?${params}`);
+        all.push(...page.items);
+        if (!page.hasMore) return all;
+      }
     },
     enabled: !!late,
     gcTime: 0,

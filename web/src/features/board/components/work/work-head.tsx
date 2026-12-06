@@ -17,8 +17,8 @@ function useOpenTitle() {
 function ViewSwitch() {
   const { state } = useWork();
   const views = [
-    ['A', t('工作總覽')],
-    ['B', t('看板')],
+    ['A', t('總覽')],
+    ['B', t('欄位')],
   ] as const;
   return (
     <div className="seg-scope" role="group" aria-label={t('檢視方式')}>
@@ -46,7 +46,7 @@ export function WorkHead({ onNewCard }: { onNewCard: () => void }) {
     <>
       <div className="work-head">
         <div className="work-title">
-          <h2>{t('工作')}</h2>
+          <h2>{t('看板')}</h2>
           <span className="muted small" data-work-open-cnt>
             {title}
           </span>

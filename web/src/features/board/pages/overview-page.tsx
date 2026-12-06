@@ -83,7 +83,7 @@ function Chart({ days, values }: { days: Date[]; values: number[] }) {
           const n = values[i] ?? 0;
           return (
             <div key={d.toISOString()}>
-              <b>{n}</b>
+              <b>{n || ' '}</b>
               <i className={n ? '' : 'zero'} style={{ height: Math.max(2, (72 * n) / max) }} />
               <small>
                 {d.getMonth() + 1}/{d.getDate()}

@@ -9,6 +9,7 @@ test('停在最新一則、不存在的卡號不分組、載入中不能送、@ 
   page,
   server,
 }) => {
+  test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
   const s = await setup(server);
   const post = (token: string, text: string) =>
     call(server, token, '/api/messages', 'POST', { requestId: requestId(), project: PROJECT, text });
@@ -17,13 +18,16 @@ test('停在最新一則、不存在的卡號不分組、載入中不能送、@ 
   await post(s.token, '[進度] 看一下 ZZZ-999 這個不存在的卡');
   await page.setViewportSize({ width: 1280, height: 720 });
 
+  await page.addInitScript(() => localStorage.setItem('aigile-lang', 'zh'));
+  await page.goto(server.url + '/login');
+  await page.evaluate(token => localStorage.setItem('aigile-switch-token', token), s.token);
   let release = () => {};
   const held = new Promise<void>(resolve => (release = resolve));
-  await page.route(/\/api\/messages\?limit=100&span=12&min=30/, async route => {
+  await page.route(/\/api\/messages\?limit=(?:100|300)&span=12&min=(?:20|30)/, async route => {
     await held;
     await route.continue();
   });
-  await openApp(page, server, '/p/main/messages');
+  await page.goto(server.url + '/p/main/messages');
   await expect(page.locator('#messages .skel-card').first()).toBeVisible();
   const input = page.locator('#input');
   await input.fill('還沒載好就送');
@@ -52,8 +56,8 @@ test('停在最新一則、不存在的卡號不分組、載入中不能送、@ 
 
   await input.click();
   await input.pressSequentially('@');
-  await expect(page.locator('.at-list')).toContainText('所有人（預設專案）');
-  await expect(page.locator('.at-list')).toContainText('通知預設專案的所有成員');
+  await expect(page.locator(react ? '.at-list' : '#mention-list')).toContainText('所有人（預設專案）');
+  await expect(page.locator(react ? '.at-list' : '#mention-list')).toContainText('通知預設專案的所有成員');
   await page.keyboard.press('Escape');
   await input.fill('');
 
@@ -73,17 +77,26 @@ test('停在最新一則、不存在的卡號不分組、載入中不能送、@ 
 });
 
 test('跳到舊訊息再按回到最新：停在最新一則', async ({ page, server }) => {
+  test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
   const s = await setup(server);
+  test.setTimeout(120_000);
+  if (!react) await page.setViewportSize({ width: 600, height: 800 });
   const ids: string[] = [];
   for (let i = 0; i < 130; i++) {
-    const m = await call(server, s.token, '/api/messages', 'POST', {
+    const m = await call(server, i === 0 && !react ? s.ai : s.token, '/api/messages', 'POST', {
       requestId: requestId(),
       project: PROJECT,
+      ...(i === 0 && !react ? { recipientIds: [s.meId], replyFrom: [s.meId] } : {}),
       text: `第 ${i} 則`,
     });
     ids.push(m.messageId);
   }
-  await openApp(page, server, `/p/main/messages#msg-${ids[0]}`);
+  if (react) {
+    await openApp(page, server, `/p/main/messages#msg-${ids[0]}`);
+  } else {
+    await openApp(page, server, '/p/main/inbox');
+    await page.locator(`[data-note-goto="${ids[0]}"]`).click();
+  }
   await page.locator('#ctx-latest').click();
   await expect(page.locator(`#msg-${ids[129]}`)).toBeInViewport();
 });

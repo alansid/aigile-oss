@@ -120,7 +120,7 @@ try {
   assert.equal((await list(lin.token)).length, n0 + 1, '4 沒附檔照舊不發');
 
   // ---------- 5 暫緩帶 fileIds ----------
-  const d4 = await card(aiToken, { type: '決策', title: '先擱著', question: '？', options: ['A', 'B'], deciderId: LIN });
+  const d4 = await card(aiToken, { type: '決策', title: '先放著', question: '？', options: ['A', 'B'], deciderId: LIN });
   const f5 = [await up(lin.token), await up(lin.token)];
   r = await req(lin.token, `/api/cards/${d4.cardId}/defer`, 'POST', { reason: '等廠商回覆，見圖', fileIds: f5 });
   assert.equal(r.status, 200, '5 暫緩：' + JSON.stringify(r.body));

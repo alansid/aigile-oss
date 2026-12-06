@@ -68,17 +68,26 @@ try {
     } else ok(await kit.call(lead.token, `/api/cards/${one}/flow-version`, 'POST', { revision: ok(await kit.call(lead.token, wf)).revision, flowId: 'full', fromStepId: 'b2' }));
 
     c = await get(one);
-    assert.equal(c.flow.stepId, 'b2', '停在選的那一步');
+    assert.equal(c.flow.stepId, 'b1', '新版新增的設計步驟要先完成，不跳過直接到開發');
     assert.equal(c.workflow.steps.find(s => s.stepId === 'b0').status, 'done', '同名步驟帶過去');
+    assert.equal(c.workflow.steps.find(s => s.stepId === 'b1').status, 'ready', '新增步驟等待處理');
     assert.equal(c.workflow.flowV2.newer, undefined);
     assert.match(c.log.map(l => l.text).join(' '), /換流程「舊的流程」→「完整流程」/);
+    ok(await kit.call(lead.token, `/api/cards/${one}/steps`, 'POST', { stepId: 'b1', status: 'done' }));
+    c = await get(one);
+    assert.equal(c.flow.stepId, 'b2', '完成新增步驟後進入所選的開發');
+    ok(await kit.call(lead.token, `/api/cards/${one}/steps`, 'POST', { stepId: 'b2', status: 'done' }));
+    c = await get(one);
+    assert.equal(c.flow.stepId, 'b3', '完成開發後繼續上線步驟');
 
     const rev = ok(await kit.call(lead.token, wf)).revision;
     code(await kit.call(lead.token, `/api/cards/${two}/flow-version`, 'POST', { revision: rev, flowId: 'old' }), 400, '刪掉的不能選');
     // 換成類型沒對到的那條：照它走，不會一直顯示有新版
     ok(await kit.call(lead.token, `/api/cards/${one}/flow-version`, 'POST', { revision: rev, flowId: 'quick', fromStepId: 'q0' }));
     c = await get(one);
-    assert.equal(c.flow.stepId, 'q0'); assert.equal(c.workflow.flowV2.newer, undefined);
+    assert.equal(c.workflow.steps.find(s => s.stepId === 'q0').status, 'done', '已完成的同名開發步驟保留');
+    assert.equal(c.flow.stepId, 'q1', '保留完成後繼續快速流程的上線步驟');
+    assert.equal(c.workflow.flowV2.newer, undefined);
 
     // 直接結案
     code(await kit.call(lead.token, `/api/cards/${two}/flow-jump`, 'POST', { stepId: '__close__' }), 400, '要原因');

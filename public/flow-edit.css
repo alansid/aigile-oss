@@ -121,33 +121,6 @@
   font-weight: 700;
   white-space: nowrap;
 }
-.fe-collection-edit {
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.fe-collection-edit > label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
-.fe-collection-edit p { margin: 5px 0 9px; }
-.fe-collection-edit fieldset { border: 0; padding: 0; margin: 12px 0 0; min-width: 0; }
-.fe-collection-edit legend { font-size: .85rem; font-weight: 600; }
-.fe-collection-option {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin-block: 5px;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  cursor: pointer;
-}
-.fe-collection-option:has(:checked) { border-color: var(--primary); background: var(--fe-soft); }
-.fe-collection-option:has(:disabled) { color: var(--muted); cursor: default; }
-.fe-collection-edit .field { margin: 6px 0 10px; }
-.fe-collection-edit input[type=checkbox],.fe-collection-edit input[type=radio] { flex: 0 0 auto; width: auto; margin: 0; }
-.fe-collection-option { align-items: center; }
-.fe-collecting-node { padding: 0 5px; border: 1px dashed var(--muted); border-radius: 5px; color: var(--muted); font-size: .68rem; line-height: 1.4; white-space: nowrap; }
-.fe-collection-time, .fe-collection-days { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.fe-collection-days label { display: inline-flex; gap: 4px; align-items: center; border: 1px solid var(--border); border-radius: 5px; padding: 4px; }
 .fe-skill-badge { display: inline-block; width: fit-content; padding: 1px 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: .72rem; }
 .fe-skill-badge.missing { border-color: var(--danger); color: var(--danger); }
 .fe-skill-badge.missing::before { content: '●'; margin-inline-end: 4px; }

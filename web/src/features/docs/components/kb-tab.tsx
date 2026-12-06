@@ -133,7 +133,9 @@ export function KbTab({
       return;
     }
     try {
-      const r = await api<Omit<KbSearchRes, 'q'>>(`${base}/search?q=${encodeURIComponent(trimmed)}&limit=20`);
+      const r = await api<Omit<KbSearchRes, 'q'>>(
+        `${base}/search?q=${encodeURIComponent(trimmed)}&limit=100`,
+      );
       setSearchRes({ q: trimmed, ...r });
     } catch (err) {
       setSearchRes({ q: trimmed, items: [], total: 0, error: (err as Error).message });

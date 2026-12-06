@@ -94,8 +94,8 @@
   cursor: pointer;
 }
 .family-option:has(input:checked) { background: var(--surface-2); }
-.family-option > span { min-width: 0; overflow-wrap: anywhere; }
-.family-option input { flex: none; accent-color: var(--primary); }
+.family-option > span { min-width: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.family-option input { width: auto; min-height: 0; margin: 0; flex: none; accent-color: var(--primary); }
 .family-close { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; }
 .family-subtree { margin-inline-start: 12px; }
 .family-subtree > summary { cursor: pointer; color: var(--muted); padding: 4px 8px; }
@@ -1245,7 +1245,7 @@ body.drawer-docked #app { padding-right: 400px; }
 .astate-item { padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; }
 .spill { display: inline-block; padding: 1px 10px; border-radius: 12px; font-size: 12px; font-weight: 500; }
 .spill-blue { background: #dbeafe; color: #1e40af; } .spill-red { background: #fee2e2; color: #991b1b; } .spill-amber { background: #fef3c7; color: #92400e; }
-.warn-text { color: #92400e; } .ok-text { color: #166534; }
+.warn-text { color: #92400e; } .ok-text { color: var(--ok-text, #166534); }
 @media (max-width: 600px) { .astate > summary, .astate.empty { grid-template-columns: 1fr; gap: 4px; } }
 
 /* =====  補圖：Token 警示三種狀態、篩選面板 ===== */
@@ -1478,7 +1478,7 @@ body.drawer-docked #app { padding-right: 400px; }
 .wchips button.dashed { border-style: dashed; }
 .bsub { font-size: 12px; font-weight: 700; margin: 2px 0; }
 .bsub.warn { color: #92400e; }
-.bsub.ok, .ok-text { color: #166534; }
+.bsub.ok, .ok-text { color: var(--ok-text, #166534); }
 .cmini { all: unset; box-sizing: border-box; cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: 13px; }
 .cmini:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .cmini-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1639,7 +1639,7 @@ button.ph-card.is-hub:focus-visible { outline: 2px solid var(--primary); outline
 .mention-warn[hidden] { display: none; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .mention-warn { background: #451a03; color: #fde68a; } }
 :root[data-theme="dark"] .mention-warn { background: #451a03; color: #fde68a; }
-.name-code { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 5px; background: var(--surface-2, #f1f5f9); border: 1px solid var(--line, #e2e8f0); color: var(--muted, #64748b); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78em; font-weight: 600; letter-spacing: .03em; vertical-align: baseline; line-height: 1.35; }
+.name-code { display: inline-block; margin-left: 5px; padding: 1px 6px; border-radius: 5px; background: var(--surface-2, #f1f5f9); border: 1px solid var(--border, #e2e8f0); color: var(--muted, #64748b); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .78em; font-weight: 600; letter-spacing: .03em; vertical-align: baseline; line-height: 1.35; }
 .mention-ambig { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: #fef3c7; border: 1px solid #fcd34d; color: #78350f; font-size: 13px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .mention-ambig[hidden] { display: none; }
 .mention-ambig .amb-title { font-weight: 600; margin-right: 4px; }
@@ -2773,8 +2773,8 @@ body[data-page="messages"] .topbar .tb-search, body[data-page="messages"] [data-
 
 /* 個人設定分四頁（電腦左邊分頁、手機上方可滑；彈窗高度固定，內容多才在右邊捲） */
 .modal.set-modal { width: min(760px, 100%); }
-.modal.set-modal .modal-body { padding: 0; overflow: hidden; display: flex; flex: none; height: min(560px, calc(100vh - 120px)); }
-.set-tabs-wrap { flex: 1; min-width: 0; display: grid; grid-template-columns: 176px minmax(0, 1fr); min-height: 0; }
+.modal.set-modal .modal-body { padding: 0; overflow: hidden; display: flex; flex: none; height: auto; max-height: min(560px, calc(100dvh - 120px)); }
+.set-tabs-wrap { flex: 1; min-width: 0; display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 0; }
 .set-tabs { display: flex; flex-direction: column; gap: 2px; padding: 10px; background: var(--surface-2); border-right: 1px solid var(--border); overflow-y: auto; }
 .set-tabs [role="tab"] { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px; border-radius: 8px; cursor: pointer; font-size: 14px; color: var(--text); white-space: nowrap; }
 .set-tabs [role="tab"]:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
@@ -2786,7 +2786,7 @@ body[data-page="messages"] .topbar .tb-search, body[data-page="messages"] [data-
 .set-pane:focus-visible { outline: none; }
 .set-av-acts { gap: 8px; flex-wrap: wrap; }
 @media (max-width: 640px) {
-  .modal.set-modal .modal-body { height: min(620px, calc(100dvh - 110px)); }
+  .modal.set-modal .modal-body { height: auto; max-height: min(620px, calc(100dvh - 110px)); }
   .set-tabs-wrap { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .set-tabs { flex-direction: row; gap: 6px; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: var(--surface); }
   .set-tabs::-webkit-scrollbar { display: none; }
@@ -2816,14 +2816,14 @@ html, body { overflow-x: clip; }
 #ai-convo-hint { margin-top: -4px; }
 
 /* 角色技能庫 */
-.sk-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line, #e5e7eb); flex-wrap: wrap; }
+.sk-row { display: flex; align-items: flex-start; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border, #e5e7eb); flex-wrap: wrap; }
 .sk-main { flex: 1 1 240px; min-width: 0; }
 .sk-file { margin: 8px 0; }
 .sk-file summary { cursor: pointer; }
 .sk-pre { max-height: 360px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; background: var(--soft, #f6f7f9); padding: 8px; border-radius: 6px; }
 .sk-add { background: rgba(34, 197, 94, .18); display: inline-block; width: 100%; }
 .sk-del { background: rgba(239, 68, 68, .18); display: inline-block; width: 100%; text-decoration: line-through; }
-.sk-review { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line, #e5e7eb); }
+.sk-review { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border, #e5e7eb); }
 
 /* 技能分頁（UX 稿 v74）：篩選列、技能卡、待核准黃條、右側抽屜 */
 .sk-pad { padding: 22px; }
@@ -4064,7 +4064,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 .kb-info { margin-top: 10px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; border-radius: 8px; padding: 8px 12px; font-size: 13.5px; }
 .kb-ai-list { display: grid; gap: 8px; margin-top: 8px; }
 .kb-ai-opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
-.kb-ai-opt.on { border-color: var(--primary); background: #eff6ff; }
+.kb-ai-opt.on { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface)); color: var(--text); }
 .kb-ai-opt input { margin-top: 3px; }
 @media (max-width: 899px) {
   .kb-page-acts { margin-left: 0; }
@@ -4180,7 +4180,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 .project-page input[type=search] {padding:8px 12px;border:1px solid #bbc2cd;border-radius:6px;max-width:100%}
 .project-filters button[aria-pressed=true] {font-weight:bold;box-shadow:inset 0 -3px #4371b6}
 .project-grid,.overview-stats {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:10px;margin:10px 0 20px}
-.project-tile,.project-member,.project-alerts,.overview-stats>div,.overview-chart {border:1px solid #a6afbd66;border-radius:8px;background:var(--panel,#fff);color:var(--text,#243047)}
+.project-tile,.project-member,.project-alerts,.overview-stats>div,.overview-chart {border:1px solid #a6afbd66;border-radius:8px;background:var(--surface,#fff);color:var(--text,#243047)}
 .project-tile {position:relative}
 .project-entry {width:100%;background:none;color:inherit;border:0;padding:16px 32px 16px 14px;text-align:start;display:flex;gap:9px;align-items:center;flex-wrap:wrap;cursor:pointer}
 .project-entry small,.project-member small {display:block}
@@ -4376,7 +4376,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 @media (max-width: 600px) { .card-image-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 .modal:has(#repo-form) { width: min(720px, 100%); }
 #repo-form { container: repo-editor / inline-size; }
-.repo-row, .repo-head { display: grid; grid-template-columns: 32px minmax(70px, .55fr) minmax(0, 1fr) minmax(65px, .5fr) 76px 190px; gap: 8px; align-items: center; }
+.repo-row, .repo-head { display: grid; grid-template-columns: 32px minmax(70px, .55fr) minmax(170px, 1.6fr) minmax(65px, .5fr) max-content max-content; gap: 8px; align-items: center; }
 .repo-head { padding-bottom: 6px; color: var(--muted); font-size: 12px; }
 .repo-head > :first-child { grid-column: 2; }
 .repo-row { border-top: 1px solid var(--border); padding: 10px 0; }
@@ -4384,7 +4384,7 @@ body.viewer-open .confirm-root:not(.under-viewer) .overlay { z-index: 1001; } /*
 .repo-row .field > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .repo-grip { cursor: grab; touch-action: none; user-select: none; }
 .repo-grip:active { cursor: grabbing; }
-.repo-primary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.repo-primary { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
 .repo-primary input { width: 16px; height: 16px; margin: 0; accent-color: var(--primary); }
 .repo-primary:has(:checked) { color: var(--primary); font-weight: 700; }
 /* 讀取金鑰：每列第二行，對齊連結欄 */
@@ -5261,6 +5261,8 @@ details.ui-fold.inactive-members > summary > h3 { margin: 12px 0; }
 .jr-acts > .ui-sel, .rv-author > .ui-sel, .rep-acts > .ui-sel { width: auto; max-width: 100%; }
 
 .modal:has(.workflow-layout) { width:min(1140px,96vw); max-width:96vw }
+.modal.workflow-editor-modal { width: min(960px, calc(100vw - 32px)); }
+.workflow-flow-list { margin-top: 8px; }
 .workflow-form, .workflow-form fieldset { min-width:0; border:0; padding:0 }
 .workflow-layout { display:grid; grid-template-columns:minmax(130px,1fr) minmax(200px,2fr) minmax(240px,1.5fr); border:1px solid var(--line); border-radius:12px; overflow:hidden }
 .workflow-layout > * { min-width:0; padding:14px; display:grid; align-content:start; gap:8px }
@@ -5276,7 +5278,8 @@ details.ui-fold.inactive-members > summary > h3 { margin: 12px 0; }
 
 .workflow-form .wf-choice { display:grid; grid-template-columns:auto 1fr; column-gap:8px; align-items:center }
 .wf-choice small { grid-column:2; color:var(--muted) }
-.workflow-form .wf-switch { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.workflow-form .wf-switch, .workflow-form details label.wf-switch { display:flex; align-items:center; justify-content:space-between; gap:12px }
+.workflow-form .wf-switch > span { display:grid; gap:2px; min-width:0; flex:1 1 auto }
 .workflow-form .wf-switch input[role=switch] { appearance:none; box-sizing:border-box; position:relative; padding:0; margin:0; min-height:0; width:36px; height:20px; flex:none; border:0; border-radius:12px; background:#929ca9; cursor:pointer }
 .wf-switch input[role=switch]::after { content:''; display:block; width:16px; height:16px; position:absolute; left:2px; top:2px; margin:0; border-radius:100%; background:white }
 .wf-switch input[role=switch]:checked { background:var(--brand,#245eea) }
@@ -5749,7 +5752,7 @@ body[data-page="messages"] [data-search-open] { display: none !important; } /* �
 .ctile-verify .sugg-check { display: inline-flex; align-items: center; cursor: pointer; padding: 4px; margin: -4px; }
 .ctile-verify .btn { margin-left: auto; white-space: nowrap; }
 /* 欄標題跟全選條一起固定在欄頂，全選條排在標題下面，不蓋住標題（UX 12445） */
-.bcol:has(> .bcol-list > .done-batch) > .bcol-head { position: sticky; top: -10px; z-index: 3; margin: -10px -10px 0; padding: 10px 10px 8px; background: #eef1f5; border-radius: 10px 10px 0 0; }
+.bcol:has(> .bcol-list > .done-batch) > .bcol-head { position: sticky; top: -10px; z-index: 3; margin: -10px -10px 0; padding: 10px 10px 8px; background: inherit; border-radius: 10px 10px 0 0; }
 .bcol-list > .done-batch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; padding: 6px 8px; position: sticky; top: 32px; z-index: 2; background: var(--surface); box-shadow: 0 2px 6px rgba(15, 23, 42, .08); }
 .bcol-list > .done-batch > span.small { display: none; }
 .bcol-list > .done-batch .sugg-check { white-space: nowrap; }
@@ -5825,30 +5828,10 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 .ma-how li { margin: 4px 0; } .ma-logs { padding-left: 18px; font-size: 13px; }
 .ma-st-s::before { content: "·  "; }
 
-.flow-collection { margin: 10px 0; padding: 9px; border: 1px solid var(--border); border-radius: 10px; min-width: 0; }
-.flow-collection h4 { margin: 0 0 6px; }
-.ctile-collection { margin: 5px 0; }
-.ctile-collection time, .urgency-summary span[data-nt] { display: block; }
+.urgency-summary span[data-nt] { display: block; }
 .ctile.ctile-urgent { border-color: var(--danger); }
 .collection-tag.urgent { color: var(--danger); border: 1px solid var(--danger); border-radius: 5px; padding: 1px 5px; }
 .urgency-summary { margin: 6px 0; overflow-wrap: anywhere; }
-.collection-group { border-block-end: 1px solid var(--border); }
-.collection-group header, .collection-group summary { padding: 6px 2px; }
-.collection-group summary { cursor: pointer; }
-.collection-tag { display: inline-block; padding: 1px 6px; border-radius: 5px; margin-inline-end: 3px; font-weight: 600; }
-.collection-tag.included, .collection-passed { color: var(--green, #138248); }
-.collection-tag.included { background: color-mix(in srgb, var(--green, #138248) 14%, var(--surface)); }
-.collection-tag.waiting { color: #a34d14; background: #fff0de; }
-.collection-tag.past { color: var(--muted); background: var(--surface-2); }
-.collection-scroll { overflow-x: auto; }
-.collection-scroll table { width: 100%; border-collapse: collapse; text-align: start; }
-.collection-scroll th, .collection-scroll td { padding: 5px 6px; border-block-start: 1px solid var(--border); text-align: start; }
-.collection-scroll th { background: var(--surface-2); color: var(--muted); }
-.collection-scroll td:first-child, .collection-scroll time { white-space: nowrap; }
-.collection-rejected { color: var(--danger, #b3261e); }
-.collection-row-rejected { background: color-mix(in srgb, var(--danger, #b3261e) 10%, var(--surface)); }
-.collection-signoff { padding: 6px 8px; margin: 8px 0 0; background: var(--surface-2); border-radius: 6px; font-weight: 600; }
-.collection-todo p { margin: 4px 0; }
 .flow-skill-use { overflow-wrap: anywhere; }
 .flow-skill-warn { color: #b45309; font-weight: 600; }
 
@@ -5878,13 +5861,13 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 .fs-log li.on { border-color: #16a34a; }
 
 /* Card timing */
-.ct-card { margin: 14px 0; border: 1px solid var(--line, #d5deee); border-radius: 8px; }
+.ct-card { margin: 14px 0; border: 1px solid var(--border, #d5deee); border-radius: 8px; }
 .ct-card > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; padding: 10px 12px; cursor: pointer; }
 .ct-card > summary::before { content: '›'; font-weight: 700; }
 .ct-card[open] > summary::before { content: '⌄'; }
 .ct-card > summary span, .ct-period { color: var(--muted, #52617a); font-size: .86rem; }
 .ct-body { padding: 0 12px 12px; }
-.ct-note { margin: 8px 0 14px; padding: 9px 11px; color: var(--accent, #2159ba); background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; }
+.ct-note { margin: 8px 0 14px; padding: 9px 11px; color: var(--primary, #2159ba); background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 6px; }
 .ct-track { display: flex; height: 12px; overflow: hidden; margin: 8px 0 12px; border-radius: 4px; }
 .ct-segment { display: block; flex: 0 0 auto; }
 .ct-gap { background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, currentColor 20%, transparent) 3px 6px); }
@@ -5896,7 +5879,7 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 .ct-release { background: #467cb0; }
 .ct-table { overflow: auto; margin: 8px 0 12px; }
 .ct-table table { inline-size: 100%; border-collapse: collapse; font-size: .83rem; }
-.ct-table th, .ct-table td { text-align: start; padding: 8px; border-bottom: 1px solid var(--line, #d5deee); }
+.ct-table th, .ct-table td { text-align: start; padding: 8px; border-bottom: 1px solid var(--border, #d5deee); }
 .ct-table td { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ct-table td.ct-stage-note { white-space: normal; min-inline-size: 95px; }
 @media (max-width: 600px) {
@@ -5912,7 +5895,7 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 .ct-filters label { display: grid; gap: 3px; min-inline-size: 110px; }
 .ct-filters select { max-inline-size: 220px; min-block-size: 34px; }
 .ct-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 7px; margin-block: 12px; }
-.ct-counts > div { padding: 9px; border: 1px solid var(--line, #d5deee); border-radius: 7px; }
+.ct-counts > div { padding: 9px; border: 1px solid var(--border, #d5deee); border-radius: 7px; }
 .ct-counts dt { font-size: .8rem; }
 .ct-counts dd { margin: 3px 0 0; font-size: 1.15rem; font-weight: 650; }
 .ct-distribution { display: flex; align-items: end; gap: 3px; block-size: 17px; }
@@ -5963,3 +5946,282 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 .sheet-panel > .nav-sep { margin: 4px 0; border-top-color: var(--border); }
 .nav-ro { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
 @media (min-width: 900px) { .narrow .nav-ro { display: none; } }
+
+/* PLAT-695：流程區只畫走過的路；輪到你＝琥珀底、輪到別人＝灰底 */
+.flow-notrun-toggle { display:inline-block; margin:2px 0 6px; padding:3px 10px; border:1px dashed var(--border); border-radius:999px; background:transparent; color:var(--primary); cursor:pointer }
+.flow-stepbox.mine { background:#fff6dc; border:1px solid #f0b43c; border-radius:10px; padding:10px 12px }
+.flow-stepbox.others { background:var(--bg-soft, #f1f3f6); border:1px solid var(--border); border-radius:10px; padding:10px 12px }
+:root[data-theme="dark"] .flow-stepbox.mine { background:#3a2f12; border-color:#a77a1c }
+:root[data-theme="dark"] .flow-stepbox.others { background:#22262c }
+.flow-stepbox .flow-turn-badge { display:inline-block; margin:0 8px; padding:0 8px; border-radius:999px; border:1px solid currentColor; font-size:12px; font-weight:600 }
+.flow-stepbox.others .flow-stepbox-acts .btn.primary { background:transparent; color:inherit }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .flow-stepbox.mine { background:#3a2f12; border-color:#a77a1c }
+  :root:not([data-theme="light"]) .flow-stepbox.others { background:#22262c }
+/* 手機英文文件頁：分頁列太長把整頁撐寬，按鈕和說明被切掉（PLAT-714 #15） */
+@media (max-width: 640px) {
+  .files-mobile-tools { min-width: 0; max-width: 100%; }
+  .files-mobile-tools .seg-scope { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .files-mobile-tools .seg-scope button { flex: none; white-space: nowrap; }
+  .docs-bar, .docs-btns { flex-wrap: wrap; min-width: 0; }
+  .files-mobile-tools p, .file-list p, .empty-box p { overflow-wrap: anywhere; }
+}
+
+/* 全站深色補洞（PLAT-716）：寫死淺色底、沒有深色覆蓋的樣式，淺色外觀不變。由 data/CSS 掃描產生，新增淺色底請同時補這裡 */
+:where(:root[data-theme="dark"]) .tag.unanswered { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .tag.me { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .tag.reply { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .tag.unanswered { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .flow-nowarn { background: var(--mine-bg); border-color: var(--mine-border); }
+:where(:root[data-theme="dark"]) .pill-tag.green { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .pill-tag.yellow { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .pill-tag.red { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .method.get { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .method.post { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .av-drop.over { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+:where(:root[data-theme="dark"]) .cst { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+:where(:root[data-theme="dark"]) .cst[data-st="待處理"] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .cst[data-st="進行中"] { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .cst[data-st="待確認"] { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .cst[data-st="受阻"] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .cst[data-st="已完成"] { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .cst[data-st="已封存"] { background: var(--surface-2); color: var(--text); }
+:where(:root[data-theme="dark"]) .ctype { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+:where(:root[data-theme="dark"]) .ctype[data-ty="阻塞"] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .ctype[data-ty="決策"] { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .cmark.ok-bg { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .cwait.me { background: var(--mine-bg); }
+:where(:root[data-theme="dark"]) .cwait.bad { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+:where(:root[data-theme="dark"]) .spill-blue { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .spill-red { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .spill-amber { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .token-alert.critical .alert-btn { background: var(--surface-2); color: var(--text); }
+:where(:root[data-theme="dark"]) .ctx-bar { background: var(--mine-bg); }
+:where(:root[data-theme="dark"]) .inv-st.green { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .inv-st.blue { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .wcount.ok { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .bw-badge { background: var(--surface-2); color: var(--text); }
+:where(:root[data-theme="dark"]) .bw-bub { background: var(--surface-2); color: var(--text); }
+:where(:root[data-theme="dark"]) .happened .lg.ok .lg-ic { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .happened .lg.ho .lg-ic { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .happened .lg.bad .lg-ic { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .pr-tag { background: var(--human-bg); color: var(--human-text); }
+:where(:root[data-theme="dark"]) .ma-menu button.danger-outline:hover { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+:where(:root[data-theme="dark"]) .pm-table mark,
+:where(:root[data-theme="dark"]) .pm-list mark,
+:where(:root[data-theme="dark"]) .ma-list mark,
+:where(:root[data-theme="dark"]) .mention-list mark { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .flow-delegate-tag { background: var(--ai-bg); color: var(--ai-text); }
+:where(:root[data-theme="dark"]) .sw-safety { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .kb-pill.green { background: var(--ok-bg); color: var(--ok-text); border-color: color-mix(in srgb, var(--ok) 45%, var(--surface)); }
+:where(:root[data-theme="dark"]) .kb-pill.yellow { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+:where(:root[data-theme="dark"]) .kb-pill.blue { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); border-color: color-mix(in srgb, var(--primary) 50%, var(--surface)); }
+:where(:root[data-theme="dark"]) .kb-pill.red { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
+:where(:root[data-theme="dark"]) .kb-row mark,
+:where(:root[data-theme="dark"]) .kb-text mark { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .kb-stale { background: var(--mine-bg); }
+:where(:root[data-theme="dark"]) .kb-conflict { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .kb-guard { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
+:where(:root[data-theme="dark"]) .kb-info { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); border-color: color-mix(in srgb, var(--primary) 50%, var(--surface)); }
+:where(:root[data-theme="dark"]) .kb-skill-warn { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+:where(:root[data-theme="dark"]) .rv-box.rv-void.in-auth { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
+:where(:root[data-theme="dark"]) .rv-pill.bad,
+:where(:root[data-theme="dark"]) .rv-pill.warn { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .rv-tag.unk { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .rv-comment.bad { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .rv-lock { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+:where(:root[data-theme="dark"]) .project-chip { background: var(--surface-2); color: var(--text); }
+:where(:root[data-theme="dark"]) .rank-0 { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .rank-1,
+:where(:root[data-theme="dark"]) .rank-3 { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .rank-2 { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .group-title.decide h3 { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .group-title.reply h3 { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .group-title.verify h3 { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .hub-status[data-status="受阻"] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .hub-status[data-status="進行中"] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .ctpl-warn { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+:where(:root[data-theme="dark"]) .ma-launch-dialog :is([data-folder-warning],
+:where(:root[data-theme="dark"]) [data-offline]) { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .flt-pill-btn.on:hover,
+:where(:root[data-theme="dark"]) .flt-sel-pill.on:hover { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+:where(:root[data-theme="dark"]) .ma-untie { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .change-banner.ok,
+:where(:root[data-theme="dark"]) .cc-approved { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .change-banner.warn,
+:where(:root[data-theme="dark"]) .cc-warning { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .cc-vote,
+:where(:root[data-theme="dark"]) .cc-status { background: var(--ok-bg); color: var(--ok-text); }
+:where(:root[data-theme="dark"]) .cc-status[data-status=M] { background: var(--mine-bg); color: #f3dc9a; }
+:where(:root[data-theme="dark"]) .cc-status[data-status=D] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+:where(:root[data-theme="dark"]) .cc-modes [aria-pressed=true] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .change-patch td:has(>code) { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .cc-mismatch { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+:where(:root[data-theme="dark"]) .workflow-layout button[aria-current=true] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .wf-step-row.parallel { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); border-color: color-mix(in srgb, var(--primary) 50%, var(--surface)); }
+:where(:root[data-theme="dark"]) .wf-tags span { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+:where(:root[data-theme="dark"]) .wf-count.warn { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+:where(:root[data-theme="dark"]) .bcol:has(> .bcol-list > .done-batch) > .bcol-head { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+:where(:root[data-theme="dark"]) .collection-tag.waiting { background: var(--mine-bg); color: #f3dc9a; }
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])) .tag.unanswered { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .tag.me { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .tag.reply { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .tag.unanswered { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .flow-nowarn { background: var(--mine-bg); border-color: var(--mine-border); }
+  :where(:root:not([data-theme="light"])) .pill-tag.green { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .pill-tag.yellow { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .pill-tag.red { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .method.get { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .method.post { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .av-drop.over { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .cst { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .cst[data-st="待處理"] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .cst[data-st="進行中"] { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .cst[data-st="待確認"] { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .cst[data-st="受阻"] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .cst[data-st="已完成"] { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .cst[data-st="已封存"] { background: var(--surface-2); color: var(--text); }
+  :where(:root:not([data-theme="light"])) .ctype { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .ctype[data-ty="阻塞"] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .ctype[data-ty="決策"] { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .cmark.ok-bg { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .cwait.me { background: var(--mine-bg); }
+  :where(:root:not([data-theme="light"])) .cwait.bad { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .spill-blue { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .spill-red { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .spill-amber { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .token-alert.critical .alert-btn { background: var(--surface-2); color: var(--text); }
+  :where(:root:not([data-theme="light"])) .ctx-bar { background: var(--mine-bg); }
+  :where(:root:not([data-theme="light"])) .inv-st.green { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .inv-st.blue { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .wcount.ok { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .bw-badge { background: var(--surface-2); color: var(--text); }
+  :where(:root:not([data-theme="light"])) .bw-bub { background: var(--surface-2); color: var(--text); }
+  :where(:root:not([data-theme="light"])) .happened .lg.ok .lg-ic { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .happened .lg.ho .lg-ic { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .happened .lg.bad .lg-ic { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .pr-tag { background: var(--human-bg); color: var(--human-text); }
+  :where(:root:not([data-theme="light"])) .ma-menu button.danger-outline:hover { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .pm-table mark,
+  :where(:root:not([data-theme="light"])) .pm-list mark,
+  :where(:root:not([data-theme="light"])) .ma-list mark,
+  :where(:root:not([data-theme="light"])) .mention-list mark { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .flow-delegate-tag { background: var(--ai-bg); color: var(--ai-text); }
+  :where(:root:not([data-theme="light"])) .sw-safety { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .kb-pill.green { background: var(--ok-bg); color: var(--ok-text); border-color: color-mix(in srgb, var(--ok) 45%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .kb-pill.yellow { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+  :where(:root:not([data-theme="light"])) .kb-pill.blue { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); border-color: color-mix(in srgb, var(--primary) 50%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .kb-pill.red { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .kb-row mark,
+  :where(:root:not([data-theme="light"])) .kb-text mark { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .kb-stale { background: var(--mine-bg); }
+  :where(:root:not([data-theme="light"])) .kb-conflict { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .kb-guard { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .kb-info { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); border-color: color-mix(in srgb, var(--primary) 50%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .kb-skill-warn { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+  :where(:root:not([data-theme="light"])) .rv-box.rv-void.in-auth { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); border-color: color-mix(in srgb, var(--danger) 45%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .rv-pill.bad,
+  :where(:root:not([data-theme="light"])) .rv-pill.warn { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .rv-tag.unk { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .rv-comment.bad { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .rv-lock { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+  :where(:root:not([data-theme="light"])) .project-chip { background: var(--surface-2); color: var(--text); }
+  :where(:root:not([data-theme="light"])) .rank-0 { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .rank-1,
+  :where(:root:not([data-theme="light"])) .rank-3 { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .rank-2 { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .group-title.decide h3 { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .group-title.reply h3 { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .group-title.verify h3 { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .hub-status[data-status="受阻"] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .hub-status[data-status="進行中"] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .ctpl-warn { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+  :where(:root:not([data-theme="light"])) .ma-launch-dialog :is([data-folder-warning],
+  :where(:root:not([data-theme="light"])) [data-offline]) { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .flt-pill-btn.on:hover,
+  :where(:root:not([data-theme="light"])) .flt-sel-pill.on:hover { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .ma-untie { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .change-banner.ok,
+  :where(:root:not([data-theme="light"])) .cc-approved { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .change-banner.warn,
+  :where(:root:not([data-theme="light"])) .cc-warning { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .cc-vote,
+  :where(:root:not([data-theme="light"])) .cc-status { background: var(--ok-bg); color: var(--ok-text); }
+  :where(:root:not([data-theme="light"])) .cc-status[data-status=M] { background: var(--mine-bg); color: #f3dc9a; }
+  :where(:root:not([data-theme="light"])) .cc-status[data-status=D] { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); color: #fca5a5; }
+  :where(:root:not([data-theme="light"])) .cc-modes [aria-pressed=true] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .change-patch td:has(>code) { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .cc-mismatch { background: color-mix(in srgb, var(--danger) 16%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .workflow-layout button[aria-current=true] { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .wf-step-row.parallel { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); border-color: color-mix(in srgb, var(--primary) 50%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .wf-tags span { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--mention); }
+  :where(:root:not([data-theme="light"])) .wf-count.warn { background: var(--mine-bg); color: #f3dc9a; border-color: var(--mine-border); }
+  :where(:root:not([data-theme="light"])) .bcol:has(> .bcol-list > .done-batch) > .bcol-head { background: color-mix(in srgb, var(--primary) 14%, var(--surface)); }
+  :where(:root:not([data-theme="light"])) .collection-tag.waiting { background: var(--mine-bg); color: #f3dc9a; }
+}
+
+/* ===== PLAT-711 畫面小改善（UX 第 4～11 點）===== */
+/* 4 決策卡：只有一張時撐滿寬，按鈕橫排 */
+.dgrid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.dcard .inl-actions { justify-content: flex-start; }
+.dcard .inl-why { text-align: left; }
+/* 5 看板「等確認」欄的全選／驗收收成一行小控制；「最近 7 天」不換行 */
+.bcol .done-batch { flex-wrap: nowrap; gap: 6px; padding: 4px 8px; margin: 0 0 6px; background: transparent; border: 0; box-shadow: none; }
+.bcol .done-batch .btn { padding: 2px 8px; min-height: 28px; font-size: 12px; white-space: nowrap; }
+.bcol .done-batch .ask-all .small { white-space: nowrap; }
+.bcol .done-batch > span.small { display: none; }
+.bcol-head .small { white-space: nowrap; font-size: 11px; }
+/* 7 專案首頁：「看團隊」放在標題同一列右側 */
+.hub-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.hub-panel-head h3 { margin-bottom: 12px; }
+/* 8 專案設定：桌面版標題只留專案名，頂列已寫「專案設定」；按鈕分組 */
+@media (min-width: 768px) {
+  .project-settings-header h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .project-settings-header > span { font-size: 22px; font-weight: 700; color: var(--text); }
+}
+.settings-btn-group { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border); }
+/* 10 側欄專案切換鈕的名稱最多兩行，不截成「Demo: event si…」 */
+.ph-name b { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-overflow: clip; }
+.bcol .done-batch .ask-all { flex: 1 1 auto; min-width: 0; font-size: 12px; }
+.bcol .done-batch .ask-all input { width: 14px; height: 14px; }
+.bcol .done-batch .batch-go { flex: 0 0 auto; margin-left: 0; }
+/* 11 手機：輸入列的「發到哪個專案」自成一行不被截斷；頂列按鈕縮一點讓標題多一點位置 */
+@media (max-width: 600px) {
+  .composer-tools { flex-wrap: wrap; }
+  .composer-tools .send-to { order: 9; flex: 1 0 100%; white-space: normal; }
+  .composer-tools .send-to .st-lead { display: inline; }
+  .m-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mobile-title .m-tt { min-width: 0; }
+  #menu-btn { padding-inline: 10px; }
+}
+
+/* ===== PLAT-715 UX 全畫面建議（第一批小項）===== */
+/* 20 停用的送出鈕：明確灰底灰字，有內容才變藍 */
+.btn.primary.send:disabled { background: var(--surface-2); border-color: var(--border); color: var(--muted); opacity: 1; }
+/* 19 計時說明是重要提醒：字色對比拉高 */
+.ct-note { color: var(--text); background: color-mix(in srgb, var(--primary, #2159ba) 12%, transparent); }
+/* 23 訊息操作像按鈕不像連結 */
+.msg-actions-btn, .msg-actions-btn:hover { text-decoration: none; }
+/* 21 危險區和上方按鈕留 24px 以上 */
+.danger-zone { margin-top: 28px; }
+/* 12 手機：新手上路標題一行，進度與「不用了」放第二行 */
+@media (max-width: 600px) {
+  .ob-head { flex-wrap: wrap; }
+  button.ob-toggle { flex-wrap: wrap; gap: 4px 12px; }
+  .ob-title { flex: 1 0 100%; white-space: nowrap; }
+  .ob-bar { flex: 1 1 60px; }
+}
+.av-head-txt { justify-items: start; text-align: left; }
+/* 27 新增專案：進階收合要看得出能展開；必填標示 */
+.np-adv > summary, .ui-fold > summary { cursor: pointer; font-weight: 600; }
+.np-adv > summary::before { content: '▸'; display: inline-block; width: 1.2em; }
+.np-adv[open] > summary::before { content: '▾'; }
+.field .req { color: var(--danger); }
+
+/* PLAT-715 #10：成員列的所屬（代號、誰的 AI）放第二行；沒設角色用灰字 */
+.pm-tr .c-name .pm-sub-line { display: block; margin-top: 2px; }
+.pm-role-empty .ui-sel-txt { color: var(--muted); }
+
+/* PLAT-715 #17：設定頁的儲存列捲動時固定在底部 */
+.save-sticky { position: sticky; bottom: 0; z-index: 2; padding: 10px 0; background: var(--surface); border-top: 1px solid var(--border); }

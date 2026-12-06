@@ -14,6 +14,59 @@ async function apiJson(server: Server, path: string, token: string, method = 'GE
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
 
+test('未計入的文字回覆後，仍可明確按鈕核准遷移', async ({ page, server }) => {
+  const ownerToken = await server.createAdmin();
+  const owner = (await apiJson(server, '/api/me', ownerToken)).body;
+  const ai = (await server.post(
+    '/api/my-ais',
+    {
+      projects: ['預設專案'],
+      roleKey: 'PG',
+      role: '程式開發',
+      name: '程式助手',
+      duties: '寫程式',
+      style: '簡潔',
+      autonomy: '跑測試',
+      mustConfirm: '正式庫遷移問',
+      handoff: '回報',
+    },
+    ownerToken,
+  )) as { token: string };
+  const sha = 'c'.repeat(40);
+  const ask = (await server.post(
+    '/api/messages',
+    {
+      project: '預設專案',
+      text: `[需確認] 請同意正式庫遷移\n請同意正式庫遷移：${sha}`,
+      requestId: 'typed-migrate-ask',
+      replyFrom: [owner.participantId],
+    },
+    ai.token,
+  )) as { messageId: string };
+  await server.post(
+    '/api/messages',
+    {
+      project: '預設專案',
+      text: '[回覆] 同意照辦',
+      requestId: 'typed-migrate-reply',
+      replyToMessageId: ask.messageId,
+    },
+    ownerToken,
+  );
+  const approval = async () =>
+    (await apiJson(server, `/api/messages/${ask.messageId}`, ai.token)).body.approvals[0];
+  expect((await approval()).have).toBe(0);
+  await page.goto(server.url);
+  await passwordLogin(page, admin.username, admin.password);
+  await expect(page.getByTestId('app')).toBeVisible();
+  await page.goto(`${server.url}/p/${encodeURIComponent('預設專案')}/messages`);
+  const message = page.locator(`#msg-${ask.messageId}`);
+  await expect(message.locator('[data-typed-ok]')).toBeVisible();
+  await message.locator('[data-q-send]').click();
+  await expect.poll(async () => (await approval()).have).toBe(1);
+  await expect(message.locator('[data-typed-ok]')).toHaveCount(0);
+});
+
 test('auth-commit-push-ui-test：區分 commit 與 push 授權列（含基底 SHA 不誤判）', async ({
   page,
   server,

@@ -3,6 +3,7 @@
 // 2. 平台重開（斷線）：watcher 自己重連，再被 @ 照樣幾秒內醒
 // 3. 平台關掉內建即時通道（LIVE=0）：watcher 寫「沒有內建即時通道」，退回巡檢
 // 用法：node scripts/watcher-live-test.js
+import './test-home.mjs'; // 測試的家目錄與 Codex 設定不得指向真實使用者
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,7 +36,9 @@ try {
   const wd = fs.mkdtempSync(path.join(dir, 'w-')), wakeLog = path.join(wd, 'wakes.txt');
   const wakes = () => { try { return fs.readFileSync(wakeLog, 'utf8').trim().split('\n').filter(Boolean).length; } catch { return 0; } };
   const cmd = `"${process.execPath}" -e "require('fs').appendFileSync('wakes.txt','w\\n')"`; // 在 watcher 的工作資料夾寫
-  const w = run(WATCHER, { AIGILE_BASE: BASE, AIGILE_TOKEN: tok, AIGILE_ME: ai.participantId, SUPABASE_URL: '', SUPABASE_KEY: '', HEARTBEAT_MIN: '60', WAKE_CMD: cmd, WAKE_MAX_PER_HOUR: '0', WAKE_MAX_PER_DAY: '0' }, wd);
+  const oneDir = path.join(wd, '.aigile', 'one'), twoDir = path.join(wd, '.aigile', 'two');
+  fs.mkdirSync(oneDir, { recursive: true }); fs.mkdirSync(twoDir, { recursive: true });
+  const w = run(WATCHER, { AIGILE_BASE: BASE, AIGILE_TOKEN: tok, AIGILE_ME: ai.participantId, SUPABASE_URL: '', SUPABASE_KEY: '', HEARTBEAT_MIN: '60', BELL_FILE: path.join(oneDir, 'bell.json'), PID_FILE: path.join(oneDir, 'watcher.pid'), WAKE_CMD: cmd, WAKE_MAX_PER_HOUR: '0', WAKE_MAX_PER_DAY: '0' }, wd);
   await until(() => /已連上平台內建即時通道/.test(w.log()), 10000, 'watcher 連上內建即時通道：' + w.log());
   assert.ok(!/Supabase/.test(w.log().split('已連上平台內建即時通道')[0]), '沒去連 Supabase');
   await sleep(500);
@@ -58,7 +61,19 @@ try {
   t0 = Date.now();
   await call(boss.token, '/api/messages', 'POST', { requestId: 'm2', project: '預設專案', text: '再看一次', recipientIds: [ai.participantId] });
   await until(() => wakes() > n1, 5000, '重連後被 @ 照樣醒');
-  await w.stop(); await srv.stop();
+  // 同一個工作資料夾的兩隻 watcher：停止第一隻，第二隻程序與自己的 PID 不受影響。
+  const ai2 = (await call(boss.token, '/api/my-ais', 'POST', { projects: ['預設專案'], roleKey: 'PG', role: 'PG', name: '王的另一隻PG', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;
+  const db2 = await peekTestDb(path.join(dir, 'data', 'switch.db')); const tok2 = await testToken(db2, ai2.participantId); await db2.close();
+  const other = run(WATCHER, { AIGILE_BASE: BASE, AIGILE_TOKEN: tok2, AIGILE_ME: ai2.participantId, SUPABASE_URL: '', SUPABASE_KEY: '', HEARTBEAT_MIN: '60', WATCH_ONLY: '1', BELL_FILE: path.join(twoDir, 'bell.json'), PID_FILE: path.join(twoDir, 'watcher.pid') }, wd);
+  await until(() => fs.existsSync(path.join(twoDir, 'watcher.pid')) && /已連上平台內建即時通道/.test(other.log()), 15000, '第二隻 watcher 啟動');
+  assert.equal((await call(boss.token, `/api/my-ais/${ai.participantId}/force-stop`, 'POST', {})).status, 200);
+  await until(() => w.p.exitCode !== null || w.p.signalCode !== null, 15000, '第一隻 watcher 停止');
+  assert.equal(other.p.exitCode, null, '第二隻還在執行');
+  assert.equal(other.p.signalCode, null, '第二隻未被訊號停止');
+  process.kill(other.p.pid, 0); // PID 存在，不只留下過期的 PID 檔
+  assert.equal(Number(fs.readFileSync(path.join(twoDir, 'watcher.pid'), 'utf8')), other.p.pid, '第二隻 PID 沒被清掉');
+  assert.equal((await call(boss.token, `/api/my-ais/${ai.participantId}/resume`, 'POST', {})).status, 200);
+  await other.stop(); await srv.stop();
   // 3. LIVE=0：退回巡檢
   srv = startServer({ LIVE: '0' });
   await until(async () => (await fetch(BASE + '/api/health').then(r => r.ok).catch(() => false)), 15000, '伺服器（LIVE=0）');

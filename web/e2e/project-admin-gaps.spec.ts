@@ -3,6 +3,9 @@ import { expect } from '@playwright/test';
 import { test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
 
+// 只有 React 版有這些畫面；舊版沒有，跑下去會卡到逾時（CI 曾因此超過 40 分鐘）
+test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
+
 test.use({ actionTimeout: 20_000 });
 
 interface ProjectRow {
@@ -81,7 +84,7 @@ test('project-admin-gaps: 描述、代號、封存還原、負責人選單、唯
   await page.getByRole('button', { name: '邀請新的人 ›' }).click();
   await page.locator('[data-pm-invite]').click();
   await page.locator('#inv-new input[name=name]').fill('新朋友');
-  await page.locator('#inv-new button[type=submit]').click();
+  await page.locator('#inv-new button[type=submit], button[form=inv-new][type=submit]').click();
   await expect(page.locator('#inv-url')).toContainText('http');
   await expect(page.locator('.qr img').or(page.getByText('QR Code 元件載入失敗'))).toBeVisible();
   await page.keyboard.press('Escape');

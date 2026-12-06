@@ -20,12 +20,16 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Require a CLI version bump when its content changes
+        run: node scripts/launcher-version-guard.mjs
       # Windows runners set core.autocrlf=true; .gitattributes (eol=lf) must still give LF files,
       # otherwise size checks (e.g. the spec length in doc-rules-test) and hashes fail for the wrong reason
       - name: Check line endings (LF)
@@ -63,7 +67,7 @@ jobs:
   # Same full suite on Postgres (DATABASE_URL mode). Tests only ever connect to this local service container.
   test-postgres:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17-alpine

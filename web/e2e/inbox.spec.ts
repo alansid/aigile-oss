@@ -64,6 +64,7 @@ test('驗收通過、批次通過、退回要寫原因', async ({ page, server }
 });
 
 test('要你回覆：收合預覽、展開、不用回', async ({ page, server }) => {
+  test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
   const s = await setup(server);
   const long = [
     '[完成] 做完了，請看',
@@ -77,6 +78,7 @@ test('要你回覆：收合預覽、展開、不用回', async ({ page, server }
     recipientIds: [s.meId],
     replyFrom: [s.meId],
   });
+  await page.setViewportSize({ width: 700, height: 800 });
   await openApp(page, server, `/p/main/inbox`);
   const preview = page.locator('[data-ask-pv]');
   await expect(preview).toHaveAttribute('aria-expanded', 'false');

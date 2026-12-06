@@ -21,6 +21,15 @@ export function plainName(text: string | undefined | null): string {
   return s.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '') || s;
 }
 
+/** 內建範本名：去掉前面的表情符號，英文介面顯示英文名 */
+export function templateLabel(tpl: { id: string; name: string; builtin?: boolean }): string {
+  if (!tpl.builtin) return tpl.name;
+  const name = plainName(tpl.name);
+  if (tpl.id === 'builtin_bug' && name === 'Bug 回報') return L('Bug 回報', 'Bug report');
+  if (tpl.id === 'builtin_feature' && name === '功能') return L('功能', 'Feature');
+  return name;
+}
+
 export function noteStatusText(status: string): string {
   if (status === '已完成') return L('已整理', 'Organized');
   if (status === '已封存') return L('已封存', 'Archived');

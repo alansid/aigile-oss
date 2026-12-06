@@ -6,6 +6,7 @@ import { useProjects } from '../../../shared/api/queries';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
+import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
 import { validateProjectSlug } from '../logic';
 import type { AdminProject } from '../types';
@@ -125,6 +126,8 @@ export function NewProjectModal({
   const [reason, setReason] = useState('');
   const [url, setUrl] = useState('');
   const [branch, setBranch] = useState('');
+  const [dev, setDev] = useState<'dev-full' | 'dev-quick' | ''>('dev-full');
+  const [deploy, setDeploy] = useState(true);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
@@ -221,6 +224,7 @@ export function NewProjectModal({
         ...(visibility ? { visibility } : {}),
         ...(template || editedColumns ? { statuses: columns } : {}),
       };
+      const flowTemplates = [dev, deploy ? 'deploy' : ''].filter(Boolean);
       if (requestOnly) {
         const payload = { ...values, reason: reason.trim() };
         const signature = JSON.stringify(payload);
@@ -239,7 +243,10 @@ export function NewProjectModal({
         onSubmittedRequest?.();
         return;
       }
-      const r = await api<{ id: string }>('/api/projects', { method: 'POST', body: values });
+      const r = await api<{ id: string }>('/api/projects', {
+        method: 'POST',
+        body: { ...values, flowTemplates },
+      });
       let repoErr = '';
       if (url.trim()) {
         try {
@@ -277,7 +284,10 @@ export function NewProjectModal({
     >
       <form id="np-form" className="stack" onSubmit={e => void submit(e)}>
         <label className="field">
-          {L('專案名稱', 'Project name')}
+          {L('專案名稱', 'Project name')}{' '}
+          <span className="req" aria-hidden="true">
+            *
+          </span>
           <input
             name="name"
             required
@@ -288,190 +298,240 @@ export function NewProjectModal({
           />
         </label>
         <label className="field">
-          {L('網址英文名（選填）', 'URL slug (optional)')}
-          <input
-            name="slug"
-            maxLength={30}
-            autoComplete="off"
-            value={slug}
-            onChange={e => setSlug(e.target.value)}
-          />
-        </label>
-        <label className="field">
           {L('專案範本', 'Project template')}
-          <select
-            data-template=""
+          <Select
+            label={L('專案範本', 'Project template')}
+            testId="np-template"
             disabled={saving || tplQ.isPending}
             value={template?.id ?? ''}
-            onChange={e => applyTemplate(tplQ.data?.items.find(item => item.id === e.target.value))}
-          >
-            <option value="">{L('不套用範本', 'No template')}</option>
-            {tplQ.data?.items.map(item => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: L('不套用範本', 'No template'), keep: true },
+              ...(tplQ.data?.items.map(item => ({ value: item.id, label: item.name, keep: true })) ?? []),
+            ]}
+            onChange={id => applyTemplate(tplQ.data?.items.find(item => item.id === id))}
+          />
         </label>
-        <label className="field">
-          {L('專案可見度', 'Project visibility')}
-          <select
-            data-template-visibility=""
-            disabled={saving}
-            value={visibility}
-            onChange={e => setVisibility(e.target.value)}
-          >
-            <option value="">{L('使用預設可見度', 'Use default visibility')}</option>
-            <option value="open">{L('開放', 'Open')}</option>
-            <option value="review">{L('審核', 'Approval required')}</option>
-            <option value="private">{L('私人', 'Private')}</option>
-          </select>
-        </label>
-        <details className="ui-fold">
-          <summary>{L('看板欄位', 'Board columns')}</summary>
-          <div className="stack" data-template-rows="">
-            {columns.map((column, index) => (
-              <div key={index} className="row wrap" data-column-row="">
-                <input
-                  name="columnName"
-                  maxLength={20}
-                  aria-label={L('欄位名稱', 'Column name')}
-                  value={column.name}
-                  disabled={saving}
-                  onChange={e => updateColumn(index, { name: e.target.value })}
-                />
-                <select
-                  name="category"
-                  aria-label={L('狀態類別', 'Status category')}
-                  value={column.category}
-                  disabled={saving}
-                  onChange={e => updateColumn(index, { category: e.target.value })}
-                >
-                  {templateCategories.map(category => (
-                    <option key={category} value={category}>
-                      {category}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  name="color"
-                  aria-label={L('欄位顏色', 'Column color')}
-                  value={column.color ?? ''}
-                  disabled={saving}
-                  onChange={e => updateColumn(index, { color: e.target.value || null })}
-                >
-                  <option value="">{L('預設', 'Default')}</option>
-                  {templateColors.map(color => (
-                    <option key={color} value={color}>
-                      {color}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn small"
-                  disabled={saving || columns.length <= 3}
-                  data-template-remove=""
-                  onClick={() => setEditedColumns(columns.filter((_, i) => i !== index))}
-                >
-                  {L('移除', 'Remove')}
-                </button>
-              </div>
-            ))}
-          </div>
-          <button
-            type="button"
-            className="btn small"
-            data-template-add=""
-            disabled={saving || columns.length >= 12}
-            onClick={() =>
-              setEditedColumns([...columns, { name: '', category: templateCategories[1]!, color: null }])
-            }
-          >
-            {L('新增欄位', 'Add column')}
-          </button>
-        </details>
-        {tplQ.data?.canManage && (
-          <div className="stack">
-            <label className="field">
-              {L('範本名稱', 'Template name')}
+        {!requestOnly && (
+          <fieldset className="stack" data-flow-templates="">
+            <legend>{L('流程', 'Workflow')}</legend>
+            <label className="row">
               <input
-                data-template-name=""
-                maxLength={30}
-                value={templateName}
+                type="radio"
+                name="np-dev-flow"
+                checked={dev === 'dev-full'}
                 disabled={saving}
-                onChange={e => setTemplateName(e.target.value)}
-              />
+                onChange={() => setDev('dev-full')}
+              />{' '}
+              {L('開發流程（完整）', 'Development flow (Full)')}
             </label>
-            <div className="row wrap">
-              <button
-                type="button"
-                className="btn small"
-                data-template-action="create"
+            <label className="row">
+              <input
+                type="radio"
+                name="np-dev-flow"
+                checked={dev === 'dev-quick'}
                 disabled={saving}
-                onClick={() => void saveTemplate('create')}
-              >
-                {L('另存為新範本', 'Save as new template')}
-              </button>
-              {template && (
-                <>
-                  <button
-                    type="button"
-                    className="btn small"
-                    data-template-action="edit"
-                    disabled={saving}
-                    onClick={() => void saveTemplate('edit')}
-                  >
-                    {L('更新範本', 'Update template')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn small danger-outline"
-                    data-template-action="retire"
-                    disabled={saving}
-                    onClick={() => void saveTemplate('retire')}
-                  >
-                    {L('停用範本', 'Retire template')}
-                  </button>
-                </>
+                onChange={() => setDev('dev-quick')}
+              />{' '}
+              {L('開發流程（快速）', 'Development flow (Quick)')}
+            </label>
+            <label className="row">
+              <input
+                type="radio"
+                name="np-dev-flow"
+                checked={dev === ''}
+                disabled={saving}
+                onChange={() => setDev('')}
+              />{' '}
+              {L('先不套流程', 'No workflow for now')}
+            </label>
+            <label className="row">
+              <input
+                type="checkbox"
+                name="np-deploy-flow"
+                checked={deploy}
+                disabled={saving}
+                onChange={e => setDeploy(e.target.checked)}
+              />{' '}
+              {L('部屬流程（平台＋開源）', 'Deploy flow (Platform + OSS)')}
+            </label>
+            <span className="muted small">
+              {L(
+                '之後可以在專案設定 › 流程換範本。',
+                'You can change it later in project settings › Workflow.',
               )}
-            </div>
-          </div>
+            </span>
+          </fieldset>
         )}
-        {requestOnly ? (
+        {requestOnly && (
           <label className="field">
             {L('申請理由', 'Reason for requesting')}
             <textarea name="reason" required value={reason} onChange={e => setReason(e.target.value)} />
           </label>
-        ) : (
-          <>
-            <label className="field">
-              {L('程式庫連結（選填）', 'Repository URL (optional)')}
-              <input
-                name="url"
-                maxLength={300}
-                inputMode="url"
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="https://github.com/org/repo"
-                value={url}
-                onChange={e => setUrl(e.target.value)}
-              />
-            </label>
-            <label className="field">
-              {L('分支（選填）', 'Branch (optional)')}
-              <input
-                name="branch"
-                maxLength={100}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="main"
-                value={branch}
-                onChange={e => setBranch(e.target.value)}
-              />
-            </label>
-          </>
         )}
+        <details className="ui-fold np-adv">
+          <summary>{L('進階', 'Advanced')}</summary>
+          <div className="stack">
+            <label className="field">
+              {L('網址英文名（選填）', 'URL slug (optional)')}
+              <input
+                name="slug"
+                maxLength={30}
+                autoComplete="off"
+                value={slug}
+                onChange={e => setSlug(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              {L('專案可見度', 'Project visibility')}
+              <Select
+                label={L('專案可見度', 'Project visibility')}
+                testId="np-visibility"
+                disabled={saving}
+                value={visibility}
+                options={[
+                  { value: '', label: L('使用預設可見度', 'Use default visibility'), keep: true },
+                  { value: 'open', label: L('開放', 'Open'), keep: true },
+                  { value: 'review', label: L('審核', 'Approval required'), keep: true },
+                  { value: 'private', label: L('私人', 'Private'), keep: true },
+                ]}
+                onChange={setVisibility}
+              />
+            </label>
+            <details className="ui-fold">
+              <summary>{L('看板欄位', 'Board columns')}</summary>
+              <div className="stack" data-template-rows="">
+                {columns.map((column, index) => (
+                  <div key={index} className="row wrap" data-column-row="">
+                    <input
+                      name="columnName"
+                      maxLength={20}
+                      aria-label={L('欄位名稱', 'Column name')}
+                      value={column.name}
+                      disabled={saving}
+                      onChange={e => updateColumn(index, { name: e.target.value })}
+                    />
+                    <Select
+                      label={L('狀態類別', 'Status category')}
+                      value={column.category}
+                      disabled={saving}
+                      options={templateCategories.map(category => ({
+                        value: category,
+                        label: category,
+                      }))}
+                      onChange={category => updateColumn(index, { category })}
+                    />
+                    <Select
+                      label={L('欄位顏色', 'Column color')}
+                      value={column.color ?? ''}
+                      disabled={saving}
+                      options={[
+                        { value: '', label: L('預設', 'Default'), keep: true },
+                        ...templateColors.map(color => ({ value: color, label: color, keep: true })),
+                      ]}
+                      onChange={color => updateColumn(index, { color: color || null })}
+                    />
+                    <button
+                      type="button"
+                      className="btn small"
+                      disabled={saving || columns.length <= 3}
+                      data-template-remove=""
+                      onClick={() => setEditedColumns(columns.filter((_, i) => i !== index))}
+                    >
+                      {L('移除', 'Remove')}
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="btn small"
+                data-template-add=""
+                disabled={saving || columns.length >= 12}
+                onClick={() =>
+                  setEditedColumns([...columns, { name: '', category: templateCategories[1]!, color: null }])
+                }
+              >
+                {L('新增欄位', 'Add column')}
+              </button>
+            </details>
+            {tplQ.data?.canManage && (
+              <div className="stack">
+                <label className="field">
+                  {L('範本名稱', 'Template name')}
+                  <input
+                    data-template-name=""
+                    maxLength={30}
+                    value={templateName}
+                    disabled={saving}
+                    onChange={e => setTemplateName(e.target.value)}
+                  />
+                </label>
+                <div className="row wrap">
+                  <button
+                    type="button"
+                    className="btn small"
+                    data-template-action="create"
+                    disabled={saving}
+                    onClick={() => void saveTemplate('create')}
+                  >
+                    {L('另存為新範本', 'Save as new template')}
+                  </button>
+                  {template && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn small"
+                        data-template-action="edit"
+                        disabled={saving}
+                        onClick={() => void saveTemplate('edit')}
+                      >
+                        {L('更新範本', 'Update template')}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small danger-outline"
+                        data-template-action="retire"
+                        disabled={saving}
+                        onClick={() => void saveTemplate('retire')}
+                      >
+                        {L('停用範本', 'Retire template')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+            {requestOnly ? null : (
+              <>
+                <label className="field">
+                  {L('程式庫連結（選填）', 'Repository URL (optional)')}
+                  <input
+                    name="url"
+                    maxLength={300}
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="https://github.com/org/repo"
+                    value={url}
+                    onChange={e => setUrl(e.target.value)}
+                  />
+                </label>
+                <label className="field">
+                  {L('分支（選填）', 'Branch (optional)')}
+                  <input
+                    name="branch"
+                    maxLength={100}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="main"
+                    value={branch}
+                    onChange={e => setBranch(e.target.value)}
+                  />
+                </label>
+              </>
+            )}
+          </div>
+        </details>
         {error && (
           <p className="error" id="np-err" role="alert">
             {error}

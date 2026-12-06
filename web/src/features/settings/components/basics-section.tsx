@@ -633,6 +633,10 @@ export function SettingsBasicsSection({
           <button type="button" className="btn" data-project-columns onClick={() => setShowColumns(true)}>
             {L('看板欄位', 'Board columns')}
           </button>
+        </div>
+      )}
+      {project.visibility && project.canManage && (
+        <div className="row wrap settings-btn-group" role="group" aria-label={L('群聊', 'Project chat')}>
           {project.canManage && (
             <>
               <button

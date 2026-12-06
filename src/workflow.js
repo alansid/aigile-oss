@@ -3,6 +3,7 @@ import { ROLES } from './roles.js';
 import { validateV2Step, validateV2Flow, flowHealth, copyToV2, settingKey, hasV2 } from './flow-v2.js';
 import { compileText, readLines } from './flow-judge.js';
 import { parentFlow } from './card-parents.js';
+import { FLOW_TEMPLATE_IDS, buildSet, buildTemplate, copyFlows, templateName } from './flow-templates.js';
 import { flowSkillCatalog, resolveFlowSkills } from './flow-skills.js';
 import '../public/flow-text.js'; // 解析：畫面與伺服器同一支（globalThis.AigileFlowText）
 const ACTIONS = ['develop', 'commit', 'pushBranch', 'review', 'ux', 'integrate', 'pushMain', 'migrate', 'deploy', 'close', 'custom'];
@@ -420,6 +421,37 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     if (!body.on) stmts.push(["INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT f.card_seq, ?, ?, '系統', '流程新版已關，改照舊版走' FROM card_flows f JOIN cards c ON c.seq = f.card_seq WHERE c.project = ?", [at, me.id, project]]);
     await db.batch(stmts);
     return { project, on: body.on, changed: true };
+  });
+  // PLAT-662：內建的新版流程範本草稿（不存，畫面看過再 PUT）。專案沒有的角色換成替代角色，寫在 notes
+  async function projectRoles(project, ctx) {
+    const people = [...(await peopleMap(ctx)).values()].filter(p => p.status === 'active' && ['human', 'ai'].includes(p.kind) && projectsOf(p).includes(project));
+    return new Set([...ROLES.map(r => r.key), ...people.flatMap(p => roleNamesIn(p, project)), ...((await roleDefsMap())[project] || []).filter(r => r.status !== 'disabled').map(r => r.key)].filter(Boolean));
+  }
+  route('GET', path + '/templates', async ({ me, params, ctx }) => {
+    member(me, params.id);
+    await memberReady();
+    const roles = await projectRoles(params.id, ctx);
+    return { items: FLOW_TEMPLATE_IDS.map(id => { const t = buildTemplate(id, { roles }); return { id, name: templateName(id), nameEn: templateName(id, 'en'), steps: t.flows[0].steps.length, notes: t.notes }; }) };
+  });
+  route('POST', path + '/templates/draft', async ({ me, params, req, ctx }) => {
+    member(me, params.id);
+    await memberReady();
+    const body = await readJson(req);
+    const roles = await projectRoles(params.id, ctx);
+    if (body?.from !== undefined) { // 從其他專案複製：要是那個專案的成員
+      const from = String(body.from);
+      member(me, from);
+      const source = await read(from);
+      const ids = Array.isArray(body.flowIds) ? body.flowIds : source.flows.filter(f => hasV2(f) && !f.emergency).map(f => f.id);
+      const flows = source.flows.filter(f => ids.includes(f.id) && hasV2(f));
+      if (!flows.length) throw invalid('那個專案沒有新版流程可以複製');
+      const people = new Map([...(await peopleMap(ctx)).values()].map(p => [p.id, p]));
+      const out = copyFlows(flows, { roles, roleOf: id => (people.has(id) ? roleNamesIn(people.get(id), from)[0] : null) });
+      return { ...out, from };
+    }
+    const list = Array.isArray(body?.templates) ? body.templates : [];
+    if (!list.length || !list.every(id => FLOW_TEMPLATE_IDS.includes(id))) throw invalid('templates 要選 ' + FLOW_TEMPLATE_IDS.join('、'));
+    return buildSet(list, { roles, lang: body?.lang === 'en' ? 'en' : 'zh' });
   });
   // 舊流程複製成新版草稿（不存），畫面看過再 PUT
   route('POST', path + '/copy-v2', async ({ me, params, req, ctx }) => {

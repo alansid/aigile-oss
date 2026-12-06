@@ -347,12 +347,13 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         // 比的是卡片鎖的那一條（可能換過流程，不一定是類型對到的那條）；那條不見了＝gone
         const own = definition?.flows.find(f => f.id === snap.id);
         const newer = !own ? { from: lock.revision, to: definition.revision, gone: true } : lock.revision < definition.revision && hasV2(own) && JSON.stringify(own) !== lock.snapshot ? { from: lock.revision, to: definition.revision } : null;
+        const upgradedFromCollection = !!snap?.collection;
         flow = parentFlow(snap);
         const [events, [size]] = await readRows([
           ['SELECT * FROM card_step_events WHERE card_seq = ? ORDER BY seq', [c.seq]],
           ['SELECT size, touches_db, by_id, at FROM card_sizes WHERE card_seq = ? ORDER BY seq DESC LIMIT 1', [c.seq]],
         ]);
-        v2 = { lock, fresh, newer, events: afterManualClose(events), size: size ? { size: size.size, touchesDb: !!size.touches_db, by: size.by_id, at: size.at, set: true } : { size: 'major', touchesDb: false, set: false } };
+        v2 = { lock, fresh, newer, ...(upgradedFromCollection ? { upgradedFromCollection: true } : {}), events: afterManualClose(events), size: size ? { size: size.size, touchesDb: !!size.touches_db, by: size.by_id, at: size.at, set: true } : { size: 'major', touchesDb: false, set: false } };
       }
     }
     if (!flow) return { definition, flow: null, exceptions };
@@ -464,11 +465,6 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const up = ancestorsOf(f.flow, step.id);
     let at = resets.at.get(step.id) || '';
     const later = x => { if (x && String(x) > at) at = String(x); };
-    if (f.v2 && f.flow.collection?.start) {
-      const cut = f.v2.events.find(e => e.step_id === '_stage' && e.ev === 'collectionCut');
-      if (!cut) return null;
-      later(cut.at);
-    }
     if (f.v2?.events.some(e => e.condition_id === COLLECTION_BASE)) {
       for (const s of f.flow.steps.filter(s => s.action === 'integrate' && up.has(s.id))) {
         const integrated = liveMark(f, s.id, resets);
@@ -668,27 +664,13 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }
     const lastPause = (f.v2?.events || []).filter(e => e.ev === 'pause' || e.ev === 'resume').at(-1);
     const paused = lastPause?.ev === 'pause' ? { by: nameOf(people, lastPause.by_id), at: lastPause.at, reason: lastPause.reason || '' } : null;
-    const collection = v2 && flow.collection && !released ? await v2hooks?.collection?.(c, f, steps, ctx, me, s => stepApproval(c, f, s), paused) : null;
-    if (urgentBase && collection) collection.urgentBase = urgentBase;
     if (urgent?.marked && flow.emergency && !released) await v2hooks.urgent.deployed(c, f, steps, s => stepApproval(c, f, s), ctx, me, s => stepWaiver(f, s)?.recorded === true);
-    if (collection?.collecting) {
-      next.length = 0;
-      for (const s of steps) {
-        if (['done', 'skipped', 'notRun'].includes(s.status)) continue;
-        s.status = 'pending';
-        s.phase = 'before';
-        for (const c of s.conditions || []) Object.assign(c, { open: false, canReport: false, canReportSha: false, canJudge: false, canDecide: false });
-        if (s.decision) Object.assign(s.decision, { open: false });
-        if (s.auto) Object.assign(s.auto, { open: false });
-        if (s.actions) s.actions = [];
-      }
-    }
-    const mayRun = v2 && !released && !paused && !collection?.collecting && !manualStatus(f.v2.events)?.parent;
+    const mayRun = v2 && !released && !paused && !manualStatus(f.v2.events)?.parent;
     if (mayRun && v2hooks?.assign) await v2hooks.assign.run(c, f, steps, ctx, me, v2.leads, s => stepApproval(c, f, s)?.sha); // 同意通知要寫版本 // 誰做、叫醒誰（要在對外通知之前，同一位才不會收兩次）
     if (mayRun && v2hooks?.ext) await v2hooks.ext.dispatch(c, f, steps, ctx, me); // 通知、自動步驟
     if (mayRun && v2hooks?.joinBack) await v2hooks.joinBack(c, f.v2.events, ctx, me, flow); // 掛進來的卡：這張被退回要通知
     if (v2 && !released) await v2Timeouts(c, f, steps);
-    const state = released || (v2 ? await syncState(c, f, steps, v2, ctx, me, collection?.collecting, urgent?.marked ? urgent : null) : null);
+    const state = released || (v2 ? await syncState(c, f, steps, v2, ctx, me, urgent?.marked ? urgent : null) : null);
     // 確認人數已經夠但還沒鎖版（例如中途 503 中斷）時，自動補鎖版
     if (v2) {
       let repaired = false;
@@ -749,7 +731,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       const mine = s => { const st = flow.steps.find(x => x.id === s.stepId); return !!st && (s.doer ? s.doer.participantId === me.id : ownerDoes(st) ? c.owner_id === me.id : roles(ownersOf(st))); }; // 卡片負責人本來就擔任這一步＝輪到他；不是才看角色
       for (const s of steps) if (s.auto) { s.auto.deciderNames = Object.fromEntries((s.auto.deciders || []).map(id => [id, people.get(id)?.name || ''])); }
       if (v2hooks?.assign) pickNext = await v2hooks.assign.forAi(c, f, steps, me, mine);
-      guide = collection?.collecting ? '集合卡收集中，等開始條件達成後才會派工。' : flowText({ pickNext, cardId: cardKey(c), flow, steps, events: f.v2.events, size: f.v2.size, me, mine, leads: v2.leads.map(id => nameOf(people, id)), newer: f.v2.newer });
+      guide = flowText({ pickNext, cardId: cardKey(c), flow, steps, events: f.v2.events, size: f.v2.size, me, mine, leads: v2.leads.map(id => nameOf(people, id)), newer: f.v2.newer });
       if (urgentBase) guide += `\n緊急 ${urgentBase.cardId} 已上線。整合測試的候選版本須包含 ${urgentBase.sha}，完成時交候選 SHA。`;
       for (const s of steps) if (s.auto) { delete s.auto.deciderNames; if (s.auto.result) { s.auto.detail = s.auto.result; delete s.auto.result; } }
       for (const s of [...steps, ...next]) if (s.decision) for (const k of ['assignee', 'assignees', 'anyOne']) delete s[k]; // 決策點是設定的人選，不是這裡的負責人
@@ -763,8 +745,8 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       const otherBranch = Object.entries(route).some(([key, option]) => chosen[key] && chosen[key] !== option);
       return { id, name, dependsOn, action, ...(kind ? { kind } : {}), ...(auto ? { auto: true } : {}), ...(via ? { via } : {}), ...(decision ? { decision: { options: decision.options } } : {}), ...(otherBranch ? { otherBranch } : {}) };
     }) : [];
-    return { ...(stage ? { stage } : {}), ...(collection ? { collection } : {}), ...(urgent ? { urgent } : {}), ...(guide ? { flowText: guide + (stage?.text ? '\n' + stage.text : '') } : {}), ...(pickNext.length ? { pickNext } : {}), flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next, ...(f.notices?.length ? { notices: f.notices } : {}), ...metadata, ...(removed.length ? { removed } : {}),
-      ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(canIntervene ? { canIntervene: true, jumpSteps } : {}), /* 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
+    return { ...(stage ? { stage } : {}), ...(urgent ? { urgent } : {}), ...(guide ? { flowText: guide + (stage?.text ? '\n' + stage.text : '') } : {}), ...(pickNext.length ? { pickNext } : {}), flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next, ...(f.notices?.length ? { notices: f.notices } : {}), ...metadata, ...(removed.length ? { removed } : {}),
+      ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(canIntervene ? { canIntervene: true, jumpSteps } : {}), ...(f.v2.upgradedFromCollection && !['已完成', '已封存'].includes(c.status) && !f.v2.events.some(e => e.ev === 'collectionUpgradeAck') ? { upgradedFromCollection: true } : {}), /* 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
         currentRevision: definition.revision, ...(f.v2.newer ? { newer: true, ...(f.v2.newer.gone ? { gone: true } : {}), ...(me && v2.leads.includes(me.id) ? { canSwitch: true } : {}) } : {}), ...(v2.versions.length ? { requirement: v2.versions.filter(x => !x.void).at(-1) || null, versions: v2.versions } : {}), size: { size: v2.size.size, touchesDb: v2.size.touchesDb, set: f.v2.size.set, ...(f.v2.size.by ? { by: nameOf(people, f.v2.size.by), at: f.v2.size.at } : {}) } } } : {}) };
   }
 
@@ -819,7 +801,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
   }
   // 欄和那一句話由流程算，跟存的不一樣才寫（打開卡片也會走到這裡，漏掉的重算會自己補上）
   // 只管開了新版流程、沒封存的卡；套上流程之前就完成的卡不動（舊卡不轉）
-  async function syncState(c, f, steps, r, ctx, me, collecting = null, urgent = null) {
+  async function syncState(c, f, steps, r, ctx, me, urgent = null) {
     const lock = f.v2.lock;
     if (['決策', '人類紀錄'].includes(c.type) || c.status === '已封存' || (c.status === '已完成' && !lock.state)) return lock.state ? stateView(lock.state, f.people) : null;
     const roleIds = id => [...f.people.values()].filter(p => p.status === 'active' && projectsOf(p).includes(c.project) && !roIn(p, c.project) && roleNamesIn(p, c.project).includes(id)).map(p => p.id);
@@ -841,10 +823,6 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       st = manual.parent ? { column: status, kind: 'parentClosed', parent: manual.parent }
         : { ...st, column: status, kind: waiting ? 'manualWaiting' : 'manualStatus' };
     }
-    if (!manual && collecting && st?.kind !== 'paused' && !hand) {
-      const { count, limit, expectedAt, version } = collecting;
-      st = { column: '待處理', kind: 'collecting', collection: { count, limit, expectedAt, version } };
-    }
     if (st?.kind === 'done' && !hand && !manual && c.status !== '已完成') {
       const development = f.flow.steps.some(s => s.action === 'develop') && !f.flow.steps.some(s => ['pushMain', 'deploy'].includes(s.action));
       if (development || f.flow.after) st.column = '待處理';
@@ -864,7 +842,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       const candidates = current.kind === 'decision' ? st.waits || [] : doers(current).ids;
       st.ownerId = candidates.length === 1 && f.people.get(candidates[0])?.status === 'active' ? candidates[0] : null;
     }
-    if (!manual && !['done', 'stageWait', 'paused', 'upstream', 'collecting'].includes(st.kind)) {
+    if (!manual && !['done', 'stageWait', 'paused', 'upstream'].includes(st.kind)) {
       const skillTurns = steps.filter(s => s.skills?.length && s.status === 'ready' && s.phase === 'doing' && !s.noDoer && !s.stopped)
         .flatMap(s => doers(s).ids.filter(id => f.people.get(id)?.kind === 'ai').map(ai => ({ ai, refs: s.skills.map(({ name, version, fixed }) => ({ name, version: fixed ? version : null })) })));
       if (skillTurns.length) st.skillTurns = skillTurns;

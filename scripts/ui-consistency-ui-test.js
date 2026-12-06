@@ -54,7 +54,7 @@ try {
   assert.equal(order, 'hold,send');
   assert.equal(await js("getComputedStyle(document.querySelector('[data-q-send]')).order"), '0', '不靠樣式排順序');
 
-  // 12 決策卡：選項照卡上順序，建議的不換位置只加標示；先擱著、只留言、不同意、要求補充排在選項前面
+  // 12 決策卡：選項照卡上順序，建議的不換位置只加標示；先放著、只留言、不同意、要求補充排在選項前面
   await until(() => js(`!!document.querySelector('[data-inl-root="c:${dec.cardId}"] .inl-opts')`), 8000, '決策卡選項');
   const decBtns = JSON.parse(await js(`JSON.stringify([...document.querySelectorAll('[data-inl-root="c:${dec.cardId}"] .inl-actions button')].map(b => ({ a: b.dataset.inlAct, r: b.dataset.result || '', rec: !!b.querySelector('.rec-tag'), top: Math.round(b.getBoundingClientRect().top) })))`));
   assert.deepEqual(decBtns.map(b => b.r || b.a), ['defer', 'opinion', '不同意', '要求補充', '先上線', '再等一週', '不做']);

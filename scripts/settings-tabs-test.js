@@ -34,26 +34,30 @@ try {
   await js("localStorage.removeItem('aigile-switch-set-tab'); true");
   await open();
   let s = await st();
-  assert.equal(s.n, 5, '五個分頁');
-  assert.deepEqual(s.labels, ['外觀，分頁 1／5', '個人資料，分頁 2／5', '代理同意，分頁 3／5', '我的專案，分頁 4／5', '帳號與登入，分頁 5／5'], '讀螢幕唸分頁 N／5');
+  assert.equal(s.n, 6, '六個分頁');
+  assert.deepEqual(s.labels, ['外觀，分頁 1／6', '訊息，分頁 2／6', '個人資料，分頁 3／6', '代理同意，分頁 4／6', '我的專案，分頁 5／6', '帳號與登入，分頁 6／6'], '讀螢幕唸分頁 N／6');
   assert.deepEqual(s.sel, ['look'], '第一次開在外觀'); assert.deepEqual(s.vis, ['sp-look'], '只顯示一頁');
-  assert.equal(s.focus, 'look', '焦點在目前分頁');
+  assert.ok(await js("!!document.activeElement.closest('#sp-look')"), '焦點在目前頁面的控制項');
   assert.equal(s.dir, 'column', '電腦：分頁在左邊直排');
   // 每頁放對東西
   const has = (pane, sels) => js(`${JSON.stringify(sels)}.every(q => document.querySelector('#${pane} ' + q))`);
-  assert.ok(await has('sp-look', ['[data-theme-opt]', '[data-style-opt]', '#set-mine']), '外觀：外觀、風格、只顯示與我相關');
+  assert.ok(await has('sp-look', ['[data-theme-opt]', '[data-style-opt]']), '外觀：外觀、風格');
+  assert.ok(await has('sp-messages', ['#set-mine']), '訊息：只顯示與我相關');
   assert.ok(await has('sp-me', ['[data-change-avatar]', '[data-set-av="ask"]', '[data-set-av="revert"]']), '個人資料：頭像三顆按鈕');
   assert.ok(await has('sp-proj', ['.proj-rows', '#my-roles [data-myrole]', '#my-roles-save']), '我的專案：所屬專案、我的角色');
   assert.ok(await has('sp-acct', ['#pwd-set', '[data-set-open="devices"]', '[data-set-open="api"]', '#set-leave']), '帳號與登入：帳號密碼、裝置、API、離開群組');
   assert.ok(await js("(() => { const p = document.querySelector('#sp-acct'); const k = [...p.children]; return k[k.length - 1].classList.contains('danger-zone'); })()"), '離開群組在最下面');
 
-  // 鍵盤：下、上、End、Home；高度固定
-  const h0 = s.h;
+  // 鍵盤：下、上、End、Home；高度依內容縮放但不超出上限
+  await js("document.querySelector('#st-look').focus(); true");
+  await key('ArrowDown'); s = await st();
+  assert.deepEqual(s.sel, ['messages'], '↓ 到訊息');
   await key('ArrowDown'); s = await st();
   assert.deepEqual(s.sel, ['me'], '↓ 到個人資料'); assert.equal(s.focus, 'me', '焦點跟著移'); assert.deepEqual(s.vis, ['sp-me']);
+  await key('ArrowUp'); assert.deepEqual((await st()).sel, ['messages'], '↑ 回訊息');
   await key('ArrowUp'); assert.deepEqual((await st()).sel, ['look'], '↑ 回外觀');
   await key('End'); s = await st(); assert.deepEqual(s.sel, ['acct'], 'End 到最後一頁');
-  assert.equal(s.h, h0, `彈窗高度固定（${h0} vs ${s.h}）`);
+  assert.ok(s.h > 0 && s.h <= 560, `彈窗高度在可視範圍（${s.h}）`);
   await key('ArrowDown'); assert.deepEqual((await st()).sel, ['look'], '最後一頁再 ↓ 回到第一頁');
   await key('ArrowUp'); assert.deepEqual((await st()).sel, ['acct']);
 
@@ -114,6 +118,7 @@ try {
   assert.ok(await js("(() => { const t = document.querySelector('.set-tabs'); return getComputedStyle(t).overflowX === 'auto'; })()"), '手機：分頁列可左右滑');
   assert.ok(await js("document.querySelector('.set-modal').getBoundingClientRect().width <= 390"), '手機：彈窗不超出畫面');
   assert.deepEqual(s.sel, ['me'], '手機也記得上次分頁（剛才停在個人資料）');
+  await js("document.querySelector('#st-me').focus(); true");
   await key('ArrowRight'); assert.deepEqual((await st()).sel, ['delegation'], '→ 切到代理同意');
   await key('ArrowRight'); assert.deepEqual((await st()).sel, ['proj'], '→ 切到我的專案');
   console.log('settings-tabs-test：全部通過');

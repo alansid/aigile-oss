@@ -34,11 +34,10 @@ for (const lang of ['zh', 'en'] as const) {
     const modal = page.getByRole('dialog', { name: lang === 'en' ? 'Search' : '搜尋' });
     const input = modal.getByRole('searchbox');
     await page.locator('[data-tb-search-toggle]:visible').click();
-    const topField = page.locator('.tb-search input[type=search]');
-    await expect(topField).toBeFocused();
-    await expect(modal).toHaveCount(0);
-    await topField.fill(query);
-    await topField.press('Enter');
+    await expect(modal).toBeVisible();
+    await expect(input).toBeFocused();
+    await input.fill(query);
+    await input.press('Enter');
     await expect(modal.locator('button[type=submit]')).toHaveCount(0);
 
     const sections = modal.locator('#search-res .sr-sec');

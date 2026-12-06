@@ -199,6 +199,7 @@ export interface FlowStep {
     question?: string;
     options?: Array<{ id?: string; label: string; target?: string }>;
     canChoose?: boolean;
+    who?: Array<{ name?: string }>;
   };
   review?: {
     state: string;
@@ -252,11 +253,18 @@ export interface CardWorkflow {
     newer?: boolean;
     canSwitch?: boolean;
     canIntervene?: boolean;
+    upgradedFromCollection?: boolean;
     paused?: { by?: ParticipantRef; at?: string; reason?: string } | null;
     closedByHand?: { result?: string; by?: ParticipantRef; at?: string; reason?: string } | null;
     size?: { size: 'major' | 'minor'; touchesDb?: boolean; set?: boolean };
     jumpSteps?: Array<{ id: string; name: string; otherBranch?: boolean }>;
-    state?: { kind?: string; owner?: ParticipantRef; waits?: ParticipantRef[] };
+    state?: {
+      kind?: string;
+      owner?: ParticipantRef;
+      waits?: ParticipantRef[];
+      pickParent?: boolean;
+      parentOptions?: { title?: string; titleIncludes?: string; type?: string; flowId?: string };
+    };
   };
 }
 
@@ -273,6 +281,16 @@ export interface CardDetail extends Card {
   staleHint?: { lastUpdatedAt: string; latestMessageAt: string; latestMessageId?: string };
   review?: CardReview | null;
   changeUploads?: ChangeUpload[];
+  children?: Array<{
+    cardId: string;
+    title: string;
+    status: string;
+    owner?: ParticipantRef | null;
+    childCount?: number;
+    doneChildCount?: number;
+    parentId?: string;
+  }>;
+  descendants?: Array<{ cardId: string; title?: string; status?: string }>;
   workflow?: CardWorkflow | null;
 }
 

@@ -172,6 +172,11 @@ try {
   assert.match(await js(`document.querySelector('#msg-${m4.messageId} [data-early]').textContent`), /^你已同意，卡片的「提交」還沒輪到，這次不算；輪到時請再按一次。$/);
   assert.ok(!(await js(`document.querySelector('#msg-${m4.messageId} .too-early').innerText.includes('✓')`)), '沒有 ✓');
   assert.equal((await sys(c4)).state, 'waiting');
+  // A second click before the protected step is ready must not create another reply.
+  const earlyCount = kit.get('SELECT COUNT(*) n FROM messages WHERE reply_to = ?', m4.messageId).n;
+  await js(`${btn4}.click(); true`);
+  await until(() => js(`document.querySelector('#toast')?.textContent.includes('\u9019\u5247\u4f60\u5df2\u7d93\u56de\u8986\u904e\u4e86')`), 10000, 'duplicate early approval is blocked');
+  assert.equal(kit.get('SELECT COUNT(*) n FROM messages WHERE reply_to = ?', m4.messageId).n, earlyCount);
   await js(`document.querySelector('#msg-${m4.messageId}').scrollIntoView({ block: 'center' }); true`);
   await shot('05-1280-還沒輪到');
   await sleep(10);

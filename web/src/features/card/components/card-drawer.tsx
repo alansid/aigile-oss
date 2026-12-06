@@ -7,7 +7,7 @@ import type { Me } from '../../../shared/api/types';
 import { uploadCardAttachments } from '../../../shared/attachments';
 import { NOTE_TYPE } from '../../../shared/cards';
 import type { InlineSubmitPayload } from '../../../shared/inline-answer';
-import { L, t } from '../../../shared/i18n';
+import { L, personName, t } from '../../../shared/i18n';
 import { toast } from '../../../shared/ui/toast';
 import { cardDisplayStatus, isClosingSoon, shortTime } from '../logic';
 import { verifyingMe } from '../../../shared/todo';
@@ -50,6 +50,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   };
   const [linkOpen, setLinkOpen] = useState(false);
   const [subCardOpen, setSubCardOpen] = useState(false);
+  const [pickPromptOpen, setPickPromptOpen] = useState(false);
   const [changesRound, setChangesRound] = useState<string | null | undefined>(undefined);
   const [sideOpen, setSideOpen] = useState(false);
 
@@ -354,13 +355,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                 {card.waitFor && (
                   <>
                     <dt>{t('等誰')}</dt>
-                    <dd>{card.waitFor.name}</dd>
-                  </>
-                )}
-                {card.blocker && (
-                  <>
-                    <dt>{t('卡住原因')}</dt>
-                    <dd>{card.blocker}</dd>
+                    <dd>{personName(card.waitFor.name)}</dd>
                   </>
                 )}
                 {card.parentId && (
@@ -497,10 +492,14 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                         meId={me.participantId}
                         canEdit={canEdit}
                         onOpenChanges={roundId => setChangesRound(roundId ?? null)}
+                        onPickParent={() => setPickPromptOpen(true)}
                       />
                       <CardFamilySection
                         card={card}
                         canEdit={canEdit}
+                        promptOpen={pickPromptOpen}
+                        onOpenPrompt={() => setPickPromptOpen(true)}
+                        onClosePrompt={() => setPickPromptOpen(false)}
                         onSelectCard={onSelectCard}
                         onOpenNewSubCard={() => setSubCardOpen(true)}
                       />
@@ -531,7 +530,11 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                                   <span className="muted">
                                     {card.waitFor ? L('等誰', 'Waiting on') : L('卡住', 'Blocked')}
                                   </span>{' '}
-                                  <span>{card.waitFor?.name || card.blocker || L('沒有', 'None')}</span>
+                                  <span>
+                                    {(card.waitFor && personName(card.waitFor.name)) ||
+                                      card.blocker ||
+                                      L('沒有', 'None')}
+                                  </span>
                                 </span>
                               </div>
                             )}

@@ -369,7 +369,7 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     memberOf(me, pj);
     const q = (url.searchParams.get('q') || '').trim();
     if (q.length < 2 || q.length > 100) throw invalid('q 需為 2～100 字');
-    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 8, 1), 20);
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 8, 1), 100);
     const scope = url.searchParams.get('scope') || 'all';
     if (!['all', 'pages', 'docs'].includes(scope)) throw invalid('scope 只能是 all、pages、docs');
 
@@ -381,11 +381,11 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
     if (total > kbMaxProjectChunks) throw new ApiError(409, 'KB_TOO_MANY', `這個專案的文件太多（${total} 段，上限 ${kbMaxProjectChunks} 段），請縮小範圍：刪掉不用的文件，或請管理員評估改用全文索引`);
     const terms = kbTerms(q);
     const cond = terms.map(() => "(content LIKE ? ESCAPE '\\' OR section LIKE ? ESCAPE '\\')").join(' AND ');
-    const rows = total ? await db.all(`SELECT id, doc_id, idx, section, content FROM kb_chunks WHERE project = ? AND ${cond} LIMIT 200`, pj, ...terms.flatMap(t => [likeArg(t), likeArg(t)])) : [];
+    const rows = total ? await db.all(`SELECT id, doc_id, idx, section, content FROM kb_chunks WHERE project = ? AND ${cond} LIMIT 1000`, pj, ...terms.flatMap(t => [likeArg(t), likeArg(t)])) : [];
     const names = new Map(docs.map(d => [d.id, d.name]));
     const ranked = rankChunks(rows.filter(r => names.has(r.doc_id)), terms, names);
     return {
-      project: pj, q, terms, pages: pages.slice(0, limit), pageTotal: pages.length, total: ranked.length, ...(rows.length >= 200 ? { more: true } : {}),
+      project: pj, q, terms, pages: pages.slice(0, limit), pageTotal: pages.length, total: ranked.length, ...(rows.length >= 1000 ? { more: true } : {}),
       items: ranked.slice(0, limit).map(r => ({ kind: 'doc', docId: r.doc_id, docName: names.get(r.doc_id), idx: r.idx, section: r.section, snippet: snippet(r.content, terms), score: r.score })),
     };
   });

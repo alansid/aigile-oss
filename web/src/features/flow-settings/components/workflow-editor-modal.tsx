@@ -1,5 +1,7 @@
 // 流程編輯器彈窗（多條流程切換、步驟新增／排序／刪除、決策點／審查／文字規則編輯、儲存）
+import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { api } from '../../../shared/api/api';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
@@ -8,6 +10,7 @@ import { toast } from '../../../shared/ui/toast';
 import { validateFlowsDraft } from '../logic';
 import { useSaveWorkflowConfig } from '../queries';
 import type { ProjectWorkflowConfig, WorkflowFlowConfig, WorkflowStepConfig } from '../types';
+import { FlowTemplatePicker } from './flow-template-picker';
 import { WorkflowMapView } from './workflow-map-view';
 import { WorkflowStepPanel } from './workflow-step-panel';
 import { WorkflowTryRun } from './workflow-try-run';
@@ -29,6 +32,7 @@ export function WorkflowEditorModal({
   onClose: () => void;
 }) {
   const saveMutation = useSaveWorkflowConfig(project);
+  const queryClient = useQueryClient();
   const [mode, setMode] = useState<'configured' | 'auto'>(initialConfig.mode);
   const [flows, setFlows] = useState<WorkflowFlowConfig[]>(() => structuredClone(initialConfig.flows ?? []));
   const [typeDefaults, setTypeDefaults] = useState<Record<string, string | null>>(() => ({
@@ -41,59 +45,17 @@ export function WorkflowEditorModal({
     initialConfig.flows[0]?.steps[0]?.id ?? null,
   );
   const [error, setError] = useState('');
-  const [urgent, setUrgent] = useState(false);
 
   const activeFlow = flows.find(f => f.id === activeFlowId) ?? flows[0] ?? null;
   const selectedStep = activeFlow?.steps.find(s => s.id === selectedStepId) ?? null;
 
-  function applyBuiltInTemplate(tplKey: 'platform' | 'simple') {
-    const defs: Record<'platform' | 'simple', Array<[string, string]>> = {
-      platform: [
-        ['開發', 'Develop'],
-        ['提交', 'Commit'],
-        ['UX 驗收', 'UX Review'],
-        ['整合測試', 'Integration Test'],
-        ['推主分支', 'Push Main'],
-        ['部署', 'Deploy'],
-        ['結案', 'Close'],
-      ],
-      simple: [
-        ['開發', 'Develop'],
-        ['提交', 'Commit'],
-        ['上線', 'Release'],
-        ['結案', 'Close'],
-      ],
-    };
-    const steps: WorkflowStepConfig[] = [];
-    for (const [zh, en] of defs[tplKey]) {
-      const id = makeId('step');
-      const prev = steps[steps.length - 1];
-      steps.push({
-        id,
-        name: L(zh, en),
-        version: 2,
-        action: 'custom',
-        scope: 'card',
-        dependsOn: prev ? [prev.id] : [],
-        assignee: { kind: 'role', id: 'PG' },
-        completion: 'manual',
-        approval: { required: false, count: 1, eligibleIds: [], allowAuthor: false },
-      });
-    }
-    const flowId = activeFlow?.id || makeId('flow');
-    const nextFlow: WorkflowFlowConfig = {
-      id: flowId,
-      name: activeFlow?.name || L('預設流程', 'Default flow'),
-      emergency: activeFlow?.emergency ?? false,
-      isDefault: activeFlow?.isDefault ?? true,
-      cardTypes: activeFlow?.cardTypes ?? ['工作'],
-      steps,
-    };
-    setFlows(prev =>
-      prev.some(f => f.id === flowId) ? prev.map(f => (f.id === flowId ? nextFlow : f)) : [...prev, nextFlow],
-    );
-    setActiveFlowId(flowId);
-    setSelectedStepId(steps[0]?.id ?? null);
+  function applyTemplateFlows(next: WorkflowFlowConfig[], replace: boolean) {
+    const kept = replace ? [] : flows;
+    const hasDefault = kept.some(f => f.isDefault && !f.emergency);
+    const added = next.map(f => ({ ...f, isDefault: f.isDefault && !hasDefault }));
+    setFlows([...kept, ...added]);
+    setActiveFlowId(added[0]?.id ?? '');
+    setSelectedStepId(added[0]?.steps[0]?.id ?? null);
     setMode('configured');
   }
 
@@ -233,24 +195,38 @@ export function WorkflowEditorModal({
         return;
       }
     }
-    const normalizedFlows = flows.map(f => ({
-      ...f,
-      emergency: f.emergency ?? false,
-      isDefault: f.isDefault ?? false,
-      steps: f.steps.map(s => {
-        const nextStep: WorkflowStepConfig = {
-          ...s,
-          approval: {
-            required: s.approval?.required ?? false,
-            count: s.approval?.count ?? 1,
-            eligibleIds: s.approval?.eligibleIds ?? [],
-            allowAuthor: s.approval?.allowAuthor ?? false,
-          },
-        };
-        if (nextStep.kind !== 'decision') delete nextStep.kind;
-        return nextStep;
-      }),
-    }));
+    const normalizedFlows = flows.map(f => {
+      const rest = { ...f } as Record<string, unknown>;
+      delete rest.collection;
+      delete rest.next;
+      const after = f.after
+        ? {
+            ...(f.after.title?.trim() ? { title: f.after.title.trim() } : {}),
+            ...(f.after.titleIncludes?.trim() ? { titleIncludes: f.after.titleIncludes.trim() } : {}),
+            ...(f.after.type ? { type: f.after.type } : {}),
+            ...(f.after.flowId ? { flowId: f.after.flowId } : {}),
+          }
+        : undefined;
+      return {
+        ...rest,
+        emergency: f.emergency ?? false,
+        isDefault: f.isDefault ?? false,
+        ...(after ? { after } : {}),
+        steps: f.steps.map(s => {
+          const nextStep: WorkflowStepConfig = {
+            ...s,
+            approval: {
+              required: s.approval?.required ?? false,
+              count: s.approval?.count ?? 1,
+              eligibleIds: s.approval?.eligibleIds ?? [],
+              allowAuthor: s.approval?.allowAuthor ?? false,
+            },
+          };
+          if (nextStep.kind !== 'decision') delete nextStep.kind;
+          return nextStep;
+        }),
+      };
+    });
     const payload = {
       ...initialConfig,
       mode,
@@ -261,6 +237,14 @@ export function WorkflowEditorModal({
     for (const k of ['flowV2', 'textContext', 'canEditFlows', 'reviewCandidates']) delete payload[k];
     try {
       await saveMutation.mutateAsync(payload as unknown as ProjectWorkflowConfig);
+      // 存了新版流程就把這個專案切到新版（不用另外開開關）
+      if (!initialConfig.flowV2 && normalizedFlows.some(f => f.steps.some(s => s.version === 2))) {
+        await api(`/api/projects/${encodeURIComponent(project)}/flow-v2`, {
+          method: 'PUT',
+          body: { on: true },
+        });
+        await queryClient.invalidateQueries({ queryKey: ['workflow-config', project] });
+      }
       toast(t('已儲存流程'));
       onClose();
     } catch (err) {
@@ -271,7 +255,7 @@ export function WorkflowEditorModal({
   return (
     <Modal
       title={`${L('流程', 'Flow')} · ${projectName}`}
-      size="change-modal workflow-form"
+      size="change-modal workflow-form workflow-editor-modal"
       onClose={onClose}
       foot={
         <>
@@ -292,24 +276,7 @@ export function WorkflowEditorModal({
       }
     >
       <div className="stack" data-testid="workflow-editor-modal">
-        <div className="row wrap">
-          <button
-            type="button"
-            className="btn small"
-            data-flow-template="platform"
-            onClick={() => applyBuiltInTemplate('platform')}
-          >
-            {L('套用平台流程', 'Use platform template')}
-          </button>
-          <button
-            type="button"
-            className="btn small"
-            data-flow-template="simple"
-            onClick={() => applyBuiltInTemplate('simple')}
-          >
-            {L('套用精簡版', 'Use simple template')}
-          </button>
-        </div>
+        <FlowTemplatePicker project={project} hasFlows={flows.length > 0} onApply={applyTemplateFlows} />
         <div className="row">
           <label>
             {L('模式', 'Mode')}{' '}
@@ -323,13 +290,16 @@ export function WorkflowEditorModal({
               onChange={v => setMode(v as 'configured' | 'auto')}
             />
           </label>
-          <button type="button" className="btn small" onClick={addFlow}>
-            {L('＋ 新增流程', '+ Add flow')}
-          </button>
         </div>
+        <p className="muted small">
+          {L(
+            '選擇 AI 自己判斷時，AI 依卡片需求決定如何處理。',
+            'When AI decides, it chooses how to handle each card based on its requirements.',
+          )}
+        </p>
 
-        {flows.length > 0 && (
-          <nav className="row" role="tablist">
+        <div className="row wrap workflow-flow-list">
+          <nav className="row wrap" role="tablist" aria-label={L('流程清單', 'Flows')}>
             {flows.map(f => (
               <button
                 key={f.id}
@@ -347,7 +317,10 @@ export function WorkflowEditorModal({
               </button>
             ))}
           </nav>
-        )}
+          <button type="button" className="btn small" onClick={addFlow}>
+            {L('＋ 新增流程', '+ Add flow')}
+          </button>
+        </div>
 
         {activeFlow && (
           <div className="two-col">
@@ -373,10 +346,91 @@ export function WorkflowEditorModal({
 
               <details className="wf-settings">
                 <summary>{L('流程設定', 'Flow settings')}</summary>
-                <label className="wf-switch">
-                  <input type="checkbox" checked={urgent} onChange={e => setUrgent(e.target.checked)} />
-                  <span>{L('緊急流程', 'Urgent flow')}</span>
-                </label>
+                <div className="stack">
+                  <label className="wf-switch">
+                    <span>{L('緊急流程', 'Urgent flow')}</span>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={!!activeFlow.emergency}
+                      onChange={e => updateFlow(activeFlow.id, f => ({ ...f, emergency: e.target.checked }))}
+                    />
+                  </label>
+                  <div className="fe-f fe-stage" data-flow-parent-settings="">
+                    <label className="wf-switch">
+                      <span>
+                        <span>{L('請人選母卡', 'Ask someone to pick a parent')}</span>
+                        <small className="muted">
+                          {L(
+                            '讓人選現有母卡或開新的；沒有自動掛入',
+                            'Pick an existing parent or create a new one; no auto-attach',
+                          )}
+                        </small>
+                      </span>
+                      <input
+                        type="checkbox"
+                        role="switch"
+                        checked={!!activeFlow.after}
+                        onChange={e =>
+                          updateFlow(activeFlow.id, f => ({
+                            ...f,
+                            after: e.target.checked ? f.after || {} : undefined,
+                          }))
+                        }
+                      />
+                    </label>
+                    {activeFlow.after && (
+                      <div className="stack">
+                        <label className="field">
+                          <span>{L('候選母卡標題包含（選填）', 'Parent title contains (optional)')}</span>
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={activeFlow.after.titleIncludes || ''}
+                            onChange={e =>
+                              updateFlow(activeFlow.id, f => ({
+                                ...f,
+                                after: { ...(f.after || {}), titleIncludes: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{L('新母卡預填標題（選填）', 'Title for a new parent (optional)')}</span>
+                          <input
+                            type="text"
+                            maxLength={100}
+                            value={activeFlow.after.title || ''}
+                            onChange={e =>
+                              updateFlow(activeFlow.id, f => ({
+                                ...f,
+                                after: { ...(f.after || {}), title: e.target.value },
+                              }))
+                            }
+                          />
+                        </label>
+                        <label className="field">
+                          <span>{L('母卡類型（選填）', 'Parent type (optional)')}</span>
+                          <Select
+                            label={L('母卡類型（選填）', 'Parent type (optional)')}
+                            value={activeFlow.after.type || ''}
+                            options={[
+                              { value: '', label: L('不限', 'Any'), keep: true },
+                              { value: '工作', label: L('工作', 'Work'), keep: true },
+                              { value: '阻塞', label: L('阻塞', 'Blocker'), keep: true },
+                            ]}
+                            onChange={v =>
+                              updateFlow(activeFlow.id, f => ({
+                                ...f,
+                                after: { ...(f.after || {}), type: v || undefined },
+                              }))
+                            }
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </details>
 
               <div className="wf-add-row row wrap">

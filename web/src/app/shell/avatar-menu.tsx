@@ -69,9 +69,10 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
   const projectRole = projects.mine.includes(route.view)
     ? (me.projectRoles?.[route.view] ?? person.projectRoles?.[route.view])
     : me.role;
-  const role = [projectRole || t('未設定角色'), projects.isAdmin ? t('管理員') : '', t('本人')]
-    .filter(Boolean)
-    .join(' · ');
+  const roleName = projectRole || t('未設定角色');
+  const roleLines = projects.isAdmin
+    ? [L(`${t('管理員')}（本人）`, `${t('管理員')} (you)`), roleName]
+    : [L(`${roleName}（本人）`, `${roleName} (you)`)];
   const trigger = (
     <button
       type="button"
@@ -90,7 +91,11 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
           <Avatar of={person} />
           <span className="av-head-txt">
             <b>{personName(me.name)}</b>
-            <span className="muted small">{role}</span>
+            {roleLines.map(line => (
+              <span key={line} className="muted small">
+                {line}
+              </span>
+            ))}
           </span>
           <span className="av-head-go" aria-hidden="true">
             ›
@@ -102,7 +107,11 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
         </Item>
         <Item icon="🤖" testid="menu-myai" av="myai" onSelect={() => route.goTop('myai')}>
           {t('我的 AI')}
-          {myAiCount != null && <span className="av-n">{myAiCount}</span>}
+          {myAiCount != null && (
+            <span className="av-n" title={t('你名下的 AI 數')}>
+              {myAiCount}
+            </span>
+          )}
         </Item>
         {(projects.isAdmin || projects.leads.length > 0) && (
           <>
@@ -131,7 +140,7 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
             <span className="av-ico" aria-hidden="true">
               🌐
             </span>
-            {other === 'en' ? 'English' : '中文'}
+            {other === 'en' ? 'Language: English' : '語言：中文'}
           </button>
         </MenuItem>
         <MenuSeparator className="av-sep" />

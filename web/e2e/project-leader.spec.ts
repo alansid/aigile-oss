@@ -35,7 +35,7 @@ async function checkSettings(page: Page, editable: boolean) {
   );
   expect(listed.filter(section => section !== 'automation')).toEqual(SECTIONS);
   const tab = page.locator('.settings-nav [data-settings-section="approval-rules"]');
-  await expect(tab).toContainText('要先問的事');
+  await expect(tab).toContainText('核准規則');
   await tab.click();
   const methods = page.locator('[data-rule-method]');
   await expect(methods.first()).toBeVisible();

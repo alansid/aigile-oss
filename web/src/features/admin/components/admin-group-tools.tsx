@@ -340,7 +340,7 @@ export function AdminToolsSection() {
                     setOffSet(next);
                   }}
                 />
-                {tool.name}
+                {tool.key === 'other' ? L('其他', 'Other') : tool.name}
                 {tool.key === 'other' && <span className="muted small">opencode, Gemini CLI, Cursor...</span>}
               </label>
             );

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { test, type Server } from './server';
+import { react, test, type Server } from './server';
 
 async function tokenLogin(page: Page, server: Server, token: string, path = '/') {
   await page.goto(`${server.url}/login`);
@@ -195,7 +195,42 @@ test('project-settings-ui: 專案設定分頁、未儲存確認、流程套用�
   await page.locator('[data-settings-edit-workflow], [data-testid="workflow-edit-btn"]').first().click();
   const wfForm = page.locator('.workflow-form').first();
   await expect(wfForm).toBeVisible({ timeout: 8000 });
-  await page.locator('[data-flow-template="simple"]').click();
+  if (react) await page.locator('[data-flow-template="dev-quick"]').click();
+  else {
+    // 舊畫面的範本都是新版流程（另一種編輯畫面）；這裡測舊編輯器的存檔，改用舊格式預先存好兩步
+    const wfPath = `/api/projects/${encodeURIComponent('預設專案')}/workflow`;
+    const cur = (await apiJson(server, owner.token, wfPath)).body as { revision: number };
+    const base = { skipWhen: 'never', assignee: { kind: 'role', id: 'PG' }, completion: 'manual' };
+    const approval = { required: false, count: 1, allowAuthor: true, eligibleIds: [] };
+    const seeded = await apiJson(server, owner.token, wfPath, 'PUT', {
+      mode: 'configured',
+      baseRevision: cur.revision,
+      repositories: [],
+      flows: [
+        {
+          id: 'main',
+          name: '預設流程',
+          isDefault: true,
+          emergency: false,
+          cardTypes: ['工作'],
+          steps: [
+            { ...base, id: 'dev', name: '開發', action: 'develop', dependsOn: [], approval },
+            {
+              ...base,
+              id: 'commit',
+              name: '提交',
+              action: 'commit',
+              dependsOn: ['dev'],
+              approval: { ...approval, required: true },
+            },
+          ],
+        },
+      ],
+    });
+    expect(seeded.status, JSON.stringify(seeded.body)).toBe(200);
+    await page.reload();
+    await page.locator('[data-settings-edit-workflow]').first().click();
+  }
   await expect(page.locator('.workflow-form button[data-step-id]').first()).toBeVisible({
     timeout: 5000,
   });
@@ -203,7 +238,7 @@ test('project-settings-ui: 專案設定分頁、未儲存確認、流程套用�
   await expect(page.locator('.workflow-form')).toHaveCount(0, {
     timeout: 8000,
   });
-  await expect(page.locator('.settings-workflow-steps li')).toHaveCount(4);
+  await expect(page.locator('.settings-workflow-steps li')).toHaveCount(2);
 
   for (const [section, target] of Object.entries({
     repositories: '#repo-form',

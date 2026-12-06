@@ -94,7 +94,7 @@ export function AdminMembersSection(props: Props) {
   const shownView = isAdmin ? view : 'byProject';
   const readOnly = projData?.readOnly;
   const choicesFor = (pj: string) => [
-    { value: '', label: L('未設定', 'Unset'), keep: true },
+    { value: '', label: L('未設定角色', 'No role set'), keep: true },
     ...(rolesQ.data?.items ?? [])
       .filter(r => (!r.project || r.project === pj) && r.key !== 'custom')
       .map(r => ({ value: r.role, label: r.option || r.role, keep: true })),
@@ -428,7 +428,9 @@ export function AdminMembersSection(props: Props) {
             )}
             {admin && perm.ghost(admin, project) && (
               <p className="muted small pm-admin-note">
-                {L(`管理員 ${admin.name} 可以看所有專案`, `Admin ${admin.name} can see every project`)}
+                {admin.name === '管理員'
+                  ? L('管理員可以看所有專案', 'Admin can see every project')
+                  : L(`管理員 ${admin.name} 可以看所有專案`, `Admin ${admin.name} can see every project`)}
                 {isAdmin && (
                   <>
                     {L(

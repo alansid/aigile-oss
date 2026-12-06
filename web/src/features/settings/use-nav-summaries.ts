@@ -63,7 +63,7 @@ export function useNavSummaries(projectId: string, project: Project | undefined)
   }
   if (templates)
     out.templates = count(templates.templates.filter(x => x.enabled !== false).length, '個', 'template');
-  if (models) out.models = count(models.connections.length, '組', 'set');
+  if (models) out.models = count(models.connections.length, '組模型', 'model set');
   if (kb)
     out.knowledge = kb.candidates.find(c => c.participantId === kb.aiId)?.name || L('不自動整理', 'Off');
   if (ext) {

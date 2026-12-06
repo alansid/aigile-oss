@@ -96,9 +96,9 @@ export function ForceStopDialog({ ai, onClose, onConfirm }: Base & { onConfirm: 
         <div className="ma-launch-body">
           <SheetTitle>{L(`強制停止「${ai.name}」？`, `Force stop "${ai.name}"?`)}</SheetTitle>
           <p>
-            {L('會停掉', 'This stops, on ')}
+            {L('會停掉', 'This stops the following on ')}
             {place}
-            {L('上的：', ':')}
+            {L('上這隻 AI 的：', ' for this AI:')}
           </p>
           <ul className="fs-list">
             <li>{L('接入程式（watcher）', 'The connector (watcher)')}</li>

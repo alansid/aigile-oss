@@ -2,6 +2,7 @@
 // 只有 leader／管理員上傳的才自動開整理卡；文件互相矛盾由整理 AI 發 [需確認] @leader，知識頁顯示「已通知」
 // 已整理的文件不重整：只在沒有知識頁、換新版、被退回或 leader 手動勾選時才放進整理卡
 import { likeArg, snippet } from './kb.js';
+import { ROLES } from './roles.js';
 
 export const KB_PAGE_LIMITS = { title: 100, summary: 120, body: 20_000, sources: 30, notices: 5, reason: 300 };
 // 搜尋片段用：去掉 Markdown 標記與出處〔…〕，只留文字（片段不要秀出 ## 、** 、〔…〕、>）
@@ -36,7 +37,7 @@ export function registerKbPages({ route, db, ApiError, invalid, readJson, randId
     const cands = aiCandidates(people, pj), skill = await kbSkillState(pj, cands); // 沒裝「知識庫整理」技能的要提醒
     return {
       project: pj, aiId: (await activeAi(ctx, pj, aiId)) ? aiId : null, canManage: await kbManager(ctx, me, pj),
-      candidates: cands.map(p => ({ participantId: p.id, name: p.name, role: p.role || '', shortCode: p.code || '', standby: !!p.standby_at && Date.now() - p.standby_at < 10 * 60_000, working: busy.get(p.id) || 0, kbSkill: skill.get(p.id) || 'none' })),
+      candidates: cands.map(p => ({ participantId: p.id, name: p.name, role: p.role || '', builtinRoleEn: ROLES.find(r => r.key === p.role_key && r.role === p.role)?.en?.role, shortCode: p.code || '', standby: !!p.standby_at && Date.now() - p.standby_at < 10 * 60_000, working: busy.get(p.id) || 0, kbSkill: skill.get(p.id) || 'none' })),
     };
   });
   route('PUT', '/api/projects/:id/kb/settings', async ({ ctx, me, req, params }) => {

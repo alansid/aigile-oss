@@ -11,6 +11,10 @@ import { docFolderPath, fmtBytes, folderChildCount } from '../logic';
 import type { DocFolder, DocItem, DocsRes } from '../types';
 import { UploadDocsModal } from './upload-docs-modal';
 
+/** 系統建的資料夾名跟著介面語言 */
+const folderLabel = (name: string) => (name === '卡片附件' ? L('卡片附件', 'Card attachments') : name);
+const countLabel = (n: number) => L(`${n} 項`, n === 1 ? '1 item' : `${n} items`);
+
 export function DocsTab({
   projectId,
   projectName,
@@ -236,10 +240,10 @@ export function DocsTab({
                 ▸
               </span>
               {idx === trail.length - 1 ? (
-                <b>{f.name}</b>
+                <b>{folderLabel(f.name)}</b>
               ) : (
                 <button type="button" className="link" onClick={() => setFolderId(f.folderId)}>
-                  {f.name}
+                  {folderLabel(f.name)}
                 </button>
               )}
             </span>
@@ -265,10 +269,8 @@ export function DocsTab({
         {subs.map(f => (
           <div key={f.folderId} className="file-row doc-row">
             <button type="button" className="file-info doc-open" onClick={() => setFolderId(f.folderId)}>
-              <b className="file-name">📁 {f.name}</b>
-              <span className="muted small">
-                {folderChildCount(d, f.folderId)} {L('項', 'items')}
-              </span>
+              <b className="file-name">📁 {folderLabel(f.name)}</b>
+              <span className="muted small">{countLabel(folderChildCount(d, f.folderId))}</span>
             </button>
             {d.canWrite && (
               <span className="doc-acts pm-more-wrap">

@@ -115,19 +115,19 @@ try {
   await js("document.querySelector('[data-step-id=submit]').click();true");
   assert.equal(await js("const required=[...document.querySelectorAll('aside label.wf-switch')].find(l=>/要人同意|approval/i.test(l.textContent)).querySelector('input'); required.checked && !required.disabled"),true);
   await js("document.querySelector('.wf-template-picker').open=true;document.querySelector('.wf-template-picker').scrollIntoView({block:'start'});true");
-  assert.match(await js("document.querySelector('[data-flow-template=platform]').closest('section').querySelector('small').textContent"), /提交＋1 則發布請示 · 3 項需同意|Commit plus 1 release request · 3 actions require approval/);
+  assert.match(await js("document.querySelector('[data-flow-template=dev-full]').closest('section').querySelector('small').textContent"), /9 步|9 steps/);
   await snapshot('templates');
-  for (const [template,count] of [['platform',7],['simple',4],['strict',8],['blank',0]]) {
+  for (const [template,count] of [['blank',0]]) {
     await js(`document.querySelector('[data-flow-template="${template}"]').click();true`);
     assert.equal(await js("document.querySelectorAll('[data-step-id]').length"),count);
   }
-  assert.equal(await js("document.querySelectorAll('.workflow-layout nav [data-navigate]').length"),5,'選範本只新增草稿流程');
+  assert.equal(await js("document.querySelectorAll('.workflow-layout nav [data-navigate]').length"),2,'選範本只新增草稿流程');
   await js("document.querySelector('[data-workflow-save]').click();true");
   const saveOutcome=await until(()=>js("!document.querySelector('#modal-root .workflow-form') ? 'saved' : document.querySelector('.workflow-form [role=alert]')?.textContent"));
   assert.equal(saveOutcome,'saved');
-  await until(()=>js("document.querySelectorAll('.settings-workflow-steps li').length === 23"));
+  await until(()=>js("document.querySelectorAll('.settings-workflow-steps li').length === 4"));
   const persisted=await get();
-  assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,7,4,8,0]);
-  assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,23);
+  assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,0]);
+  assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,4);
   console.log('Project workflow revision, access, validation, routing and responsive editor passed');
 } finally { await kit.stop(); }

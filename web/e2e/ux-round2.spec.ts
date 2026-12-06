@@ -33,6 +33,17 @@ for (const language of ['zh', 'en'] as const) {
     const names = page.locator('.ctpl-row-main b');
     await expect(names.getByText(en ? 'Bug report' : 'Bug 回報', { exact: true })).toBeVisible();
     await expect(names.getByText(en ? 'Feature' : '功能', { exact: true })).toBeVisible();
+
+    await page.goto(server.url + '/p/main/work');
+    await page.locator('#card-new:visible, [data-tb-card-new]:visible').first().click();
+    const form = page.locator('#card-new-form');
+    await expect(
+      form.locator('.seg-scope').getByRole('button', { name: en ? 'Note' : '備忘', exact: true }),
+    ).toBeVisible();
+    const more = form.locator('details.ui-fold');
+    await expect(more.locator('summary .ui-chev')).toBeVisible();
+    await more.locator('summary').click();
+    await expect(more).toHaveAttribute('open', '');
   });
 
   test('knowledge base guide is separated from the action buttons ' + language, async ({ page, server }) => {

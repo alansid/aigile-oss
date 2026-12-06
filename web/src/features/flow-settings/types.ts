@@ -51,6 +51,13 @@ export interface WorkflowStepConfig {
   text?: { v?: number; lines: FlowTextLine[] };
 }
 
+export interface WorkflowAfterConfig {
+  title?: string;
+  titleIncludes?: string;
+  type?: string;
+  flowId?: string;
+}
+
 export interface WorkflowFlowConfig {
   id: string;
   name: string;
@@ -58,6 +65,8 @@ export interface WorkflowFlowConfig {
   isDefault?: boolean;
   cardTypes: string[];
   steps: WorkflowStepConfig[];
+  after?: WorkflowAfterConfig | null;
+  editors?: string[];
 }
 
 export interface WorkflowRepoConfig {

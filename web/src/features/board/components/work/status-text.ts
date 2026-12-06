@@ -1,6 +1,6 @@
 // 工作總覽用的卡片文字（舊版 cardSt／waitText／dayTime／archTag）
 import { NOTE_TYPE, cardColumn, type Card } from '../../../../shared/cards';
-import { L, t } from '../../../../shared/i18n';
+import { L, personName, t } from '../../../../shared/i18n';
 import { statusName } from '../../work/context';
 
 export function cardStatusText(c: Card) {
@@ -15,7 +15,7 @@ export function waitText(c: Card, meId: string) {
   const who =
     c.waitFor.participantId === meId
       ? L('等你', 'Waiting on you')
-      : L(`等 ${c.waitFor.name}`, `Waiting on ${c.waitFor.name}`);
+      : L(`等 ${personName(c.waitFor.name)}`, `Waiting on ${personName(c.waitFor.name)}`);
   return who + (c.blocker ? L('：', ': ') + c.blocker : '');
 }
 

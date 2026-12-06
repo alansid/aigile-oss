@@ -23,6 +23,8 @@ import { CardPicker } from '../../../shared/card-pick';
 import { L, t } from '../../../shared/i18n';
 import { useLive } from '../../../shared/live';
 import { Select } from '../../../shared/ui/select';
+import { setFlowNote } from '../../../shared/auth-reply/flow-note-store';
+import type { FlowNote } from '../../../shared/auth-reply/types';
 import { markAnswered } from '../../../shared/todo';
 import { toast } from '../../../shared/ui/toast';
 import { MSG_TAGS } from '../logic';
@@ -136,7 +138,7 @@ export function MsgComposer({
         fileIds = (await uploadAttachments(COMPOSER_ATT, targetProject)) ?? undefined;
         uploading = false;
       }
-      const msg = await api<MsgItem>('/api/messages', {
+      const msg = await api<MsgItem & { flowNote?: FlowNote }>('/api/messages', {
         method: 'POST',
         body: {
           ...(fullText ? { text: fullText } : {}),
@@ -155,6 +157,7 @@ export function MsgComposer({
       onSent(msg);
       live?.pullSoon();
       if (replyTo) {
+        setFlowNote(replyTo.messageId, msg.flowNote); // 打「同意照辦」算進流程了沒，留在那則訊息上
         // 回覆了某則訊息＝處理了它：「要你處理」「要你回覆」馬上移走，不等輪詢（伺服器同時把那則的通知標已讀）
         markAnswered([replyTo.messageId]);
         void qc.invalidateQueries({ queryKey: keys.team() });

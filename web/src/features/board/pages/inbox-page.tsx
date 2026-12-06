@@ -107,9 +107,7 @@ export function InboxPage({ me, view, actions }: Props) {
     !sugg.length;
   const hasFlow =
     flowApprovals.length > 0 ||
-    [flow.qa, flow.late, flow.delegated, flow.collections].some(list =>
-      list.some(x => inView(x.project, view)),
-    );
+    [flow.qa, flow.late, flow.delegated].some(list => list.some(x => inView(x.project, view)));
   const verifySection = (
     <VerifySection cards={verify} todo={todo} view={view} writes={writes} actions={actions} />
   );

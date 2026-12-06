@@ -22,7 +22,7 @@ import { IntroSection } from './personal/intro-section';
 import { MyProjectsPane } from './personal/my-projects';
 import type { InviteResult } from '../types';
 
-type SettingsTab = 'look' | 'me' | 'delegation' | 'proj' | 'acct';
+type SettingsTab = 'look' | 'messages' | 'me' | 'delegation' | 'proj' | 'acct';
 const TAB_KEY = 'aigile-switch-set-tab';
 const ONLY_MINE_KEY = 'aigile-switch-only-mine';
 
@@ -33,6 +33,7 @@ const ICONS: Record<SettingsTab, ReactNode> = {
       <path d="M12 4v16M12 4a8 8 0 0 1 0 16" />
     </>
   ),
+  messages: <path d="M4 5h16v11H8l-4 3z" />,
   me: (
     <>
       <circle cx="12" cy="8" r="3.5" />
@@ -51,6 +52,7 @@ const ICONS: Record<SettingsTab, ReactNode> = {
 
 const tabNames = (): Array<[SettingsTab, string]> => [
   ['look', L('外觀', 'Appearance')],
+  ['messages', L('訊息', 'Messages')],
   ['me', L('個人資料', 'Profile')],
   ['delegation', L('代理同意', 'Delegate approvals')],
   ['proj', L('我的專案', 'My projects')],
@@ -81,6 +83,7 @@ export function PersonalSettingsModal({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const viewOnly =
     me.memberType === 'human' &&
     !!me.projects?.length &&
@@ -190,7 +193,22 @@ export function PersonalSettingsModal({
   }
 
   return (
-    <Modal title={t('個人設定')} size="set-modal" onClose={onClose}>
+    <Modal
+      title={t('個人設定')}
+      size="set-modal"
+      onClose={onClose}
+      onBody={el => {
+        bodyRef.current = el;
+      }}
+      onOpenAutoFocus={event => {
+        event.preventDefault();
+        (
+          bodyRef.current?.querySelector<HTMLElement>(
+            '.set-pane input:not([disabled]), .set-pane select:not([disabled]), .set-pane textarea:not([disabled]), .set-pane [role="switch"], .set-pane button:not([disabled])',
+          ) ?? bodyRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+        )?.focus();
+      }}
+    >
       <div className="set-tabs-wrap" data-testid="personal-settings-modal">
         <div
           className="set-tabs"
@@ -290,26 +308,28 @@ export function PersonalSettingsModal({
                     )}
                   </span>
                 </div>
-                <div className="switch-row">
-                  <div>
-                    <b>{L('只顯示與我相關的訊息', 'Only messages related to me')}</b>
-                    <span className="muted small">
-                      {L('包含我和我名下 AI 發出或收到的訊息', 'Messages sent or received by me and my AI')}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="switch"
-                    role="switch"
-                    id="set-mine"
-                    aria-checked={onlyMine}
-                    aria-label={L('只顯示與我相關的訊息', 'Only messages related to me')}
-                    onClick={toggleOnlyMine}
-                  >
-                    <span />
-                  </button>
-                </div>
               </>
+            )}
+            {tab === 'messages' && (
+              <div className="switch-row">
+                <div>
+                  <b>{L('只顯示與我相關的訊息', 'Only messages related to me')}</b>
+                  <span className="muted small">
+                    {L('包含我和我名下 AI 發出或收到的訊息', 'Messages sent or received by me and my AI')}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="switch"
+                  role="switch"
+                  id="set-mine"
+                  aria-checked={onlyMine}
+                  aria-label={L('只顯示與我相關的訊息', 'Only messages related to me')}
+                  onClick={toggleOnlyMine}
+                >
+                  <span />
+                </button>
+              </div>
             )}
             {tab === 'me' && (
               <>

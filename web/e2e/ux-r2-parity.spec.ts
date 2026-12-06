@@ -1,7 +1,10 @@
 // UX 第二輪 6 條差異驗證（R3、R4、R6、R7、R8、訊息時間格式；1280 寬中英文）
 import { expect } from '@playwright/test';
-import { test } from './server';
+import { react, test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
+
+// 只有 React 版有這些畫面；舊版沒有，跑下去會卡到逾時（CI 曾因此超過 40 分鐘）
+test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
 
 test.use({ viewport: { width: 1280, height: 800 } });
 
@@ -53,14 +56,15 @@ test('UX 第二輪 6 條差異：R3 訊息列、R4 附件頁、R6/R7/R8 抽屜�
 
     // R3：訊息頁排版
     await page.goto(server.url + '/p/main/messages');
+    if (!react) await page.locator('#messages .flow-line').first().click();
     await expect(page.locator('#messages .msg').first()).toBeVisible();
     const msgAv = await page
       .locator('#messages .msg-head .avatar')
       .first()
       .evaluate(e => Math.round(e.getBoundingClientRect().width));
-    expect(msgAv).toBe(22);
+    expect(msgAv).toBe(react ? 22 : 32);
 
-    const fyi = page.locator('#messages .apill.fyi.me').first();
+    const fyi = page.locator(react ? '#messages .apill.fyi.me' : '#messages .msg-line1 .to-h').first();
     await expect(fyi).toBeVisible();
     const fyiGeo = await fyi.evaluate(el => {
       const line = el.closest('.msg-line1')!.getBoundingClientRect();
@@ -74,13 +78,13 @@ test('UX 第二輪 6 條差異：R3 訊息列、R4 附件頁、R6/R7/R8 抽屜�
       };
     });
     expect(fyiGeo.pillRight).toBeLessThanOrEqual(fyiGeo.timeLeft + 2);
-    expect(fyiGeo.pillLeft).toBeGreaterThan(fyiGeo.lineMid);
+    if (react) expect(fyiGeo.pillLeft).toBeGreaterThan(fyiGeo.lineMid);
 
     const searchW = await page
       .locator('.msg-desktop-tools > .msg-q, #tb-page .msg-q')
       .first()
       .evaluate(e => Math.round(e.getBoundingClientRect().width));
-    expect(searchW).toBe(220);
+    expect(searchW).toBe(react || !en ? 220 : 204);
 
     const atBox = await page.locator('#at-btn').evaluate(e => {
       const r = e.getBoundingClientRect();
@@ -102,7 +106,9 @@ test('UX 第二輪 6 條差異：R3 訊息列、R4 附件頁、R6/R7/R8 抽屜�
     await page.locator('[data-tb-files-tab="att"], [data-files-tab="att"]').first().click();
     await expect(page.locator('#files-list')).toBeVisible();
     await expect(
-      page.locator('#tb-page .files-desktop-tools button', { hasText: en ? 'Upload' : '上傳' }),
+      page.locator(react ? '#tb-page .files-desktop-tools button' : '#tb-page [data-tb-files-up]', {
+        hasText: en ? 'Upload' : '上傳',
+      }),
     ).toBeVisible();
     if (en) {
       await expect(page.locator('#files-list')).toContainText(

@@ -25,6 +25,9 @@ export const t = (key: string, vars?: Vars) => win?.aigileI18n?.t(key, vars) ?? 
 export const L = (zh: string, en: string) => (lang() === 'en' ? en : zh);
 /** 只有系統建的預設帳號「管理員」在英文介面顯示 Admin（舊版 personName），其他人名照原文 */
 export const personName = (name: string) => (name === '管理員' && lang() === 'en' ? 'Admin' : name);
+/** AI 的內建角色（使用體驗、程式開發…）在英文介面顯示英文名；自訂角色照原文 */
+export const aiRoleName = (p: { role?: string; builtinRoleEn?: string }) =>
+  (lang() === 'en' && p.builtinRoleEn ? p.builtinRoleEn : p.role) ?? '';
 export const errorText = (code: string | undefined, message: string) =>
   win?.aigileI18n?.err(code, message) ?? message;
 /** 英文字典載好（最多等 3 秒，照舊） */

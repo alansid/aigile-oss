@@ -204,7 +204,7 @@ export function SettingsRepositoriesSection({
                   dragId.current = null;
                 }}
               >
-                <span aria-hidden="true">\u2630</span>
+                <span aria-hidden="true">{'☰'}</span>
               </button>
               <label className="field repo-name">
                 <span>{L('名稱', 'Name')}</span>
@@ -309,7 +309,7 @@ export function SettingsRepositoriesSection({
           );
         })}
       </div>
-      <div className="stack">
+      <div className="stack save-sticky">
         <button
           type="button"
           className="btn add repo-add"

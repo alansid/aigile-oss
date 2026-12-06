@@ -132,6 +132,11 @@ try {
 
   // 7 只有主人能停
   const other = await ok(owner.token, '/api/my-ais', 'POST', { projects: [project.id], roleKey: 'PG', role: '程式開發', name: '小寫', duties: 't', style: 't', autonomy: 't', mustConfirm: 't', handoff: 't' });
+  await ok(owner.token, `/api/my-ais/${other.participantId}/force-stop`, 'POST', {});
+  await ok(owner.token, `/api/my-ais/${id}/force-stop`, 'POST', {});
+  await ok(owner.token, `/api/my-ais/${id}/resume`, 'POST', {});
+  assert.equal(JSON.parse(get('SELECT value FROM app_settings WHERE key = ?', 'forcestop:' + id).value).on, false, '恢復一隻');
+  assert.equal(JSON.parse(get('SELECT value FROM app_settings WHERE key = ?', 'forcestop:' + other.participantId).value).on, true, '另一隻保持停止');
   assert.equal((await call(other.token, `/api/my-ais/${id}/force-stop`, 'POST', {})).status, 403, 'AI 不能停別的 AI');
   const stranger = await ok(null, '/api/join', 'POST', { name: 'SeparateOwner', role: 'PO' });
   assert.equal((await call(stranger.token, `/api/my-ais/${id}/force-stop`, 'POST', {})).status, 403, '另一位人類也不能停止別人的 AI');

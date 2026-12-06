@@ -12,6 +12,7 @@ test('new project validates and persists repository details, and custom board co
   const form = page.locator('#np-form');
   const submit = page.locator('#np-form button[type=submit], button[form=np-form]');
   await form.locator('[name=name]').fill('Board QA project');
+  await form.locator('details.np-adv > summary').click();
   await form.locator('[name=slug], #np-slug').fill('board-qa');
   await form.locator('[name=url]').fill('example.test/repo');
   await submit.click();
@@ -61,9 +62,11 @@ test('workspace templates save visibility and board columns and apply them to ne
   await open();
   const form = page.locator('#np-form');
   const dialog = page.getByRole('dialog');
+  await form.locator('details.np-adv > summary').click();
   await form.locator('[data-template-name]').fill('Private review');
-  await form.locator('[data-template-visibility]').selectOption('private');
-  await form.locator('details summary').click();
+  await form.getByTestId('np-visibility').click();
+  await page.locator('.ui-sel-pop .ui-sel-opt[data-value="private"]').click();
+  await form.locator('details:not(.np-adv) > summary').click();
   await form.locator('[data-template-add]').click();
   const column = form.locator('[data-template-rows] [data-column-row]').last();
   await column.locator('[name=columnName]').fill('Release review');
@@ -73,8 +76,10 @@ test('workspace templates save visibility and board columns and apply them to ne
 
   await dialog.locator('.modal-x').click();
   await open();
-  await form.locator('[data-template]').selectOption(template.id);
-  await expect(form.locator('[data-template-visibility]')).toHaveValue('private');
+  await form.getByTestId('np-template').click();
+  await page.locator(`.ui-sel-pop .ui-sel-opt[data-value="${template.id}"]`).click();
+  await form.locator('details.np-adv > summary').click();
+  await expect(form.getByTestId('np-visibility')).toHaveAttribute('data-value', 'private');
   await form.locator('[name=name]').fill('Template project');
   await form.locator('[name=slug], #np-slug').fill('template-project');
   await page.locator('#np-form button[type=submit], button[form=np-form]').click();

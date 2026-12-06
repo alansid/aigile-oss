@@ -1,5 +1,5 @@
-// 畫面測試（UX 文字 v1.2）：審查者要多不一樣（三段）＋模型
-// A. 專案 ⚙ › 審查：「審查者要多不一樣」三個單選卡片（預設不限）＋底下小字；不限時「現在符合的審查者」照舊列（AI · 工具 · 模型，不明標黃）
+// 畫面測試（UX 文字 v1.2）：審查者要跟作者不同（三段）＋模型
+// A. 專案 ⚙ › 審查：「審查者要跟作者不同」三個單選卡片（預設不限）＋底下小字；不限時「現在符合的審查者」照舊列（AI · 工具 · 模型，不明標黃）
 //    不同模型／不同家：選一位 AI 當作者，看誰可以審；不符合的劃掉寫原因（同一個模型／同一家），模型不明寫「模型不明，當作不一樣」，人一律可以；儲存寫紀錄
 // B. 卡片審查欄：審查者那行帶「AI · 工具 · 模型」，下面灰字說明規則有沒有符合；模型不明時寫「這隻 AI 沒回報模型，當作跟作者不一樣。」；不限時不寫這行
 //    歷次紀錄每列帶當時的「工具 · 模型」
@@ -62,7 +62,7 @@ try {
   for (const [w, h, tag] of sizes) {
     await size(w, h);
     await openSettings();
-    assert.equal(await rowText('要多不一樣'), '要多不一樣 不限 不是作者就好（預設） 不同模型 同一家也可以，新舊版本算不同 不同家 例如 Claude 寫、Codex 審', `A ${tag} 三段文字照 UX v2`);
+    assert.equal(await rowText('審查者要跟作者不同'), '審查者要跟作者不同 不限 不是作者就好（預設） 不同模型 同一家也可以，新舊版本算不同 不同家 例如 Claude 寫、Codex 審', `A ${tag} 三段文字照 UX v2`);
     assert.deepEqual(await js("[...document.querySelectorAll('[data-rv-set=\"differ\"]')].map(b => b.getAttribute('role') + ':' + b.getAttribute('aria-checked'))"), ['radio:true', 'radio:false', 'radio:false'], `A ${tag} 單選、預設不限`);
     assert.equal(await js("document.querySelectorAll('[data-rv-author]').length"), 0, `A ${tag} 不限時不用選作者`);
     await click('[data-rv-eligible-fold] summary');
@@ -174,8 +174,8 @@ try {
   await openSettings();
   await enReady();
   await sleep(400);
-  assert.equal(await rowText('How different'), 'How different Any Anyone but the author (default) Different model Same vendor OK; versions count as different Different vendor e.g. Claude writes, Codex reviews', 'F 三段的英文');
-  assert.ok(await js("document.querySelector('[data-rv-set=\"notOwner\"]')?.getAttribute('role') === 'switch'"), 'F 作者的主人英文是開關');
+  assert.equal(await rowText('Reviewer must differ from the author'), 'Reviewer must differ from the author Any Anyone but the author (default) Different model Same vendor OK; versions count as different Different vendor e.g. Claude writes, Codex reviews', 'F 三段的英文');
+  assert.ok(await js("document.querySelector('[data-rv-set=\"notOwner\"]')?.getAttribute('role') === 'switch'"), 'F 作者的負責人英文是開關');
   await click('[data-rv-eligible-fold] summary');
   await until(() => js("!!document.querySelector('[data-rv-author]')"), 3000, 'F 展開作者選單');
   await js(`(() => { const s = document.querySelector('[data-rv-author]'); s.value = ${JSON.stringify(pg.participantId)}; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
@@ -205,7 +205,7 @@ try {
   assert.match(ec.text, new RegExp(`Tool · model: Codex · ${GPT.replace(/\./g, '\\.')} \\(reported at \\d+/\\d+ \\d+:\\d+ when reviewing\\)`), 'F 工具・模型（英文）：' + ec.text);
   assert.ok(ea.text.includes("Tool · model: Antigravity · Model unknown This AI hasn't reported a model yet. It will once its setup is updated."), 'F 模型不明（英文）：' + ea.text);
 
-  console.log('review-model-ui-test：全部通過（團隊頁 AI 詳情工具・模型、英文、審查者要多不一樣三段、選作者看誰可以審（劃掉寫原因）、AI · 工具 · 模型、卡片規則說明與模型不明、歷次紀錄帶工具與模型、1280／375 不橫向捲動）');
+  console.log('review-model-ui-test：全部通過（團隊頁 AI 詳情工具・模型、英文、審查者要跟作者不同三段、選作者看誰可以審（劃掉寫原因）、AI · 工具 · 模型、卡片規則說明與模型不明、歷次紀錄帶工具與模型、1280／375 不橫向捲動）');
 } finally {
   await kit.stop();
 }

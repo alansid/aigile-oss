@@ -29,6 +29,10 @@ interface MessageHit {
 interface SearchResults {
   cards: CardHit[];
   messages: MessageHit[];
+  cardTotal?: number;
+  cardsMore?: boolean;
+  messagesMore?: boolean;
+  nextBefore?: string | null;
 }
 
 function hitIndex(text: string, query: string) {
@@ -64,25 +68,50 @@ function snippet(text: string, query: string): ReactNode {
 function SearchSection({
   label,
   count,
+  total,
+  more,
+  loading,
+  onMore,
   children,
   error,
 }: {
   label: string;
   count: number;
+  total?: number;
+  more?: boolean;
+  loading?: boolean;
+  onMore?: () => void;
   children: ReactNode;
   error?: string;
 }) {
   return (
     <section className="sr-sec" aria-label={label}>
       <h3>
-        {label} <span className="muted small">{count}</span>
+        {label}{' '}
+        <span className="muted small">
+          {total !== undefined && total > count ? `${count} / ${total}` : count}
+          {total === undefined && more ? '+' : ''}
+        </span>
       </h3>
       {error ? (
         <p className="error" role="alert">
           {error}
         </p>
       ) : count ? (
-        children
+        <>
+          {children}
+          {more && onMore && (
+            <button
+              type="button"
+              className="link small sr-more"
+              data-sr-more
+              disabled={loading}
+              onClick={onMore}
+            >
+              {loading ? L('載入中…', 'Loading…') : L('載入更多', 'Load more')}
+            </button>
+          )}
+        </>
       ) : (
         <p className="muted small">{L('沒有符合的。', 'No matches.')}</p>
       )}
@@ -107,14 +136,13 @@ export function SiteSearch({
   desktop?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-  const toolbarInput = useRef<HTMLInputElement>(null);
   const toolbarButton = useRef<HTMLButtonElement>(null);
   const [text, setText] = useState('');
   const [results, setResults] = useState<SearchResults | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [searched, setSearched] = useState('');
+  const [moreBusy, setMoreBusy] = useState<'cards' | 'messages' | null>(null);
   const request = useRef(0);
   const participants = useParticipants();
   const people = participants.data ?? [];
@@ -155,6 +183,42 @@ export function SiteSearch({
     },
     [hasProject, project],
   );
+
+  // 載入更多：接著上一次的搜尋往下抓一頁（不另算搜尋次數），接在目前結果後面
+  async function loadMore(kind: 'cards' | 'messages') {
+    if (!results || moreBusy) return;
+    const params = new URLSearchParams({ q: searched, only: kind });
+    if (/^\d+$/.test(searched) && hasProject) params.set('project', project);
+    if (kind === 'cards') params.set('cardOffset', String(results.cards.length));
+    else if (results.nextBefore) params.set('before', results.nextBefore);
+    const id = request.current;
+    setMoreBusy(kind);
+    try {
+      const page = await api<SearchResults>(`/api/search?${params}`);
+      if (request.current !== id) return;
+      setResults(prev =>
+        prev
+          ? kind === 'cards'
+            ? {
+                ...prev,
+                cards: [...prev.cards, ...page.cards],
+                cardsMore: page.cardsMore,
+                cardTotal: page.cardTotal,
+              }
+            : {
+                ...prev,
+                messages: [...prev.messages, ...page.messages],
+                messagesMore: page.messagesMore,
+                nextBefore: page.nextBefore,
+              }
+          : prev,
+      );
+    } catch (err) {
+      if (request.current === id) setError((err as Error).message);
+    } finally {
+      setMoreBusy(null);
+    }
+  }
 
   useEffect(() => {
     const onOpen = (e: Event) => {
@@ -210,52 +274,17 @@ export function SiteSearch({
   return (
     <>
       {desktop ? (
-        <form
-          className={expanded ? 'tb-search open' : 'tb-search'}
-          data-search-form
-          role="search"
-          onSubmit={search}
-          onKeyDown={event => {
-            if (event.key !== 'Escape' || !expanded) return;
-            event.preventDefault();
-            setExpanded(false);
-            requestAnimationFrame(() => toolbarButton.current?.focus());
-          }}
+        <button
+          ref={toolbarButton}
+          type="button"
+          className="tb-ico-btn tb-search-toggle"
+          data-search-open
+          data-tb-search-toggle
+          aria-label={title}
+          onClick={() => setOpen(true)}
         >
-          <button
-            ref={toolbarButton}
-            type="button"
-            className="tb-ico-btn tb-search-toggle"
-            data-search-open
-            data-tb-search-toggle
-            aria-label={title}
-            hidden={expanded}
-            aria-expanded={expanded}
-            onClick={() => {
-              setExpanded(true);
-              requestAnimationFrame(() => {
-                toolbarInput.current?.focus();
-                toolbarInput.current?.select();
-              });
-            }}
-          >
-            {searchIcon}
-          </button>
-          <span className="tb-search-box" hidden={!expanded}>
-            <span className="tb-search-ico">{searchIcon}</span>
-            <input
-              ref={toolbarInput}
-              type="search"
-              name="q"
-              maxLength={50}
-              enterKeyHint="search"
-              placeholder={fieldLabel}
-              aria-label={fieldLabel}
-              value={text}
-              onChange={event => setText(event.target.value)}
-            />
-          </span>
-        </form>
+          {searchIcon}
+        </button>
       ) : (
         <button
           ref={toolbarButton}
@@ -286,7 +315,15 @@ export function SiteSearch({
             {busy && <p className="muted">{L('搜尋中…', 'Searching…')}</p>}
             {!busy && searched && (
               <>
-                <SearchSection label={L('卡片', 'Cards')} count={results?.cards.length ?? 0} error={error}>
+                <SearchSection
+                  label={L('卡片', 'Cards')}
+                  count={results?.cards.length ?? 0}
+                  total={results?.cardTotal}
+                  more={results?.cardsMore}
+                  loading={moreBusy === 'cards'}
+                  onMore={() => void loadMore('cards')}
+                  error={error}
+                >
                   {results?.cards.map(item => (
                     <button
                       key={item.cardId}
@@ -317,6 +354,9 @@ export function SiteSearch({
                 <SearchSection
                   label={L('訊息', 'Messages')}
                   count={results?.messages.length ?? 0}
+                  more={results?.messagesMore}
+                  loading={moreBusy === 'messages'}
+                  onMore={() => void loadMore('messages')}
                   error={error}
                 >
                   {results?.messages.map(item => (

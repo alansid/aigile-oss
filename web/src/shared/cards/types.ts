@@ -57,7 +57,8 @@ export interface CardFlowSummary {
   waits?: ParticipantRef[];
   doers?: ParticipantRef[];
   urgent?: { by?: string; reason?: string; flowName?: string } | null;
-  collection?: { count: number; limit?: number | null; expectedAt?: string | null } | null;
+  pickParent?: boolean;
+  parentOptions?: { title?: string; titleIncludes?: string; type?: string; flowId?: string };
   owner?: ParticipantRef | null;
   doneBy?: ParticipantRef | null;
   doneAt?: string | null;

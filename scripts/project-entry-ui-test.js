@@ -1,5 +1,5 @@
 // 專案設定入口好找：從專案頁就能改名、管成員、設程式庫
-// - 專案卡的 ⚙「專案設定」列出各設定（含要先問的事）。管理員與該專案負責人可編輯，成員可檢視。
+// - 專案卡的 ⚙「專案設定」列出各設定（含核准規則）。管理員與該專案負責人可編輯，成員可檢視。
 // - ⇅ 切換清單最下面「＋ 新增專案」「管理專案…」（只有管理員）
 // - 頭像選單：「⚙️ 管理員設定」「📁 專案管理」（只有管理員；專案管理＝管理員設定 › 專案）、「👥 成員管理」；兩頁頂端互相連過去，麵包屑跟著換名字
 // - 手機：總覽與選單有「＋ 新增專案」（只有管理員）
@@ -39,7 +39,7 @@ try {
   // 1. 管理員：齒輪到可編輯的專案設定。
   await login(liu.token, '/p/main/messages');
   await openGear();
-  assert.deepEqual(await menuItems(), settingsSections, '管理員看見含「要先問的事」的設定入口');
+  assert.deepEqual(await menuItems(), settingsSections, '管理員看見含「核准規則」的設定入口');
   assert.equal(await settingsReadOnly(), false, '管理員可編輯');
   assert.match(await text('.project-settings-header h1'), /專案設定/);
   // 成員與本專案角色 → 成員管理、選好預設專案

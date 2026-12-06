@@ -47,6 +47,17 @@ test('專案設定流程編輯器可開啟', async ({ page, server }) => {
   await expect(editBtn).toBeVisible();
   await editBtn.click();
   await expect(page.locator('.modal')).toBeVisible();
+  if (react) {
+    const editor = page.getByTestId('workflow-editor-modal');
+    await expect(editor).toContainText('選擇 AI 自己判斷時，AI 依卡片需求決定如何處理。');
+    await expect(
+      editor.locator('.workflow-flow-list').getByRole('button', { name: '＋ 新增流程' }),
+    ).toBeVisible();
+    const width = await page
+      .locator('.workflow-editor-modal')
+      .evaluate(el => el.getBoundingClientRect().width);
+    expect(width).toBeLessThanOrEqual(960);
+  }
 });
 
 test.describe('流程設定並排截圖', () => {

@@ -3,7 +3,7 @@ import { L, t } from '../../../../shared/i18n';
 import { useWork } from '../../work/context';
 import { setWorkState } from '../../work/store';
 import { toast } from '../../../../shared/ui/toast';
-import { CardId, CollectionProgress, FamilyBadge, TypeTag, WhoLine } from './card-bits';
+import { CardId, FamilyBadge, TypeTag, WhoLine } from './card-bits';
 import { DoneCheck, useVerifyRules } from './done-bar';
 import { useBoardWrites } from '../../work/writes';
 
@@ -95,11 +95,6 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
         <FamilyBadge card={card} />
       </div>
       <b className="ctile-title">{title(card)}</b>
-      {flow?.collection && (
-        <div className="small ctile-collection">
-          <CollectionProgress value={flow.collection} />
-        </div>
-      )}
       {flow?.urgent && (
         <div className="small urgency-summary">
           <b>{flow.stepName || flow.urgent.flowName}</b>

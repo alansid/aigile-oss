@@ -128,6 +128,13 @@ try {
   const ob2 = (await call(boss.token, `/api/my-ais/${ai2.participantId}/onboarding`, 'POST', { token: tok2 })).body.text;
   assert.ok(ob2.includes(`代號（--agent）：${AG2}（平台給的，不會跟別的 AI 重複`) && !/撞了改用/.test(ob2), '接入設定寫平台給的代號，不再叫 AI 自己改');
 
+  // 同一人兩隻 AI 各自停止與恢復；恢復第一隻不能改變第二隻的停止狀態。
+  for (const id of [ai.participantId, ai2.participantId]) assert.equal((await call(boss.token, `/api/my-ais/${id}/force-stop`, 'POST', {})).status, 200);
+  assert.equal((await call(boss.token, `/api/my-ais/${ai.participantId}/resume`, 'POST', {})).status, 200);
+  const stopped = JSON.parse((await db.get('SELECT value FROM app_settings WHERE key = ?', 'forcestop:' + ai2.participantId)).value);
+  assert.equal(stopped.on, true, '恢復第一隻不改變第二隻');
+  assert.equal((await call(boss.token, `/api/my-ais/${ai2.participantId}/resume`, 'POST', {})).status, 200);
+
   // 端點：只給 AI；內容就是標準 watcher.env 與兩個檔的雜湊
   assert.equal((await call(boss.token, '/api/me/watcher-env')).status, 403, '人類拿不到');
   const cfg = (await call(tok, '/api/me/watcher-env')).body;
@@ -169,6 +176,30 @@ try {
   assert.match(r.out, /補上 .*BELL_FILE/); assert.match(r.out, /watcher\.mjs 已更新/, '舊版 watcher 換新');
   assert.match(r.out, new RegExp(`watcher（程序 ${process.pid}）換成新程式／新設定`), '通知執行中的 watcher 換新');
   assert.match(fs.readFileSync(path.join(b, '.aigile', AG, 'watcher.reload'), 'utf8'), /^\d+$/, '寫入換新通知檔');
+
+  // 舊版所有鍵都存在但仍指向共用路徑時，也要拆回各代號；不能碰另一隻的檔案。
+  const shared = work(); putToken(shared);
+  const otherDir = path.join(shared, '.aigile', AG2); fs.mkdirSync(otherDir, { recursive: true });
+  const otherBell = path.join(otherDir, 'bell.json'); fs.writeFileSync(otherBell, 'other agent');
+  const sharedEnv = cfg.env.replace(`BELL_FILE=.aigile/${AG}/bell.json`, 'BELL_FILE=.aigile/watcher/bell.json')
+    .replace(`PID_FILE=.aigile/${AG}/watcher.pid`, 'PID_FILE=.aigile/watcher/watcher.pid');
+  fs.writeFileSync(path.join(shared, `.aigile/${AG}/watcher.env`), sharedEnv + '\n');
+  r = await setup(shared);
+  assert.equal(r.code, 0, r.out);
+  env = envOf(shared);
+  assert.equal(env.BELL_FILE, `.aigile/${AG}/bell.json`);
+  assert.equal(env.PID_FILE, `.aigile/${AG}/watcher.pid`);
+  assert.equal(fs.readFileSync(otherBell, 'utf8'), 'other agent');
+  r = await setup(shared);
+  assert.match(r.out, /watcher\.env 完整/, '拆分後再次執行不重寫');
+  for (const tool of ['codex', 'antigravity']) {
+    const d = work(); putToken(d);
+    const oldCommand = `node .aigile/watcher/aigile-${tool}.mjs --agent ${AG2} --mode keep`;
+    fs.writeFileSync(path.join(d, `.aigile/${AG}/watcher.env`), cfg.env.replace('WAKE_CMD=echo WAKE', `WAKE_CMD=${oldCommand}`) + '\n');
+    r = await run(d, pub('aigile-setup.mjs'), ['--agent', AG, '--base', BASE, '--tool', tool]);
+    assert.equal(r.code, 0, r.out);
+    assert.equal(envOf(d).WAKE_CMD, `node .aigile/watcher/aigile-${tool}.mjs --agent ${AG} --mode keep`, '內建喚醒命令不沿用其他 AI 代號');
+  }
 
   // 3) Token 失效：停在 Token 那步，最後一行說怎麼辦
   const c = work(); fs.mkdirSync(path.join(c, `.aigile/${AG}`), { recursive: true }); fs.writeFileSync(path.join(c, `.aigile/${AG}/.token`), 'tok_bad');

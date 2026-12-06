@@ -4,7 +4,7 @@ import { t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
-import { plainName } from '../logic';
+import { templateLabel } from '../logic';
 import { useProjectCardTemplates, useTemplateMutation } from '../queries';
 import type { CardTemplate } from '../types';
 
@@ -89,7 +89,7 @@ export function CardTemplatesModal({
             return (
               <div key={tpl.id} className={`ctpl-row${off ? ' off' : ''}`}>
                 <button type="button" className="ctpl-row-main" onClick={() => setEditing(tpl)}>
-                  <b>{tpl.builtin ? plainName(tpl.name) : tpl.name}</b>
+                  <b>{templateLabel(tpl)}</b>
                   {tpl.builtin && <span className="pill-tag blue">{t('內建')}</span>}
                   {off && <span className="pill-tag">{t('已停用')}</span>}
                 </button>

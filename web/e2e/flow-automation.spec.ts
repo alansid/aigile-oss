@@ -3,6 +3,9 @@ import { expect } from '@playwright/test';
 import { test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
 
+// 只有 React 版有這些畫面；舊版沒有，跑下去會卡到逾時（CI 曾因此超過 40 分鐘）
+test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
+
 const KEY = 'abcSECRETkey_0123456789';
 const MASKED = 'discord.com/api/webhooks/1234…/••••';
 

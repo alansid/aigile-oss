@@ -835,7 +835,7 @@ export function MessagesPage({
                       ) : null}
                       {shown.map(m => renderMsg(m, blk.cardId))}
                       <button type="button" className="btn small cg-reply" onClick={() => setReplyTo(last)}>
-                        {L('回覆這張卡…', 'Reply to this card…')}
+                        {L('接著這張卡討論…', 'Continue this card’s thread…')}
                       </button>
                     </section>
                   </Fragment>

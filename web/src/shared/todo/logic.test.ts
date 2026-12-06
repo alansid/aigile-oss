@@ -26,7 +26,7 @@ const input = (patch: Partial<TodoInput>): TodoInput => ({
   joins: [],
   skillReviews: [],
   reviews: [],
-  flow: { qa: [], late: [], collections: [], delegated: [] },
+  flow: { qa: [], late: [], delegated: [] },
   projectCodes: ['AA'],
   projects: [{ id: 'p1', name: '平台' }],
   answered: new Set(),

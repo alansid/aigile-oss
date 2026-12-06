@@ -120,7 +120,6 @@ export interface FlowTodoItem {
 export interface FlowTodo {
   qa: FlowTodoItem[];
   late: FlowTodoItem[];
-  collections: FlowTodoItem[];
   delegated: FlowTodoItem[];
 }
 

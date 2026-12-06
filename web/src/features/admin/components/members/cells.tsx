@@ -48,7 +48,7 @@ export function RoleCell(
   if (!perm.canEdit(pj))
     return (
       <span className={`pm-role-tag${value ? '' : ' empty'}`} data-nt={value ? '' : undefined}>
-        {value || L('未設定', 'Unset')}
+        {value || L('未設定角色', 'No role set')}
       </span>
     );
   const changed = value !== (perm.base(p).roles.get(pj) || '');
@@ -59,7 +59,7 @@ export function RoleCell(
   return (
     <Select
       label={L(`${p.name} 在${name}的角色`, `${p.name}'s role in ${name}`)}
-      className={changed ? 'chg' : undefined}
+      className={[changed && 'chg', !value && 'pm-role-empty'].filter(Boolean).join(' ') || undefined}
       value={value}
       options={options}
       onChange={onRole}
@@ -105,7 +105,7 @@ export function RoCell(
       }
       onClick={() => onToggle(!ro)}
     >
-      {ro ? L('唯讀', 'View-only') : L('設唯讀', 'Set view-only')}
+      {ro ? L('唯讀', 'View-only') : L('改成唯讀', 'Make view-only')}
     </button>
   );
 }

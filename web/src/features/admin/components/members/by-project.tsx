@@ -197,8 +197,7 @@ function MemberRow(props: Props & { person: AdminParticipant; q: string }) {
           onToggle={on => props.toggleReadOnly(p, pj, on)}
         />
         {(p.shortCode || p.memberType === 'ai') && (
-          <span className="pm-sub">
-            {' · '}
+          <span className="pm-sub pm-sub-line">
             {p.shortCode && (
               <>
                 #<Marked text={p.shortCode} q={q} />

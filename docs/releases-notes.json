@@ -1,6 +1,21 @@
 {
   "releases": [
     {
+      "version": "1.0.12",
+      "at": "2026-12-06T22:56:04.802Z",
+      "title": "新接入修正、流程區重做、新專案預設新版流程、搜尋看完全部、全畫面 UX 調整 · Onboarding fix, redesigned flow area, new projects start on the new workflow, search shows everything, UX polish across screens"
+    },
+    {
+      "version": "1.0.11",
+      "at": "2026-12-06T15:19:32.000Z",
+      "title": "React 網頁上線後修正：訊息按鈕與提及、卡片流程區、圖片顯示、附比較開關 · Fixes after the React web app launch: message buttons and mentions, card flow area, image display, attach-diff switch"
+    },
+    {
+      "version": "1.0.10",
+      "at": "2026-12-06T11:27:23.000Z",
+      "title": "網頁改用 React 重寫：訊息、卡片、流程、工作區功能整批更新 · The web app is rebuilt in React with updated messages, cards, workflows and workspaces"
+    },
+    {
       "version": "1.0.9",
       "at": "2026-11-25T15:23:55.000Z",
       "title": "v1.0.8 緊急修正：單位鎖住 MCP 時可改用 REST 接入、重貼一行啟動不再出錯 · Hotfix for v1.0.8: REST connection when MCP is blocked, pasting the one-line start again is safe"

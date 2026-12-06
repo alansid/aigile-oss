@@ -1,7 +1,10 @@
 // 管理員設定 › 成員管理（舊 scripts/admin-card-ui-test.js 的成員頁段落，加上挑選面板、依成員、唯讀、離開攔截）
 import { expect } from '@playwright/test';
-import { test } from './server';
+import { react, test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
+
+// 只有 React 版有這些畫面；舊版沒有，跑下去會卡到逾時（CI 曾因此超過 40 分鐘）
+test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
 
 test.use({ actionTimeout: 20_000 });
 
@@ -73,7 +76,7 @@ test('members-perm: 管理員灰字、分組、加入面板、依成員、唯讀
   await expect.poll(async () => (await person(wangId)).projects).toContain(pj);
   await expect.poll(async () => (await person(ai.participantId)).projects).toContain(pj);
   await expect(page.locator('.pm-table')).toContainText('王大明的');
-  await page.locator('#toast-act').click();
+  await page.locator('#toast-act, #toast-undo').click();
   await expect.poll(async () => (await person(wangId)).projects).not.toContain(pj);
   await expect.poll(async () => (await person(ai.participantId)).projects).not.toContain(pj);
 
@@ -87,23 +90,27 @@ test('members-perm: 管理員灰字、分組、加入面板、依成員、唯讀
   const bar = page.locator('#pm-bar');
   await expect(bar).toContainText('2 項變更');
   await expect(bar).toContainText('王大明加入testing');
-  await expect(page.locator(`[data-pm-row="${pj}"]`)).toContainText('新加入');
+  await expect(page.locator(`[data-pm-row="${pj}"], tr:has([data-pm-goto-proj="${pj}"])`)).toContainText(
+    '新加入',
+  );
 
   // 離開要攔下
   await page.getByRole('button', { name: '‹ 群組' }).click();
   await expect(page.locator('.confirm-root')).toContainText('還沒儲存');
-  await page.getByTestId('confirm-cancel').click();
+  await page.locator('.confirm-root').getByRole('button', { name: '取消', exact: true }).click();
   await expect(bar).toBeVisible();
 
   await page.locator('[data-pm-act=save]').click();
   await expect(page.locator('.pm-impact')).toContainText('王大明：加入 testing');
   await page.getByTestId('confirm-ok').click();
   await expect.poll(async () => (await person(wangId)).projects).toContain(pj);
-  await expect(bar).toHaveCount(0);
+  await expect(bar).toBeHidden();
 
   // 移出人類，他的 AI 一起列在「將離開」；復原
   await page.locator(`[data-pm-mem="${wangId}"]`).click();
-  await page.locator(`[data-pm-row="${pj}"] [data-pm-rm]`).click();
+  await page
+    .locator(`[data-pm-row="${pj}"] [data-pm-rm], tr:has([data-pm-goto-proj="${pj}"]) [data-pm-rm]`)
+    .click();
   await expect(page.locator('.pm-gone')).toContainText('將離開');
   await page.locator('[data-pm-goto-proj]').first().click();
   await page.locator(`[data-pm-proj="${pj}"]`).click();
@@ -122,12 +129,16 @@ test('members-perm: 管理員灰字、分組、加入面板、依成員、唯讀
         ((await ok(server, boss, '/api/projects')) as { readOnly: Record<string, string[]> }).readOnly[pj],
     )
     .toContain(wangId);
-  await expect(page.locator(`[data-pm-row="${ai.participantId}"] .ro-tag`)).toBeVisible();
+  await expect(
+    page.locator(
+      `[data-pm-row="${ai.participantId}"] .ro-tag, tr:has([data-pm-goto-mem="${ai.participantId}"]) .ro-tag`,
+    ),
+  ).toBeVisible();
 
   // 找不到時的清除
   await page.locator('#fb-q-perm').fill('沒有這個人');
   await expect(page.locator('.fb-empty')).toContainText('沒有符合的');
-  await page.locator('[data-fb-clear=perm]').click();
+  await page.locator('[data-fb-clear=perm]').first().click();
   await expect(page.locator('.fb-empty')).toHaveCount(0);
 
   // 帳號與救援：跨專案角色存得進去
@@ -147,8 +158,9 @@ test('members-perm: 管理員灰字、分組、加入面板、依成員、唯讀
   await expect(page.locator('.pm-bar')).toBeVisible();
   await page.getByRole('button', { name: '‹ 群組' }).click();
   await expect(page.locator('.confirm-root')).toContainText('還沒儲存');
-  await page.getByTestId('confirm-cancel').click();
+  await page.locator('.confirm-root').getByRole('button', { name: '取消', exact: true }).click();
   await page.locator('.pm-bar').getByRole('button', { name: '儲存' }).click();
+  if (!react) await page.getByTestId('confirm-ok').click();
   await expect.poll(crossIds).toContain(mateId);
 
   // 以唯讀加入

@@ -64,11 +64,16 @@ try {
   await call(boss.token, `/api/participants/${chen.participant.participantId}/projects`, 'PUT', { projects: ['預設專案'] });
   for (let i = 1; i <= 25; i++) await call(boss.token, '/api/cards', 'POST', { requestId: 'k' + i, project: '預設專案', title: `草莓任務 ${i}` });
   for (let i = 1; i <= 25; i++) await msg(boss.token, '預設專案', `草莓訊息 ${i}`);
-  // 網頁合併搜尋：卡片＋訊息各最多 20 筆，算 1 次
+  // 網頁合併搜尋：一頁各 20 筆、回卡片真正總數；載入更多接著抓到全部（沒有 20 筆上限），第一次才算 1 次
   r = await call(chen.token, `/api/search?q=${q('草莓')}`);
-  assert.equal(r.status, 200); assert.ok(r.body.cards.length <= 20 && r.body.cards.length > 0, `卡片最多 20 筆（${r.body.cards.length}）`);
-  assert.ok(r.body.messages.length <= 20 && r.body.messages.length > 0, `訊息最多 20 筆（${r.body.messages.length}）`);
-  assert.ok((await call(chen.token, `/api/cards?q=${q('草莓')}&limit=100`)).body.items.length <= 20, '直接查卡片也最多 20 筆');
+  assert.equal(r.status, 200); assert.equal(r.body.cards.length, 20, '卡片第一頁 20 筆'); assert.equal(r.body.cardTotal, 25, '卡片總數 25'); assert.equal(r.body.cardsMore, true);
+  assert.equal(r.body.messages.length, 20, '訊息第一頁 20 筆'); assert.equal(r.body.messagesMore, true); assert.ok(r.body.nextBefore, '有下一頁起點');
+  const more = await call(chen.token, `/api/search?q=${q('草莓')}&only=messages&before=${r.body.nextBefore}`);
+  assert.equal(more.status, 200); assert.equal(more.body.cards.length, 0, 'only=messages 不回卡片');
+  assert.equal(new Set([...r.body.messages, ...more.body.messages].map(m => m.messageId)).size, 25, '訊息兩頁加起來 25 則、沒重複沒漏'); assert.equal(more.body.messagesMore, false, '看完了');
+  const moreCards = await call(chen.token, `/api/search?q=${q('草莓')}&only=cards&cardOffset=20`);
+  assert.equal(moreCards.body.cards.length, 5, '卡片第二頁剩 5 張'); assert.equal(moreCards.body.cardsMore, false);
+  assert.equal((await call(chen.token, `/api/cards?q=${q('草莓')}&limit=100`)).body.items.length, 25, '直接查卡片也不再卡 20 筆');
   assert.equal((await call(chen.token, `/api/cards?q=${q('草')}`)).status, 400, '卡片搜尋至少 2 字');
   assert.equal((await call(chen.token, `/api/search?q=${q('草')}`)).status, 400, '合併搜尋至少 2 字');
   for (let i = 3; i <= 10; i++) assert.equal((await call(chen.token, `/api/search?q=${q('草莓')}`)).status, 200, `第 ${i} 次還可以（前面已用 2 次；不到 2 字的不算）`);

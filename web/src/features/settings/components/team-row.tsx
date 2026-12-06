@@ -10,7 +10,7 @@ import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 import { MemberTimingReport } from '../../card/components/card-timing-section';
 import { PersonalIntroduction } from './personal-introduction';
-import { L, lang } from '../../../shared/i18n';
+import { L, aiRoleName, lang } from '../../../shared/i18n';
 import { teamRank, type TeamAlert } from '../logic';
 import { mcTime } from './model-types';
 import { toolName } from './review-eligible';
@@ -190,7 +190,7 @@ export function TeamRow({
   const ai = m.memberType === 'ai';
   const mTag = isDup && m.shortCode ? `${m.name}#${m.shortCode}` : m.name;
   const rank = teamRank(m);
-  const role = (!ai && m.projectRoles ? m.projectRoles[project] : m.role) ?? '';
+  const role = (!ai && m.projectRoles ? m.projectRoles[project] : ai ? aiRoleName(m) : m.role) ?? '';
   const state = m.forceStop?.state
     ? L('已強制停止', 'Force stopped')
     : !ai && rank === 4

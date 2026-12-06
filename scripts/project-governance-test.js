@@ -336,7 +336,10 @@ try {
   await call(scopedAdmin, scopedPath + '/purge-preview', 'GET', undefined, 410);
 
   await call(null, '/api/auth/directory', 'POST', { username: 'tester', password: 'directory-fixture' }, 403);
-  await call(device, `/api/participants/${viewerId}/directory-identity`, 'PUT', { directoryId: identity.id });
+  // Reauthentication requires a writable account; the viewer above is intentionally read-only.
+  const directoryMemberId = ordinary.participant.participantId;
+  await call(device, `/api/participants/${directoryMemberId}/projects`, 'PUT', { projects: ['\u9810\u8a2d\u5c08\u6848'] });
+  await call(device, `/api/participants/${directoryMemberId}/directory-identity`, 'PUT', { directoryId: identity.id });
   const companyDevice = await call(null, '/api/auth/directory', 'POST', { username: 'tester', password: 'directory-fixture' });
   assert.equal((await call(companyDevice, '/api/me')).loginProvider, 'directory');
   await call(companyDevice, '/api/auth/reauth', 'POST', { username: 'tester', password: 'directory-fixture' });

@@ -97,7 +97,12 @@ interface Props {
 export function TeamPanel({ totals, alert, actions }: Props) {
   return (
     <section className="hub-panel">
-      <h3>{L('團隊', 'Team')}</h3>
+      <div className="hub-panel-head">
+        <h3>{L('團隊', 'Team')}</h3>
+        <button type="button" data-nav="team" className="link" onClick={actions.goTeam}>
+          {L('看團隊', 'Open team')} ›
+        </button>
+      </div>
       <div className="project-summary">
         {totals.map(({ rank, count }) => (
           <button
@@ -111,9 +116,6 @@ export function TeamPanel({ totals, alert, actions }: Props) {
             {count} {rankLabel(rank)}
           </button>
         ))}
-        <button type="button" data-nav="team" className="link" onClick={actions.goTeam}>
-          {L('看團隊', 'Open team')} ›
-        </button>
       </div>
       {alert ? (
         <Alert alert={alert} actions={actions} />

@@ -36,6 +36,8 @@
 .fa-cmd { display: flex; align-items: flex-start; gap: 8px; } .fa-cmd code { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 13px; overflow-wrap: anywhere; }
 .fa-two { display: block; } .fa-two > .fa-mainc { max-width: 920px; }
 .fa-mainc { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* The editor must sit above the connection drawer on desktop and mobile. */
+.overlay:has(.fa-dlg) { z-index: 50; }
 .fa-drawer { position: fixed; top: 68px; right: 16px; max-height: calc(100vh - 84px); z-index: 30; width: 420px; max-width: calc(100vw - 32px); overflow: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: 0 16px 40px rgba(15, 23, 42, .18); }
 .fa-drawer .dh { display: flex; align-items: center; gap: 8px; padding: 12px 14px 6px; } .fa-drawer .fa-dname { flex: 1; min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
 .fa-drawer .fa-dtabs { margin: 0 14px; }

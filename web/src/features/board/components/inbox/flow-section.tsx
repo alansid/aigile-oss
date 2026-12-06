@@ -1,13 +1,7 @@
-// 流程等你：代理、問答、後到的卡、提醒多次沒動
-import { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
-import { api } from '../../../../shared/api/api';
-import { keys } from '../../../../shared/api/keys';
+// 流程等你：代理、問答、提醒多次沒動
 import type { Card } from '../../../../shared/cards';
-import { L, t } from '../../../../shared/i18n';
+import { L } from '../../../../shared/i18n';
 import { flowKey, inView, type FlowTodo, type FlowTodoItem } from '../../../../shared/todo';
-import { Modal } from '../../../../shared/ui/modal';
-import { toast } from '../../../../shared/ui/toast';
 
 import { Section } from './section';
 
@@ -21,29 +15,13 @@ const what = (x: FlowTodoItem) =>
         : L('沒人答或輪數用完，請你決定', 'Please decide: no answer or out of rounds');
 
 export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Props) {
-  const client = useQueryClient();
-  const [picking, setPicking] = useState<FlowTodoItem | null>(null);
   const mine = (x: FlowTodoItem) => inView(x.project, view);
   const delegated = flow.delegated.filter(mine);
   const qa = flow.qa.filter(mine);
-  const collections = flow.collections.filter(mine);
   const late = flow.late.filter(mine);
-  const count = delegated.length + qa.length + collections.length + late.length + approvals.length;
+  const count = delegated.length + qa.length + late.length + approvals.length;
   if (!count) return null;
 
-  async function decideLate(item: FlowTodoItem, action: 'keep' | 'move', cards?: string[]) {
-    try {
-      await api(`/api/cards/${encodeURIComponent(item.cardId!)}/collection/late`, {
-        method: 'POST',
-        body: { action, cards: cards || item.children!.map(x => x.cardId) },
-      });
-      await client.invalidateQueries({ queryKey: [...keys.team(), 'flow-todo'] });
-      return true;
-    } catch (err) {
-      toast((err as Error).message);
-      return false;
-    }
-  }
   const openButton = (cardId: string) => (
     <button type="button" className="btn small" data-flow-card={cardId} onClick={() => openCard(cardId)}>
       {L('打開卡片', 'Open card')}
@@ -119,46 +97,6 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
             )}
           </div>
         ))}
-        {collections.map(x => (
-          <div key={x.cardId} className="sugg-row collection-todo" data-flow-item={x.cardId}>
-            <div className="grow">
-              <b>
-                {x.cardId} {x.title}
-              </b>{' '}
-              <span className="collection-tag waiting">{L('後到的卡', 'Cards added later')}</span>
-              <p className="small muted">
-                {L('已拍版', 'Released')} v{x.version} ·{' '}
-                {x.children?.map(c => `${c.cardId} ${c.title}`).join('、')}
-              </p>
-              <div className="flow-stepbox-acts">
-                <button
-                  type="button"
-                  className="btn small primary"
-                  data-collection-action="keep"
-                  onClick={() => void decideLate(x, 'keep')}
-                >
-                  {L('留在這張等下次拍版', 'Keep here until the next release')}
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  data-collection-action="move"
-                  onClick={() => void decideLate(x, 'move')}
-                >
-                  {L('移到下一張集合卡', 'Move to the next collection')}
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  data-collection-action="pick"
-                  onClick={() => setPicking(x)}
-                >
-                  {L('一張一張選 ›', 'Choose per card ›')}
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
         {late.map(x => (
           <div key={flowKey(x)} className="sugg-row" data-flow-item={flowKey(x)}>
             <span className="grow flow-late red">
@@ -170,7 +108,6 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
           </div>
         ))}
       </Section>
-      {picking && <PickModal item={picking} decide={decideLate} onClose={() => setPicking(null)} />}
     </div>
   );
 }
@@ -180,52 +117,4 @@ interface Props {
   view: string;
   openCard: (cardId: string, step?: string) => void;
   openQa: (id: string) => void;
-}
-
-function PickModal({ item, decide, onClose }: PickProps) {
-  const [done, setDone] = useState<string[]>([]);
-  const rest = (item.children ?? []).filter(c => !done.includes(c.cardId));
-  async function pick(cardId: string, action: 'keep' | 'move') {
-    if (!(await decide(item, action, [cardId]))) return;
-    if (rest.length === 1) onClose();
-    setDone(old => [...old, cardId]);
-  }
-  return (
-    <Modal title={t('後到的卡')} onClose={onClose}>
-      <div className="stack">
-        {rest.map(c => (
-          <div key={c.cardId} className="flow-stage-box">
-            <b>
-              {c.cardId} {c.title}
-            </b>
-            <div className="flow-stepbox-acts">
-              <button
-                type="button"
-                className="btn small"
-                data-collection-pick="keep"
-                data-child={c.cardId}
-                onClick={() => void pick(c.cardId, 'keep')}
-              >
-                {L('留下', 'Keep')}
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                data-collection-pick="move"
-                data-child={c.cardId}
-                onClick={() => void pick(c.cardId, 'move')}
-              >
-                {L('移走', 'Move')}
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-    </Modal>
-  );
-}
-interface PickProps {
-  item: FlowTodoItem;
-  decide: (item: FlowTodoItem, action: 'keep' | 'move', cards: string[]) => Promise<boolean>;
-  onClose: () => void;
 }

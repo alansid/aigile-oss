@@ -67,7 +67,7 @@ try {
   await click('[data-settings-edit-workflow]');
   await until(() => element('#modal-root .workflow-form'));
   assert.equal(await element('#modal-root .modal-foot [data-close] + [data-workflow-save].primary'), true);
-  await click('[data-flow-template=simple]');
+  await click('[data-flow-template=blank]');
   await click('#modal-root .modal-foot [data-close]');
   await until(() => element('.confirm-root'));
   assert.equal(await js('document.querySelector(".confirm-root").textContent.includes("undefined")'), false, '流程編輯視窗的放棄確認也不會出現 undefined');
@@ -76,7 +76,7 @@ try {
   assert.equal(await js('document.querySelector("#project-settings-save").hidden'), true);
   await shot('desktop-workflow-editor');
   await click('#modal-root [data-workflow-save]');
-  await until(() => js('!document.querySelector("#modal-root .workflow-form") && document.querySelectorAll(".settings-workflow-steps li").length === 4'));
+  await until(() => js('!document.querySelector("#modal-root .workflow-form") && document.querySelectorAll(".settings-workflow-steps li").length === 0'));
   assert.equal(await path(), root + '/workflow');
   await shot('desktop-workflow');
   await go('repositories');

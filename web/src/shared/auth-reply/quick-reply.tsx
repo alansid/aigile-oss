@@ -112,7 +112,9 @@ function Quick({ message, me, people, onSent, onFlowNote }: Props) {
     setBusy(true);
     setError('');
     try {
-      if (await alreadyAnswered(message, me.id)) {
+      if (
+        await alreadyAnswered(message, me.id, kind === 'send' && !textOnly && !asked.length ? grants : [])
+      ) {
         toast(t('這則你已經回覆過了，沒有再發一次'));
         setPicks([]);
         onSent?.();

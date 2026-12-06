@@ -27,12 +27,17 @@ test('the mobile message member menu searches, closes on Escape, and filters pos
   page,
   server,
 }) => {
+  test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
   const { token, ai } = await setup(server);
+  const person = await server.post('/api/join', { name: 'FilterPerson', role: 'BA' });
+  await call(server, token, `/api/participants/${person.participant.participantId}/projects`, 'PUT', {
+    projects: [project],
+  });
   const post = (auth: string, text: string) =>
     call(server, auth, '/api/messages', 'POST', { project, text, requestId: requestId() });
   await post(token, 'Human-authored draft');
   await post(ai, 'AI-authored draft');
-  for (let index = 0; index < 7; index++) {
+  for (let index = 0; index < 10; index++) {
     await call(server, token, '/api/my-ais', 'POST', {
       name: `FilterAI-${index}`,
       projects: [project],
@@ -55,6 +60,10 @@ test('the mobile message member menu searches, closes on Escape, and filters pos
         .filter({ has: page.locator('[data-flt-member]') })
         .locator('.ui-sel-hit');
   const menu = page.locator('.ui-sel-menu:visible');
+  if (!react)
+    await expect
+      .poll(() => page.locator('#msg-flt-drawer [data-flt-member] option').count())
+      .toBeGreaterThan(8);
   await trigger.click();
   const search = menu.locator('.ui-sel-search');
   await expect(search).toBeVisible();

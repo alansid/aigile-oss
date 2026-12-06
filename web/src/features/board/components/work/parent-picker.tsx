@@ -3,7 +3,6 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '../../../../shared/api/api';
 import { keys } from '../../../../shared/api/keys';
-import { store } from '../../../../shared/auth/store';
 import { NOTE_TYPE, type Card } from '../../../../shared/cards';
 import { L } from '../../../../shared/i18n';
 import { Modal } from '../../../../shared/ui/modal';
@@ -51,14 +50,16 @@ function useChoices(project: string, ids: string[], query: string) {
         ),
       ]);
       const unavailable = new Set([...ids, ...related.flat().map(c => c.cardId)]);
-      return items.filter(
-        c =>
-          c.type !== '決策' &&
-          c.type !== NOTE_TYPE &&
-          !CLOSED.includes(c.status) &&
-          !unavailable.has(c.cardId) &&
-          (!q || `${c.cardId} ${c.title}`.toLowerCase().includes(q.toLowerCase())),
-      );
+      return items
+        .filter(
+          c =>
+            c.type !== '決策' &&
+            c.type !== NOTE_TYPE &&
+            !CLOSED.includes(c.status) &&
+            !unavailable.has(c.cardId) &&
+            (!q || `${c.cardId} ${c.title}`.toLowerCase().includes(q.toLowerCase())),
+        )
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
     },
     placeholderData: keepPreviousData,
     gcTime: 0,
@@ -77,8 +78,6 @@ export function ParentPicker({ project, cards, onClose }: Props) {
     cards.map(c => c.cardId),
     query,
   );
-  const recentKey = 'family-parents:' + project;
-  const recent = (store.get(recentKey) || '').split(',').filter(Boolean);
 
   async function createParent() {
     const name = title.trim();
@@ -108,8 +107,6 @@ export function ParentPicker({ project, cards, onClose }: Props) {
         cards.map(c => ({ id: c.cardId })),
         parent,
       );
-      if (changed.length)
-        store.set(recentKey, [parent, ...recent.filter(id => id !== parent)].slice(0, 5).join(','));
       onClose();
       writes.showParentResult(changed);
     } catch (err) {
@@ -144,10 +141,10 @@ export function ParentPicker({ project, cards, onClose }: Props) {
         </p>
         <Choices
           items={choices.data}
-          recent={query.trim() ? [] : recent}
           busy={choices.isFetching}
           pick={pick}
           onPick={setPick}
+          hasQuery={!!query.trim()}
         />
         <label className="family-option">
           <input type="radio" name="ids" value={NEW} checked={pick === NEW} onChange={() => setPick(NEW)} />
@@ -175,15 +172,13 @@ export function ParentPicker({ project, cards, onClose }: Props) {
 
 interface ChoicesProps {
   items: Card[] | undefined;
-  recent: string[];
   busy: boolean;
   pick: string;
   onPick: (id: string) => void;
+  hasQuery?: boolean;
 }
 
-function Choices({ items, recent, busy, pick, onPick }: ChoicesProps) {
-  const previous = recent.flatMap(id => items?.filter(c => c.cardId === id) ?? []);
-  const shown = new Set(previous.map(c => c.cardId));
+function Choices({ items, busy, pick, onPick, hasQuery }: ChoicesProps) {
   const option = (c: Card) => (
     <label className="family-option" key={c.cardId}>
       <input
@@ -200,10 +195,17 @@ function Choices({ items, recent, busy, pick, onPick }: ChoicesProps) {
   );
   return (
     <div className="family-picker" data-family-picks aria-live="polite" aria-busy={busy || undefined}>
-      {previous.length > 0 && <h3>{L('最近用過的母卡', 'Recent parents')}</h3>}
-      {previous.map(option)}
-      {items?.filter(c => !shown.has(c.cardId)).map(option)}
-      {items && !items.length && <p className="muted">{L('沒有符合的卡', 'No matching cards')}</p>}
+      {items?.map(option)}
+      {items && !items.length && (
+        <p className="muted">
+          {!hasQuery
+            ? L(
+                '現在沒有開著的母卡，可直接開一張新的。',
+                'No open parent cards right now — create a new one below.',
+              )
+            : L('沒有符合的卡', 'No matching cards')}
+        </p>
+      )}
     </div>
   );
 }
