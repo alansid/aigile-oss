@@ -47,7 +47,7 @@ test('the mobile message member menu searches, closes on Escape, and filters pos
   }
   await page.setViewportSize({ width: 375, height: 800 });
   await openApp(page, server, '/p/main/messages', 'en');
-  if (!react) await page.locator('#f-open:visible').click();
+  await (react ? page.getByRole('button', { name: 'Filter ▾' }) : page.locator('#f-open:visible')).click();
   const trigger = react
     ? page.getByTestId('message-member-filter')
     : page

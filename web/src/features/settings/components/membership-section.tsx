@@ -177,7 +177,7 @@ export function SettingsMembershipSection({
           );
         })}
       </div>
-      {editable && choices.length > 0 && (
+      {editable && (
         <div className="settings-member-add field">
           <span className="field-label">{L('加入成員', 'Add member')}</span>
           <Select

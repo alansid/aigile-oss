@@ -101,7 +101,13 @@ export function TypedHint({ approvals }: { approvals?: Approval[] }) {
   );
 }
 
-export function FlowNotes({ note, onOpenCard }: { note?: FlowNote; onOpenCard?: (cardId: string) => void }) {
+export function FlowNotes({
+  note,
+  onOpenCard,
+}: {
+  note?: FlowNote;
+  onOpenCard?: (cardId: string, stepId?: string) => void;
+}) {
   if (!note) return null;
   return (
     <>
@@ -125,9 +131,19 @@ export function FlowNotes({ note, onOpenCard }: { note?: FlowNote; onOpenCard?: 
         <div className="flow-note warn" role="alert" key={'n' + x.cardId + x.stepName}>
           <b>{L(`沒算進流程：${x.text ?? ''}`, `Not counted: ${x.text ?? ''}`)}</b>
           <br />
-          <button type="button" className="link small" onClick={() => onOpenCard?.(x.cardId)}>
-            {L(`到 ${x.cardId}「${x.stepName}」 按`, `Open ${x.cardId} “${x.stepName}”`)}
-          </button>
+          <a
+            className="link small"
+            href={x.link?.replace(/^\//, '') || `#card/${encodeURIComponent(x.cardId)}`}
+            onClick={event => {
+              if (!onOpenCard) return;
+              event.preventDefault();
+              onOpenCard(x.cardId, x.stepId ?? undefined);
+            }}
+          >
+            {x.stepName
+              ? L(`到 ${x.cardId}「${x.stepName}」 按`, `Open ${x.cardId} “${x.stepName}”`)
+              : L(`打開卡片 ${x.cardId}`, `Open card ${x.cardId}`)}
+          </a>
         </div>
       ))}
     </>

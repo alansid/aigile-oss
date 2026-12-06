@@ -48,6 +48,12 @@ export function InboxPage({ me, view, actions }: Props) {
     return {
       decisions: cards.filter(c => decidingMe(c, meId)),
       verify: cards.filter(c => verifyingMe(c, meId, isHuman)),
+      flowApprovals: cards.filter(
+        c =>
+          c.status !== '已封存' &&
+          c.flow?.kind === 'approve' &&
+          !!c.flow.waits?.some(w => w.participantId === meId),
+      ),
       confirms: todo.confirms.filter(d => inView(d.project, view) && !answered.has(d.messageId)),
       asks: askNotices(todo.input.notices, ctx).filter(n => inProject(n.project)),
       dms: todo.input.notices.filter(n => n.dm && inProject(n.project)),
@@ -85,7 +91,7 @@ export function InboxPage({ me, view, actions }: Props) {
     k => inView(k.project, view) && todo.input.dueForMe(k.project, k.uploadedAt),
   );
   const reviews = (todo.notes?.reviews ?? []).filter(r => inView(r.project, view));
-  const { decisions, verify, confirms, asks, dms, notes } = lists;
+  const { decisions, verify, flowApprovals, confirms, asks, dms, notes } = lists;
   const empty =
     !decisions.length &&
     !verify.length &&
@@ -96,9 +102,11 @@ export function InboxPage({ me, view, actions }: Props) {
     !skills.length &&
     !reviews.length &&
     !sugg.length;
-  const hasFlow = [flow.qa, flow.late, flow.delegated, flow.collections].some(list =>
-    list.some(x => inView(x.project, view)),
-  );
+  const hasFlow =
+    flowApprovals.length > 0 ||
+    [flow.qa, flow.late, flow.delegated, flow.collections].some(list =>
+      list.some(x => inView(x.project, view)),
+    );
   const verifySection = (
     <VerifySection cards={verify} todo={todo} view={view} writes={writes} actions={actions} />
   );
@@ -116,7 +124,13 @@ export function InboxPage({ me, view, actions }: Props) {
       ) : (
         <>
           <PendingRequests requests={todo.requests} onReview={actions.projectRequests} />
-          <FlowSection flow={flow} view={view} openCard={actions.openCard} openQa={setQa} />
+          <FlowSection
+            flow={flow}
+            approvals={flowApprovals}
+            view={view}
+            openCard={actions.openCard}
+            openQa={setQa}
+          />
           {todo.ready && empty && !hasFlow && (
             <section className="wpanel">
               <p className="muted">{t('目前沒有要你處理的事。')}</p>

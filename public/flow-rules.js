@@ -46,6 +46,21 @@
     flow.steps.forEach(s => get(s.id));
     return out;
   }
+  // 要走到某一步，沿路每個決策點得選哪個答案（挑一條路：現在就通的優先）。回 { 決策點 id: 答案 id }
+  function routeTo(flow, id, choice = {}, size) {
+    const byId = new Map(flow.steps.map(s => [s.id, s])), now = pathState(flow, { choice, closed: () => true, ...(size ? { size } : {}) }), out = {};
+    let cur = byId.get(id);
+    while (cur) {
+      const deps = (cur.dependsOn || []).filter(d => byId.has(d));
+      if (!deps.length) break;
+      const alive = d => now.get(d) !== 'dead';
+      const from = deps.find(d => alive(d) && (!isDecision(byId.get(d)) || (cur.via?.[d] || []).includes(choice[d]))) || deps.find(alive) || deps[0];
+      const ok = isDecision(byId.get(from)) ? cur.via?.[from] || [] : [];
+      if (ok.length) out[from] = ok.includes(choice[from]) ? choice[from] : ok[0];
+      cur = byId.get(from);
+    }
+    return out;
+  }
   // 最近的前一步（照 dependsOn 一層一層往前；同層照流程排列由後往前）
   function nearestBefore(flow, id, ok) {
     const byId = new Map(flow.steps.map(s => [s.id, s])), order = flow.steps.map(s => s.id);
@@ -173,5 +188,5 @@
     return out;
   }
 
-  globalThis.AigileFlowRules = { isDecision, pathState, scenarios, SIZES, DEFAULT_BACK, NO_HUMAN_MAX, PROTECT, runs, ancestors, descendants, backTarget, hasApproval, backOf, limitOf, sheetOf, health };
+  globalThis.AigileFlowRules = { isDecision, pathState, routeTo, scenarios, SIZES, DEFAULT_BACK, NO_HUMAN_MAX, PROTECT, runs, ancestors, descendants, backTarget, hasApproval, backOf, limitOf, sheetOf, health };
 })();

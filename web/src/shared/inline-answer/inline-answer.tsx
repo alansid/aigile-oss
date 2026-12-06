@@ -380,6 +380,7 @@ export function InlineAnswer({
             <button
               type="button"
               className="btn small"
+              data-inl-act="defer"
               disabled={busy}
               data-testid={`inl-defer-${itemKey}`}
               onClick={() => void runAction('defer')}
@@ -389,6 +390,7 @@ export function InlineAnswer({
             <button
               type="button"
               className="btn small"
+              data-need="1"
               disabled={busy || !canNeed1}
               data-testid={`inl-opinion-${itemKey}`}
               onClick={() => void runAction('opinion')}

@@ -1,7 +1,7 @@
 // 等你決定：決策卡直接在清單回答
 import { inlineAttachments } from '../../../../shared/attachments';
 import type { Card } from '../../../../shared/cards';
-import { t } from '../../../../shared/i18n';
+import { t, personName } from '../../../../shared/i18n';
 import { InlineAnswer } from '../../../../shared/inline-answer';
 import type { InboxWrites } from '../../inbox-queries';
 import type { InboxActions } from '../../inbox-types';
@@ -59,8 +59,8 @@ interface Props {
 function DecisionBox({ card }: { card: Card }) {
   const d = card.decision;
   const fields = [
-    ['提案人', d?.proposer?.name],
-    ['決策者', d?.decider?.name],
+    ['提案人', d?.proposer?.name && personName(d.proposer.name)],
+    ['決策者', d?.decider?.name && personName(d.decider.name)],
     ['影響', d?.impact],
     ['決定後', d?.afterNext],
   ] as const;

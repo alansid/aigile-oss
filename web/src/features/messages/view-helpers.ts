@@ -1,3 +1,4 @@
+import { normalizeOptions } from '../../../../src/questions.js';
 import type { Participant } from '../../shared/api/types';
 import { parseQuestions } from '../../shared/auth-reply/logic';
 import { L } from '../../shared/i18n';
@@ -71,7 +72,7 @@ const OPT_LETTER = /^\s*[A-Fa-f][.、)）]\s*\S/;
 const OPT_CIRCLE = /^\s*[①②③④⑤⑥⑦⑧⑨⑩]\s*\S/;
 
 export function stripOptions(text: string): string {
-  const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
+  const lines = normalizeOptions(String(text).replace(/\r\n?/g, '\n')).split('\n');
   const out: string[] = [];
   let cue = false;
   for (const l of lines) {
@@ -100,11 +101,19 @@ const TAG_EN: Record<string, string> = {
   進度: 'Progress',
   受阻: 'Blocked',
   完成: 'Done',
-  通知: 'Notice',
+  通知: 'Notification',
   交接: 'Handover',
   'AI 簽到': 'Check-in',
   留言: 'Comment',
 };
+
+export function messageTagTone(tag: string): string {
+  if (tag === '完成') return 'green';
+  if (tag === '受阻') return 'red';
+  if (tag === '需確認') return 'yellow';
+  if (tag === '進度' || tag === '接單') return 'blue';
+  return 'grey';
+}
 
 export function localizedTag(tag: string): string {
   return L(tag, TAG_EN[tag] ?? tag);

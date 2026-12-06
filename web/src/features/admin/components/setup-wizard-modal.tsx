@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
@@ -22,6 +22,7 @@ import { wizardSlugPreview } from '../logic';
 
 export function SetupWizardModal({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
+  const groupInput = useRef<HTMLInputElement>(null);
   const healthQ = useQuery({
     queryKey: keys.health(),
     queryFn: () => api<Health>('/api/health'),
@@ -287,7 +288,10 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
   async function loadDemo() {
     setBusy(true);
     try {
-      const r = await api<{ projectName?: string }>('/api/admin/demo', { method: 'POST', body: {} });
+      const r = await api<{ projectName?: string }>('/api/admin/demo', {
+        method: 'POST',
+        body: { lang: lang() },
+      });
       setDemoName(r.projectName || 'Demo');
       await qc.invalidateQueries({ queryKey: keys.projects() });
     } catch (err) {
@@ -298,8 +302,20 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <Modal onClose={onClose} title={L('第一次設定', 'First-time setup')} size="setup">
-      <div className="sw stack">
+    <Modal
+      onClose={onClose}
+      title={L('第一次設定', 'First-time setup')}
+      sub={t('每步都可以略過。之後可從頭像選單開啟「管理員設定」，或到「我的 AI」調整接入方式。')}
+      size="setup"
+      onOpenAutoFocus={event => {
+        const field = groupInput.current;
+        if (field) {
+          event.preventDefault();
+          field.focus();
+        }
+      }}
+    >
+      <div className="sw">
         <ol className="sw-steps">
           {steps.map((label, i) => (
             <li
@@ -312,15 +328,21 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
           ))}
         </ol>
 
-        <p className="sw-demo small">
-          {demoName ? (
-            L(`已載入示範資料「${demoName}」`, `Loaded demo data "${demoName}"`)
-          ) : (
+        {demoName ? (
+          <p className="sw-demo small" role="status">
+            {t('已載入示範資料「{0}」，完成設定後在專案清單看得到；看完到「管理員設定 › 系統與備份」清除。', {
+              0: demoName,
+            })}
+          </p>
+        ) : (
+          <p className="sw-demo small">
+            {t('想先看看用起來的樣子？')}
             <button type="button" className="link" disabled={busy} onClick={() => void loadDemo()}>
-              {L('載入示範資料', 'Load demo data')}
+              {t('載入示範資料')}
             </button>
-          )}
-        </p>
+            {t('（虛構的示範專案，看完可以清掉）')}
+          </p>
+        )}
 
         {error && (
           <p className="error sw-err" role="alert">
@@ -332,8 +354,18 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
           <div className="stack">
             <label className="field">
               {L('群組名稱', 'Group name')}
-              <input id="sw-group" maxLength={30} value={gName} onChange={e => setGName(e.target.value)} />
+              <input
+                id="sw-group"
+                ref={groupInput}
+                aria-describedby="sw-group-hint"
+                maxLength={30}
+                value={gName}
+                onChange={e => setGName(e.target.value)}
+              />
             </label>
+            <p className="field-hint" id="sw-group-hint">
+              {t('顯示在登入頁、側欄與分頁標題。')}
+            </p>
             <div className="sw-actions">
               <button
                 type="button"
@@ -346,7 +378,7 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
               </button>
               <span className="grow" />
               <button type="button" className="btn" data-sw="skip" onClick={() => setStep(1)}>
-                {L('略過這步', 'Skip step')}
+                {L('略過這步', 'Skip')}
               </button>
               <button
                 type="button"
@@ -427,7 +459,7 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
               </button>
               <span className="grow" />
               <button type="button" className="btn" data-sw="skip" onClick={() => setStep(2)}>
-                {L('略過這步', 'Skip step')}
+                {L('略過這步', 'Skip')}
               </button>
               <button
                 type="button"

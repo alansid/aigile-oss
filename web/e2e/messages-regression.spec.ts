@@ -486,6 +486,11 @@ test('option-formats-ui: 同一行選項、項目符號與建議標記解析，�
     'q2',
     '[需確認] 流程要不要放寬\n\n- 步驟沒有說明欄\n- 負責人只能選一個\n\n選項：\n- A（建議）：放寬五項\n- **B**：先做兩項',
   );
+  const numbered = await ask('q4', '[需確認] 驗收編號條列\n選項：\n1. A：開始\n2. B：稍後');
+  const dotBullets = await ask('q5', '[需確認] 驗收圓點條列\n選項：\n• A：執行\n• B：略過');
+  await expect(ask('q6', '[需確認] 驗收缺少代號\n選項：\n1. 做\n2. 不做')).rejects.toThrow(
+    /沒有變成按鈕[\s\S]*一個選項一行/,
+  );
   const notes = await ask('q3', '[需確認] 兩案差別，同意就照第一案\n- A：快，但要停機\n- B：慢');
 
   await page.addInitScript(() => {
@@ -499,8 +504,23 @@ test('option-formats-ui: 同一行選項、項目符號與建議標記解析，�
   await expect(page.locator(`#msg-${inline.messageId} .q-opt`)).toHaveCount(2, { timeout: 15000 });
   await expect(page.locator(`#msg-${bullets.messageId} .q-opt`)).toHaveCount(2);
   await expect(page.locator(`#msg-${bullets.messageId} .q-opt.rec`)).toHaveCount(1);
+  await expect(page.locator(`#msg-${numbered.messageId} .q-opt`)).toHaveCount(2);
+  await expect(page.locator(`#msg-${dotBullets.messageId} .q-opt`)).toHaveCount(2);
   await expect(page.locator(`#msg-${notes.messageId} .q-opt`)).toHaveCount(0);
 
+  const inlineOptions = page.locator(`#msg-${inline.messageId} .q-opt`);
+  await expect(inlineOptions.nth(0)).toContainText('通過');
+  await expect(inlineOptions.nth(1)).toContainText('退回');
+  await page.setViewportSize({ width: 375, height: 800 });
+  await expect
+    .poll(() =>
+      page
+        .locator('.q-opt')
+        .evaluateAll(options =>
+          options.every(option => option.getBoundingClientRect().right <= window.innerWidth + 1),
+        ),
+    )
+    .toBe(true);
   await page.locator(`#msg-${inline.messageId} [data-q-opt="B"]`).click();
   await expect(page.locator(`#msg-${inline.messageId} [data-q-send]`)).toContainText('選 B 並送出');
   await page.locator(`#msg-${inline.messageId} [data-q-send]`).click();
@@ -512,6 +532,12 @@ test('option-formats-ui: 同一行選項、項目符號與建議標記解析，�
       return items.find(m => m.replyToMessageId === inline.messageId)?.text;
     })
     .toBe('[回覆] 選 B');
+  await page.evaluate(() => localStorage.setItem('aigile-lang', 'en'));
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  const numberedMessage = page.locator(`#msg-${numbered.messageId}`);
+  await numberedMessage.locator('[data-q-opt="A"]').click();
+  await expect(numberedMessage.locator('[data-q-send]')).toHaveText(/^(Choose A and send|Send choice A)$/);
 });
 
 test('composer-attach-ui: 訊息輸入區貼上、拖檔進附件格與失敗重試', async ({ page, server }) => {

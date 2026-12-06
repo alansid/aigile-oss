@@ -12,7 +12,7 @@ export function MessagesScreen({
 }: {
   me: Me;
   view: string;
-  onOpenCard: (cardId: string) => void;
+  onOpenCard: (cardId: string, stepId?: string) => void;
 }) {
   const [changes, setChanges] = useState<string | null>(null);
   const card = useCardDetail(changes).data;

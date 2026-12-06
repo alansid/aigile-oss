@@ -2,13 +2,13 @@ import { useEffect, useState } from 'react';
 import { CardText } from './card-text';
 import { api } from '../../../shared/api/api';
 import type { Participant } from '../../../shared/api/types';
-import { L, t } from '../../../shared/i18n';
+import { L, t, personName } from '../../../shared/i18n';
 import { useLive } from '../../../shared/live';
 import { Avatar } from '../../../shared/ui/avatar';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { toast } from '../../../shared/ui/toast';
 import { AuthBox } from '../../../shared/auth-reply';
-import { extractCardIds } from '../logic';
+import { aiParts, extractCardIds } from '../logic';
 import { useProjects } from '../../../shared/api/queries';
 import { useCardsCache } from '../../../shared/cards';
 import {
@@ -16,6 +16,7 @@ import {
   firstSentence,
   hasOptionButtons,
   localizedTag,
+  messageTagTone,
   stripCardKey,
   stripOptions,
   tOnly,
@@ -56,13 +57,15 @@ export function MsgItemRow({
   onJump,
   waiting,
   waitingMinutes,
+  slimMode,
+  onCollapse,
 }: {
   msg: MsgItem;
   meId: string;
   meType: string;
   people: Participant[];
   onReply: (m: MsgItem) => void;
-  onOpenCard: (cardId: string) => void;
+  onOpenCard: (cardId: string, stepId?: string) => void;
   onNewCard: (m: MsgItem) => void;
   onMutated: (updated: MsgItem) => void;
   replies: MsgItem[];
@@ -75,12 +78,15 @@ export function MsgItemRow({
   /** 指派後逾時還沒讀的 AI */
   waiting?: string[];
   waitingMinutes?: number;
+  slimMode?: boolean;
+  onCollapse?: () => void;
 }) {
   const live = useLive();
   const knownCards = useCardsCache().data?.byId;
   const projectList = useProjects().data?.items;
   const [viewerIdx, setViewerIdx] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [textExpanded, setTextExpanded] = useState(false);
 
   async function deleteOrRestore(restore: boolean) {
     if (!restore) {
@@ -154,32 +160,29 @@ export function MsgItemRow({
 
   const allFiles = [...(msg.files ?? []), ...(msg.file ? [msg.file] : [])];
   const rawBody = cardIdInGroup ? stripCardKey(msg.text ?? '', cardIdInGroup) : (msg.text ?? '');
-  // 卡片組裡標籤已經放在名字旁，內文不重寫（舊版 groupMsgHtml）
-  const untagged = cardIdInGroup && tag ? rawBody.replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '') : rawBody;
+  // 名字旁已經有標籤，內文不重寫（舊版 textHtml／groupMsgHtml）
+  const untagged = tag ? rawBody.replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '') : rawBody;
   const displayBody = hasOptionButtons(msg) ? stripOptions(untagged) : untagged;
 
   const isMine = msg.author?.participantId === meId;
+  // AI 的訊息收成結論＋細節（舊版 aiTextHtml）；需確認、受阻不收
+  const isAi =
+    (people.find(p => p.participantId === msg.author?.participantId)?.memberType ??
+      msg.author?.memberType) === 'ai';
+  const fullText = msg.text ?? '';
+  const longText =
+    !isAi && allFiles.length === 0 && (fullText.split('\n').length > 6 || fullText.length > 400);
+  const parts = isAi && !msg.file && !msg.files?.length ? aiParts(displayBody) : null;
+  const fold = !!parts?.rest && !/需確認|受阻/.test(tag);
   const replyFrom = msg.replyFrom ?? [];
   const needMe = !isMine && !msg.resolution && replyFrom.includes(meId);
-  const askedSet = new Set(
-    replyFrom.length ? (msg.recipients ?? []).filter(r => r.ask).map(r => r.participantId) : [],
+  const myRecipient = (msg.recipients ?? []).find(recipient => recipient.participantId === meId);
+  const fyiToMe = !isMine && !msg.resolution && myRecipient?.ask === false;
+  const recipients = (msg.recipients ?? []).map(recipient =>
+    recipient.participantId === meId
+      ? L('你', 'you')
+      : (people.find(person => person.participantId === recipient.participantId)?.name ?? recipient.name),
   );
-  const myRec = (msg.recipients ?? []).find(r => r.participantId === meId);
-  const askMe = !!myRec && !isMine && myRec.ask !== false && !msg.resolution;
-  const sortedRecs = [...(msg.recipients ?? [])].sort(
-    (a, b) => Number(b.participantId === meId) - Number(a.participantId === meId),
-  );
-  const recNames = sortedRecs.map(r => {
-    const label =
-      r.participantId === meId
-        ? L('你', 'you')
-        : (people.find(p => p.participantId === r.participantId)?.name ?? r.name ?? r.participantId);
-    const needSuffix =
-      askedSet.has(r.participantId) && r.participantId !== meId && !msg.resolution
-        ? L('（要回覆）', ' (reply needed)')
-        : '';
-    return label + needSuffix;
-  });
 
   const cls = ['msg', cardIdInGroup ? 'gmsg' : '', isMine ? 'mine' : '', needMe ? 'need-me' : '']
     .filter(Boolean)
@@ -194,15 +197,17 @@ export function MsgItemRow({
     >
       <div className="msg-head msg-line1" style={{ flexWrap: 'wrap' }}>
         <Avatar of={authorPerson} />
-        <b className="msg-author">{authorPerson.name}</b>
+        <b className="msg-author">{personName(authorPerson.name)}</b>
         {!cardIdInGroup && <RoleChip person={authorPerson} project={msg.project} />}
-        {tag && <span className="pill-tag">{localizedTag(tag)}</span>}
+        {tag && <span className={`pill-tag ${messageTagTone(tag)}`}>{localizedTag(tag)}</span>}
         {msg.audience === 'all' ? (
-          <span className="to-all">📣 {L('全體', 'Everyone')}</span>
-        ) : recNames.length > 0 ? (
-          <span className={askMe ? 'to-h to-you' : 'to-h'}>
-            → <span>{recNames.join(L('、', ', '))}</span>
-          </span>
+          <span className="to-h to-all">{L('全體', 'Everyone')}</span>
+        ) : fyiToMe ? (
+          <span className="apill fyi me">{L('知會你', 'FYI to you')}</span>
+        ) : cardIdInGroup && needMe ? (
+          <span className="apill ask me">{L('要你回覆', 'Reply needed')}</span>
+        ) : !cardIdInGroup && recipients.length > 0 ? (
+          <span className={needMe ? 'to-h to-you' : 'to-h'}>→ {recipients.join(L('、', ', '))}</span>
         ) : null}
         {msg.resolution && (
           <span
@@ -245,14 +250,6 @@ export function MsgItemRow({
             {tOnly(msg.createdAt)}
           </time>
         )}
-        <span className="grow" />
-        <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
-          {L('回覆', 'Reply')}
-        </button>
-        <button type="button" className="btn small" onClick={() => onNewCard(msg)}>
-          {L('＋ 建卡', '+ Card')}
-        </button>
-        <RecoveryButton msg={msg} meType={meType} busy={busy} onRun={deleteOrRestore} onMutated={onMutated} />
       </div>
 
       {msg.replyToMessageId && onJump && (
@@ -265,7 +262,7 @@ export function MsgItemRow({
           {parent ? (
             <>
               {L('回覆 ', 'Reply to ')}
-              <b>{parent.author?.name}</b>
+              <b>{personName(parent.author?.name ?? '')}</b>
               {L('：', ': ')}
               {(parent.text ?? '').slice(0, 80)}
             </>
@@ -278,8 +275,19 @@ export function MsgItemRow({
         </button>
       )}
 
-      <div className="msg-body msg-text" style={{ whiteSpace: 'pre-wrap' }}>
-        <CardText text={displayBody} onOpenCard={onOpenCard} />
+      <div
+        className={`msg-body msg-text${longText && !textExpanded && !onCollapse ? ' clamp' : ''}`}
+        style={{ whiteSpace: 'pre-wrap' }}
+      >
+        <CardText text={fold ? parts!.head : displayBody} onOpenCard={onOpenCard} />
+        {fold && (
+          <details className="msg-detail">
+            <summary>{t('細節')}</summary>
+            <div className="msg-rest">
+              <CardText text={parts!.rest} onOpenCard={onOpenCard} />
+            </div>
+          </details>
+        )}
       </div>
 
       {!cardIdInGroup && cards.length > 0 && (
@@ -357,6 +365,43 @@ export function MsgItemRow({
           </div>
         ))}
 
+      {(onCollapse || longText || !(slimMode && authorPerson.memberType === 'human')) && (
+        <div className="msg-foot">
+          {longText && !onCollapse && (
+            <button
+              type="button"
+              className="link more"
+              aria-expanded={textExpanded}
+              onClick={() => setTextExpanded(expanded => !expanded)}
+            >
+              {textExpanded ? L('收合', 'Collapse') : L('展開全文', 'Show full text')}
+            </button>
+          )}
+          {onCollapse && (
+            <button type="button" className="link more" data-fold={msg.messageId} onClick={onCollapse}>
+              {L('收合 ▴', 'Collapse ▴')}
+            </button>
+          )}
+          {!(slimMode && authorPerson.memberType === 'human') && (
+            <>
+              <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
+                {L('回覆', 'Reply')}
+              </button>
+              <button type="button" className="btn small reply-btn newcard" onClick={() => onNewCard(msg)}>
+                {L('＋ 建卡', '+ Card')}
+              </button>
+              <RecoveryButton
+                msg={msg}
+                meType={meType}
+                busy={busy}
+                onRun={deleteOrRestore}
+                onMutated={onMutated}
+              />
+            </>
+          )}
+        </div>
+      )}
+
       {viewerIdx !== null && docImgs[viewerIdx] && (
         <div className="viewer" role="dialog" aria-modal="true" onClick={() => setViewerIdx(null)}>
           <div className="vw-bar" onClick={e => e.stopPropagation()}>
@@ -428,7 +473,7 @@ export function ThinMsgRow({
       <button type="button" className="thin-btn" aria-expanded="false" onClick={onExpand}>
         <Avatar of={authorPerson} />
         <b className="msg-author nm-cut">{authorPerson.name}</b>
-        {tag && <span className="pill-tag">{localizedTag(tag)}</span>}
+        {tag && <span className={`pill-tag ${messageTagTone(tag)}`}>{localizedTag(tag)}</span>}
         {thinText && <span className="thin-text">{thinText}</span>}
         {msg.createdAt && (
           <time className="msg-time" dateTime={msg.createdAt}>
@@ -505,7 +550,7 @@ export function SlimMsgRow({
       <button type="button" className="slim-btn" aria-expanded="false" onClick={onExpand}>
         <span className="slim-head">
           <span className="msg-author">{authorPerson.name}</span>
-          {tag && <span className="pill-tag">{localizedTag(tag)}</span>}
+          {tag && <span className={`pill-tag ${messageTagTone(tag)}`}>{localizedTag(tag)}</span>}
           {cid && <span className="slim-card">{cid}</span>}
           {msg.createdAt && (
             <time className="msg-time" dateTime={msg.createdAt}>

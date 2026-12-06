@@ -1,7 +1,7 @@
 // 首頁（舊版 hubHtml）：問候、新手上路、三個數字、專案／要你處理／我負責的卡
 import { useParticipants, useProjects } from '../../../shared/api/queries';
 import type { Me } from '../../../shared/api/types';
-import { L, lang, t } from '../../../shared/i18n';
+import { L, lang, t, personName } from '../../../shared/i18n';
 import { setHubView, useHubView, useTodo, type Todo } from '../../../shared/todo';
 import { ProjectIcon } from '../../../shared/ui/project-icon';
 import { HubMyCards } from '../components/hub-mine';
@@ -30,7 +30,7 @@ export function HubPage({ me, actions }: { me: Me; actions: BoardActions }) {
         <h2>
           {t(greeting(now.getHours()))}
           {L('，', ', ')}
-          <span>{me.name}</span>
+          <span>{personName(me.name)}</span>
         </h2>
         <small>{date}</small>
       </header>

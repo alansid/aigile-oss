@@ -133,18 +133,35 @@ export interface FlowConditionItem {
   ref?: string;
 }
 
+export interface FlowReportDocument {
+  docId: string;
+  name: string;
+  ext: string;
+}
+
 export interface FlowCondition {
   id: string;
-  type: 'check' | 'judge' | 'approval' | 'review';
+  type: 'check' | 'judge' | 'approval' | 'review' | 'protect';
   state: string;
   text?: string;
   mode?: 'ai' | 'human';
   items?: FlowConditionItem[];
   missing?: string[];
-  reported?: Array<{ key: string; value?: string; by?: ParticipantRef; at?: string }>;
+  reported?: Array<{
+    ref?: string;
+    key: string;
+    value?: string;
+    by?: ParticipantRef;
+    at?: string;
+    docs?: FlowReportDocument[];
+  }>;
   rejects?: Array<{ by?: ParticipantRef; at?: string; reason: string }>;
   ai?: { by?: ParticipantRef; result?: 'pass' | 'fail'; reason?: string };
   canReport?: boolean;
+  canReportSha?: boolean;
+  canDecide?: boolean;
+  sha?: string;
+  choices?: Array<{ ownerId: string }>;
   canJudge?: boolean;
   canEscalate?: boolean;
 }
@@ -215,7 +232,7 @@ export interface CardWorkflow {
   manual?: boolean;
   canAttach?: boolean;
   steps: FlowStep[];
-  removed?: Array<{ name: string; status: string; reason?: string }>;
+  removed?: Array<{ stepId?: string; name: string; status: string; reason?: string }>;
   next?: Array<{
     stepId: string;
     name: string;
@@ -233,7 +250,7 @@ export interface CardWorkflow {
     paused?: { by?: ParticipantRef; at?: string; reason?: string } | null;
     closedByHand?: { result?: string; by?: ParticipantRef; at?: string; reason?: string } | null;
     size?: { size: 'major' | 'minor'; touchesDb?: boolean; set?: boolean };
-    jumpSteps?: Array<{ stepId: string; name: string; kind?: string; scope?: string }>;
+    jumpSteps?: Array<{ id: string; name: string; otherBranch?: boolean }>;
     state?: { kind?: string; owner?: ParticipantRef; waits?: ParticipantRef[] };
   };
 }
@@ -274,6 +291,7 @@ export interface TemplateCheckFailure {
 }
 
 export interface ProjectWorkflowSummary {
+  revision: number;
   mode?: string;
   flowV2?: boolean;
   typeDefaults?: Record<string, string | null>;
@@ -282,7 +300,7 @@ export interface ProjectWorkflowSummary {
     name: string;
     isDefault?: boolean;
     cardTypes?: string[];
-    steps?: Array<{ version?: number }>;
+    steps?: Array<{ id: string; name: string; version?: number }>;
   }>;
 }
 

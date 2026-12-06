@@ -7,7 +7,7 @@ import { JUDGE_WAIT_MS, judgeVote } from './flow-judge.js';
 import { notReadyText } from './flow-guide.js'; // PLAT-601
 import { delegationPrincipals } from './flow-delegation.js';
 const PROTECT_LABEL = { commit: 'commit', pushMain: 'push', deploy: '部署', migrate: '正式庫遷移' }; // PLAT-592
-import { backTarget, choicesOf, countReportImages, deadOf, descendants, evalDecisionRules, hasV2, isDecision, isReportImage, isV2, runsFor, resetsOf, sheetOf, DEFAULT_BACK, MAX_REPORT_DOCS, REMIND_MAX } from './flow-v2.js';
+import { backTarget, choicesOf, countReportImages, deadOf, descendants, evalDecisionRules, hasV2, isDecision, isReportImage, isV2, pathState, routeTo, runsFor, resetsOf, sheetOf, DEFAULT_BACK, MAX_REPORT_DOCS, REMIND_MAX } from './flow-v2.js';
 import { skillUse, skillUseWrites } from './flow-skills.js';
 
 const SHA40 = /^[0-9a-f]{40}$/;
@@ -42,7 +42,15 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (now.steps.some(s => s.stopped && s.stepId !== step.id)) throw new ApiError(409, 'CARD_STOPPED', '這張卡已整張停掉，要專案負責人處理'); // 好幾步同時走時，停掉是整張一起停（PLAT-571）
     return { loaded, step, cur: now.steps.find(s => s.stepId === step.id), steps: now.steps };
   }
-  const log = (c, me, t) => db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, nowIso(), me.id, me.kind === 'human' ? '網頁' : 'API', t.slice(0, 500));
+  // PLAT-640：一個動作要寫好幾筆時，用下面兩個組成語句交給 db.batch 一次寫完，中途斷掉就整個沒寫
+  const EVENT_COLS = 'INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at)';
+  const eventStmt = (c, stepId, conditionId, ev, round, value, reason, byId, at = nowIso()) => [`${EVENT_COLS} VALUES (?,?,?,?,?,?,?,?,?)`, [c.seq, stepId, conditionId, ev, round, value, reason, byId, at]];
+  const logArgs = (c, me, t, at = nowIso()) => [c.seq, at, me.id, me.kind === 'human' ? '網頁' : 'API', t.slice(0, 500)];
+  const logStmt = (c, me, t) => ['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', logArgs(c, me, t)];
+  const log = (c, me, t) => { const [sql, args] = logStmt(c, me, t); return db.run(sql, ...args); };
+  // 前一句是「沒人搶先才寫」時，後面的紀錄和事件只在那一筆真的寫進去才寫
+  const WRITTEN_EV = 'WHERE EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND ev = ? AND by_id = ? AND at = ?)';
+  const ifWritten = (args, c, stepId, ev, byId, at) => [`INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT ?,?,?,?,? ${WRITTEN_EV}`, [...args, c.seq, stepId, ev, byId, at]];
   const approvalChoice = (cond, body) => body?.onBehalf ? cond.choices?.find(choice => choice.ownerId === body.onBehalf) : cond.choices?.[0];
   function approvalValue(choice, sha = null) {
     if (choice.ownerId === choice.actorId) return sha;
@@ -86,16 +94,16 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
   }
 
   // 退回：寫一筆 back（range＝要作廢重來的步驟），叫醒卡片負責人
-  async function applyBack(ctx, me, c, loaded, step, back, reason, round, skip = []) {
+  async function applyBack(ctx, me, c, loaded, step, back, reason, round, skip = [], before = []) {
     const walks = runsFor(loaded.v2.size), dead = deadOf(loaded.flow, choicesOf(loaded.flow, loaded.v2.events), loaded.v2.size);
     const t = backTarget(loaded.flow, step.id, back, s => walks(s) && !dead.has(s.id));
     const name = id => loaded.flow.steps.find(s => s.id === id)?.name || id;
     const at = nowIso();
-    const r = await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-      c.seq, step.id, null, 'back', round || null, JSON.stringify({ to: t.to, ...(t.tos.length > 1 ? { tos: t.tos } : {}), range: t.range, from: step.id, ...(t.note ? { note: t.note } : {}) }), reason, me.id, at);
     const line = `流程「${name(step.id)}」退回到「${t.tos.map(name).join('、')}」${round ? `（第 ${round} 次）` : ''}${t.note ? '；' + t.note : ''}：${reason}`;
-    await log(c, me, line);
-    await notify(ctx, me, c, [c.owner_id].filter(id => !skip.includes(id)), `[通知] ${key(c)} ${line}\n要重做的步驟：${t.range.map(name).join('、')}；之前的點頭作廢、要重簽。`, 'flowv2_back_' + c.seq + '_' + (r?.lastID ?? r?.meta?.last_row_id ?? at));
+    await db.batch([...before,
+      eventStmt(c, step.id, null, 'back', round || null, JSON.stringify({ to: t.to, ...(t.tos.length > 1 ? { tos: t.tos } : {}), range: t.range, from: step.id, ...(t.note ? { note: t.note } : {}) }), reason, me.id, at),
+      logStmt(c, me, line)]);
+    await notify(ctx, me, c, [c.owner_id].filter(id => !skip.includes(id)), `[通知] ${key(c)} ${line}\n要重做的步驟：${t.range.map(name).join('、')}；之前的點頭作廢、要重簽。`, 'flowv2_back_' + c.seq + '_' + step.id + '_' + Date.parse(at));
     return t;
   }
   // 退件或缺件退回：計次，超過上限就升級找人（不退）
@@ -103,14 +111,14 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const back = { ...DEFAULT_BACK, ...(cond.back || {}) };
     const round = (cond.backCount || 0) + 1; // back.max 是 null＝不設上限（PLAT-559）
     const over = back.max !== null && back.max !== undefined && round > back.max, at = nowIso();
-    await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, cond.id, 'reject', over ? null : round, null, reason, me.id, at); // 超過上限那次沒有退，不佔次數
+    const rejected = eventStmt(c, step.id, cond.id, 'reject', over ? null : round, null, reason, me.id, at); // 超過上限那次沒有退，不佔次數
     if (over) {
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, cond.id, 'escalate', round, null, reason, me.id, nowIso());
-      await log(c, me, `流程「${step.name}」不同意，退回已到上限 ${back.max} 次，升級找人：${reason}`);
+      await db.batch([rejected, eventStmt(c, step.id, cond.id, 'escalate', round, null, reason, me.id),
+        logStmt(c, me, `流程「${step.name}」不同意，退回已到上限 ${back.max} 次，升級找人：${reason}`)]);
       await notify(ctx, me, c, await whoIds(ctx, c, back.escalate), `[需確認] ${key(c)}「${step.name}」退回超過上限（${back.max} 次），要你決定。\n選項：\n- 再給一次\n- 放行（寫原因）\n- 整張停掉`, 'flowv2_escalate_' + c.seq + '_' + step.id + '_' + cond.id + '_' + round);
       return { escalated: true, round };
     }
-    return { escalated: false, round, back: await applyBack(ctx, me, c, loaded, step, back, reason, round, skip) };
+    return { escalated: false, round, back: await applyBack(ctx, me, c, loaded, step, back, reason, round, skip, [rejected]) };
   }
 
   // 輪到某人點頭就通知他：同一關、同一輪每人只通知一次（退回重簽算新的一輪）；自己動手的人不通知自己
@@ -256,16 +264,16 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const principal = choice.ownerId, proxyMatch = `%"onBehalf":"${likeEsc(principal)}"%`;
     const shaMatch = sha ? `AND (v.value = ? OR v.value LIKE ?) AND NOT EXISTS
       (SELECT 1 FROM card_step_events w WHERE w.card_seq = v.card_seq AND w.step_id = v.step_id AND w.condition_id = v.condition_id AND w.by_id = v.by_id AND w.ev = 'withdraw' AND w.seq > v.seq)` : '';
-    const r = await db.run(`INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?
+    const note = await attribution(ctx, me, choice), at = nowIso();
+    const [saved] = await db.batch([[`${EVENT_COLS} SELECT ?,?,?,?,?,?,?,?,?
       WHERE NOT EXISTS (SELECT 1 FROM card_step_events v WHERE v.card_seq = ? AND v.step_id = ? AND v.condition_id = ? AND v.ev = 'approve' AND v.seq > ?
         AND ((v.by_id = ? AND COALESCE(v.value, '') NOT LIKE '%"onBehalf":%') OR v.value LIKE ? ESCAPE '!') ${shaMatch})
       AND NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND seq > ?
         AND (ev IN ('back', 'version', 'jump', 'pause') OR (step_id = ? AND condition_id = ? AND ev = 'transfer')))`,
-    c.seq, step.id, cond.id, 'approve', null, approvalValue(choice, sha), reason, me.id, nowIso(), c.seq, step.id, cond.id, reset, principal, proxyMatch,
-    ...(sha ? [sha, `%"sha":"${sha}"%`] : []), c.seq, last, step.id, cond.id);
-    if (!r.changes) throw new ApiError(409, 'APPROVAL_CHANGED', '剛剛有人處理這一票，請重新開卡確認');
-    const note = await attribution(ctx, me, choice);
-    await log(c, me, sha ? `流程「${step.name}」同意 ${PROTECT_LABEL[step.action] || step.action} ${sha.slice(0, 7)}${note || '（卡片上按）'}` : `流程「${step.name}」點頭${note || `（${cond.id}）`}`);
+    [c.seq, step.id, cond.id, 'approve', null, approvalValue(choice, sha), reason, me.id, at, c.seq, step.id, cond.id, reset, principal, proxyMatch,
+      ...(sha ? [sha, `%"sha":"${sha}"%`] : []), c.seq, last, step.id, cond.id]],
+    ifWritten(logArgs(c, me, sha ? `流程「${step.name}」同意 ${PROTECT_LABEL[step.action] || step.action} ${sha.slice(0, 7)}${note || '（卡片上按）'}` : `流程「${step.name}」點頭${note || `（${cond.id}）`}`), c, step.id, 'approve', me.id, at)]);
+    if (!saved) throw new ApiError(409, 'APPROVAL_CHANGED', '剛剛有人處理這一票，請重新開卡確認');
     const actors = new Set([principal, me.id, ...(cond.delegates || []).filter(x => x.ownerId === principal).map(x => x.actorId)]);
     const pendingOther = new Set((cond.delegates || []).filter(x => x.ownerId !== principal).map(x => x.actorId));
     await clearApprovalAsks(c, step.id, cond.id, [...actors].filter(id => !pendingOther.has(id)));
@@ -399,9 +407,9 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const reason = text(body?.reason, 500);
     if (!reason) throw invalid('轉給別人同意一定要寫原因（reason）');
     const at = nowIso();
-    await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-      c.seq, step.id, cond.id, 'transfer', null, JSON.stringify({ fromId: choice.ownerId, toId }), reason, me.id, at);
-    await log(c, me, `流程「${step.name}」${me.name} 把同意轉給 ${to.name}（原因：${reason}）${await attribution(ctx, me, choice)}`);
+    await db.batch([
+      eventStmt(c, step.id, cond.id, 'transfer', null, JSON.stringify({ fromId: choice.ownerId, toId }), reason, me.id, at),
+      logStmt(c, me, `流程「${step.name}」${me.name} 把同意轉給 ${to.name}（原因：${reason}）${await attribution(ctx, me, choice)}`)]);
     await clearApprovalAsks(c, step.id, cond.id, [...new Set([choice.ownerId, me.id, ...(cond.delegates || []).filter(x => x.ownerId === choice.ownerId).map(x => x.actorId)])].filter(id => id !== toId));
     await notify(ctx, me, c, [toId], `[通知] ${key(c)}「${step.name}」的同意已由 ${me.name} 轉給你（原因：${reason}）。`, `flowv2_xfer_${c.seq}_${step.id}_${cond.id}_${at}`);
     return after(c, ctx, me);
@@ -436,14 +444,17 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const value = JSON.stringify({ optionId: opt.id, label: opt.label, ...(onBehalf ? { onBehalf, delegationId: choice.delegationId } : {}), ...(d.proxy ? { proxy: true } : {}), ...(byAi ? { ai: true } : {}), ...(d.suggestion ? { suggested: d.suggestion.label } : {}), ...(d.chosen ? { was: d.chosen.label, ...(d.chosen.ai ? { aiWas: { by: d.chosen.by?.name || '', reason: d.chosen.reason || '' } } : {}), ...(d.chosen.rules ? { rulesWas: { reason: d.chosen.ruleReason || '', index: d.chosen.ruleIndex || 0 } } : {}) } : {}) });
     // 兩個人同時按：讀到的那次選擇（或沒選過）還是最後一次才寫
     const last = loaded.v2.events.filter(e => e.step_id === step.id && ['choose', 'back'].includes(e.ev)).at(-1)?.seq || 0;
-    const r = await db.run(`INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?
-      WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND seq > ? AND ((step_id = ? AND ev = 'choose') OR ev IN ('back', 'version')))`,
-    c.seq, step.id, null, 'choose', null, value, reason || null, me.id, at, c.seq, Math.max(last, loaded.v2.events.at(-1)?.seq || 0), step.id);
-    if (!r.changes) throw new ApiError(409, 'CHANGED', '剛剛有人動過這張卡，請重新整理再選');
-    if (d.chosen && range.length) await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-      c.seq, step.id, null, 'back', null, JSON.stringify({ to: step.id, tos: [], range, from: step.id, why: 'rechoose' }), reason, me.id, at);
     const line = `流程「${step.name}」${d.chosen ? `改選「${opt.label}」（原本${d.chosen.rules ? '平台照規則選' : ''}「${d.chosen.label}」${d.chosen.ai ? '，AI 選的' : ''}），後面重來` : `${byAi ? '由 AI 直接' : ''}選「${opt.label}」`}${byAi ? '：' + reason : ''}${d.proxy ? '（專案負責人代選）' : ''}${d.suggestion ? `；AI 建議「${d.suggestion.label}」` : ''}${reason ? '：' + reason : ''}`;
-    await log(c, me, line + (onBehalf ? await attribution(ctx, me, choice) : ''));
+    const note = onBehalf ? await attribution(ctx, me, choice) : '';
+    const [saved] = await db.batch([
+      [`${EVENT_COLS} SELECT ?,?,?,?,?,?,?,?,?
+        WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND seq > ? AND ((step_id = ? AND ev = 'choose') OR ev IN ('back', 'version')))`,
+      [c.seq, step.id, null, 'choose', null, value, reason || null, me.id, at, c.seq, Math.max(last, loaded.v2.events.at(-1)?.seq || 0), step.id]],
+      ifWritten(logArgs(c, me, line + note), c, step.id, 'choose', me.id, at),
+      ...(d.chosen && range.length ? [[`${EVENT_COLS} SELECT ?,?,?,?,?,?,?,?,? ${WRITTEN_EV}`,
+        [c.seq, step.id, null, 'back', null, JSON.stringify({ to: step.id, tos: [], range, from: step.id, why: 'rechoose' }), reason, me.id, at, c.seq, step.id, 'choose', me.id, at]]] : []),
+    ]);
+    if (!saved) throw new ApiError(409, 'CHANGED', '剛剛有人動過這張卡，請重新整理再選');
     await dropAsks(c, step.id, [...(d.suggesters || []), ...(d.ai?.who ? [d.ai.who.participantId] : []), ...(d.who || []).map(p => p.participantId)]);
     if (picks.length) await approvals.assign().save(c, loaded, me, picks);
     if (d.chosen) await notify(ctx, me, c, [c.owner_id], `[通知] ${key(c)} ${line}`, `flowv2_choose_${c.seq}_${step.id}_${Date.parse(at)}`);
@@ -467,16 +478,15 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
       if (!d.ai.turn || d.ai.who?.participantId !== me.id) throw new ApiError(403, 'NOT_CHOOSER', d.ai.turn ? `這個決策點設定由 ${d.ai.who?.name || '指定的 AI'} 選，你不能代選，你不用動` : '這個決策點已經不等 AI 選了，你不用動');
       const why = text(body.reason, 300);
       if (!why) throw invalid('不選要寫為什麼（reason，300 字內），人看了才好選');
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, null, 'decline', null, null, why, me.id, nowIso());
-      await log(c, me, `流程「${step.name}」AI 沒有選，交給人選：${why}`);
+      await db.batch([eventStmt(c, step.id, null, 'decline', null, null, why, me.id), logStmt(c, me, `流程「${step.name}」AI 沒有選，交給人選：${why}`)]);
       return after(c, ctx, me);
     }
     if (!d?.open || d.chosen) throw new ApiError(409, 'CONDITION_NOT_READY', d?.chosen ? '已經選過了，不用再建議' : '還沒輪到這一題，等前面的步驟做完；現在在哪看 workflow.flowText');
     if (!d.canSuggest) throw new ApiError(403, 'NOT_SUGGESTER', '這一題沒有請你建議；你不用動，等人選');
     const reason = text(body.reason, 500);
     if (!reason) throw invalid('建議要寫理由（reason）');
-    await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, null, 'suggest', null, JSON.stringify({ optionId: opt.id, label: opt.label }), reason, me.id, nowIso());
-    await log(c, me, `流程「${step.name}」建議選「${opt.label}」：${reason}`);
+    await db.batch([eventStmt(c, step.id, null, 'suggest', null, JSON.stringify({ optionId: opt.id, label: opt.label }), reason, me.id),
+      logStmt(c, me, `流程「${step.name}」建議選「${opt.label}」：${reason}`)]);
     return after(c, ctx, me);
   });
 
@@ -589,10 +599,11 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (body.choice === 'withdraw') {
       if (!cond.canWithdraw) throw new ApiError(409, 'CONDITION_NOT_READY', '現在沒有可以撤回的同意：只有提交、你自己同意過、而且做的人還沒標完成');
       const sha = cond.sha || null;
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, 'sys', 'withdraw', null, sha, text(body.reason, 500) || null, me.id, nowIso());
-      await db.run(`DELETE FROM approvals WHERE action = 'commit' AND participant_id = ?${sha ? ' AND target = ?' : ''} AND message_id IN (SELECT message_id FROM card_msgs WHERE card_seq = ?)`, ...(sha ? [me.id, sha, c.seq] : [me.id, c.seq]));
       const line = `流程「${step.name}」撤回同意 commit${sha ? ' ' + sha.slice(0, 7) : ''}`;
-      await log(c, me, line);
+      await db.batch([
+        eventStmt(c, step.id, 'sys', 'withdraw', null, sha, text(body.reason, 500) || null, me.id),
+        [`DELETE FROM approvals WHERE action = 'commit' AND participant_id = ?${sha ? ' AND target = ?' : ''} AND message_id IN (SELECT message_id FROM card_msgs WHERE card_seq = ?)`, sha ? [me.id, sha, c.seq] : [me.id, c.seq]],
+        logStmt(c, me, line)]);
       await notify(ctx, me, c, [c.owner_id], `[通知] ${key(c)} ${line}：先不要 commit，重新有人同意才能做。`, `flowv2_withdraw_${c.seq}_${step.id}_${Date.now()}`, false);
       return after(c, ctx, me);
     }
@@ -606,9 +617,8 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (body.choice === 'back') await rejectAndBack(ctx, me, c, loaded, step, cond, reason);
     else {
       const at = nowIso();
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, 'sys', body.choice, null, null, reason, me.id, at);
       const line = `流程「${step.name}」平台保護：${{ hold: '先擋著', unhold: '解除擋著，回到等同意', stop: '整張停掉' }[body.choice]}：${reason}`;
-      await log(c, me, line);
+      await db.batch([eventStmt(c, step.id, 'sys', body.choice, null, null, reason, me.id, at), logStmt(c, me, line)]);
       await notify(ctx, me, c, [c.owner_id], `[通知] ${key(c)} ${line}`, `flowv2_protect_${c.seq}_${step.id}_${Date.parse(at)}`, false);
     }
     return after(c, ctx, me);
@@ -627,8 +637,8 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
       if (!cond.canRelease) throw new ApiError(403, 'FORBIDDEN', '只有專案負責人或卡片負責人（人類）能放行，而且要在這一步標完成之前');
       const reason = text(body.reason, 500);
       if (!reason) throw invalid('放行要寫原因（reason）');
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, cond.id, 'release', null, null, reason, me.id, nowIso());
-      await log(c, me, `流程「${step.name}」要先符合「${cond.stepName}」${cond.kind === 'review' ? '審查通過' : cond.kind === 'trigger' ? '外面觸發過關' : '自動做完成功'}沒過，放行：${reason}`);
+      await db.batch([eventStmt(c, step.id, cond.id, 'release', null, null, reason, me.id),
+        logStmt(c, me, `流程「${step.name}」要先符合「${cond.stepName}」${cond.kind === 'review' ? '審查通過' : cond.kind === 'trigger' ? '外面觸發過關' : '自動做完成功'}沒過，放行：${reason}`)]);
       return after(c, ctx, me);
     }
     if (!cond || cond.state !== 'escalated') throw new ApiError(409, 'NOT_ESCALATED', '這個條件沒有在等升級處理');
@@ -636,9 +646,10 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!['retry', 'release', 'stop'].includes(body.choice)) throw invalid('choice 只能是 retry、release 或 stop');
     const reason = text(body.reason, 500);
     if (body.choice !== 'retry' && !reason) throw invalid('放行、整張停掉要寫原因（reason）');
-    await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, step.id, cond.id, body.choice, null, null, reason || null, me.id, nowIso());
-    await log(c, me, `流程「${step.name}」升級處理：${{ retry: '再給一次', release: '放行', stop: '整張停掉' }[body.choice]}${reason ? '：' + reason : ''}`);
-    if (body.choice === 'retry') await applyBack(ctx, me, c, loaded, step, cond.back, reason || '再給一次', (cond.backCount || 0) + 1); // 上限加 1，接著算第 N+1 次（PLAT-571）
+    const decided = [eventStmt(c, step.id, cond.id, body.choice, null, null, reason || null, me.id),
+      logStmt(c, me, `流程「${step.name}」升級處理：${{ retry: '再給一次', release: '放行', stop: '整張停掉' }[body.choice]}${reason ? '：' + reason : ''}`)];
+    if (body.choice === 'retry') await applyBack(ctx, me, c, loaded, step, cond.back, reason || '再給一次', (cond.backCount || 0) + 1, [], decided); // 上限加 1，接著算第 N+1 次（PLAT-571）
+    else await db.batch(decided);
     return after(c, ctx, me);
   });
 
@@ -920,50 +931,63 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const stMap = new Map(now.steps.map(s => [s.stepId, s]));
     const targetCur = stMap.get(target.id);
     const closedCard = ['已完成', '已封存'].includes(c.status);
+    // 目標在決策點沒選到的分支：算出沿路要改選哪些答案，不然記了「已跳」流程又彈回原來那條
+    const chosen = Object.fromEntries([...choicesOf(loaded.flow, loaded.v2.events)].map(([k, v]) => [k, v.optionId]));
+    const route = routeTo(loaded.flow, target.id, chosen, loaded.v2.size);
+    const switches = loaded.flow.steps.filter(s => route[s.id] && chosen[s.id] && route[s.id] !== chosen[s.id]);
+    const reached = pathState(loaded.flow, { choice: { ...chosen, ...route }, closed: () => true, size: loaded.v2.size });
+    if (['dead', 'skip'].includes(reached.get(target.id))) throw new ApiError(409, 'JUMP_BLOCKED', `這張卡不會走到「${target.name}」，不能跳過去`);
+    const wasDead = new Set(deadOf(loaded.flow, choicesOf(loaded.flow, loaded.v2.events), loaded.v2.size));
+    // 這一步要不要在往前跳時處理：改選後走不到的、本來就因大小改不走的，不用管
+    const pending = s => !['done', 'skipped'].includes(stMap.get(s.id)?.status) && !['dead', 'skip'].includes(reached.get(s.id))
+      && (stMap.get(s.id)?.status !== 'notRun' || wasDead.has(s.id));
     const ancIds = ancestorsOf(loaded.flow, target.id);
     const descIds = [...descendants(loaded.flow, target.id)];
     const hasActiveDesc = descIds.some(id => ['ready', 'review', 'stuck', 'done', 'skipped'].includes(stMap.get(id)?.status));
-    const isBackward = closedCard || ['done', 'skipped', 'ready', 'review', 'stuck'].includes(targetCur?.status) || hasActiveDesc;
+    const redo = closedCard || ['done', 'skipped', 'ready', 'review', 'stuck'].includes(targetCur?.status) || hasActiveDesc;
+    const isBackward = redo && !switches.length; // 換分支一律照往前跳處理（新分支前面沒做的要標略過）
+    const pathSteps = isBackward ? [] : loaded.flow.steps.filter(s => ancIds.has(s.id) && (pending(s) || switches.includes(s)));
+    const blocked = pathSteps.find(s => PROTECT_ACTIONS.has(s.action) || s.auto || (now.collection?.urgentBase && s.action === 'integrate'));
+    if (blocked) throw new ApiError(409, 'JUMP_BLOCKED', `中間有「${blocked.name}」要先經過，不能直接跳過`);
     const at = nowIso();
+    const stmts = [];
     const wasPaused = (loaded.v2.events || []).filter(e => e.ev === 'pause' || e.ev === 'resume').at(-1)?.ev === 'pause';
     if (wasPaused) {
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-        c.seq, '__flow__', '__pause__', 'resume', null, null, null, me.id, at);
+      stmts.push(eventStmt(c, '__flow__', '__pause__', 'resume', null, null, null, me.id, at));
     }
 
+    // 換分支又碰到後面已經在走或走過的步驟：先作廢它們
+    if (switches.length && redo) {
+      stmts.push(eventStmt(c, target.id, '__jump__', 'jump', null, JSON.stringify({ dir: 'back', range: [target.id, ...descIds] }), reason, me.id, at));
+    }
     if (isBackward) {
       const range = [target.id, ...descIds];
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-        c.seq, target.id, '__jump__', 'jump', null, JSON.stringify({ dir: 'back', range }), reason, me.id, at);
-      await log(c, me, `流程跳到「${target.name}」重走（原因：${reason}）`);
+      stmts.push(eventStmt(c, target.id, '__jump__', 'jump', null, JSON.stringify({ dir: 'back', range }), reason, me.id, at));
+      stmts.push(logStmt(c, me, `流程跳到「${target.name}」重走（原因：${reason}）`));
     } else {
-      const pathSteps = loaded.flow.steps.filter(s => ancIds.has(s.id) && !['done', 'skipped', 'notRun'].includes(stMap.get(s.id)?.status));
-      const blocked = pathSteps.find(s => PROTECT_ACTIONS.has(s.action) || s.auto || (now.collection?.urgentBase && s.action === 'integrate'));
-      if (blocked) throw new ApiError(409, 'JUMP_BLOCKED', `中間有「${blocked.name}」要先經過，不能直接跳過`);
       const subNodes = [target, ...pathSteps];
       const autoChoices = [], skipped = [];
       for (const s of pathSteps) {
         if (isDecision(s)) {
           const viaNode = subNodes.find(x => x.via?.[s.id]?.length);
-          const optId = viaNode?.via?.[s.id]?.[0] || s.decision?.options?.[0]?.id;
+          const optId = route[s.id] || viaNode?.via?.[s.id]?.[0] || s.decision?.options?.[0]?.id;
           const opt = s.decision?.options?.find(o => o.id === optId);
           if (opt) {
-            const note = `跳步時視為選了「${opt.label}」`;
-            await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-              c.seq, s.id, null, 'choose', null, JSON.stringify({ optionId: opt.id, label: opt.label, jump: true }), note, me.id, at);
-            autoChoices.push(`${s.name}→${opt.label}`);
+            const note = switches.includes(s) ? `跳到另一條分支，改選「${opt.label}」` : `跳步時視為選了「${opt.label}」`;
+            stmts.push(eventStmt(c, s.id, null, 'choose', null, JSON.stringify({ optionId: opt.id, label: opt.label, jump: true }), note, me.id, at));
+            autoChoices.push(`${s.name}${switches.includes(s) ? '改選' : '→'}${opt.label}`);
           }
         } else {
-          await db.run('INSERT INTO card_steps (card_seq, flow_id, step_id, name, status, revision, reason, sha, by_id, at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET name = excluded.name, status = excluded.status, revision = excluded.revision, reason = excluded.reason, sha = excluded.sha, by_id = excluded.by_id, at = excluded.at',
-            c.seq, loaded.flow.id, s.id, s.name, 'skipped', loaded.flow.revision || 1, `跳步略過：${reason}`, null, me.id, at);
+          stmts.push(['INSERT INTO card_steps (card_seq, flow_id, step_id, name, status, revision, reason, sha, by_id, at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET name = excluded.name, status = excluded.status, revision = excluded.revision, reason = excluded.reason, sha = excluded.sha, by_id = excluded.by_id, at = excluded.at',
+            [c.seq, loaded.flow.id, s.id, s.name, 'skipped', loaded.flow.revision || 1, `跳步略過：${reason}`, null, me.id, at]]);
           skipped.push(s.name);
         }
       }
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-        c.seq, target.id, '__jump__', 'jump', null, JSON.stringify({ dir: 'forward', skipped, autoChoices }), reason, me.id, at);
+      stmts.push(eventStmt(c, target.id, '__jump__', 'jump', null, JSON.stringify({ dir: 'forward', skipped, autoChoices }), reason, me.id, at));
       const extra = [skipped.length ? `略過：${skipped.join('、')}` : '', autoChoices.length ? autoChoices.join('、') : ''].filter(Boolean).join('；');
-      await log(c, me, `流程跳到「${target.name}」（原因：${reason}${extra ? '；' + extra : ''}）`);
+      stmts.push(logStmt(c, me, `流程跳到「${target.name}」（原因：${reason}${extra ? '；' + extra : ''}）`));
     }
+    await db.batch(stmts);
     const w = await after(c, ctx, me);
     const nextStep = w.steps.find(s => s.stepId === target.id);
     const notifyTargets = new Set([c.owner_id, nextStep?.doer?.participantId].filter(Boolean));

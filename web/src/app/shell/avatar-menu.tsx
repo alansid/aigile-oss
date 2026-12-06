@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { version } from '../../../../package.json';
 import {
@@ -7,9 +8,11 @@ import {
 } from '../../features/admin/components/invite-modals';
 import { NewProjectModal, WorkspacesModal } from '../../features/admin';
 import { PersonalSettingsModal } from '../../features/settings';
+import { api } from '../../shared/api/api';
+import { keys } from '../../shared/api/keys';
 import type { Me, Participant } from '../../shared/api/types';
 import { logout } from '../../shared/auth/session';
-import { L, lang, t } from '../../shared/i18n';
+import { L, lang, t, personName } from '../../shared/i18n';
 import type { MyProjects } from '../../shared/permissions/projects';
 import { Avatar } from '../../shared/ui/avatar';
 import { Menu, MenuItem, MenuSeparator } from '../../shared/ui/menu';
@@ -47,7 +50,15 @@ interface Props {
   myAiCount?: number;
   mobile?: boolean;
 }
-export function AvatarMenu({ me, person, projects, route, myAiCount, mobile }: Props) {
+export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobile }: Props) {
+  // 頭像選單只要數量，不載整份名單（舊版 /api/my-ais?count=1）；我的 AI 頁改了名單會一起重讀
+  const counted = useQuery({
+    queryKey: [...keys.myAis(), 'count'],
+    queryFn: () => api<{ count: number }>('/api/my-ais?count=1'),
+    enabled: me.memberType === 'human' && given == null,
+    staleTime: 60_000,
+  });
+  const myAiCount = given ?? counted.data?.count;
   const [personal, setPersonal] = useState<'last' | 'me' | null>(null);
   const askAi = useAskAi(me, route, projects);
   const [showWorkspaces, setShowWorkspaces] = useState(false);
@@ -78,7 +89,7 @@ export function AvatarMenu({ me, person, projects, route, myAiCount, mobile }: P
         <Item className="av-head" onSelect={() => setPersonal('me')}>
           <Avatar of={person} />
           <span className="av-head-txt">
-            <b>{me.name}</b>
+            <b>{personName(me.name)}</b>
             <span className="muted small">{role}</span>
           </span>
           <span className="av-head-go" aria-hidden="true">

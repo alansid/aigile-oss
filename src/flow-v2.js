@@ -9,7 +9,7 @@ import { approvalActors, approvalEvent, approvalSeats } from './flow-delegation.
 import '../public/flow-rules.js'; // PLAT-571：退回目標、退回上限、審核單、體檢，跟畫面同一份
 
 const RULES = globalThis.AigileFlowRules;
-export const { ancestors, descendants, backTarget, backOf, limitOf, sheetOf, isDecision, pathState } = RULES;
+export const { ancestors, descendants, backTarget, backOf, limitOf, sheetOf, isDecision, pathState, routeTo } = RULES;
 export const runsFor = RULES.runs;
 
 export const WHEN = ['always', 'major', 'minor', 'db'];

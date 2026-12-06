@@ -50,11 +50,16 @@ export function CardCompose({
   const qc = useQueryClient();
   const isNote = card.type === NOTE_TYPE;
   const canReturn = !isNote && card.status === '待確認';
+  const canHandover =
+    !isNote && card.type !== '決策' && !['已完成', '已封存', '已取消'].includes(card.status) && !!card.owner;
   const modes: ComposeMode[] = isNote
     ? ['note']
-    : canReturn
-      ? ['reply', 'note', 'handover', 'back']
-      : ['reply', 'note', 'handover'];
+    : [
+        'reply',
+        'note',
+        ...(canHandover ? (['handover'] as const) : []),
+        ...(canReturn ? (['back'] as const) : []),
+      ];
 
   const [open, setOpen] = useState(isNote);
   const [mode, setMode] = useState<ComposeMode>(isNote ? 'note' : 'reply');
@@ -209,7 +214,18 @@ export function CardCompose({
     }
   }
 
+  const modeLabel: Record<ComposeMode, string> = {
+    reply: L('回覆', 'Reply'),
+    note: L('紀錄', 'Note'),
+    handover: L('交接', 'Hand over'),
+    back: L('退回', 'Send back'),
+  };
+
   if (!open && !isNote) {
+    const label = L(
+      `寫${modes.map(m => modeLabel[m]).join('、')}…`,
+      `Write: ${modes.map(m => modeLabel[m]).join(', ')}…`,
+    );
     return (
       <div className="dcompose dcompose-min" aria-label={L('輸入區', 'Input')}>
         <button
@@ -219,18 +235,11 @@ export function CardCompose({
           aria-expanded="false"
           onClick={() => setOpen(true)}
         >
-          {L('寫回覆、紀錄、交接…', 'Write: Reply, Note, Handover…')}
+          {label}
         </button>
       </div>
     );
   }
-
-  const modeLabel: Record<ComposeMode, string> = {
-    reply: L('回覆', 'Reply'),
-    note: L('紀錄', 'Note'),
-    handover: L('交接', 'Hand over'),
-    back: L('退回', 'Send back'),
-  };
   const selectedHoName = participants.find(p => p.participantId === hoTo)?.name || '…';
 
   return (

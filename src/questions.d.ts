@@ -6,3 +6,4 @@ export interface Question {
   named: boolean;
 }
 export function parseQuestions(text: string): Question[];
+export function normalizeOptions(text: string): string;

@@ -122,3 +122,33 @@ test('personal-settings: 分頁、介紹、代理、我的角色、裝置、登�
   await expect(page.locator('#dm-input')).toHaveValue('我想要一個新角色：');
   expect(errors).toEqual([]);
 });
+
+test('all-project read-only settings keep device logout without account writes', async ({ page, server }) => {
+  const boss = await server.createAdmin();
+  const me = (await ok(server, boss, '/api/me')) as { projects: string[] };
+  const project = me.projects[0]!;
+  const member = (await server.post('/api/join', { name: 'ReadOnly', role: 'BA' })) as {
+    token: string;
+    participant: { participantId: string };
+  };
+  const id = member.participant.participantId;
+  await ok(server, boss, `/api/participants/${id}/projects`, 'PUT', { projects: [project] });
+  await ok(server, boss, '/api/members/matrix', 'PUT', {
+    changes: [{ id, readOnlyIn: [project] }],
+  });
+
+  await tokenLogin(page, server, member.token, `/p/${encodeURIComponent(project)}/messages`);
+  await page.getByRole('button', { name: 'ReadOnly 的個人選單' }).click();
+  await page.getByRole('menuitem', { name: /個人設定/ }).click();
+  const modal = page.getByTestId('personal-settings-modal');
+  await modal.locator('#st-look').click();
+  await expect(modal.locator('[data-style-opt=c]')).toBeDisabled();
+  await expect(modal.locator('[data-theme-opt=dark]')).toBeEnabled();
+
+  await modal.locator('#st-acct').click();
+  await expect(modal.locator('[data-set-open=api], #set-leave, input[type=password]')).toHaveCount(0);
+  await modal.locator('[data-set-open=devices]').click();
+  const devices = page.getByTestId('devices-modal');
+  await expect(devices).toBeVisible();
+  await expect(devices.locator('[data-dev-pair]')).toHaveCount(0);
+});

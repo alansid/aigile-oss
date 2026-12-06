@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query';
+import { api } from '../../../shared/api/api';
 // 卡片流程步驟輔助彈窗：步驟提問（flowV2Ask）、回報必交項目（flowV2Report）、修改需求（flowReviseModal）、改派（flowAssign）
 import { useState, type FormEvent } from 'react';
 import type { Participant } from '../../../shared/api/types';
@@ -6,7 +8,7 @@ import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
 import { useCardAction } from '../queries';
-import type { CardDetail } from '../types';
+import type { CardDetail, FlowReportDocument } from '../types';
 
 export function FlowStepAskModal({
   card,
@@ -71,6 +73,7 @@ export function FlowStepReportModal({
   stepId,
   conditionId,
   itemKey,
+  itemType,
   itemLabel,
   onClose,
 }: {
@@ -78,19 +81,38 @@ export function FlowStepReportModal({
   stepId: string;
   conditionId: string;
   itemKey: string;
+  itemType?: string;
   itemLabel: string;
   onClose: () => void;
 }) {
   const action = useCardAction();
   const [value, setValue] = useState('');
+  const [docIds, setDocIds] = useState<string[]>([]);
+  const canAttach = itemType !== 'sha' && itemKey !== 'sha' && !!card.project;
+  const docs = useQuery({
+    queryKey: ['files', 'flow-report', card.project],
+    queryFn: () =>
+      api<{ items: Array<FlowReportDocument & { updatedAt: string }> }>(
+        `/api/projects/${encodeURIComponent(card.project)}/docs`,
+      ),
+    enabled: canAttach,
+  });
+  const choices = [...(docs.data?.items ?? [])]
+    .filter(doc => itemType !== 'image' || /^(png|jpe?g)$/i.test(doc.ext))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 12);
+  const canSubmit = itemType === 'image' ? docIds.length > 0 : !!(value.trim() || docIds.length);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (!canSubmit) return;
     await action.mutateAsync({
       cardId: card.cardId,
       path: `steps/${encodeURIComponent(stepId)}/report`,
-      body: { conditionId, key: itemKey, value: value.trim() },
+      body: {
+        conditionId,
+        items: [{ key: itemKey, value: value.trim(), ...(docIds.length ? { docIds } : {}) }],
+      },
     });
     toast(L('已回報項目', 'Item reported'));
     onClose();
@@ -106,7 +128,12 @@ export function FlowStepReportModal({
           <button type="button" className="btn" onClick={onClose}>
             {t('取消')}
           </button>
-          <button type="submit" form="flow-report-form" className="btn primary" disabled={action.isPending}>
+          <button
+            type="submit"
+            form="flow-report-form"
+            className="btn primary"
+            disabled={action.isPending || !canSubmit}
+          >
             {t('送出')}
           </button>
         </>
@@ -115,14 +142,35 @@ export function FlowStepReportModal({
       <form id="flow-report-form" className="stack" onSubmit={e => void handleSubmit(e)}>
         <label>
           {itemLabel}
-          <textarea
-            rows={3}
-            required
-            maxLength={1000}
-            value={value}
-            onChange={e => setValue(e.target.value)}
-          />
+          <textarea rows={3} maxLength={500} value={value} onChange={e => setValue(e.target.value)} />
         </label>
+        {canAttach && (
+          <fieldset className="flow-pick-docs">
+            <legend>{L('附文件區的檔（最多 4 個）', 'Attach project files (up to 4)')}</legend>
+            {docs.isLoading ? (
+              <span>{t('載入中…')}</span>
+            ) : docs.error ? (
+              <span role="alert">{docs.error.message}</span>
+            ) : choices.length ? (
+              choices.map(doc => (
+                <label key={doc.docId}>
+                  <input
+                    type="checkbox"
+                    checked={docIds.includes(doc.docId)}
+                    disabled={docIds.length >= 4 && !docIds.includes(doc.docId)}
+                    onChange={e => {
+                      const checked = e.target.checked;
+                      setDocIds(ids => (checked ? [...ids, doc.docId] : ids.filter(id => id !== doc.docId)));
+                    }}
+                  />
+                  {doc.name}
+                </label>
+              ))
+            ) : (
+              <span>{L('文件區還沒有符合的檔案', 'No matching project files')}</span>
+            )}
+          </fieldset>
+        )}
       </form>
     </Modal>
   );

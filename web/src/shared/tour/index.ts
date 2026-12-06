@@ -345,6 +345,8 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
     const r = ctx.currentRoute();
     return r.page === 'files' && r.view === proj && !document.querySelector('#modal-root > *');
   };
+  const filesTab = (tab: 'kb' | 'docs') =>
+    shownEl(`[data-tb-files-tab="${tab}"]`) || shownEl(`[data-files-tab="${tab}"]`);
   const goKb = async () => {
     ctx.goTo({ view: proj, page: 'files' });
     await new Promise(r => setTimeout(r, 100));
@@ -355,7 +357,7 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
     {
       at: atKb,
       go: goKb,
-      find: () => shownEl('[data-files-tab="kb"]'),
+      find: () => filesTab('kb'),
       title: '知識庫在「文件」的第一個分頁',
       text: '只有放進這裡的文件會被 AI 整理、被搜尋，回答會附出處。一般專案文件只存檔。',
     },
@@ -370,7 +372,7 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
         }
       },
       find: () => (set !== undefined ? shownEl(`.ph-gear[data-pset="${CSS.escape(proj)}"]`) : null),
-      ready: () => set !== undefined && !!shownEl('[data-files-tab="kb"]'),
+      ready: () => set !== undefined && !!filesTab('kb'),
       pause: () => ctx.currentRoute().page === 'settings',
       pauseTip: '回到知識庫後就能繼續。',
       get title() {
@@ -382,7 +384,7 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
           : '按 ⚙，選「知識庫整理 AI」，挑一隻 AI 負責把文件寫成知識頁，建議用 PO 或 BA。導覽不會替你選。';
       },
       alt: {
-        find: () => shownEl('[data-files-tab="kb"]'),
+        find: () => filesTab('kb'),
         text: '到專案設定「知識庫」分頁指定整理 AI（建議用 PO 或 BA），負責把文件寫成知識頁。',
       },
     },
@@ -420,7 +422,7 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
           : '';
       },
       alt: {
-        find: () => shownEl('[data-files-tab="kb"]'),
+        find: () => filesTab('kb'),
         title: '這個專案還沒有「知識庫整理」技能',
         text: '到「技能」新增並套用範本「知識庫整理」。沒裝也會整理，但頁數少很多、也不會照規則問你。',
         tip: '導覽不會替你按。',
@@ -437,7 +439,7 @@ function kbTourSteps(ctx: TourContext, proj: string): TourStep[] {
       title: '把文件放進知識庫',
       text: '新文件按「上傳到知識庫」；已經在專案文件的，到「專案文件」勾選後按「加入知識庫」。放進來的會自動排進整理卡。',
       alt: {
-        find: () => shownEl('[data-files-tab="docs"]'),
+        find: () => filesTab('docs'),
         text: '已經在專案文件的，到「專案文件」勾選後按「加入知識庫」。放進來的會自動排進整理卡。',
       },
     },

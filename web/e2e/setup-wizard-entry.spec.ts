@@ -28,13 +28,17 @@ test('initial setup saves admission, copies AI onboarding and stays closed after
   page,
   server,
 }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
   const { wizard, me } = await startSetup(page, server);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(376);
   await wizard.locator('.modal-x').click();
   await expect(wizard).toHaveCount(0);
   expect((await me()).setupWizard).toBe(true);
   await page.reload();
   await expect(wizard).toBeVisible();
-  await wizard.locator('[data-sw=skip]').click();
+  await wizard.locator('#sw-group').fill('設定測試群組');
+  await wizard.locator('[data-sw=group]').click();
+  expect((await call(server, '', '/api/group')).name).toBe('設定測試群組');
   const slug = wizard.locator('#sw-pj-slug');
   await slug.fill('Setup URL');
   await wizard.locator('[data-sw=project]').click();
@@ -55,8 +59,15 @@ test('initial setup saves admission, copies AI onboarding and stays closed after
     'aria-checked',
     previousProjectJoin === 'true' ? 'false' : 'true',
   );
+  await wizard.locator('#sw-inv-name').fill('設定邀請成員');
+  await wizard.locator('[data-sw=invite]').click();
+  await expect(wizard.locator('.sw-links')).toContainText('設定邀請成員');
   await wizard.locator('[data-sw=next]').click();
   await wizard.locator('#sw-ai-name').fill('setup-helper');
+  let linkRequests = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/onboarding-link')) linkRequests++;
+  });
   await wizard.locator('[data-sw=ai]').click();
   const done = wizard.locator('[data-sw=done]');
   await done.click();
@@ -65,6 +76,9 @@ test('initial setup saves admission, copies AI onboarding and stays closed after
   await expect(returnToCopy).toHaveClass(/primary/);
   await returnToCopy.click();
   await expect(wizard.locator('[data-sw=copyai]')).toBeVisible();
+  expect(linkRequests).toBe(0);
+  await expect(wizard.locator('.sw-text')).toBeHidden();
+  await expect(wizard.locator('.sw-safety')).toContainText('請勿貼到群組');
 
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   for (const tool of ['claude', 'codex', 'antigravity', 'copilot', 'other']) {
@@ -81,6 +95,30 @@ test('initial setup saves admission, copies AI onboarding and stays closed after
     });
     await expect(copy).toContainText('✓');
   }
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error('Clipboard unavailable')),
+      },
+    });
+    document.execCommand = () => false;
+  });
+  await wizard.locator('[data-sw-tool=codex]').click();
+  await wizard.locator('[data-sw=copyai]').click();
+  await expect(wizard.locator('.sw-text')).toBeVisible();
+  await wizard.locator('[data-sw-tool=other]').click();
+  await expect(wizard.locator('.sw-text')).toBeHidden();
+
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async () => {} },
+    });
+  });
+  await wizard.locator('[data-sw=copyai]').click();
+  await expect(wizard.locator('[data-sw=copyai]')).toContainText('✓');
+
   const refreshed = page.waitForResponse(
     response => new URL(response.url()).pathname === '/api/me' && response.ok(),
   );
@@ -101,5 +139,20 @@ test('skipping setup shows the next steps and lets an administrator reopen setup
   await expect(reopen).toBeVisible();
   await reopen.click();
   await expect(wizard).toBeVisible();
-  await expect(reopen).toHaveCount(0);
+  await expect(wizard.locator('[data-sw=group]')).toBeVisible();
+});
+
+test('English setup footer fits on one line at mobile width', async ({ page, server }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('aigile-lang', 'en'));
+  const { wizard } = await startSetup(page, server);
+  const actions = wizard.locator('[data-sw=skipall], [data-sw=skip], [data-sw=group]');
+  await expect(actions).toHaveText(['Skip all', 'Skip', 'Save & next']);
+  const positions = await actions.evaluateAll(elements =>
+    elements.map(button => {
+      const rect = button.getBoundingClientRect();
+      return { middle: rect.top + rect.height / 2, right: rect.right };
+    }),
+  );
+  expect(positions.every(p => Math.abs(p.middle - positions[0]!.middle) < 1 && p.right <= 375)).toBe(true);
 });

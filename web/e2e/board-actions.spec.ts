@@ -48,6 +48,7 @@ test('拖曳：改狀態、拖到已完成＝驗收通過、拖到卡住會打�
   const blocked = await createCard(server, s, '拖到卡住');
   const done = await doneCard(server, s, '拖到已完成');
   await showBoard(page, server);
+  await page.setViewportSize({ width: 2200, height: 900 });
   await expect(tile(page, moving)).toHaveAttribute('draggable', 'true');
 
   await tile(page, moving).dragTo(column(page, '進行中'));

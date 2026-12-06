@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { badgeText, useTodo } from '../../shared/todo';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -38,6 +39,8 @@ type Scope = 'all' | 'mine' | 'related';
 const storedScope = (): Scope => (store.get(ONLY_MINE_KEY) === '1' ? 'related' : 'all');
 
 /** 清單頂端那列：預設載最近 12 小時，不足 30 則會往前補 */
+const CARD_DOT: Record<string, string> = { 進行中: 'run', 受阻: 'bad', 待確認: 'ok', 已完成: 'ok' };
+
 function windowLabel(first?: string) {
   const at = dayTime(first);
   return Date.parse(first ?? '') < Date.now() - 12 * 3600_000
@@ -53,7 +56,7 @@ export function MessagesPage({
 }: {
   me: Me;
   view: string;
-  onOpenCard: (cardId: string) => void;
+  onOpenCard: (cardId: string, stepId?: string) => void;
   /** 比較畫面在卡片區，由外層打開 */
   onReviewChanges?: (cardId: string) => void;
 }) {
@@ -96,6 +99,11 @@ export function MessagesPage({
   const stick = useRef(true);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
+  const prevLastSeq = useRef(0);
+  const [newInfo, setNewInfo] = useState({ view, count: 0, mentions: 0 });
+  const newCount = newInfo.view === view ? newInfo.count : 0;
+  const newMention = newInfo.view === view ? newInfo.mentions : 0;
+  const resetNew = useCallback(() => setNewInfo({ view, count: 0, mentions: 0 }), [view]);
 
   function changeViewMode(next: 'slim' | 'full') {
     setViewMode(next);
@@ -197,6 +205,8 @@ export function MessagesPage({
       toast((err as Error).message);
     }
   }
+  const [aiVisible, setAiVisible] = useState(() => localStorage.getItem('aigile-ai-now') !== '0');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [range, setRange] = useState({ time: '', dateFrom: '', dateTo: '' });
   const visibleMsgs = useMemo(() => {
     if (context) return context;
@@ -224,8 +234,31 @@ export function MessagesPage({
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
     stick.current = atBottom;
     setShowJumpLatest(!atBottom && visibleMsgs.length > 0);
-    if (atBottom) markLatestSeen();
-  }, [visibleMsgs.length, markLatestSeen]);
+    if (atBottom) {
+      markLatestSeen();
+      resetNew();
+    }
+  }, [visibleMsgs.length, markLatestSeen, resetNew]);
+  useEffect(() => {
+    const maxSeq = allMsgs.reduce((max, m) => Math.max(max, m.sequence ?? 0), 0);
+    if (!maxSeq) return;
+    if (prevLastSeq.current > 0 && maxSeq > prevLastSeq.current && (!stick.current || !!context)) {
+      const incoming = allMsgs.filter(
+        m => (m.sequence ?? 0) > prevLastSeq.current && m.author?.participantId !== me.participantId,
+      );
+      if (incoming.length) {
+        const mentions = incoming.filter(m =>
+          (m.recipients ?? []).some(r => r.participantId === me.participantId),
+        ).length;
+        setNewInfo(prev => ({
+          view,
+          count: (prev.view === view ? prev.count : 0) + incoming.length,
+          mentions: (prev.view === view ? prev.mentions : 0) + mentions,
+        }));
+      }
+    }
+    if (maxSeq > prevLastSeq.current) prevLastSeq.current = maxSeq;
+  }, [allMsgs, context, me.participantId, view]);
   useEffect(() => {
     stick.current = true;
   }, [view, scope, tag, member, qText, range, slim]);
@@ -386,6 +419,12 @@ export function MessagesPage({
             parent={allMsgs.find(x => x.messageId === m.replyToMessageId)}
             onJump={id => void jumpTo(id)}
             waiting={waitingBy.get(m.messageId)}
+            slimMode={slim}
+            onCollapse={
+              !cardIdInGroup && opened(m.messageId) && isSlimMessage(m, me.participantId, people, slim, false)
+                ? () => toggleExpandedMsg(m.messageId)
+                : undefined
+            }
           />
         )}
       </Fragment>
@@ -399,38 +438,76 @@ export function MessagesPage({
       .map(item => item.mid),
   ).size;
 
+  const topPage = document.getElementById('tb-page');
+  const scopeTabs = (
+    <div className="seg-scope" role="group" aria-label={L('訊息範圍', 'Message scope')}>
+      <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
+        {L('全部', 'All')}
+      </button>
+      <button
+        type="button"
+        aria-pressed={scope === 'mine'}
+        aria-label={
+          replies ? L(`給我的，${replies} 則要你回`, `For me, ${replies} to reply`) : L('給我的', 'For me')
+        }
+        onClick={() => setScope('mine')}
+      >
+        {L('給我的', 'For me')}
+        {!!replies && (
+          <>
+            {' '}
+            <span className="scope-n" aria-hidden="true">
+              {badgeText(replies)}
+            </span>
+          </>
+        )}
+      </button>
+      <button type="button" aria-pressed={scope === 'related'} onClick={() => setScope('related')}>
+        {L('與我相關', 'Related to me')}
+      </button>
+    </div>
+  );
+  const search = (
+    <input
+      className="flt-q msg-q"
+      type="search"
+      maxLength={50}
+      aria-label={L('搜尋這個專案的訊息', 'Search messages in this project')}
+      placeholder={L('搜尋這個專案的訊息', 'Search messages in this project')}
+      value={qText}
+      onChange={e => setQText(e.target.value)}
+    />
+  );
+  const filterButton = (
+    <button
+      type="button"
+      className="tb-filter-btn"
+      aria-expanded={filtersOpen}
+      aria-controls="msg-flt-drawer"
+      onClick={() => setFiltersOpen(open => !open)}
+    >
+      {L('篩選', 'Filter')} {filtersOpen ? '▴' : '▾'}
+    </button>
+  );
+
   return (
     <div className="messages-shell" data-testid="messages-page" style={{ minWidth: 0, maxWidth: '100%' }}>
-      <div className="msg-filter-bar row wrap">
-        <div className="seg-scope" role="group" aria-label={L('訊息範圍', 'Message scope')}>
-          <button type="button" aria-pressed={scope === 'all'} onClick={() => setScope('all')}>
-            {L('全部', 'All')}
-          </button>
-          <button
-            type="button"
-            aria-pressed={scope === 'mine'}
-            aria-label={
-              replies
-                ? L(`給我的，${replies} 則要你回`, `For me, ${replies} to reply`)
-                : L('給我的', 'For me')
-            }
-            onClick={() => setScope('mine')}
-          >
-            {L('給我的', 'For me')}
-            {!!replies && (
-              <>
-                {' '}
-                <span className="scope-n" aria-hidden="true">
-                  {badgeText(replies)}
-                </span>
-              </>
-            )}
-          </button>
-          <button type="button" aria-pressed={scope === 'related'} onClick={() => setScope('related')}>
-            {L('與我相關', 'Related')}
-          </button>
-        </div>
-
+      {topPage &&
+        createPortal(
+          <div className="msg-desktop-tools">
+            {search}
+            {scopeTabs}
+            {search}
+            {filterButton}
+          </div>,
+          topPage,
+        )}
+      <div className="msg-filter-bar msg-mobile-tools">
+        {search}
+        {scopeTabs}
+        {filterButton}
+      </div>
+      <div id="msg-flt-drawer" className="flt-drawer" hidden={!filtersOpen}>
         <Select
           label={L('\u6210\u54e1\u7be9\u9078', 'Filter by member')}
           value={member}
@@ -482,15 +559,6 @@ export function MessagesPage({
           </>
         )}
 
-        <input
-          type="search"
-          placeholder={L('搜尋訊息…', 'Search messages…')}
-          value={qText}
-          onChange={e => setQText(e.target.value)}
-        />
-
-        <span className="grow" />
-
         <div className="seg-scope flt-seg" role="group" aria-label={L('顯示', 'View')}>
           <button
             type="button"
@@ -509,9 +577,20 @@ export function MessagesPage({
             {L('完整', 'Full')}
           </button>
         </div>
+        <label className="chk">
+          <input
+            type="checkbox"
+            checked={aiVisible}
+            onChange={e => {
+              setAiVisible(e.target.checked);
+              localStorage.setItem('aigile-ai-now', e.target.checked ? '1' : '0');
+            }}
+          />{' '}
+          {L('AI 現況', 'AI activity')}
+        </label>
       </div>
 
-      <AiNowStrip view={view} />
+      <AiNowStrip view={view} on={aiVisible} />
 
       <div className="messages-body" style={{ minWidth: 0, maxWidth: '100%', position: 'relative' }}>
         {qText.trim() && (
@@ -557,8 +636,18 @@ export function MessagesPage({
                   {L('再往前', 'Load older')}
                 </button>
               )}
-              <button type="button" className="link small" id="ctx-latest" onClick={backToLatest}>
-                {L('回到最新 ↓', 'Back to latest ↓')}
+              <button
+                type="button"
+                className="link small"
+                id="ctx-latest"
+                onClick={() => {
+                  backToLatest();
+                  resetNew();
+                }}
+              >
+                {newCount > 0
+                  ? L(`回到最新 ↓（${newCount} 則新訊息）`, `Back to latest ↓ (${newCount} new)`)
+                  : L('回到最新 ↓', 'Back to latest ↓')}
               </button>
             </div>
           )}
@@ -689,10 +778,20 @@ export function MessagesPage({
                         data-cap={blk.cardId}
                         onClick={() => onOpenCard(blk.cardId)}
                       >
-                        <span className="cg-dot todo" aria-hidden="true" />
+                        <span
+                          className={`cg-dot ${CARD_DOT[card?.status ?? ''] ?? 'todo'}`}
+                          aria-hidden="true"
+                        />
                         <b>{blk.cardId}</b>
                         {card?.title && <span className="cg-title">{card.title}</span>}
-                        {card?.status && <span className="cg-st">{card.status}</span>}
+                        {card?.status && (
+                          <span className="cg-st">
+                            {card.status === '待確認' &&
+                            (!card.statusName || ['待確認', '等確認'].includes(card.statusName))
+                              ? L('待確認', 'In review')
+                              : t(card.statusName || card.status)}
+                          </span>
+                        )}
                         <span className="cg-meta">
                           {L(
                             `${blk.msgs.length} 則 · ${tOnly(last.createdAt)} ›`,
@@ -833,24 +932,54 @@ export function MessagesPage({
             </button>
           )}
         </div>
-        {showJumpLatest && (
+        {newCount > 0 && !context ? (
           <button
             type="button"
-            id="jump-latest"
-            className="btn small jump-latest"
+            id="new-pill"
+            className="new-pill"
+            aria-label={L(
+              `有 ${newCount} 則新訊息${newMention ? `，${newMention} 則提到你` : ''}，跳到最新`,
+              `${newCount} new messages${newMention ? `, ${newMention} mentioning you` : ''}, jump to latest`,
+            )}
             onClick={() => {
               const el = listRef.current;
               if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
               markLatestSeen();
+              resetNew();
               setShowJumpLatest(false);
             }}
           >
-            ↓ {L('跳到最新', 'Jump to latest')}
+            <span className="np-long">
+              {L(
+                `有 ${newCount} 則新訊息${newMention ? `（${newMention} 則提到你）` : ''} ↓`,
+                `${newCount} new message${newCount === 1 ? '' : 's'}${newMention ? ` (${newMention} mentioning you)` : ''} ↓`,
+              )}
+            </span>
+            <span className="np-short" aria-hidden="true">
+              ↓{newCount}
+            </span>
           </button>
+        ) : (
+          showJumpLatest && (
+            <button
+              type="button"
+              id="jump-latest"
+              className="btn small jump-latest"
+              onClick={() => {
+                const el = listRef.current;
+                if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+                markLatestSeen();
+                setShowJumpLatest(false);
+              }}
+            >
+              ↓ {L('跳到最新', 'Jump to latest')}
+            </button>
+          )
         )}
       </div>
 
       <MsgComposer
+        fileTtlHours={me.fileTtlHours}
         project={view}
         meId={me.participantId}
         replyTo={replyTo}

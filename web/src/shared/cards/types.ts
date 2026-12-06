@@ -55,6 +55,7 @@ export interface CardFlowSummary {
   more?: number;
   items?: Array<{ key?: string; label?: string }>;
   waits?: ParticipantRef[];
+  doers?: ParticipantRef[];
   urgent?: { by?: string; reason?: string; flowName?: string } | null;
   collection?: { count: number; limit?: number | null; expectedAt?: string | null } | null;
   owner?: ParticipantRef | null;

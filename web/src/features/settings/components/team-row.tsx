@@ -430,7 +430,7 @@ export function TeamRow({
               data-team-mention={mTag}
               onClick={() => onMention(mTag)}
             >
-              @ {m.name}
+              {L('@ 提及', '@ Mention')}
             </button>
           )}
           {onDm && (

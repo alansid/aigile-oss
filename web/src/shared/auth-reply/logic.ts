@@ -110,7 +110,7 @@ export function grantLabelPair(gs: GrantAsk[]): { zh: string; en: string } {
   const zh = [...by].map(([k, acts]) => `${acts.join('＋')} ${k}`).join('、');
   const en = [...by].map(([k, acts]) => `${acts.map(a => GRANT_ACT_EN[a]).join(' + ')} ${k}`).join(', ');
   return {
-    zh: '同意' + (zh.startsWith('push') ? ' ' : '') + zh,
+    zh: '同意' + (/^(?:push|commit)/.test(zh) ? ' ' : '') + zh,
     en: 'Approve ' + en,
   };
 }

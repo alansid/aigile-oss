@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../shared/api/api';
 import { store } from '../../shared/auth/store';
@@ -123,6 +123,36 @@ export function HelpPage({
     return () => window.removeEventListener('scroll', onScroll);
   }, [chapter?.n]);
 
+  // 右側「本章段落」：捲到哪一段就標哪一段（舊版 help-rail）
+  const [activeSection, setActiveSection] = useState(0);
+  const articleRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!chapter) return;
+    const targets = () => [
+      ...(articleRef.current?.querySelectorAll('.help-step, .help-note, .help-try') ?? []),
+    ];
+    const update = () => {
+      const list = targets();
+      const box = articleRef.current?.closest<HTMLElement>('.page-work');
+      const scroller = box && box.scrollHeight > box.clientHeight ? box : document.documentElement;
+      const atEnd =
+        scroller.scrollTop > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+      let idx = -1;
+      list.forEach((el, i) => {
+        if (el.getBoundingClientRect().top <= 80) idx = i;
+      });
+      if (atEnd) idx = list.length - 1;
+      setActiveSection(Math.max(0, idx));
+    };
+    update();
+    document.addEventListener('scroll', update, { passive: true, capture: true });
+    window.addEventListener('resize', update);
+    return () => {
+      document.removeEventListener('scroll', update, true);
+      window.removeEventListener('resize', update);
+    };
+  }, [chapter]);
+
   if (helpQ.isLoading) return <p className="muted">{t('載入中…')}</p>;
 
   if (!doc) {
@@ -149,16 +179,11 @@ export function HelpPage({
         <div className="work-head">
           <div className="work-title">
             <h2>{L('說明', 'Help')}</h2>
-            <span className="muted small">
-              {L(
-                '新來的先看第 1、2 章；遇到問題看第 5 章',
-                'Start with chapters 1–2; check chapter 5 for FAQ',
-              )}
-            </span>
+            <span className="muted small">{t('新來的先看第 1、2 章；遇到問題看第 5 章')}</span>
           </div>
         </div>
         <div className="help-ask">
-          <span id="help-ask-q">{L('你會帶自己的 AI 嗎？', 'Are you bringing your own AI?')}</span>
+          <span id="help-ask-q">{t('你會帶自己的 AI 嗎？')}</span>
           <div className="seg-scope" role="group" aria-labelledby="help-ask-q">
             <button
               type="button"
@@ -191,7 +216,7 @@ export function HelpPage({
                   }}
                 >
                   <span className="ht-n">
-                    {L(`第 ${x.n} 章`, `Ch. ${x.n}`)} · {x.mins} · {x.who}
+                    {t('第 {0} 章', { 0: x.n })} · {x.mins} · {x.who}
                     {dim && <span className="ht-skip">{L('不帶 AI 可跳過', 'Optional without AI')}</span>}
                   </span>
                   <b className="ht-t">{x.title}</b>
@@ -231,6 +256,29 @@ export function HelpPage({
 
   const prev = chs.find(x => x.n === chapter.n - 1);
   const next = chs.find(x => x.n === chapter.n + 1);
+  const ListTag = chapter.faq ? 'div' : 'ol';
+  const smooth = (): ScrollBehavior =>
+    matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+  const sectionItems: ReactNode[] = chapter.steps.map((st, i) => (
+    <>
+      {i + 1}. <RichHelpText text={st.t} />
+    </>
+  ));
+  if (chapter.note)
+    sectionItems.push(
+      <>
+        ⚠ <RichHelpText text={chapter.note.t} />
+      </>,
+    );
+  if (chapter.try) sectionItems.push(L('試試看', 'Try it'));
+  const scrollToTop = () => {
+    articleRef.current?.closest('.page-work')?.scrollTo({ top: 0, behavior: smooth() });
+    window.scrollTo({ top: 0, behavior: smooth() });
+  };
+  const scrollToSection = (i: number) => {
+    const targets = articleRef.current?.querySelectorAll('.help-step, .help-note, .help-try');
+    targets?.[i]?.scrollIntoView({ block: 'start', behavior: smooth() });
+  };
   const imgs = doc.imgs ?? [];
 
   function renderFig(f?: { fig?: string; figText?: string }) {
@@ -278,7 +326,7 @@ export function HelpPage({
         </ol>
       </nav>
 
-      <article className="help-ch" data-help-ch={chapter.n} lang={isEn ? 'en' : 'zh-Hant'}>
+      <article ref={articleRef} className="help-ch" data-help-ch={chapter.n} lang={isEn ? 'en' : 'zh-Hant'}>
         <nav className="help-top">
           <a
             href="/help"
@@ -293,7 +341,7 @@ export function HelpPage({
         </nav>
         <header className="help-head">
           <span className="help-meta">
-            {L(`第 ${chapter.n} 章`, `Ch. ${chapter.n}`)} · {chapter.mins} · {chapter.who}
+            {L(`第 ${chapter.n} 章`, `Chapter ${chapter.n}`)} · {chapter.mins} · {chapter.who}
           </span>
           <h2>{chapter.title}</h2>
           {chapter.lead && (
@@ -329,7 +377,7 @@ export function HelpPage({
           </p>
         )}
 
-        <ol className={`help-steps${chapter.faq ? ' faq' : ''}`}>
+        <ListTag className={`help-steps${chapter.faq ? ' faq' : ''}`}>
           {chapter.steps.map((s, i) => (
             <li key={s.id ?? i} id={s.id} className="help-step">
               <h3>
@@ -368,7 +416,7 @@ export function HelpPage({
               {renderFig(s)}
             </li>
           ))}
-        </ol>
+        </ListTag>
 
         {chapter.note && (
           <>
@@ -419,10 +467,8 @@ export function HelpPage({
                 onSelectChapter(prev.n);
               }}
             >
-              <span className="hp-dir">‹ {L('上一章', 'Previous')}</span>
-              <b>
-                {L(`第 ${prev.n} 章`, `Ch. ${prev.n}`)} {prev.title}
-              </b>
+              <span className="hp-dir">‹ {L('上一章', 'Previous chapter')}</span>
+              <b>{L(`第 ${prev.n} 章\u3000${prev.title}`, `Chapter ${prev.n}: ${prev.title}`)}</b>
             </a>
           ) : (
             <span />
@@ -436,16 +482,30 @@ export function HelpPage({
                 onSelectChapter(next.n);
               }}
             >
-              <span className="hp-dir">{L('下一章', 'Next')} ›</span>
-              <b>
-                {L(`第 ${next.n} 章`, `Ch. ${next.n}`)} {next.title}
-              </b>
+              <span className="hp-dir">{L('下一章', 'Next chapter')} ›</span>
+              <b>{L(`第 ${next.n} 章\u3000${next.title}`, `Chapter ${next.n}: ${next.title}`)}</b>
             </a>
           ) : (
             <span />
           )}
         </nav>
       </article>
+      <nav className="help-sections help-rail" aria-label={L('本章段落', 'On this page')}>
+        <strong>{L('本章段落', 'On this page')}</strong>
+        {sectionItems.map((it, i) => (
+          <button
+            key={i}
+            type="button"
+            aria-current={i === activeSection ? 'location' : undefined}
+            onClick={() => scrollToSection(i)}
+          >
+            {it}
+          </button>
+        ))}
+        <button type="button" onClick={scrollToTop}>
+          ↑ {L('回到頂端', 'Back to top')}
+        </button>
+      </nav>
     </div>
   );
 }

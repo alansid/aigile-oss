@@ -3,7 +3,7 @@
 import { afterSteps, askFirst, byProtect, flowText, notReadyText } from './flow-guide.js'; // PLAT-573、PLAT-601
 import { BUILTIN_COMPLETION, ownersOf, WRITTEN } from './workflow.js';
 import { actionNext } from './flow-qa.js';
-import { computeV2, protectSha, hasV2, isV2, PROTECT_ACTIONS, resetsOf, lastEscalation, stepTimeout } from './flow-v2.js';
+import { choicesOf, routeTo, computeV2, protectSha, hasV2, isV2, PROTECT_ACTIONS, resetsOf, lastEscalation, stepTimeout } from './flow-v2.js';
 import { flowSkillCatalog, resolveFlowSkills, skillUse, skillUseWrites, withSkillInstallation } from './flow-skills.js';
 import { JUDGE_ONLINE_MS } from './flow-judge.js';
 import { COLLECTION_BASE } from './flow-collection-urgent.js';
@@ -220,11 +220,26 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const batch = releaseBatches.approvalState(askRow.text, askRow.project, rows, refs);
     if (batch?.valid === false) throw new ApiError(409, 'BATCH_APPROVAL_VOID', '批次請示已作廢，請等最新版本重新請示');
   }
+  async function cardsOfAsk(askRow) {
+    const cards = await db.all('SELECT DISTINCT c.* FROM card_msgs cm JOIN cards c ON c.seq = cm.card_seq WHERE cm.message_id = ?', askRow.id);
+    const seen = new Set(cards.map(c => c.seq));
+    const refs = [...new Set(String(askRow.text || '').match(/\b(?:C-\d{3,}|[A-Z]{2,5}-\d+)\b/g) || [])];
+    if (refs.length && askRow.project) {
+      const projCards = await db.all("SELECT * FROM cards WHERE project = ? AND status != '已封存'", askRow.project);
+      for (const c of projCards) {
+        if (!seen.has(c.seq) && (refs.includes(cardKey(c)) || (c.legacy_id && refs.includes(c.legacy_id)))) {
+          seen.add(c.seq);
+          cards.push(c);
+        }
+      }
+    }
+    return cards;
+  }
   // PLAT-595：這則掛的卡，那一步都還沒輪到：提交＝前面沒做完；推、部署、遷移＝提交沒做完。有一張輪到了就照算
   async function earlyActions(items, askRow) {
     const out = new Set(), want = [...new Set(items.map(i => i.action))].filter(a => SHA_BOUND.has(a));
     if (!want.length) return out;
-    const cards = await db.all('SELECT c.* FROM card_msgs cm JOIN cards c ON c.seq = cm.card_seq WHERE cm.message_id = ?', askRow.id), seen = new Map(want.map(a => [a, []]));
+    const cards = await cardsOfAsk(askRow), seen = new Map(want.map(a => [a, []]));
     for (const c of cards) {
       if (!asksThisCard(c, askRow.text)) continue;
       const f = await loadFlow(c, {});
@@ -254,7 +269,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       [askRow.id, reply.messageId, askRow.project || null, action, repo, target, me.id, reply.createdAt]]));
     if (!rows.length && !typedOk(reply.text)) return;
     if (!await v2On(askRow.project)) return;
-    const cards = await db.all('SELECT DISTINCT c.* FROM card_msgs cm JOIN cards c ON c.seq = cm.card_seq WHERE cm.message_id = ?', askRow.id);
+    const cards = await cardsOfAsk(askRow);
     const pending = new Map(cards.map(c => [c.seq, null]));
     const note = await flowNoteOf(me, reply, askRow, items, early, cards, pending, ctx);
     for (const [seq, previous] of pending) await syncFlow(seq, ctx, previous); // PLAT-566
@@ -270,7 +285,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       if (!asksThisCard(c, askRow.text) || CLOSED.has(c.status)) continue;
       const f = await loadFlow(c, ctx);
       if (!f.flow || !f.v2) continue;
-      const wf = await cardWorkflow(c, ctx, f, me), key = cardKey(c), link = s => `/#card/${encodeURIComponent(key)}`;
+      const wf = await cardWorkflow(c, ctx, f, me), key = cardKey(c), link = s => `/#card/${encodeURIComponent(key)}${s?.stepId ? `?step=${encodeURIComponent(s.stepId)}` : ''}`;
       pending.delete(c.seq);
       const at = s => ({ cardId: key, stepId: s.stepId, stepName: s.name, link: link(s) });
       const prot = s => (s.conditions || []).find(x => x.type === 'protect' && x.approval);
@@ -288,7 +303,15 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       if (!typedOk(reply.text)) continue;
       const waiting = wf.steps.filter(s => !acts.has(s.action) || !prot(s)).flatMap(s => (s.conditions || []).filter(x => x.type === 'approve' && x.canDecide).map(x => ({ s, x })));
       if (waiting.length > 1) { out.notCounted.push({ cardId: key, stepId: null, stepName: waiting.map(w => w.s.name).join('、'), link: link(), reason: 'two', text: '這張卡同時有兩關在等你，分不出是哪一關：請到卡片上按' }); continue; }
-      if (!waiting.length) continue;
+      if (!waiting.length) {
+        if (acts.size) continue;
+        const upcoming = wf.steps.filter(s => s.status === 'pending' && !s.branch && (s.conditions || []).some(x => x.type === 'approve'));
+        const next = upcoming.length === 1 ? upcoming[0] : null;
+        out.notCounted.push(next
+          ? { ...at(next), reason: 'early', text: '還沒輪到這一步：前面做完再到卡片上按' }
+          : { cardId: key, stepId: null, stepName: '', link: link(), reason: 'noMatchingStep', text: '目前沒有能用這則訊息同意的步驟，請查看卡片流程' });
+        continue;
+      }
       const { s, x } = waiting[0];
       await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)', c.seq, s.stepId, x.id, 'approve', null, JSON.stringify({ via: 'message', messageId: reply.messageId }), null, me.id, nowIso());
       const seq = (await db.get('SELECT seq FROM messages WHERE id = ?', reply.messageId))?.seq;
@@ -334,17 +357,18 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }
     if (!flow) return { definition, flow: null, exceptions };
     const needDiff = flow.steps.some(s => BUILTIN.has(s.completion)) || !!v2; // PLAT-503：有內建動作才讀送審比較，其他卡不多讀
+    const key = cardKey(c), leg = c.legacy_id || '';
     const queries = [
       ['SELECT step_id, name, status, revision, reason, sha, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', [c.seq, flow.id]],
-      ['SELECT a.message_id, a.action, a.repo, a.target, a.participant_id, a.at FROM approvals a JOIN card_msgs cm ON cm.message_id = a.message_id WHERE cm.card_seq = ?', [c.seq]],
-      ["SELECT m.id, m.text, m.author_id, m.created_at FROM card_msgs cm JOIN messages m ON m.id = cm.message_id WHERE cm.card_seq = ? AND m.text LIKE '%[需確認]%' ORDER BY m.seq DESC LIMIT 30", [c.seq]],
+      ["SELECT DISTINCT a.message_id, a.action, a.repo, a.target, a.participant_id, a.at, m.text AS _msg_text, cm.card_seq AS _linked FROM approvals a JOIN messages m ON m.id = a.message_id LEFT JOIN card_msgs cm ON cm.message_id = a.message_id AND cm.card_seq = ? WHERE cm.card_seq IS NOT NULL OR (m.project = ? AND m.text LIKE '%[需確認]%' AND (m.text LIKE ? OR (? != '' AND m.text LIKE ?)))", [c.seq, c.project, `%${key}%`, leg, `%${leg}%`]],
+      ["SELECT DISTINCT m.id, m.text, m.author_id, m.created_at, m.seq, cm.card_seq AS _linked FROM messages m LEFT JOIN card_msgs cm ON cm.message_id = m.id AND cm.card_seq = ? WHERE m.text LIKE '%[需確認]%' AND (cm.card_seq IS NOT NULL OR (m.project = ? AND (m.text LIKE ? OR (? != '' AND m.text LIKE ?)))) ORDER BY m.seq DESC LIMIT 50", [c.seq, c.project, `%${key}%`, leg, `%${leg}%`]],
     ];
     if (needDiff) queries.push(
       ['SELECT round_id, version, manifest FROM review_change_sets WHERE card_seq = ?', [c.seq]],
       ["SELECT DISTINCT message_id, version, actor_id, at FROM card_reviews WHERE card_seq = ? AND ev = 'request' ORDER BY at DESC", [c.seq]],
     );
     const rows = readRows(queries);
-    const [people, [savedMarks, recs, asks, sets = [], requests = []], repos, reviewResult, waivers] = await Promise.all([
+    const [people, [savedMarks, rawRecs, rawAsks, sets = [], requests = []], repos, reviewResult, waivers] = await Promise.all([
       previous?.people ?? peopleMap(ctx),
       rows,
       previous ? previous.repos : reposMap().then(all => all[c.project]?.items || []),
@@ -352,6 +376,8 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         .then(review => ({ review }), () => null),
       v2 && flow.steps.some(s => PROTECT_ACTIONS.has(s.action) && isV2(s)) ? projectActionWaivers(c.project, ctx) : null,
     ]);
+    const recs = rawRecs.filter(r => r._linked != null || asksThisCard(c, r._msg_text));
+    const asks = rawAsks.filter(a => a._linked != null || asksThisCard(c, a.text)).slice(0, 30);
     const batches = await releaseBatches.batchRows(asks);
     const marks = v2 && !closedByHand(v2.events) ? savedMarks.filter(mark => !(mark.status === 'skipped' && mark.reason?.startsWith('直接結案略過：'))) : savedMarks;
     const v2who = v2 ? await v2Who(ctx, people, c, flow) : null; // PLAT-600
@@ -669,8 +695,10 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       for (const s of steps) for (const a of s.actions || []) {
         if (a.state !== 'confirming' || a.locked || !a.openId) continue;
         const round = a.rounds?.find(r => r.id === a.openId) || a.rounds?.at(-1);
-        const by = (round?.confirms || []).map(z => z.by?.participantId).filter(Boolean);
-        const enough = a.mode === 'all' ? (a.confirmers || []).every(p => by.includes(p.participantId)) : by.length > 0;
+        // 代簽的票算在被代理的人身上（跟確認那支 API 同一套）
+        const votes = round?.confirms || [];
+        const by = votes.map(z => z.onBehalf || z.by?.participantId).filter(Boolean);
+        const enough = a.mode === 'all' ? (a.confirmOwners || []).length > 0 && a.confirmOwners.every(id => by.includes(id)) : by.length > 0;
         if (!enough) continue;
         const openSeq = Number(String(a.openId).slice(2));
         const openEv = f.v2.events.find(e => e.seq === openSeq);
@@ -678,7 +706,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         let v = {}; try { v = openEv.value ? JSON.parse(openEv.value) : {}; } catch {}
         const txt = openEv.ev === 'draft' ? { text: v.text } : { points: v.points };
         const n = Number((await db.get("SELECT COUNT(*) AS n FROM card_step_events WHERE card_seq = ? AND ev = 'lock' AND value LIKE '%\"version\":%'", c.seq)).n) + 1;
-        const at = nowIso(), byId = by.at(-1) || me?.id || 'system';
+        const at = nowIso(), byId = votes.at(-1)?.by?.participantId || me?.id || 'system';
         await db.batch([
           ["INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,'lock',?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM card_step_events WHERE card_seq = ? AND step_id = ? AND condition_id = ? AND ev = 'lock' AND round = ?)",
             [c.seq, s.stepId, a.id, openSeq, JSON.stringify({ to: openSeq, by, version: n, ...txt }), null, byId, at, c.seq, s.stepId, a.id, openSeq]],
@@ -728,8 +756,15 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }
     for (const s of steps) delete s.doerWoken;
     const stage = v2 && v2hooks?.stage ? await v2hooks.stage(c, f.v2.events, me, ctx) : null; // PLAT-547 上一階段／下一階段
+    const canIntervene = me && v2?.leads.includes(me.id);
+    const chosen = canIntervene ? Object.fromEntries([...choicesOf(flow, f.v2.events)].map(([id, value]) => [id, value.optionId])) : {};
+    const jumpSteps = canIntervene ? flow.steps.map(({ id, name, dependsOn, action, kind, auto, via, decision }) => {
+      const route = routeTo(flow, id, chosen, f.v2.size);
+      const otherBranch = Object.entries(route).some(([key, option]) => chosen[key] && chosen[key] !== option);
+      return { id, name, dependsOn, action, ...(kind ? { kind } : {}), ...(auto ? { auto: true } : {}), ...(via ? { via } : {}), ...(decision ? { decision: { options: decision.options } } : {}), ...(otherBranch ? { otherBranch } : {}) };
+    }) : [];
     return { ...(stage ? { stage } : {}), ...(collection ? { collection } : {}), ...(urgent ? { urgent } : {}), ...(guide ? { flowText: guide + (stage?.text ? '\n' + stage.text : '') } : {}), ...(pickNext.length ? { pickNext } : {}), flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next, ...(f.notices?.length ? { notices: f.notices } : {}), ...metadata, ...(removed.length ? { removed } : {}),
-      ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(me && v2.leads.includes(me.id) ? { canIntervene: true, jumpSteps: flow.steps.map(({ id, name, dependsOn, action, kind, auto, via, decision }) => ({ id, name, dependsOn, action, ...(kind ? { kind } : {}), ...(auto ? { auto: true } : {}), ...(via ? { via } : {}), ...(decision ? { decision: { options: decision.options } } : {}) })) } : {}), /* PLAT-621 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
+      ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(canIntervene ? { canIntervene: true, jumpSteps } : {}), /* PLAT-621 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
         currentRevision: definition.revision, ...(f.v2.newer ? { newer: true, ...(f.v2.newer.gone ? { gone: true } : {}), ...(me && v2.leads.includes(me.id) ? { canSwitch: true } : {}) } : {}), ...(v2.versions.length ? { requirement: v2.versions.filter(x => !x.void).at(-1) || null, versions: v2.versions } : {}), size: { size: v2.size.size, touchesDb: v2.size.touchesDb, set: f.v2.size.set, ...(f.v2.size.by ? { by: nameOf(people, f.v2.size.by), at: f.v2.size.at } : {}) } } } : {}) };
   }
 
@@ -865,7 +900,19 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     let st; try { st = JSON.parse(json); } catch { return null; }
     const ref = id => nameOf(people, id);
     const { ownerId, skillTurns: _skillTurns, ...state } = st;
-    return { ...state, ...('ownerId' in st ? { owner: ownerId ? ref(ownerId) : null } : {}), ...(st.waits ? { waits: st.waits.map(ref) } : {}), ...(st.doneBy ? { doneBy: ref(st.doneBy) } : {}), ...(st.stoppedBy ? { stoppedBy: ref(st.stoppedBy) } : {}), ...(st.ai ? { ai: { ...st.ai, by: st.ai.by ? ref(st.ai.by) : null } } : {}) };
+    return { ...state, ...('ownerId' in st ? { owner: ownerId ? ref(ownerId) : null } : {}), ...(st.waits ? { waits: st.waits.map(ref) } : {}), ...(st.doers ? { doers: st.doers.map(ref) } : {}), ...(st.doneBy ? { doneBy: ref(st.doneBy) } : {}), ...(st.stoppedBy ? { stoppedBy: ref(st.stoppedBy) } : {}), ...(st.ai ? { ai: { ...st.ai, by: st.ai.by ? ref(st.ai.by) : null } } : {}) };
+  }
+  // PLAT-640：清單上還寫著「等確認」、但有確認紀錄沒鎖版的卡，在這裡就算一次（算的時候會補鎖），不用等人打開卡
+  async function repairUnlocked(states, ctx) {
+    const waiting = states.filter(r => stateView(r.state, new Map())?.act === 'confirm').map(r => r.card_seq);
+    if (!waiting.length) return false;
+    const half = await db.all(`SELECT DISTINCT e.card_seq FROM card_step_events e WHERE e.card_seq IN (SELECT value FROM json_each(?)) AND e.ev = 'confirm'
+      AND NOT EXISTS (SELECT 1 FROM card_step_events l WHERE l.card_seq = e.card_seq AND l.step_id = e.step_id AND l.condition_id = e.condition_id AND l.ev = 'lock' AND l.round = e.round)`, JSON.stringify(waiting));
+    for (const { card_seq } of half) {
+      const c = await db.get('SELECT * FROM cards WHERE seq = ?', card_seq);
+      if (c) await cardWorkflow(c, ctx).catch(e => console.error('repair unlocked confirm failed:', e.message));
+    }
+    return half.length > 0;
   }
   // 看板清單：讀存好的，只有專案開了新版才多查一次（每張流程卡一列）
   async function flowViews(rows, ctx) {
@@ -874,7 +921,10 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     const on = new Set(await v2Projects()), seqs = rows.filter(c => on.has(c.project)).map(c => c.seq);
     if (!seqs.length) return out;
     const people = await peopleMap(ctx);
-    for (const r of await db.all('SELECT card_seq, state FROM card_flows WHERE state IS NOT NULL AND card_seq IN (SELECT value FROM json_each(?))', JSON.stringify(seqs))) { const v = stateView(r.state, people); if (v) out.set(r.card_seq, v); }
+    const read = () => db.all('SELECT card_seq, state FROM card_flows WHERE state IS NOT NULL AND card_seq IN (SELECT value FROM json_each(?))', JSON.stringify(seqs));
+    let states = await read();
+    if (await repairUnlocked(states, ctx)) states = await read();
+    for (const r of states) { const v = stateView(r.state, people); if (v) out.set(r.card_seq, v); }
     return out;
   }
   // 張數用：這幾張裡哪些是流程管的（沒有專案開新版就不查）

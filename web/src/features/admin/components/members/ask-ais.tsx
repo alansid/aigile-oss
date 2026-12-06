@@ -1,6 +1,6 @@
 // 依成員把人加進專案時，問一次名下的 AI 要不要一起加入（照舊版 permAskAis）
 import { useState } from 'react';
-import { L } from '../../../../shared/i18n';
+import { L, personName } from '../../../../shared/i18n';
 import { Modal } from '../../../../shared/ui/modal';
 import type { AdminParticipant } from '../../types';
 
@@ -48,7 +48,7 @@ export function AskAisModal(props: {
                 )
               }
             />{' '}
-            <span data-nt="name">{a.name}</span>
+            <span data-nt="name">{personName(a.name)}</span>
             <span className="muted small" data-nt="">
               {a.role}
             </span>

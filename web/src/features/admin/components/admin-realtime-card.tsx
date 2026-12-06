@@ -38,7 +38,10 @@ export function AdminRealtimeCard() {
   const background = POLL_BACKGROUND_MS / 1000;
   const interval =
     status?.mode === 'sse' && live.sseConnected
-      ? L(`${background} 秒（已連線）`, `${background}s (connected)`)
+      ? L(
+          `${background} 秒（即時通道連線中，斷線後前景改為 ${foreground} 秒）`,
+          `${background}s while connected (falls back to ${foreground}s in the foreground)`,
+        )
       : L(
           `前景 ${foreground} 秒／背景 ${background} 秒`,
           `${foreground}s foreground / ${background}s background`,

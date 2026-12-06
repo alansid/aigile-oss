@@ -2,6 +2,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { api } from '../api/api';
 import { keys } from '../api/keys';
+import { grantAsks } from '../auth-reply/logic';
 import { workspaceHeaders } from '../auth/store';
 import { syncCardsIncremental } from '../cards/queries';
 import type { CardsCacheState } from '../cards/types';
@@ -225,6 +226,33 @@ export class LiveEngine {
     this.pollTimer = setTimeout(() => void tick(), immediate ? 0 : POLL_FOREGROUND_MS);
   }
 
+  /** 有人回覆請示：重讀那則請示的同意進度（舊版 refreshApprovals），不然「不算」的提示要重新整理才看得到 */
+  private async refreshApprovals(incoming: LiveMessage[]) {
+    const cached = this.queryClient.getQueryData<MessagesCacheState>(keys.messages())?.items ?? [];
+    const ids = new Set<string>();
+    for (const m of incoming) {
+      const replyTo = m.replyToMessageId as string | undefined;
+      const parent = replyTo ? cached.find(x => x.messageId === replyTo) : undefined;
+      if (!parent || m.author?.memberType === 'ai') continue;
+      if (parent.approvals || grantAsks(parent.text).length) ids.add(parent.messageId);
+    }
+    for (const id of ids) {
+      try {
+        const fresh = await api<LiveMessage>(`/api/messages/${encodeURIComponent(id)}`);
+        this.queryClient.setQueryData<MessagesCacheState>(
+          keys.messages(),
+          prev =>
+            prev && {
+              ...prev,
+              items: prev.items.map(x => (x.messageId === id ? { ...x, approvals: fresh.approvals } : x)),
+            },
+        );
+      } catch {
+        // 讀不到就等下次整批重抓
+      }
+    }
+  }
+
   /** 增量補抓訊息（最多 5 頁），以 setQueryData 寫入 Query 快取 */
   async catchUp(): Promise<boolean> {
     const token = this.ctx.getToken();
@@ -249,6 +277,7 @@ export class LiveEngine {
             mergeMessages(prev, d.items, d.nextCursor, Date.now()),
           );
           this.listeners.forEach(l => l.onNewMessages?.(d.items));
+          void this.refreshApprovals(d.items);
           if (openCardId && d.items.some(m => String(m.text || '').includes(openCardId))) {
             openCardMentioned = true;
           }

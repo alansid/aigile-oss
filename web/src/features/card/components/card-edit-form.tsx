@@ -213,8 +213,13 @@ export function CardEditForm({
               options={[
                 ...(!curStep ? [{ value: '', label: L('（流程走完了）', '(finished)'), keep: true }] : []),
                 ...(card.workflow.flowV2.jumpSteps ?? []).map(s => ({
-                  value: s.stepId,
-                  label: s.stepId === curStep?.stepId ? `${s.name}${t('（目前）')}` : s.name,
+                  value: s.id,
+                  label:
+                    s.id === curStep?.stepId
+                      ? `${s.name}${t('（目前）')}`
+                      : s.otherBranch
+                        ? s.name + L('（另一條分支）', ' (another branch)')
+                        : s.name,
                   keep: true,
                 })),
               ]}

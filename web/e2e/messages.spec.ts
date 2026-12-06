@@ -48,7 +48,8 @@ test('訊息頁送出訊息、回覆與刪除（實寫伺服器）', async ({ pa
     await sendBtn.click();
     await expect(page.locator('#messages')).toContainText('E2E 回覆內容');
 
-    await row.getByRole('button', { name: '刪除' }).click();
+    await row.getByRole('button', { name: '訊息操作' }).click();
+    await row.getByRole('button', { name: '刪除訊息' }).click();
     await page.locator('.confirm-root, .modal').getByRole('button', { name: '刪除' }).last().click();
     await expect(page.locator('#messages')).toContainText('這則訊息已刪除');
   }
@@ -97,6 +98,27 @@ test('私訊 AI 面板開啟與送出私訊（實寫伺服器）', async ({ page
   await page.locator('#dm-input').fill(dmText);
   await page.locator('#dm-send').click();
   await expect(page.locator('#dm-list')).toContainText(dmText);
+});
+
+test('訊息頁搜字按「改搜全站」會帶入搜尋字並直接顯示結果', async ({ page, server }) => {
+  await loginAndGo(page, server, `/p/${encodeURIComponent('預設專案')}/messages`);
+  const kw = '全站關鍵字';
+  await page.evaluate(async title => {
+    await fetch('/api/cards', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + localStorage.getItem('aigile-switch-token'),
+      },
+      body: JSON.stringify({ title, project: '預設專案', requestId: 'msg-q-all-card' }),
+    });
+  }, `${kw}卡片`);
+  await page.locator('input.msg-q:visible, #msg-q:visible').first().fill(kw);
+  await page.locator('[data-msg-q-all]').click();
+  const modal = page.locator('[role="dialog"].modal:visible, .modal:visible').first();
+  await expect(modal).toBeVisible({ timeout: 8000 });
+  await expect(modal.locator('input[type="search"], input[name="q"]').first()).toHaveValue(kw);
+  await expect(modal).toContainText(`${kw}卡片`, { timeout: 8000 });
 });
 
 test.describe('訊息並排截圖', () => {

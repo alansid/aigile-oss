@@ -565,7 +565,7 @@ export function SettingsBasicsSection({
   }
 
   return (
-    <div className="stack">
+    <div>
       {!editable ? (
         <>
           <div className="settings-detail">

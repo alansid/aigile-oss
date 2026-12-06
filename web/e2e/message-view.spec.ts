@@ -1,6 +1,6 @@
 // 訊息顯示改版回歸測試（精簡／完整檢視、紅線、換日分隔、卡片串收折與英文介面）
 import { expect } from '@playwright/test';
-import { test } from './server';
+import { react, test } from './server';
 
 test('message-view-ui: 精簡/完整檢視、紅線、換日分隔、卡片串收折與英文介面', async ({ page, server }) => {
   test.slow();
@@ -172,6 +172,7 @@ test('message-view-ui: 精簡/完整檢視、紅線、換日分隔、卡片串�
   await expect(sgrp.locator('article.msg')).toHaveCount(1);
   await page.locator('#messages .ci-line').click();
   await expect(page.locator('#messages .ci-line')).toHaveCount(0);
+  if (react) await page.getByRole('button', { name: /^(Filter|篩選) ▾$/ }).click();
   await page.evaluate(() => {
     const el = document.querySelector('[data-msg-view="full"]') as HTMLElement | null;
     el?.click();

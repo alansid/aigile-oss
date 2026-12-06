@@ -162,8 +162,15 @@ function flowAsk(f: CardFlowSummary, w: FlowText, ctx: WhoContext): Phrase {
       return f.act === 'noJudge'
         ? { me, text: need('決定' + quote(f.item), 'decide' + quote(f.item)) }
         : { me, text: need('勾' + quote(f.item), 'tick' + quote(f.item)) };
-    case 'approve':
-      return { me, text: need(...(APPROVE[f.act ?? ''] ?? (['同意', 'sign off'] as [string, string]))) };
+    case 'approve': {
+      const approveText = need(...(APPROVE[f.act ?? ''] ?? (['同意', 'sign off'] as [string, string])));
+      const doers = (f.doers ?? []).filter(d => !waits.some(wt => wt.participantId === d.participantId));
+      if (doers.length) {
+        const whoDoing = doers.map(nameOf).join(L('、', ', '));
+        return { me, text: L(`${whoDoing} 在做 · ${approveText}`, `${whoDoing} on it · ${approveText}`) };
+      }
+      return { me, text: approveText };
+    }
     case 'aiJudging': {
       const names = waits.map(nameOf);
       const review = f.act === 'review';

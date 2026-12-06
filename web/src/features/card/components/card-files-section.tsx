@@ -9,7 +9,7 @@ import { L, t } from '../../../shared/i18n';
 import { toast } from '../../../shared/ui/toast';
 import type { CardAttachment, CardDetail } from '../types';
 
-function AuthImage({ src, className, alt }: { src: string; className?: string; alt: string }) {
+export function AuthImage({ src, className, alt }: { src: string; className?: string; alt: string }) {
   const [blobUrl, setBlobUrl] = useState<string>('');
 
   useEffect(() => {
@@ -40,6 +40,25 @@ function AuthImage({ src, className, alt }: { src: string; className?: string; a
   return <img className={className} src={blobUrl} alt={alt} />;
 }
 
+export async function downloadCardFile(f: Pick<CardAttachment, 'downloadUrl' | 'name'>) {
+  const token = store.get(TOKEN_KEY);
+  const res = await fetch(f.downloadUrl, {
+    headers: {
+      ...workspaceHeaders(),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  });
+  if (!res.ok) return;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = f.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function CardFilesSection({ card }: { card: CardDetail }) {
   const qc = useQueryClient();
   const files = card.attachments ?? [];
@@ -63,25 +82,6 @@ export function CardFilesSection({ card }: { card: CardDetail }) {
   }, [lightboxIdx, images.length]);
 
   if (!files.length) return null;
-
-  async function downloadFile(f: CardAttachment) {
-    const token = store.get(TOKEN_KEY);
-    const res = await fetch(f.downloadUrl, {
-      headers: {
-        ...workspaceHeaders(),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-    });
-    if (!res.ok) return;
-    const url = URL.createObjectURL(await res.blob());
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = f.name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
 
   async function removeFile(f: CardAttachment) {
     try {
@@ -130,7 +130,7 @@ export function CardFilesSection({ card }: { card: CardDetail }) {
             className="link"
             data-card-download={f.docId}
             data-nt
-            onClick={() => void downloadFile(f)}
+            onClick={() => void downloadCardFile(f)}
           >
             {f.name}
           </button>
@@ -168,7 +168,7 @@ export function CardFilesSection({ card }: { card: CardDetail }) {
                     type="button"
                     className="btn small"
                     data-download={images[lightboxIdx]!.docId}
-                    onClick={() => void downloadFile(images[lightboxIdx]!)}
+                    onClick={() => void downloadCardFile(images[lightboxIdx]!)}
                   >
                     ⬇ {t('下載')}
                   </button>

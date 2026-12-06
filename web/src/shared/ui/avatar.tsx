@@ -1,6 +1,6 @@
 import { useAvatarImage } from '../api/avatar-image';
 import type { Participant } from '../api/types';
-import { L } from '../i18n';
+import { L, personName } from '../i18n';
 
 export const firstChar = (name: string, fallback = '?') => [...(name || '')][0] || fallback;
 
@@ -9,7 +9,7 @@ function avatarText(p: Participant) {
   if (p.memberType === 'ai')
     return p.roleKey && p.roleKey !== 'custom' ? p.roleKey : [...(p.role || 'AI')].slice(0, 2).join('');
   if (p.memberType === 'system') return L('系', 'S');
-  return firstChar(p.name, L('人', 'H'));
+  return firstChar(personName(p.name), L('人', 'H'));
 }
 export function Avatar({ of: p }: { of: Participant }) {
   const shape = p.memberType === 'ai' ? 'ai' : 'human';

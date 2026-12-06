@@ -73,6 +73,31 @@ try {
   assert.equal(code(await call(boss.token, '/api/cards', 'POST', { requestId: 'c6', project: '預設專案', type: '決策', title: '要決定', deciderId: Cn, question: 'A 還是 B？', options: ['A', 'B'] })), 'READ_ONLY_MEMBER', '不能當決策者');
   assert.equal(code(await M(boss.token, [{ id: Cn, leaderOf: ['預設專案'] }])), 'INVALID_REQUEST', '唯讀的人不能當 leader');
 
+  // 全唯讀的跨專案帳號操作也走同一個防線。
+  for (const [method, route] of [
+    ['POST', '/api/auth/reauth'],
+    ['GET', '/api/me/login-code'],
+    ['POST', '/api/me/login-code'],
+    ['POST', '/api/me/rotate-code'],
+    ['POST', '/api/devices/pair-code'],
+    ['PUT', '/api/me/password'],
+    ['PATCH', '/api/me/intro'],
+    ['PUT', '/api/me/prefs'],
+    ['PUT', '/api/me/avatar'],
+    ['DELETE', '/api/me/avatar'],
+    ['POST', '/api/me/avatar/revert'],
+    ['POST', '/api/leave'],
+    ['POST', '/api/decisions/missing/resolve'],
+    ['POST', '/api/cards/' + card.cardId + '/steps/missing/report'],
+    ['PUT', '/api/me/state'],
+  ]) {
+    const denied = await call(chen.token, route, method);
+    assert.equal(denied.status, 403, method + ' ' + route);
+    assert.equal(code(denied), 'READ_ONLY', method + ' ' + route);
+  }
+  assert.equal((await call(chen.token, '/api/notifications/ack', 'POST', { notificationIds: ['notif_missing'] })).status, 200);
+  assert.equal((await call(chen.token, '/api/me/notices/read', 'POST', { ids: [] })).status, 200);
+
   // 改回一般成員就能發
   await M(boss.token, [{ id: Cn, readOnlyIn: [] }]);
   assert.equal((await msg(chen.token, { text: '我回來了' })).status, 201, '改回一般就能發訊息');
@@ -86,6 +111,7 @@ try {
   const joined = (await call(null, '/api/auth/invite', 'POST', { token: tok })).body;
   assert.ok(joined.token, '用邀請加入');
   assert.deepEqual((await call(joined.token, '/api/me')).body.readOnlyIn, ['預設專案'], '加入就是唯讀');
+  assert.equal((await call(joined.token, '/api/auth/logout', 'POST')).status, 200, '全唯讀仍可登出');
   // 唯讀畫面只藏寫入的按鈕；「↩ 名字」是跳到原訊息的連結，要看得到（UX 驗收提醒）
   const css = fs.readFileSync(new URL('../public/style.css', import.meta.url), 'utf8');
   assert.ok(/\.ro-here \.composer/.test(css) && /\.ro-here \.cg-reply/.test(css), '唯讀藏輸入框與回覆');

@@ -104,3 +104,16 @@ export function resolveMentionTargets<T extends { participantId: string; name: s
   }
   return ids;
 }
+
+/** AI 長訊息分成結論和細節（舊版 aiParts）：有空行就以第一段為結論，否則前兩行 */
+export function aiParts(text: string) {
+  const body = text
+    .replace(/^\s*\[[^\]\n]{1,40}\]\s*/, '')
+    .replace(/^\s*【[^】\n]{1,20}】\s*/, '')
+    .replace(/^(?:C-\d{3,}|[A-Z]{2,5}-\d+)[^\n]{0,120}?→\s*@[^：:\n]{1,40}[：:]\s*/, '');
+  const gap = body.search(/\n[ \t]*\n/);
+  const lines = body.split('\n');
+  const head = gap >= 0 ? body.slice(0, gap) : lines.slice(0, 2).join('\n');
+  const rest = gap >= 0 ? body.slice(gap) : lines.slice(2).join('\n');
+  return { head: head.trim(), rest: rest.trim() };
+}

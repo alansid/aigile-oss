@@ -40,10 +40,10 @@ function TeamSearch({
 }) {
   return (
     <SearchInput
-      className={className}
+      className={`flt-q team-q ${className}`}
       data-testid="team-search"
-      aria-label={L('找成員、角色或卡號', 'Find member, role or card')}
-      placeholder={L('找成員、角色或卡號', 'Find member, role or card')}
+      aria-label={L('找成員', 'Find a member')}
+      placeholder={L('找名字、角色或代號', 'Find by name, role, or code')}
       value={value}
       onValue={onChange}
     />
@@ -191,7 +191,9 @@ export function TeamPage({
       </h3>
       <div className="project-alerts">
         {alerts.length === 0 && (
-          <p className="muted small">{L('最近 7 天沒有人卡住。', 'Nobody was stuck in the last 7 days.')}</p>
+          <div className="empty-box">
+            <p>{L('最近 7 天沒有人卡住。', 'Nobody was stuck in the last 7 days.')}</p>
+          </div>
         )}
         {shownAlerts.map(a => (
           <TeamAlertRow

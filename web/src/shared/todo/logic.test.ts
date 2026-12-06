@@ -82,3 +82,28 @@ test('申請先給 leader，管理員超過一天才算', () => {
   assert.equal(dueForMe([], 'admin', true, '2026-01-02T12:00:00Z', now), true);
   assert.equal(dueForMe(['me'], 'me', false, '2026-01-02T12:00:00Z', now), true);
 });
+
+test('PLAT-674：流程等我核准時列入待辦，並可對到步驟', () => {
+  const items = todoItems(
+    input({
+      cards: [
+        card({
+          status: '進行中',
+          flow: {
+            kind: 'approve',
+            act: 'protect',
+            stepId: 's-deploy',
+            stepName: '部署',
+            waits: [{ participantId: 'me', name: '我' }],
+            doers: [{ participantId: 'rel', name: 'REL' }],
+          },
+        }),
+      ],
+    }),
+    same,
+  );
+  assert.deepEqual(
+    items.map(x => [x.kind, x.title, x.key]),
+    [['核准', 'AA-1 做事 · 部署', 'f:fa:AA-1:s-deploy']],
+  );
+});

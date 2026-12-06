@@ -102,8 +102,13 @@ export function flowStatus({ steps, events = [], started = false, ownerId = null
       const cur = act.rounds.at(-1), did = new Set(ids([...(cur?.answers || []), ...(cur?.confirms || [])].map(x => x.by)));
       return { kind: 'approve', act: act.state === 'waiting' ? 'answer' : 'confirm', waits: ids(act.state === 'waiting' ? act.who : act.confirmers.length ? act.confirmers : act.who).filter(id => !did.has(id)) };
     }
-    // 平台保護：先同意才動手（PLAT-571），請示發了就是等人，還沒發是做的人的事
-    if (!act && sys && s.phase === 'doing') return sys.approval?.asked === false ? doing(s, 'askApproval') : { kind: 'approve', act: 'protect', waits: ids(sys.approval?.missing) };
+    // 平台保護：先同意才動手（PLAT-571／PLAT-674），已有 SHA 或已發請示就是等人核准，並同時保留做的人
+    if (!act && sys && s.phase === 'doing') {
+      if (sys.approval?.asked === false && !sys.sha) return doing(s, 'askApproval');
+      const d = doers?.(s) || { ids: [], role: null };
+      const doerList = d.ids.length ? d.ids : ownerId ? [ownerId] : [];
+      return { kind: 'approve', act: 'protect', waits: ids(sys.approval?.missing), ...(doerList.length ? { doers: doerList } : {}) };
+    }
     if (act || s.phase !== 'pass') return doing(s);
     // 做完要過：照順序第一個沒過的；檢查項目是一起開的，有輪到人的先說
     const first = conds.find(x => x.type !== 'require' && x.type !== 'check' && !passed(x));
@@ -117,7 +122,12 @@ export function flowStatus({ steps, events = [], started = false, ownerId = null
       return { ...doing(s, 'selfCheck'), item: cut(first.text) };
     }
     if (first.type === 'review') return reviewing(s);
-    if (first.type === 'protect') return !first.approval || first.approval.asked === false ? doing(s, 'askApproval') : { kind: 'approve', act: 'agree', waits: ids(first.approval.missing) };
+    if (first.type === 'protect') {
+      if ((!first.approval || first.approval.asked === false) && !first.sha) return doing(s, 'askApproval');
+      const d = doers?.(s) || { ids: [], role: null };
+      const doerList = d.ids.length ? d.ids : ownerId ? [ownerId] : [];
+      return { kind: 'approve', act: 'agree', waits: ids(first.approval?.missing), ...(doerList.length ? { doers: doerList } : {}) };
+    }
     const did = new Set(ids(first.by));
     return { kind: 'approve', act: 'agree', waits: first.pending ? ids(first.pending) : ids(first.eligible).filter(id => !did.has(id)) };
   }

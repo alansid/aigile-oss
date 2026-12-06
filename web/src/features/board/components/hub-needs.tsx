@@ -86,7 +86,10 @@ function Empty() {
 
 /** 一項的時間：卡片看更新時間，通知看建立時間，[需確認] 看團隊狀態 */
 function stamp(item: TodoItem, todo: Todo) {
-  const [kind, id] = item.key.split(':') as [string, string];
+  const [kind, id, cardId] = item.key.split(':') as [string, string, string?];
+  if (kind === 'f' && id === 'fa' && cardId) {
+    return todo.input.cards.find(c => c.cardId === cardId)?.updatedAt;
+  }
   if (kind === 'c' || kind === 'v') return todo.input.cards.find(c => c.cardId === id)?.updatedAt;
   return (
     todo.input.notices.find(n => n.notificationId === id)?.createdAt ??

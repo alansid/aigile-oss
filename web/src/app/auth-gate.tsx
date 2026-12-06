@@ -136,9 +136,10 @@ function AuthenticatedApp({ me }: { me: Me }) {
     return () => window.removeEventListener('aigile:start-tour', onTour);
   }, [me.projects, me.participantId, projData?.adminId, projData?.leaders, projects, navigate]);
 
-  function openCard(cardId: string | null) {
+  function openCard(cardId: string | null, step?: string | null) {
     setHashCardId(cardId);
-    const nextHash = cardId ? `#card/${encodeURIComponent(cardId)}` : '';
+    const qs = step ? `?step=${encodeURIComponent(step)}` : '';
+    const nextHash = cardId ? `#card/${encodeURIComponent(cardId)}${qs}` : '';
     if (location.hash !== nextHash) {
       history.replaceState(history.state, '', location.pathname + location.search + nextHash);
     }
@@ -149,7 +150,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
       <Shell me={me} openCardId={hashCardId}>
         {(route, adminDirectory) => {
           if (route.page === 'hub' || route.page === 'inbox') {
-            return <BoardPages me={me} route={route} openCard={id => openCard(id)} />;
+            return <BoardPages me={me} route={route} openCard={(id, step) => openCard(id, step)} />;
           }
           if (route.page === 'work' && route.view !== 'hub' && route.view !== 'cross') {
             return (
@@ -206,7 +207,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
             );
           }
           if (route.page === 'messages') {
-            return <MessagesScreen me={me} view={route.view} onOpenCard={id => openCard(id)} />;
+            return <MessagesScreen me={me} view={route.view} onOpenCard={openCard} />;
           }
           if (route.page === 'files') {
             const pj = route.view === 'hub' || route.view === 'cross' ? null : route.view;
@@ -243,7 +244,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
                   if (go === 'myai') route.goTop('myai');
                   else if (go === 'admin') route.goTop('perm');
                   else if (go === 'kb' && projects[0]?.id)
-                    route.goTo({ view: projects[0].id, page: 'files' });
+                    void navigate(routePath({ view: projects[0].id, page: 'files' }, projects) + '?tab=kb');
                   else route.setView('hub');
                 }}
               />

@@ -1,3 +1,6 @@
+import { createPortal } from 'react-dom';
+import { ttlLabel } from '../../../shared/ui/file-ttl';
+import { FilesChevron } from './files-chevron';
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
@@ -38,11 +41,13 @@ interface AuditItem {
 export function AttachmentsTab({
   projectId,
   meId,
+  defaultTtlHours,
   isAdmin,
   onGoAdminAudit,
 }: {
   projectId: string | null;
   meId: string;
+  defaultTtlHours?: number;
   isAdmin: boolean;
   onGoAdminAudit?: () => void;
 }) {
@@ -109,19 +114,37 @@ export function AttachmentsTab({
   const items = projectId ? d.items.filter(f => f.project === projectId) : d.items;
   const pct = d.limitBytes ? Math.min(100, (d.usedBytes / d.limitBytes) * 100) : 0;
 
+  const ttl = ttlLabel(d.ttlHours ?? defaultTtlHours);
+  const topActions = document.getElementById('tb-act');
+  const upload = (desktop: boolean) => (
+    <button
+      type="button"
+      className={desktop ? 'btn primary' : 'btn small'}
+      onClick={() => fileInputRef.current?.click()}
+    >
+      {t('上傳')}
+    </button>
+  );
+
   return (
     <div id="files-list" className="stack">
-      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-        <p className="muted small" style={{ margin: 0 }}>
-          {L(
-            '只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg，單檔 2 MB 以內，禁止客戶個資。',
-            'Allowed: pdf, docx, xlsx, pptx, md, txt, png, jpg (max 2 MB). No personal data.',
-          )}
-        </p>
-        <button type="button" className="btn small" onClick={() => fileInputRef.current?.click()}>
-          {L('上傳', 'Upload')}
-        </button>
+      {topActions && createPortal(<div className="files-desktop-tools">{upload(true)}</div>, topActions)}
+      <div className="files-mobile-tools row">
+        <span className="muted small" data-file-ttl="sub">
+          {L(`上傳 ${ttl}後自動刪除`, `Deleted automatically ${ttl} after upload`)}
+        </span>
+        {upload(false)}
       </div>
+      <p className="muted small">
+        {t('只接受 pdf、docx、xlsx、pptx、md、txt、png、jpg，單檔 2 MB 以內，禁止上傳客戶個資。')}
+        <br />
+        <span className="files-ttl-note" data-file-ttl="note">
+          {t(
+            '保存時間由管理員設定，目前上傳 {0}後自動刪除；設定改了只影響之後上傳的檔，已上傳的照各自顯示的時間刪除。',
+            { 0: ttl },
+          )}
+        </span>
+      </p>
       <input
         ref={fileInputRef}
         type="file"
@@ -163,12 +186,7 @@ export function AttachmentsTab({
             </div>
           ))
         ) : (
-          <p className="muted">
-            {L(
-              '目前沒有文件。按右上角「上傳」或輸入框旁的附件鈕。',
-              'No files yet. Click Upload or attach a file in chat.',
-            )}
-          </p>
+          <p className="muted">{t('目前沒有文件。按右上角「上傳」或輸入框旁的附件鈕。')}</p>
         )}
       </div>
 
@@ -177,7 +195,10 @@ export function AttachmentsTab({
         open={auditOpen}
         onToggle={e => setAuditOpen((e.target as HTMLDetailsElement).open)}
       >
-        <summary>{L('稽核紀錄', 'Audit log')}</summary>
+        <summary>
+          <FilesChevron />
+          {t('稽核紀錄')}
+        </summary>
         <div className="stack">
           <p className="muted small">
             {L('只顯示你所屬專案的檔案紀錄與你自己的操作；', 'Shows only your projects and your actions; ')}

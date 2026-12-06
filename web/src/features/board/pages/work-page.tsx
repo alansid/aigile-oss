@@ -47,7 +47,14 @@ export function WorkPage({ me, project, openCard, newCard, goMessages, editSugge
       <WorkHead onNewCard={newCard} />
       <FilterDrawer />
       <AppliedChips />
-      <div id="work-body" data-wb-page="work" data-pv={project} data-testid="work-page" ref={ref}>
+      <div
+        id="work-body"
+        className={board ? 'react-board-body' : undefined}
+        data-wb-page="work"
+        data-pv={project}
+        data-testid="work-page"
+        ref={ref}
+      >
         {board && projectInfo && (
           <BoardFlowWarning key={project} project={project} slug={projectInfo.slug || project} />
         )}

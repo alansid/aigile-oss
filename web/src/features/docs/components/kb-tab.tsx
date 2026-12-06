@@ -205,10 +205,7 @@ export function KbTab({
   return (
     <div id="files-list" className="stack">
       <div className="warn-box">
-        {L(
-          '⚠ 請勿上傳客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。',
-          '⚠ Do not upload personal data. Uploaded files are indexed and searchable by project members and AIs.',
-        )}
+        {t('⚠ 請勿上傳客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。')}
       </div>
 
       <input
@@ -230,11 +227,8 @@ export function KbTab({
           id="kb-q"
           type="search"
           maxLength={100}
-          placeholder={L(
-            '搜尋知識頁和知識庫文件原文，例如：年假、WFH、住宿',
-            'Search KB pages and source text…',
-          )}
-          aria-label={L('搜尋知識頁和知識庫文件原文', 'Search KB pages and source text')}
+          placeholder={t('搜尋知識頁和知識庫文件原文，例如：年假、WFH、住宿')}
+          aria-label={t('搜尋知識頁和知識庫文件原文')}
           value={queryText}
           onChange={e => {
             setQueryText(e.target.value);
@@ -251,7 +245,7 @@ export function KbTab({
             data-kb-up=""
             onClick={() => inputRef.current?.click()}
           >
-            {L('上傳到知識庫', 'Upload to KB')}
+            {t('上傳到知識庫')}
           </button>
         )}
       </form>
@@ -327,19 +321,27 @@ export function KbTab({
           )
         ) : empty ? (
           <div className="kb-empty">
-            <b>{L('知識庫還是空的', 'Knowledge base is empty')}</b>
+            <div className="kb-empty-ic" aria-hidden="true">
+              <svg
+                className="ui-ico"
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11" />
+              </svg>
+            </div>
+            <b>{t('知識庫還是空的')}</b>
             <p>
-              {L(
-                '把想讓 AI 讀懂的文件放進來，例如規章、手冊、流程。放進來的會抽字、整理成知識頁，大家和 AI 都搜得到。',
-                'Add guides, specs, or manuals here so AIs can index and curate them.',
+              {t(
+                '把想讓 AI 讀懂的文件放進來，例如規章、手冊、流程。放進來的會抽字、整理成知識頁，大家和 AI 都搜得到；一般專案文件不會。',
               )}
             </p>
-            <a className="link small" href="/help/6">
-              {L(
-                '第一次用？看教學：知識庫怎麼設定 ›',
-                'New here? Read the guide: setting up the knowledge base ›',
-              )}
-            </a>
             {mgr && (
               <span className="kb-empty-btns">
                 {kd.enabled && (
@@ -348,14 +350,18 @@ export function KbTab({
                     className="btn small primary"
                     onClick={() => inputRef.current?.click()}
                   >
-                    {L('上傳到知識庫', 'Upload to KB')}
+                    {t('上傳到知識庫')}
                   </button>
                 )}
                 <button type="button" className="btn small" onClick={onGoDocs}>
-                  {L('從專案文件挑', 'Pick from project docs')}
+                  {t('從專案文件挑')}
                 </button>
               </span>
             )}
+            {!mgr && <p>{t('請專案負責人把文件放進來。')}</p>}
+            <a className="small" href="/help/6">
+              {t('第一次用？看教學：知識庫怎麼設定 ›')}
+            </a>
           </div>
         ) : (
           <div className="stack">

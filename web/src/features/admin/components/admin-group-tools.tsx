@@ -6,6 +6,7 @@ import { confirmDialog } from '../../../shared/ui/confirm';
 import { groupName } from '../../../shared/ui/group-name';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
+import { PlatformConnectionTemplates } from './platform-connection-templates';
 
 interface GroupSettingsRes {
   openJoin?: boolean;
@@ -225,6 +226,7 @@ export function AdminGroupSection() {
           </details>
         </div>
       ) : null}
+      <PlatformConnectionTemplates />
     </div>
   );
 }

@@ -1,8 +1,9 @@
 // 看板乙查詢與寫入 hooks（卡片詳情、編輯、決策、交接、關聯、流程步驟、審查、範本）
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '../../shared/api/api';
 import { keys } from '../../shared/api/keys';
 import { syncCardsIncremental, upsertCardInCache } from '../../shared/cards';
+import type { NotesBundle } from '../../shared/todo';
 import { toast } from '../../shared/ui/toast';
 import type {
   CardDetail,
@@ -123,14 +124,45 @@ export function usePatchCard() {
   );
 }
 
+/** 在卡上選完、按完、勾完那一步，收件匣裡指向這張卡的「輪到你…」通知就自動標已處理（舊版 autoAckCardFlowNotes） */
+function ackFlowNotices(queryClient: QueryClient, cardId: string) {
+  const notices = queryClient.getQueryData<NotesBundle>(keys.notifications())?.notices ?? [];
+  const ids = notices.filter(n => n.flowAction && n.cardIds?.includes(cardId)).map(n => n.notificationId);
+  if (!ids.length) return;
+  const gone = new Set(ids);
+  queryClient.setQueryData<NotesBundle>(keys.notifications(), old =>
+    old ? { ...old, notices: old.notices.filter(n => !gone.has(n.notificationId)) } : old,
+  );
+  void api('/api/notifications/ack', { method: 'POST', body: { notificationIds: ids } })
+    .catch(() => {})
+    .finally(() => void queryClient.invalidateQueries({ queryKey: keys.notifications() }));
+}
+
 export function useCardAction() {
+  const queryClient = useQueryClient();
   return useCardMutation(
-    ({ cardId, path, body }: { cardId: string; path: string; body?: Record<string, unknown> }) =>
+    ({
+      cardId,
+      path,
+      body,
+      method,
+    }: {
+      cardId: string;
+      path: string;
+      body?: Record<string, unknown>;
+      method?: 'POST' | 'PUT';
+    }) =>
       api<CardDetail>(`/api/cards/${encodeURIComponent(cardId)}/${path}`, {
-        method: 'POST',
+        method: method ?? 'POST',
         body: body ?? {},
       }),
-    { getCardId: args => args.cardId, keepLinks: true },
+    {
+      getCardId: args => args.cardId,
+      keepLinks: true,
+      onSuccess: (_res, args) => {
+        if (args.path.startsWith('steps/')) ackFlowNotices(queryClient, args.cardId);
+      },
+    },
   );
 }
 

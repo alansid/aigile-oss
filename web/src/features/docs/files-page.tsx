@@ -1,7 +1,10 @@
+import { createPortal } from 'react-dom';
+import { useLocation } from 'react-router-dom';
 import { useState } from 'react';
 import { useProjects } from '../../shared/api/queries';
 import type { Me } from '../../shared/api/types';
-import { L } from '../../shared/i18n';
+import { L, t } from '../../shared/i18n';
+import './files.css';
 import { AttachmentsTab } from './components/attachments-tab';
 import { DocsTab } from './components/docs-tab';
 import { KbTab } from './components/kb-tab';
@@ -26,61 +29,49 @@ export function FilesPage({
   const hasProject = !!projectId && projects.some(p => p.id === projectId);
   const projectName = projects.find(p => p.id === projectId)?.name ?? projectId ?? '';
   const isAdmin = projQ.data?.adminId === me.participantId;
-  const isLeader = !!projectId && (projQ.data?.leaders?.[projectId] ?? []).includes(me.participantId);
 
-  const [tab, setTab] = useState<FilesTabKey>(hasProject ? 'kb' : 'att');
+  const { search } = useLocation();
+  const [tab, setTab] = useState<FilesTabKey>(() =>
+    new URLSearchParams(search).get('tab') === 'kb' ? 'kb' : 'docs',
+  );
   const activeTab: FilesTabKey = hasProject ? tab : 'att';
-  const canKbSettings = hasProject && activeTab === 'kb' && (isAdmin || isLeader) && !!onGoKbSettings;
 
+  const topBar = document.getElementById('tb-page');
+  const tabs = (desktop: boolean) => (
+    <div className="seg-scope" role="tablist" aria-label={L('文件分頁', 'Files tabs')}>
+      {(
+        [
+          ['kb', L('📚 知識庫', '📚 Knowledge base')],
+          ['docs', t('專案文件')],
+          ['att', L('訊息附件', 'Message attachments')],
+        ] as const
+      ).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          data-tb-files-tab={desktop ? key : undefined}
+          data-files-tab={!desktop ? key : undefined}
+          aria-selected={activeTab === key}
+          aria-pressed={activeTab === key}
+          onClick={() => setTab(key)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
   return (
     <div className="files-page stack" data-testid="files-page">
+      {hasProject && topBar && createPortal(<div className="files-desktop-tools">{tabs(true)}</div>, topBar)}
       {hasProject && (
-        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-          <p className="muted small" style={{ margin: 0 }}>
-            {activeTab === 'kb'
-              ? L('AI 整理的知識頁，和知識庫文件原文一起搜', 'AI-curated KB pages and source text search')
-              : activeTab === 'docs'
-                ? L(
-                    `${projectName} 的共用文件，不會自動刪除`,
-                    `Shared docs for ${projectName} (never auto-deleted)`,
-                  )
-                : L('對話裡上傳的訊息附件', 'Attachments uploaded in messages')}
-          </p>
-          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-            <div className="seg-scope" role="tablist" aria-label={L('文件分頁', 'Files tabs')}>
-              {(
-                [
-                  ['kb', L('📚 知識庫', '📚 Knowledge base')],
-                  ['docs', L('專案文件', 'Project docs')],
-                  ['att', L('訊息附件', 'Attachments')],
-                ] as const
-              ).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="tab"
-                  data-files-tab={k}
-                  aria-selected={activeTab === k}
-                  aria-pressed={activeTab === k}
-                  onClick={() => setTab(k)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            {canKbSettings && projectId && (
-              <button
-                type="button"
-                className="btn icon ph-gear"
-                data-pset={projectId}
-                aria-label={L('知識庫整理 AI 設定', 'KB curation AI settings')}
-                title={L('知識庫整理 AI 設定', 'KB curation AI settings')}
-                onClick={() => onGoKbSettings?.(projectId)}
-              >
-                ⚙
-              </button>
-            )}
-          </div>
+        <div className="files-mobile-tools">
+          {activeTab === 'kb' ? (
+            <p className="muted small">{t('AI 整理的知識頁，和知識庫文件原文一起搜')}</p>
+          ) : activeTab === 'docs' ? (
+            <p className="muted small">{t('{0} 的共用文件，不會自動刪除', { 0: projectName })}</p>
+          ) : null}
+          {tabs(false)}
         </div>
       )}
 
@@ -105,6 +96,7 @@ export function FilesPage({
         <AttachmentsTab
           projectId={hasProject ? projectId : null}
           meId={me.participantId}
+          defaultTtlHours={me.fileTtlHours}
           isAdmin={isAdmin}
           onGoAdminAudit={onGoAdminAudit}
         />

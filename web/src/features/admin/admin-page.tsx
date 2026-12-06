@@ -84,6 +84,10 @@ export function AdminPage({
   };
 
   const activeSec = resolveAdminSection(section, permOpts);
+  // 左欄「專案清單」右邊的數字：沒封存的專案（負責人只算自己負責的）
+  const projectCount = ((projData?.items ?? []) as { id: string; archived?: unknown }[]).filter(
+    p => !p.archived && (isAdmin || leadProjectIds.includes(p.id)),
+  ).length;
   const activeMeta = ADM_SECS.find(s => s.key === activeSec) ?? ADM_SECS[0]!;
 
   function renderBody() {
@@ -174,7 +178,7 @@ export function AdminPage({
       aria-label={L('管理員設定的區塊', 'Admin sections')}
     >
       <button type="button" className="adm-exit" onClick={onGoHub}>
-        ‹ {L('群組', 'Hub')}
+        ‹ {L('群組', 'Workspace')}
       </button>
       <div className="adm-directory-title">{L('管理員設定', 'Admin settings')}</div>
       {ADM_GROUPS.map(g => {
@@ -195,6 +199,7 @@ export function AdminPage({
                 <span className="adm-t">
                   <b>{L(item.zh, item.en)}</b>
                 </span>
+                {item.key === 'projects' && <span className="adm-c muted small">{projectCount}</span>}
                 <span className="adm-go" aria-hidden="true">
                   ›
                 </span>
@@ -213,8 +218,13 @@ export function AdminPage({
 
       {!list && (
         <section
-          className={`adm-main wpanel pm-panel adm-sec-${activeSec}${
-            activeSec === 'roles' || activeSec === 'skills' ? ` pm-tab-${activeSec}` : ''
+          // 舊版的頁籤 class：成員那幾頁用自己的名字，專案清單給負責人看時是 leadproj，其他是 admin（不套外層白框）
+          className={`adm-main wpanel pm-panel adm-sec-${activeSec} pm-tab-${
+            ['members', 'roles', 'skills'].includes(activeSec)
+              ? activeSec
+              : activeSec === 'projects' && !isAdmin
+                ? 'leadproj'
+                : 'admin'
           }`}
         >
           {narrow && (
@@ -222,11 +232,9 @@ export function AdminPage({
               ‹ {L('管理員設定', 'Admin settings')}
             </Link>
           )}
-          <header className="pm-head">
-            <h2 className="adm-h">
-              {activeMeta.icon} {L(activeMeta.zh, activeMeta.en)}
-            </h2>
-            <p className="muted small">{L(activeMeta.descZh, activeMeta.descEn)}</p>
+          <header className="adm-section-head">
+            <h2 className="adm-h">{L(activeMeta.zh, activeMeta.en)}</h2>
+            <p className="muted small adm-desc">{L(activeMeta.descZh, activeMeta.descEn)}</p>
           </header>
           {renderBody()}
         </section>

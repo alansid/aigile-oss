@@ -17,6 +17,7 @@ import { useAskAi } from '../ask-ai';
 import { AvatarMenu } from './avatar-menu';
 import { TodoBadges } from './todo-badges';
 import { useRecordVisit } from './use-record-visit';
+import { parseHelpChapter } from '../../features/help/logic';
 import { pageName } from './page-name';
 import { Sheet, SheetTitle } from '../../shared/ui/sheet';
 import { NavIcon } from '../../shared/ui/icon';
@@ -70,7 +71,10 @@ export function Shell({
   const [adminDirectory, setAdminDirectory] = useState<HTMLDivElement | null>(null);
   const people = useParticipants().data ?? [];
   const person: Participant = people.find(p => p.participantId === me.participantId) ?? me;
-  const title = pageName(route.page);
+  const helpCh = route.page === 'help' ? parseHelpChapter(route.section) : 0;
+  const title = helpCh
+    ? `${pageName(route.page)} · ${L(`第 ${helpCh} 章`, `Chapter ${helpCh}`)}`
+    : pageName(route.page);
   const inProject = projects.mine.includes(route.view);
   const roleHintKey = `aigile-role-hint:${me.participantId}:${route.view}`;
   const [roleHintDismissed, setRoleHintDismissed] = useState<string | null>(null);
@@ -137,7 +141,12 @@ export function Shell({
                 <div className="tb-right">
                   <ActivityControls me={me} route={route} projects={projects.all} />
                   <SiteSearch projects={projects.all} project={route.view} />
-                  <a href="/help" className="dm-btn help-btn" aria-label={t('說明')}>
+                  <a
+                    href="/help"
+                    className="dm-btn help-btn"
+                    aria-label={t('說明')}
+                    aria-current={route.page === 'help' ? 'page' : undefined}
+                  >
                     <span className="dm-ico help-q" aria-hidden="true">
                       ？
                     </span>

@@ -1,6 +1,6 @@
 // 「＋ 加入成員」挑選面板（照舊版 permPickerHtml）：勾人時名下的 AI 列在下面；主人不在的 AI 鎖住
 import { useState } from 'react';
-import { L, t } from '../../../../shared/i18n';
+import { L, t, personName } from '../../../../shared/i18n';
 import { SearchInput } from '../../../../shared/ui/search-input';
 import type { AdminParticipant } from '../../types';
 import type { Perm } from './model';
@@ -60,7 +60,7 @@ export function MemberPicker({ perm, project: pj, onCancel, onAdd }: Props) {
           onChange={e => toggle(p.participantId, e.target.checked)}
         />
         <span className="pm-name">
-          <b data-nt="name">{p.name}</b>
+          <b data-nt="name">{personName(p.name)}</b>
         </span>
         <span className="muted small">{note}</span>
       </label>

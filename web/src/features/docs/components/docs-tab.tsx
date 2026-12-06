@@ -1,3 +1,5 @@
+import { FilesChevron } from './files-chevron';
+import { createPortal } from 'react-dom';
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
@@ -173,8 +175,27 @@ export function DocsTab({
   const addCount = selectedItems.filter(x => !x.kb?.inKb).length;
   const rmCount = selectedItems.length - addCount;
 
+  const topActions = document.getElementById('tb-act');
+  const canMkdir = d.canWrite && trail.length < d.maxFolderDepth;
+  const canUpload = d.canWrite && d.enabled;
+  const actions = (
+    <>
+      {canMkdir && (
+        <button type="button" className="btn" onClick={() => void mkdir()}>
+          {t('新資料夾')}
+        </button>
+      )}
+      {canUpload && (
+        <button type="button" className="btn primary" onClick={() => inputRef.current?.click()}>
+          {t('上傳')}
+        </button>
+      )}
+    </>
+  );
+
   return (
     <div id="files-list" className="stack">
+      {topActions && createPortal(<div className="files-desktop-tools">{actions}</div>, topActions)}
       {!d.enabled && (
         <div className="warn-box">
           {L(
@@ -197,10 +218,7 @@ export function DocsTab({
         </p>
       )}
       <p className="muted small">
-        {L(
-          '專案文件只存檔，AI 不會整理、也搜不到內容；要讓 AI 讀懂，請加入知識庫。',
-          'Project docs are for storage only; add files to the knowledge base for AI search and curation.',
-        )}
+        {t('專案文件只存檔，AI 不會整理、也搜不到內容；要讓 AI 讀懂，請加入知識庫。')}
       </p>
 
       <div className="docs-bar">
@@ -227,18 +245,7 @@ export function DocsTab({
             </span>
           ))}
         </nav>
-        <span className="docs-btns">
-          {d.canWrite && d.enabled && (
-            <button type="button" className="btn small primary" onClick={() => inputRef.current?.click()}>
-              {L('上傳', 'Upload')}
-            </button>
-          )}
-          {d.canWrite && trail.length < d.maxFolderDepth && (
-            <button type="button" className="btn small" onClick={() => void mkdir()}>
-              {L('新資料夾', 'New folder')}
-            </button>
-          )}
-        </span>
+        <span className="docs-btns files-mobile-tools">{actions}</span>
       </div>
 
       <input
@@ -391,11 +398,14 @@ export function DocsTab({
         ))}
 
         {subs.length === 0 && docs.length === 0 && (
-          <p className="muted">
-            {activeFolder
-              ? L('這個資料夾是空的。', 'This folder is empty.')
-              : L('還沒有文件。', 'No documents yet.')}
-          </p>
+          <div className="empty-box">
+            <p>{t(activeFolder ? '這個資料夾是空的。' : '還沒有文件。')}</p>
+            {canUpload && (
+              <button type="button" className="btn" onClick={() => inputRef.current?.click()}>
+                {t('上傳文件')}
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -438,18 +448,32 @@ export function DocsTab({
       )}
 
       <p className="muted small">
-        {L(
-          `只有本專案成員看得到。單檔 ${fmtBytes(d.maxFileBytes)} 以內；這個專案已用 ${fmtBytes(d.projectBytes)}（全部專案 ${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)}）。`,
-          `Project members only. Max ${fmtBytes(d.maxFileBytes)}/file. Used ${fmtBytes(d.projectBytes)} (${fmtBytes(d.usedBytes)} / ${fmtBytes(d.limitBytes)} total).`,
+        {t(
+          '只有本專案成員看得到。單檔 {0} 以內，只收 pdf、docx、xlsx、pptx、md、txt、png、jpg，禁止客戶個資；資料夾最多 {1} 層。這個專案已用 {2}（全部專案 {3} / {4}）。',
+          {
+            0: fmtBytes(d.maxFileBytes),
+            1: d.maxFolderDepth,
+            2: fmtBytes(d.projectBytes),
+            3: fmtBytes(d.usedBytes),
+            4: fmtBytes(d.limitBytes),
+          },
         )}
       </p>
+      {d.workspaceUsedBytes != null && (
+        <p className="muted small" data-workspace-doc-usage="">
+          {t('此工作區的專案文件已用 {0}', { 0: fmtBytes(d.workspaceUsedBytes) })}
+        </p>
+      )}
 
       <details
         className="ui-fold audit"
         open={logOpen}
         onToggle={e => setLogOpen((e.target as HTMLDetailsElement).open)}
       >
-        <summary>{L('異動紀錄', 'Activity log')}</summary>
+        <summary>
+          <FilesChevron />
+          {t('異動紀錄')}
+        </summary>
         {eventsQ.isLoading ? (
           <p className="muted small">{t('載入中…')}</p>
         ) : (

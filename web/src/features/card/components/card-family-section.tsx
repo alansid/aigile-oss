@@ -43,93 +43,113 @@ export function CardFamilySection({
   }
 
   return (
-    <section className="dfamily" data-testid="card-family-section">
-      <div className="dfamily-head row">
-        <span>
-          <b>{L(`子卡 ${totalCount} 張`, `${totalCount} sub-cards`)}</b>{' '}
-          <span className="muted small">{L(`已完成 ${doneCount}`, `${doneCount} done`)}</span>
-        </span>
-        {canEdit && (
-          <div className="row">
-            <button
-              type="button"
-              className="btn small"
-              data-testid="card-add-existing-child"
-              onClick={() => setPickerMode('child')}
-            >
-              {L('＋ 加現有卡…', '+ Add existing…')}
-            </button>
-            <button
-              type="button"
-              className="btn small"
-              data-testid="card-add-new-child"
-              onClick={onOpenNewSubCard}
-            >
-              {L('＋ 開新子卡', '+ New sub-card')}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {children.length > 0 && (
-        <ul className="dfamily-list">
-          {children.map(ch => (
-            <li key={ch.cardId} className="row">
-              <button type="button" className="link small" onClick={() => onSelectCard?.(ch.cardId)}>
-                {ch.cardId} · {ch.title}
-              </button>
-              <span className="cst" data-st={ch.status}>
-                {cardDisplayStatus(ch)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="dfamily-parent row small">
-        {card.parentId ? (
-          <>
-            <span className="muted">{L('母卡：', 'Parent: ')}</span>
-            <button type="button" className="link small" onClick={() => onSelectCard?.(card.parentId!)}>
+    <>
+      {card.parentId && (
+        <section className="family-parent" data-card-parent="">
+          <div>
+            ↑ {L('母卡', 'Parent')}{' '}
+            <button type="button" className="link" onClick={() => onSelectCard?.(card.parentId!)}>
               {card.parentId}
             </button>
-            {canEdit && (
-              <button
-                type="button"
-                className="btn small"
-                disabled={patchCard.isPending}
-                onClick={() => void clearParent()}
-              >
-                {L('移除母卡', 'Remove')}
-              </button>
-            )}
-          </>
-        ) : (
-          <>
-            <span className="muted">{L('沒有母卡', 'No parent')}</span>
-            {canEdit && (
+          </div>
+          {canEdit && (
+            <div className="family-actions">
               <button
                 type="button"
                 className="btn small"
                 data-testid="card-set-parent"
                 onClick={() => setPickerMode('parent')}
               >
-                {L('設母卡…', 'Set parent…')}
+                {L('換母卡…', 'Change parent…')}
               </button>
-            )}
-          </>
-        )}
-      </div>
-
-      {pickerMode && (
-        <ChooseFamilyModal
-          card={card}
-          mode={pickerMode}
-          candidates={Object.values(cache?.byId ?? {})}
-          onClose={() => setPickerMode(null)}
-        />
+              <button
+                type="button"
+                className="btn small"
+                disabled={patchCard.isPending}
+                onClick={() => void clearParent()}
+              >
+                {L('移出', 'Remove')}
+              </button>
+            </div>
+          )}
+        </section>
       )}
-    </section>
+
+      <section className="card-family" data-card-family="" data-testid="card-family-section">
+        <header>
+          <strong>{L(`子卡 ${totalCount} 張`, `Sub-cards ${totalCount}`)}</strong>
+          <span className="muted">{L(`已完成 ${doneCount}`, `Done ${doneCount}`)}</span>
+          {totalCount > 0 && (
+            <progress
+              value={doneCount}
+              max={totalCount}
+              aria-label={L('子卡完成進度', 'Sub-card progress')}
+            />
+          )}
+          {canEdit && (
+            <div className="family-actions">
+              <button
+                type="button"
+                className="btn small"
+                data-testid="card-add-existing-child"
+                onClick={() => setPickerMode('child')}
+              >
+                {L('＋加現有卡…', '+ Add existing…')}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                data-testid="card-add-new-child"
+                onClick={onOpenNewSubCard}
+              >
+                {L('＋開新子卡', '+ New sub-card')}
+              </button>
+            </div>
+          )}
+        </header>
+
+        {children.length > 0 && (
+          <ul>
+            {children.map(ch => (
+              <li key={ch.cardId}>
+                <div
+                  className={`family-row${['已完成', '已封存', '已取消'].includes(ch.status) ? ' is-done' : ''}`}
+                >
+                  <button type="button" className="link" onClick={() => onSelectCard?.(ch.cardId)}>
+                    {ch.cardId} {ch.title}
+                  </button>
+                  <span>{cardDisplayStatus(ch)}</span>
+                  <span data-nt>{ch.owner?.name || ''}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {!card.parentId && canEdit && (
+          <p className="muted small">
+            {L('沒有母卡', 'No parent')}{' '}
+            <button
+              type="button"
+              className="btn small"
+              data-testid="card-set-parent"
+              onClick={() => setPickerMode('parent')}
+            >
+              {L('設母卡…', 'Set parent…')}
+            </button>
+          </p>
+        )}
+
+        {pickerMode && (
+          <ChooseFamilyModal
+            card={card}
+            mode={pickerMode}
+            candidates={Object.values(cache?.byId ?? {})}
+            onClose={() => setPickerMode(null)}
+          />
+        )}
+      </section>
+    </>
   );
 }
 

@@ -500,7 +500,9 @@ test('kb-setup-ui: 空知識庫教學連結、整理 AI 技能狀態警告與第
   await page.goto(`${server.url}/help/6`);
   await expect(page.locator('[data-help-try="kb"]')).toBeVisible({ timeout: 10000 });
   await page.locator('[data-help-try="kb"]').click();
-  await expect(page.locator('[data-files-tab="kb"]')).toHaveAttribute('aria-selected', 'true', {
+  await expect(
+    page.locator('[data-tb-files-tab="kb"]:visible, [data-files-tab="kb"]:visible'),
+  ).toHaveAttribute('aria-selected', 'true', {
     timeout: 10000,
   });
 });

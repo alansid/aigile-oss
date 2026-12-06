@@ -1999,7 +1999,7 @@ ${ending}`;
     if (l.length) throw readOnlyError(me, l[0]);
   }
   // 所有專案都是唯讀的成員，只能登出、標已讀及讀取可公開給他的資料。
-  const RO_ALLOWED = new Set(['POST /api/auth/logout', 'POST /api/auth/reauth', 'POST /api/devices/:id/logout', 'POST /api/notifications/ack', 'POST /api/me/notices/read']);
+  const RO_ALLOWED = new Set(['POST /api/auth/logout', 'POST /api/devices/:id/logout', 'POST /api/notifications/ack', 'POST /api/me/notices/read']);
   const RO_HIDDEN = new Set(['/api/me/login-code']); // 固定登入碼長期有效，讀到就收不回來
   async function viewOnlyGuard(me, method, pattern) {
     if (me?.kind !== 'human' || (method === 'GET' ? !RO_HIDDEN.has(pattern) : RO_ALLOWED.has(`${method} ${pattern}`))) return;
@@ -4296,6 +4296,7 @@ ${ending}`;
     if (card && !r.duplicate && isClaimTag) await approvalsApi.syncFlow(card.seq, ctx); // 流程的卡，接單後狀態由流程算
     const cardWaiting = card && !r.duplicate && isAcceptTag && !cardClosed && card.type !== '人類紀錄' ? await cardsApi.waitingOf(card.seq, me) : null; // 接單成功也提醒還在等哪張
     const warnings = [...(r.warnings || []), ...(cardMismatch ? [cardMismatch] : []), ...(askWarn ? [askWarn] : [])];
+    if (cardLinked === false && !cardMismatch) warnings.push(`${body.cardId} 關聯訊息已滿 50 則，這則訊息照常發出並算入請示／同意，但不會再掛進卡片時間軸。`);
     if (cardClosed && inferState(body.text || '') === 'working') warnings.push(`${body.cardId} 已${cardClosed}，新工作請開新卡（或請人重新打開這張），不要掛在已結案的卡上。`);
     return { __status: r.duplicate ? 200 : 201, ...r.message, ...(cardLinked === undefined ? {} : { cardLinked }), ...(cardStarted ? { cardStatus: '進行中' } : {}), ...(cardClaim ? { cardClaim } : {}), ...(cardWaiting ? { cardWaiting } : {}), ...(flowNote ? { flowNote } : {}), ...(warnings.length ? { warnings } : {}) };
   });

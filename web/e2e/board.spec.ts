@@ -91,6 +91,15 @@ test('五欄、每張卡落在哪一欄與「等誰」那一行；打開卡片�
   await expect(page.locator('.bcol')).toHaveCount(5);
   await expect(page.locator('.bcol-head b')).toHaveText(['待處理', '進行中', '卡住', '等確認', '已完成']);
   await expect(page.locator('.bcol-head .wcount')).toHaveText(['2', '2', '1', '3', '1']);
+  const { counts } = await call(server, s.token, '/api/cards?limit=1&counts=1');
+  expect(counts.byColumn[PROJECT]).toMatchObject({
+    待處理: 2,
+    進行中: 2,
+    受阻: 1,
+    待確認: 3,
+    已完成: 1,
+  });
+  expect(counts.byStatus[PROJECT]).toMatchObject({ 待整理: 1, 進行中: 3 });
   const want = (...titles: string[]) => titles.map(t => ids[t]).sort();
   expect(await idsIn(page, '待處理')).toEqual(want('待整理的', '沒人接'));
   expect(await idsIn(page, '待確認')).toEqual(want('退款流程', '先做哪種', '做完沒驗'));
@@ -257,6 +266,27 @@ test('寬版：欄內自己捲、整頁不多捲軸、更新後位置不跳、�
   await expect(busy.locator(`[data-card="${first.cardId}"]`)).toHaveCount(1);
   await expect(busy.locator('[data-card]').first()).toHaveAttribute('data-card', first.cardId);
   expect(await busy.evaluate(e => e.scrollTop)).toBeGreaterThan(500);
+  const dragAtEdge = (edge: 'top' | 'bottom') =>
+    busy.evaluate((col, side) => {
+      const item = col.querySelector('.ctile')!;
+      const rect = col.getBoundingClientRect();
+      const dataTransfer = new DataTransfer();
+      const start = col.scrollTop;
+      item.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer }));
+      item.dispatchEvent(
+        new DragEvent('dragover', {
+          bubbles: true,
+          cancelable: true,
+          dataTransfer,
+          clientX: rect.left + rect.width / 2,
+          clientY: side === 'top' ? rect.top + 10 : rect.bottom - 10,
+        }),
+      );
+      item.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer }));
+      return col.scrollTop - start;
+    }, edge);
+  expect(await dragAtEdge('bottom')).toBeGreaterThan(0);
+  expect(await dragAtEdge('top')).toBeLessThan(0);
 
   // 窄一點放不下五欄：按鈕告訴你右邊還有幾欄
   await page.setViewportSize({ width: 940, height: 800 });
@@ -302,4 +332,9 @@ for (const lang of ['zh', 'en'])
       }),
     );
     expect(clipped).toEqual([]);
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await expect
+      .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+      .toBeLessThanOrEqual(376);
   });

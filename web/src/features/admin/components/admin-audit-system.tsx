@@ -3,6 +3,7 @@ import { AttachmentRetentionSettings } from './attachment-retention-settings';
 import { BackupExportCard } from './admin-backup';
 import { RestoreCard } from './admin-restore';
 import { UpdateCard } from './admin-update';
+import { PlatformRecoverySettings } from './platform-recovery-settings';
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
@@ -179,6 +180,12 @@ export function AdminAuditSection({
               {t('儲存')}
             </button>
           </div>
+          <p className="muted small">
+            {L(
+              '只影響之後上傳的訊息附件。已上傳的附件沿用原有期限，專案文件和知識庫不會因這項設定自動刪除。',
+              'Only affects future message attachments. Existing attachments keep their original expiry. Project documents and the knowledge base are unaffected.',
+            )}
+          </p>
           {ttl.log && ttl.log.length > 0 && (
             <details className="ui-fold adm-ttl-log">
               <summary>{L('異動紀錄', 'Change log')}</summary>
@@ -311,12 +318,10 @@ export function AdminSystemSection({ platform = false }: { platform?: boolean })
         </section>
       )}
 
-      {!platform && (
-        <>
-          <UpdateCard />
-          <AdminRealtimeCard />
-        </>
-      )}
+      {platform && <PlatformRecoverySettings />}
+
+      <UpdateCard />
+      {!platform && <AdminRealtimeCard />}
 
       <div className="pm-card pm-pad stack">
         <strong>{L('示範資料', 'Demo data')}</strong>
@@ -327,8 +332,8 @@ export function AdminSystemSection({ platform = false }: { platform?: boolean })
                 `Demo project "${demoQ.data.projectName || 'Demo'}" is loaded.`,
               )
             : L(
-                '載入一組虛構的示範專案與卡片，看完隨時可清掉。',
-                'Load a sample project with demo cards; can be cleared anytime.',
+                '建立虛構的示範專案，包含不同狀態的卡片、人類與 AI 的對話，以及一張等你決定的決策卡。看完可以清除。',
+                'Create a fictional project with cards in different states, a conversation between humans and AIs, and a decision card waiting for you. You can clear it afterward.',
               )}
         </p>
         <div>

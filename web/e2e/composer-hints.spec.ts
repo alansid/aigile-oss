@@ -1,7 +1,7 @@
 // 群組輸入框送出前的提示：發到哪、誰要回覆、會叫醒誰、同名要叫誰
 import { expect } from '@playwright/test';
 import { call, openApp, setup } from './board-helpers';
-import { react, test } from './server';
+import { test } from './server';
 
 const PROJECT = '預設專案';
 
@@ -42,7 +42,10 @@ test('誰要回覆可切換、我的所有 AI 說明叫不叫得醒、篩選沒�
     expect.arrayContaining([s.aiId, secondId]),
   );
 
-  if (!react) return;
-  await page.locator('input[type="search"]').last().fill('不存在的字串');
-  await expect(page.locator('#messages')).toContainText('沒有符合篩選條件的訊息');
+  await expect(page.locator('#messages')).toContainText('看一下');
+  const search = page.locator('#tb-page input.msg-q:visible').first();
+  await search.fill('不存在的字串');
+  await expect(page.locator('#messages')).not.toContainText('看一下');
+  await search.fill('');
+  await expect(page.locator('#messages')).toContainText('看一下');
 });

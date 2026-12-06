@@ -6,8 +6,6 @@ import type { MyProjects } from '../../shared/permissions/projects';
 import { groupName } from '../../shared/ui/group-name';
 import { badgeText, useTeamStatus } from '../../shared/todo';
 import { NavIcon } from '../../shared/ui/icon';
-import { Modal } from '../../shared/ui/modal';
-import { insertMentionInComposer } from '../../shared/mention-insert';
 import { Logo } from '../../shared/ui/logo';
 import { HubNav } from './hub-nav';
 import { ProjectCard } from './project-card';
@@ -58,7 +56,6 @@ function useCollapsed() {
 export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: Props) {
   const [collapsed, toggle] = useCollapsed();
   const hint = collapsed ? L('展開選單', 'Expand menu') : L('收起選單', 'Collapse menu');
-  const [presenceOpen, setPresenceOpen] = useState(false);
   const active = people.filter(person => person.status !== 'disabled' && person.memberType !== 'system');
   const team = useTeamStatus().data?.members ?? [];
   const online = active.filter(person => person.memberType === 'human' && person.isOnline).length;
@@ -68,14 +65,10 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
   const standby = team.filter(
     person => person.memberType === 'ai' && person.isOnline && person.status?.state !== 'working',
   ).length;
-  const unconnected = team.filter(person => person.memberType === 'ai' && !person.lastSeenAt).length;
-  const lastSeen = new Map(team.map(person => [person.participantId, person.lastSeenAt]));
-  const ordered = [...active].sort(
-    (a, b) =>
-      Number(!!b.isOnline) - Number(!!a.isOnline) ||
-      (lastSeen.get(b.participantId) || '').localeCompare(lastSeen.get(a.participantId) || '') ||
-      a.name.localeCompare(b.name),
-  );
+  // 建好還沒接入的 AI 也寫出來（不然剛建好的 AI 在側欄看不到）
+  const notConnected = team.filter(
+    person => person.memberType === 'ai' && !person.tokenExpired && !person.lastSeenAt,
+  ).length;
   const inProject = route.view !== 'hub';
   return (
     <aside
@@ -98,19 +91,19 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
               <span className="sb-presence-text">
                 {people.length ? (
                   <>
-                    <span className="nw">{L(`人類 ${online} 在線`, `${online} people online`)}</span>
+                    <span className="nw">{L(`人類 ${online} 在線`, `Humans: ${online} online`)}</span>
                     <br />
-                    <span className="nw">
+                    <span>
                       {L(
-                        `AI ${working} 在做事、${standby} 待命`,
-                        `${working} AIs working, ${standby} standing by`,
+                        `AI ${working} 在做事、${standby} 待命${notConnected ? '、' : ''}`,
+                        `AIs: ${working} working, ${standby} on standby${notConnected ? ',' : ''}`,
                       )}
                     </span>
-                    {!!unconnected && (
+                    {notConnected > 0 && (
                       <>
                         <wbr />
                         <span className="nw">
-                          {L(`、${unconnected} 還沒接入`, `, ${unconnected} not connected`)}
+                          {L(`${notConnected} 還沒接入`, `${notConnected} not connected yet`)}
                         </span>
                       </>
                     )}
@@ -121,30 +114,6 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
               </span>
             </span>
           </span>
-        </button>
-        <button
-          type="button"
-          className="btn icon"
-          aria-label={L('誰在線上', 'Who is online')}
-          title={L('誰在線上', 'Who is online')}
-          onClick={() => setPresenceOpen(true)}
-        >
-          <svg
-            className="ui-ico"
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.9"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <circle cx="9" cy="9" r="3.5" />
-            <path d="M3 20c0-3.5 3-5.5 6-5.5s6 2 6 5.5M16 6a3 3 0 0 1 0 6M18 14.8c2 .7 3 2.500 3 5.2" />
-          </svg>
         </button>
         <button
           type="button"
@@ -159,38 +128,6 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
           {collapsed ? '»' : '«'}
         </button>
       </div>
-      {presenceOpen && (
-        <Modal title={L('誰在線上', 'Who is online')} onClose={() => setPresenceOpen(false)}>
-          <ul className="stack">
-            {ordered.map(person => (
-              <li key={person.participantId} className="row">
-                <b>{person.name}</b>
-                {lastSeen.get(person.participantId) && !person.isOnline && (
-                  <time className="muted small" dateTime={lastSeen.get(person.participantId) ?? undefined}>
-                    {new Date(lastSeen.get(person.participantId)!).toLocaleString()}
-                  </time>
-                )}
-                <span className="muted small">
-                  {person.isOnline ? L('在線', 'Online') : L('離線', 'Offline')}
-                </span>
-                <button
-                  type="button"
-                  className="btn small"
-                  data-mention={person.participantId}
-                  onClick={() => {
-                    setPresenceOpen(false);
-                    if (route.view === 'hub') route.setView('cross');
-                    route.setPage('messages');
-                    insertMentionInComposer(person.name);
-                  }}
-                >
-                  {L('@ 提及', '@ Mention')}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Modal>
-      )}
       <div id="desktop-projects" className="proj-switch" aria-label={t('專案')}>
         {inProject ? (
           <ProjectCard projects={projects} route={route} counts={counts} />

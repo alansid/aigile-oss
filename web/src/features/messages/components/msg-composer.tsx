@@ -1,3 +1,4 @@
+import { ttlLabel } from '../../../shared/ui/file-ttl';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { api, type ApiError } from '../../../shared/api/api';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
@@ -31,6 +32,7 @@ function newRequestId() {
 }
 
 export function MsgComposer({
+  fileTtlHours,
   project,
   meId,
   replyTo,
@@ -38,6 +40,7 @@ export function MsgComposer({
   onSent,
   loading,
 }: {
+  fileTtlHours?: number;
   project: string;
   meId: string;
   replyTo: MsgItem | null;
@@ -232,31 +235,16 @@ export function MsgComposer({
         </div>
       )}
 
-      <SendTo
-        scope={mentionScope}
-        projects={meta?.items ?? []}
-        following={
-          !!replyTo && replyTo.project !== (project === 'hub' || project === 'cross' ? 'all' : project)
-        }
-      />
-      <ComposerHints
-        text={text}
-        people={partQ.data ?? []}
-        scope={mentionScope}
-        projects={meta?.items ?? []}
-        replyAuthor={replyTo?.author?.participantId}
-        ask={ask}
-        onAsk={setAsk}
-      />
       <div className="composer-row">
         <div className="input-wrap">
           <textarea
             id="input"
             ref={input}
-            rows={2}
+            rows={1}
             maxLength={2000}
             disabled={sending}
-            placeholder={L('輸入訊息…（Enter 送出，Shift+Enter 換行）', 'Write a message… (Enter to send)')}
+            placeholder={L('輸入訊息，輸入 @ 提及成員', 'Type a message; type @ to mention a member')}
+            aria-describedby="composer-hint"
             value={text}
             onChange={e => {
               setText(e.target.value);
@@ -300,9 +288,10 @@ export function MsgComposer({
             className="btn small"
             id="at-btn"
             aria-expanded={mentionOpen}
+            aria-label={L('提及成員', 'Mention a member')}
             onClick={() => (mentionOpen ? setMentionOpen(false) : openMention())}
           >
-            @ {L('找人', 'Mention')}
+            @
           </button>
           <Select
             className="composer-tag"
@@ -310,10 +299,17 @@ export function MsgComposer({
             value={tag}
             options={MSG_TAGS.map(([k, zh, en]) => ({
               value: k,
-              label: k ? `[${k}] ${L(zh, en)}` : L(zh, en),
+              label: k ? `[${k}] ${L(zh, en)}` : L('類型：一般', 'Type: General'),
               keep: true,
             }))}
             onChange={setTag}
+          />
+          <SendTo
+            scope={mentionScope}
+            projects={meta?.items ?? []}
+            following={
+              !!replyTo && replyTo.project !== (project === 'hub' || project === 'cross' ? 'all' : project)
+            }
           />
           <button
             id="send"
@@ -327,11 +323,26 @@ export function MsgComposer({
         </div>
       </div>
 
+      <ComposerHints
+        text={text}
+        people={partQ.data ?? []}
+        scope={mentionScope}
+        projects={meta?.items ?? []}
+        replyAuthor={replyTo?.author?.participantId}
+        ask={ask}
+        onAsk={setAsk}
+      />
       {error && (
         <p id="composer-error" className="error small" role="alert">
           {error}
         </p>
       )}
+      <p id="composer-hint" className="composer-hint">
+        {L(
+          `Enter 送出 · Shift+Enter 換行 · 輸入 @ 提及成員 · 上傳的文件於 ${ttlLabel(fileTtlHours)}後自動刪除`,
+          `Enter to send · Shift+Enter for new line · type @ to mention · uploaded files are deleted after ${ttlLabel(fileTtlHours)}`,
+        )}
+      </p>
     </div>
   );
 }

@@ -189,6 +189,18 @@ export function todoItems(input: TodoInput, tr: Tr): TodoItem[] {
       key: 's:' + g.suggestionId,
     });
   for (const c of input.cards)
+    if (
+      c.status !== '已封存' &&
+      c.flow?.kind === 'approve' &&
+      c.flow.waits?.some(w => w.participantId === input.meId)
+    )
+      items.push({
+        p: c.project || null,
+        kind: '核准',
+        title: `${c.key || c.cardId} ${title(c)}${c.flow.stepName ? ` · ${c.flow.stepName}` : ''}`,
+        key: `f:fa:${c.cardId}:${c.flow.stepId || ''}`,
+      });
+  for (const c of input.cards)
     if (verifyingMe(c, input.meId, input.isHuman))
       items.push({
         p: c.project || null,

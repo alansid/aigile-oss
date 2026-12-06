@@ -1,5 +1,5 @@
 // 依專案：左邊專案清單，右邊人／AI 兩組成員表（照舊版 permByProjectHtml）
-import { L } from '../../../../shared/i18n';
+import { L, personName } from '../../../../shared/i18n';
 import type { SelectOption } from '../../../../shared/ui/select';
 import type { AdminParticipant } from '../../types';
 import { MemberFindBar, type MemberFind } from '../member-tools';
@@ -96,7 +96,7 @@ export function ProjectMembers(props: Props) {
               {removed.map(p => (
                 <tr key={p.participantId} className="pm-tr chg pm-gone">
                   <td className="c-name">
-                    <s data-nt="name">{p.name}</s>
+                    <s data-nt="name">{personName(p.name)}</s>
                     <span className="pill-tag red">{L('將移出', 'Removing')}</span>
                     {p.memberType === 'ai' && (
                       <span className="pm-sub"> · {L(`${owner(p)}的`, `${owner(p)}'s`)}</span>
@@ -151,7 +151,7 @@ function MemberRow(props: Props & { person: AdminParticipant; q: string }) {
   const cell = { perm, person: p, project: pj };
   const name = (
     <span data-nt="name">
-      <Marked text={p.name} q={q} />
+      <Marked text={personName(p.name)} q={q} />
     </span>
   );
   return (

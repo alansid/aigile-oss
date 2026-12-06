@@ -9,18 +9,16 @@ import { focusTeamMember } from '../../../shared/team/focus-member';
 import { aiNow } from '../dm-logic';
 import { useCardRefs } from './use-card-refs';
 
-const KEY = 'aigile-ai-now';
 const RANK = { work: 0, idle: 1, off: 2 };
 
-export function AiNowStrip({ view }: { view: string }) {
-  const [on, setOn] = useState(() => localStorage.getItem(KEY) !== '0');
+export function AiNowStrip({ view, on }: { view: string; on: boolean }) {
   const [sheetOpen, setSheetOpen] = useState(false);
   const team = useTeamStatus().data;
   const people = useParticipants().data ?? [];
   const projects = useProjects().data?.items;
   const { byId, refsIn } = useCardRefs();
   const navigate = useNavigate();
-  if (view === 'hub') return null;
+  if (!on || view === 'hub') return null;
   const inProject = projects?.some(p => p.id === view);
   const list = (team?.members ?? [])
     .filter(
@@ -66,18 +64,7 @@ export function AiNowStrip({ view }: { view: string }) {
   return (
     <div id="ai-now" className="ai-now">
       <div className="an-strip" aria-label={t('AI 現況')}>
-        <label className="chk f-ainow">
-          <input
-            type="checkbox"
-            id="f-ainow"
-            checked={on}
-            onChange={e => {
-              setOn(e.target.checked);
-              localStorage.setItem(KEY, e.target.checked ? '1' : '0');
-            }}
-          />{' '}
-          {L('AI 現況', 'AI activity')}
-        </label>
+        <b className="an-lab">AI</b>
         {on && (
           <>
             {rows}

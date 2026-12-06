@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../../shared/api/api';
 import { keys } from '../../../../shared/api/keys';
+import type { Card } from '../../../../shared/cards';
 import { L, t } from '../../../../shared/i18n';
 import { flowKey, inView, type FlowTodo, type FlowTodoItem } from '../../../../shared/todo';
 import { Modal } from '../../../../shared/ui/modal';
@@ -19,7 +20,7 @@ const what = (x: FlowTodoItem) =>
         ? L('請你看收件整理對不對', 'Please check the draft')
         : L('沒人答或輪數用完，請你決定', 'Please decide: no answer or out of rounds');
 
-export function FlowSection({ flow, view, openCard, openQa }: Props) {
+export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Props) {
   const client = useQueryClient();
   const [picking, setPicking] = useState<FlowTodoItem | null>(null);
   const mine = (x: FlowTodoItem) => inView(x.project, view);
@@ -27,7 +28,7 @@ export function FlowSection({ flow, view, openCard, openQa }: Props) {
   const qa = flow.qa.filter(mine);
   const collections = flow.collections.filter(mine);
   const late = flow.late.filter(mine);
-  const count = delegated.length + qa.length + collections.length + late.length;
+  const count = delegated.length + qa.length + collections.length + late.length + approvals.length;
   if (!count) return null;
 
   async function decideLate(item: FlowTodoItem, action: 'keep' | 'move', cards?: string[]) {
@@ -52,6 +53,38 @@ export function FlowSection({ flow, view, openCard, openQa }: Props) {
   return (
     <div data-flow-todo="">
       <Section title={L('流程等你', 'Workflow waiting for you')} count={count}>
+        {approvals.map(c => {
+          const stepId = c.flow?.stepId || '';
+          const stepName = c.flow?.stepName || '';
+          return (
+            <div
+              key={`fa:${c.cardId}:${stepId}`}
+              className="sugg-row"
+              data-flow-item={`f:fa:${c.cardId}:${stepId}`}
+            >
+              <span className="grow">
+                <b>
+                  {c.key || c.cardId} {c.title}
+                </b>
+                {stepName && (
+                  <span className="muted">
+                    {' '}
+                    · {stepName} · {L('等你同意', 'Waiting for your sign-off')}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                className="btn small primary"
+                data-flow-card={c.cardId}
+                data-flow-step={stepId || undefined}
+                onClick={() => openCard(c.cardId, stepId || undefined)}
+              >
+                {L('查看步驟', 'Open step')}
+              </button>
+            </div>
+          );
+        })}
         {delegated.map(x => (
           <div key={flowKey(x)} className="sugg-row" data-flow-item={flowKey(x)}>
             <span className="grow">
@@ -143,8 +176,9 @@ export function FlowSection({ flow, view, openCard, openQa }: Props) {
 }
 interface Props {
   flow: FlowTodo;
+  approvals?: Card[];
   view: string;
-  openCard: (cardId: string) => void;
+  openCard: (cardId: string, step?: string) => void;
   openQa: (id: string) => void;
 }
 

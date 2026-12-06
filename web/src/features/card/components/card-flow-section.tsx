@@ -1,3 +1,4 @@
+import { FlowReportFiles } from './flow-report-files';
 // 卡片抽屜內的流程進度條、步驟條件、決策點、暫停／跳轉／結案／改大小介入操作
 import { useState, type FormEvent } from 'react';
 import { useParticipants } from '../../../shared/api/queries';
@@ -34,12 +35,14 @@ export function CardFlowSection({
     stepId: string;
     conditionId: string;
     key: string;
+    itemType?: string;
     label: string;
   } | null>(null);
   const [reason, setReason] = useState('');
   const [closeResult, setCloseResult] = useState<'done' | 'dropped'>('done');
   const [jumpStepId, setJumpStepId] = useState('');
   const [switchFlowId, setSwitchFlowId] = useState('');
+  const [switchStepId, setSwitchStepId] = useState('');
   const [sizeVal, setSizeVal] = useState<'major' | 'minor'>(card.workflow?.flowV2?.size?.size ?? 'major');
   const [touchesDb, setTouchesDb] = useState(!!card.workflow?.flowV2?.size?.touchesDb);
 
@@ -81,6 +84,21 @@ export function CardFlowSection({
   const closedCard = card.status === '已完成' || card.status === '已封存';
   const handClosed = closedCard ? w.flowV2?.closedByHand : null;
 
+  const switchFlows =
+    projectWorkflow.data?.flows?.filter(flow => flow.steps?.some(step => step.version === 2)) ?? [];
+  const switchFlow =
+    switchFlows.find(flow => flow.id === switchFlowId) ??
+    switchFlows.find(flow => flow.id === w.flowId) ??
+    switchFlows.find(flow => flow.isDefault) ??
+    switchFlows[0];
+  const currentStep = allSteps.find(step => ['ready', 'review', 'stuck'].includes(step.status));
+  const switchSteps = switchFlow?.steps ?? [];
+  const switchStep =
+    switchSteps.find(step => step.id === switchStepId) ??
+    switchSteps.find(step => step.id === currentStep?.stepId) ??
+    switchSteps.find(step => step.name === currentStep?.name) ??
+    switchSteps[0];
+
   async function runStep(stepId: string, path: string, body?: Record<string, unknown>, okMsg?: string) {
     await action.mutateAsync({
       cardId: card.cardId,
@@ -113,18 +131,20 @@ export function CardFlowSection({
         body: { stepId: jumpStepId, reason: reason.trim() },
       });
       toast(t('已跳轉流程步驟'));
-    } else if (modal === 'switch' && switchFlowId) {
+    } else if (modal === 'switch') {
+      if (!switchFlow || !switchStep || !projectWorkflow.data) return;
       await action.mutateAsync({
         cardId: card.cardId,
-        path: 'flow-switch',
-        body: { flowId: switchFlowId, reason: reason.trim() },
+        path: 'flow-version',
+        body: { flowId: switchFlow.id, revision: projectWorkflow.data.revision, fromStepId: switchStep.id },
       });
       toast(t('已切換流程'));
     } else if (modal === 'size') {
       await action.mutateAsync({
         cardId: card.cardId,
-        path: 'flow-size',
-        body: { size: sizeVal, touchesDb, reason: reason.trim() },
+        path: 'size',
+        method: 'PUT',
+        body: { size: sizeVal, touchesDb, ...(reason.trim() ? { reason: reason.trim() } : {}) },
       });
       toast(t('已更新卡片大小'));
     }
@@ -205,7 +225,15 @@ export function CardFlowSection({
                 {w.flowV2.size.touchesDb ? L('・有動資料庫', ', changes DB') : ''}
               </span>
               {canEdit && (
-                <button type="button" className="link small" onClick={() => setModal('size')}>
+                <button
+                  type="button"
+                  className="link small"
+                  onClick={() => {
+                    setSizeVal(w.flowV2?.size?.size ?? 'major');
+                    setTouchesDb(!!w.flowV2?.size?.touchesDb);
+                    setModal('size');
+                  }}
+                >
                   {L('改', 'Change')}
                 </button>
               )}
@@ -258,6 +286,25 @@ export function CardFlowSection({
               {step.notes && <span className="muted">{step.notes}</span>}
             </div>
 
+            {card.project &&
+              allSteps
+                .filter(previous => step.dependsOn?.includes(previous.stepId))
+                .map(previous => {
+                  const docs = (previous.conditions ?? []).flatMap(cond =>
+                    (cond.reported ?? []).flatMap(report => report.docs ?? []),
+                  );
+                  return (
+                    docs.length > 0 && (
+                      <div key={previous.stepId} className="flow-prev-docs">
+                        <div className="muted small">
+                          {L(`「${previous.name}」交的`, `From “${previous.name}”`)}
+                        </div>
+                        <FlowReportFiles project={card.project} docs={docs} />
+                      </div>
+                    )
+                  );
+                })}
+
             {step.builtin?.uploaded && (
               <div className="flow-builtin ok small">
                 <b>✓ {L('比較已上傳', 'Comparison uploaded')}</b>{' '}
@@ -304,27 +351,77 @@ export function CardFlowSection({
                 <span>
                   {cond.text || cond.items?.map(i => i.label || i.key).join('、')} ({cond.state})
                 </span>
+                {cond.canReportSha && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() =>
+                      setReportTarget({
+                        stepId: step.stepId,
+                        conditionId: cond.id,
+                        key: 'sha',
+                        label: L('版本 SHA', 'Version SHA'),
+                      })
+                    }
+                  >
+                    {L('交版本…', 'Report version…')}
+                  </button>
+                )}
+                {cond.type === 'protect' && cond.canDecide && !!cond.choices?.length && (
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    disabled={!cond.sha || action.isPending}
+                    onClick={() =>
+                      action.mutate({
+                        cardId: card.cardId,
+                        path: `steps/${encodeURIComponent(step.stepId)}/protect`,
+                        body: { choice: 'approve', sha: cond.sha },
+                      })
+                    }
+                  >
+                    {cond.sha
+                      ? L(
+                          `同意 ${step.name} ${shortSha(cond.sha)}`,
+                          `Approve ${step.name} ${shortSha(cond.sha)}`,
+                        )
+                      : L(`同意 ${step.name}（還沒交版本）`, `Approve ${step.name} (no version yet)`)}
+                  </button>
+                )}
                 {cond.canReport && cond.items?.length ? (
                   <div className="flow-stepbox-acts">
-                    {cond.items.map(item => (
-                      <button
-                        key={item.key}
-                        type="button"
-                        className="btn small"
-                        onClick={() =>
-                          setReportTarget({
-                            stepId: step.stepId,
-                            conditionId: cond.id,
-                            key: item.key,
-                            label: item.label || item.key,
-                          })
-                        }
-                      >
-                        {L('回報', 'Report')} {item.label || item.key}
-                      </button>
-                    ))}
+                    {cond.items
+                      .filter(item => item.key !== 'diff')
+                      .map(item => (
+                        <button
+                          key={item.ref || item.key}
+                          type="button"
+                          className="btn small"
+                          onClick={() =>
+                            setReportTarget({
+                              stepId: step.stepId,
+                              conditionId: cond.id,
+                              key: item.ref || item.key,
+                              itemType: item.key,
+                              label: item.label || item.key,
+                            })
+                          }
+                        >
+                          {L('回報', 'Report')} {item.label || item.key}
+                        </button>
+                      ))}
                   </div>
                 ) : null}
+                {card.project &&
+                  (cond.reported ?? []).map(report =>
+                    report.docs?.length ? (
+                      <FlowReportFiles
+                        key={report.ref || report.key}
+                        project={card.project}
+                        docs={report.docs}
+                      />
+                    ) : null,
+                  )}
                 {cond.canJudge && (
                   <div className="flow-stepbox-acts">
                     <button
@@ -368,7 +465,21 @@ export function CardFlowSection({
                   type="button"
                   className="btn small primary"
                   disabled={action.isPending}
-                  onClick={() => void runStep(step.stepId, 'done', {}, t('步驟已標完成'))}
+                  onClick={() => {
+                    const sha = step.conditions?.find(cond => cond.type === 'protect')?.sha;
+                    action.mutate(
+                      {
+                        cardId: card.cardId,
+                        path: 'steps',
+                        body: {
+                          stepId: step.stepId,
+                          status: 'done',
+                          ...(sha ? { sha } : {}),
+                        },
+                      },
+                      { onSuccess: () => toast(t('步驟已標完成')) },
+                    );
+                  }}
                 >
                   {L('標完成', 'Mark done')}
                 </button>
@@ -421,6 +532,21 @@ export function CardFlowSection({
             {L('一批一起上線：', 'Released together: ')}
             {batchSteps.map(s => `${s.name}${s.status === 'done' ? ' ✓' : ''}`).join(' → ')}
           </p>
+        )}
+        {!!w.removed?.length && (
+          <div className="small flow-skips flow-removed">
+            <b>{L('流程已拿掉（之前的紀錄）', 'Removed from the workflow (earlier record)')}</b>
+            <ul>
+              {w.removed.map(step => (
+                <li key={step.stepId ?? step.name}>
+                  {step.name}
+                  {'：'}
+                  {step.status === 'skipped' ? L('已跳過', 'skipped') : L('已完成', 'done')}
+                  {step.reason && `（${step.reason}）`}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
 
@@ -478,9 +604,12 @@ export function CardFlowSection({
                   value={jumpStepId}
                   options={[
                     { value: '', label: '請選擇步驟' },
-                    ...(w.flowV2?.jumpSteps ?? w.steps).map(s => ({
-                      value: s.stepId,
-                      label: s.name,
+                    ...(
+                      w.flowV2?.jumpSteps ??
+                      w.steps.map(step => ({ id: step.stepId, name: step.name, otherBranch: false }))
+                    ).map(s => ({
+                      value: s.id,
+                      label: s.otherBranch ? s.name + L('（另一條分支）', ' (another branch)') : s.name,
                       keep: true,
                     })),
                   ]}
@@ -489,36 +618,51 @@ export function CardFlowSection({
               </label>
             )}
             {modal === 'switch' && (
-              <label>
-                {t('選擇流程')}
-                <Select
-                  label={t('選擇流程')}
-                  value={switchFlowId}
-                  options={[
-                    { value: '', label: '請選擇流程' },
-                    ...(projectWorkflow.data?.flows ?? []).map(f => ({
-                      value: f.id,
-                      label: f.name,
-                      keep: true,
-                    })),
-                  ]}
-                  onChange={setSwitchFlowId}
-                />
-              </label>
+              <>
+                <label>
+                  {L('換成哪一條', 'Workflow')}
+                  <Select
+                    label={L('換成哪一條', 'Workflow')}
+                    value={switchFlow?.id ?? ''}
+                    options={switchFlows.map(flow => ({ value: flow.id, label: flow.name, keep: true }))}
+                    onChange={id => {
+                      setSwitchFlowId(id);
+                      setSwitchStepId('');
+                    }}
+                  />
+                </label>
+                <label>
+                  {L('從哪一步開始', 'Start from')}
+                  <Select
+                    label={L('從哪一步開始', 'Start from')}
+                    value={switchStep?.id ?? ''}
+                    options={switchSteps.map(step => ({ value: step.id, label: step.name, keep: true }))}
+                    onChange={setSwitchStepId}
+                  />
+                </label>
+              </>
             )}
             {modal === 'size' && (
               <>
-                <label>
-                  {t('大小')}
-                  <Select
-                    label={t('大小')}
-                    value={sizeVal}
-                    options={[
-                      { value: 'major', label: L('大改', 'Big change'), keep: true },
-                      { value: 'minor', label: L('小改', 'Small change'), keep: true },
-                    ]}
-                    onChange={v => setSizeVal(v as 'major' | 'minor')}
+                <label className="small flow-chk">
+                  <input
+                    type="radio"
+                    name="size"
+                    value="major"
+                    checked={sizeVal !== 'minor'}
+                    onChange={() => setSizeVal('major')}
                   />
+                  <span>{L('大改', 'Big change')}</span>
+                </label>
+                <label className="small flow-chk">
+                  <input
+                    type="radio"
+                    name="size"
+                    value="minor"
+                    checked={sizeVal === 'minor'}
+                    onChange={() => setSizeVal('minor')}
+                  />
+                  <span>{L('小改', 'Small change')}</span>
                 </label>
                 <label className="small flow-chk">
                   <input type="checkbox" checked={touchesDb} onChange={e => setTouchesDb(e.target.checked)} />
@@ -526,16 +670,18 @@ export function CardFlowSection({
                 </label>
               </>
             )}
-            <label>
-              {t('原因')}
-              <textarea
-                rows={2}
-                required={modal === 'pause' || modal === 'close' || modal === 'jump'}
-                maxLength={500}
-                value={reason}
-                onChange={e => setReason(e.target.value)}
-              />
-            </label>
+            {modal !== 'switch' && (
+              <label>
+                {t('原因')}
+                <textarea
+                  rows={2}
+                  required={modal === 'pause' || modal === 'close' || modal === 'jump'}
+                  maxLength={500}
+                  value={reason}
+                  onChange={e => setReason(e.target.value)}
+                />
+              </label>
+            )}
           </form>
         </Modal>
       )}
@@ -563,6 +709,7 @@ export function CardFlowSection({
           stepId={reportTarget.stepId}
           conditionId={reportTarget.conditionId}
           itemKey={reportTarget.key}
+          itemType={reportTarget.itemType}
           itemLabel={reportTarget.label}
           onClose={() => setReportTarget(null)}
         />

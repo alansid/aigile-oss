@@ -16,7 +16,7 @@ import type { ShellRoute } from './shell/use-route';
 interface Props {
   me: Me;
   route: ShellRoute;
-  openCard: (cardId: string) => void;
+  openCard: (cardId: string, step?: string) => void;
   goDm: InboxActions['goDm'];
   joinReview: (project: string) => void;
   skills: (project: string) => void;

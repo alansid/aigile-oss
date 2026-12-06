@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  aiParts,
   extractCardIds,
   filterMessages,
   grantAsks,
@@ -77,5 +78,12 @@ describe('messages logic', () => {
     assert.ok(label.zh.includes('正式庫遷移'));
     assert.ok(label.en.includes('push + deploy 平台版'));
     assert.ok(label.en.includes('production migration'));
+  });
+});
+
+describe('aiParts', () => {
+  it('分成結論和細節', () => {
+    assert.deepEqual(aiParts('[完成] 做好了\n第二行\n第三行'), { head: '做好了\n第二行', rest: '第三行' });
+    assert.deepEqual(aiParts('結論\n\n細節一\n細節二'), { head: '結論', rest: '細節一\n細節二' });
   });
 });

@@ -38,15 +38,28 @@ test('內文卡號是膠囊、打 @ 選人送出會通知、時間篩選', async
   const message = await (await sent).json();
   expect(message.recipients.map((r: { participantId: string }) => r.participantId)).toContain(s.aiId);
 
-  if (!react) return; // 舊版的時間篩選在「篩選」列裡，由舊測試涵蓋
-  await page
-    .getByRole('combobox', { name: '時間' })
-    .or(page.getByRole('button', { name: '時間' }))
-    .first()
-    .click();
-  await page.getByRole('option', { name: '自訂日期' }).click();
-  await page.locator('[data-flt-m-to]').fill('2020-01-01');
+  const filter = page.getByRole('button', { name: /篩選.*▾/ });
+  await filter.click();
+  const drawer = page.locator('#msg-flt-drawer');
+  await expect(drawer).toBeVisible();
+  if (react) {
+    await drawer.getByRole('button', { name: '時間' }).click();
+    await page.getByRole('option', { name: '自訂日期' }).click();
+    await drawer.getByLabel('結束日期').fill('2020-01-01');
+  } else {
+    await drawer.locator('[data-flt-time-btn]').click();
+    await page.getByRole('menuitem', { name: '自訂日期…' }).click();
+    await page.getByLabel('開始日期').fill('2020/01/01');
+    await page.getByLabel('結束日期').fill('2020/01/01');
+    await page.getByRole('button', { name: '套用', exact: true }).click();
+  }
   await expect(page.locator('#messages')).not.toContainText('幫我看');
-  await page.locator('[data-flt-m-to]').fill('');
+
+  if (react) {
+    await drawer.getByLabel('結束日期').fill('');
+  } else {
+    await drawer.locator('[data-flt-time-btn]').click();
+    await page.locator('[data-tm-val=""]').click();
+  }
   await expect(page.locator('#messages')).toContainText('幫我看');
 });

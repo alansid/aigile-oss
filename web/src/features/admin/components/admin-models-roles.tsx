@@ -325,14 +325,14 @@ export function AdminTodoSection({
       <p className="muted small adm-todo-note">
         {L(
           '加入申請也會出現在左側「要你處理」；技能核准和邀請到期只在這裡。',
-          'Join requests also appear in Inbox; skill reviews and expiring invites are listed here.',
+          'Join requests also appear in "Your to-do" on the left; skill approvals and expiring invites appear only here.',
         )}
       </p>
       {joins.length === 0 && skills.length === 0 && soonInvites.length === 0 ? (
         <p className="muted small pm-pad">
           {L(
             '目前沒有要管理員處理的事。加入申請、要核准的技能、快到期的邀請會出現在這裡。',
-            'Nothing waiting for admin action right now.',
+            'Nothing needs the admin right now. Join requests, skills awaiting approval and invites about to expire will show up here.',
           )}
         </p>
       ) : (

@@ -42,16 +42,32 @@
   gap: 8px;
   padding: 8px 12px 0;
 }
-.msg-filter-bar > * {
-  flex: 0 0 auto;
-  width: auto;
+.msg-mobile-tools > .msg-q {
+  flex: 1 1 100%;
+  width: 100%;
 }
-.msg-filter-bar > input[type='search'] {
-  width: 200px;
-  max-width: 100%;
+.msg-desktop-tools {
+  display: none;
 }
-.msg-filter-bar > .grow {
-  flex: 1 1 auto;
+@media (min-width: 900px) {
+  .msg-desktop-tools {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .msg-desktop-tools > .msg-q {
+    flex: 1 1 220px;
+    width: 220px;
+    min-width: 0;
+  }
+  .msg-desktop-tools > .tb-filter-btn {
+    flex: none;
+  }
+  .msg-mobile-tools {
+    display: none;
+  }
 }
 .messages-shell > .ai-now {
   flex: none;
@@ -62,4 +78,11 @@
 .messages-body > .jump-latest {
   align-self: center;
   flex: none;
+}
+
+/* The mobile filter sheet uses the legacy overlay level. Its portaled selects sit above it. */
+@media (max-width: 600px) {
+  body:has(.messages-shell #msg-flt-drawer:not([hidden])) .ui-sel-menu.ui-sel-pop {
+    z-index: 81;
+  }
 }

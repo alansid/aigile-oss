@@ -27,7 +27,7 @@ type Dialog =
 interface Props {
   me: Me;
   route: ShellRoute;
-  openCard: (cardId: string) => void;
+  openCard: (cardId: string, step?: string) => void;
 }
 
 export function BoardPages({ me, route, openCard }: Props) {

@@ -170,7 +170,7 @@ ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p =
       if (d) cur.doer = { participantId: d.id, name: f.people.get(d.id)?.name || '?', how: d.how, ...(f.people.get(d.id) && !online(f.people.get(d.id)) ? { offline: true } : {}), ...(d.byId && d.byId !== 'system' ? { by: { participantId: d.byId, name: f.people.get(d.byId)?.name || '?' } } : {}), ...(d.at ? { at: d.at } : {}), ...(d.reason ? { reason: d.reason } : {}) };
       const many = pickable(c, f, s), lead = !!me && leads.includes(me.id);
       if (many && ['ready', 'pending'].includes(cur.status) && me && (d?.id === me.id || lead) && (d || open)) cur.canAssign = true;
-      // 輪到了就叫（PLAT-646：第一步也叫，不再靠接單）；第一步只叫、不改卡片負責人
+      // 輪到了就叫（PLAT-646：第一步也叫，不再靠接單）；已確定執行者時也轉移卡片負責人
       if (!open || cur.phase !== 'doing' || cur.noDoer) continue;
       // 手動改派及平台保護通過各是獨立的通知。
       if (!newTurn && !(d?.how === 'reassign' && Date.parse(d.at) >= firstWakeSince)) {
@@ -179,7 +179,7 @@ ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p =
       }
       if (!d) { if (!many && rolesOf(s).length && !pool(c, f, s).length && leads.length) await once(c, f, s, resets.seq.get(s.id) || 0, 'nobody', leads, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${clean(rolesOf(s).join('、'))}，但現在沒有人擔任${expiredText(c, f, s) || '（或 Token 過期）'}，請你處理。`); continue; }
       cur.doerWoken = true;
-      if (!first || redo) await follow(c, f, s, d, Math.max(resets.seq.get(s.id) || 0, given(d) ? d.seq : 0));
+      await follow(c, f, s, d, Math.max(resets.seq.get(s.id) || 0, given(d) ? d.seq : 0));
       const recipient = f.people.get(d.id);
       const forRecipient = cur.skills?.length && recipient?.kind === 'ai' ? { ...cur, skills: await withSkillInstallation(db, c.project, cur.skills, d.id) } : cur;
       await once(c, f, s, Math.max(resets.seq.get(s.id) || 0, given(d) ? d.seq : 0), 'doer', [d.id], actor, () => {

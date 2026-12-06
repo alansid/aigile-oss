@@ -67,7 +67,7 @@ test('跳到很早的訊息：顯示前後文，可回到最新', async ({ page,
   await expect(page.locator(`#msg-${ids[129]}`)).toContainText('第 129 則');
 });
 
-test('逾時沒讀的指派在訊息上標示、成員清單的 @ 帶進輸入框', async ({ page, server }) => {
+test('逾時沒讀的指派在訊息上標示、輸入框的找人選單帶入 @ 提及', async ({ page, server }) => {
   test.skip(!react, '舊版由舊測試涵蓋');
   const s = await setup(server);
   const sent = await call(server, s.token, '/api/messages', 'POST', {
@@ -90,7 +90,7 @@ test('逾時沒讀的指派在訊息上標示、成員清單的 @ 帶進輸入�
   });
   await openApp(page, server, '/p/main/messages');
   await expect(page.locator(`#msg-${sent.messageId} .tag.unanswered`)).toContainText('程式助手');
-  await page.getByRole('button', { name: '誰在線上' }).click();
-  await page.locator(`[data-mention="${s.aiId}"]`).click();
+  await page.locator('#at-btn').click();
+  await page.getByRole('button', { name: '@程式助手', exact: true }).click();
   await expect(page.locator('#input')).toHaveValue('@程式助手 ');
 });

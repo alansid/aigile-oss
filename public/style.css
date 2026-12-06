@@ -5949,3 +5949,8 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 .react-mobile-sheet > .stack { padding: 14px; }
 .react-mobile-sheet button[aria-current=page] { color: var(--primary); font-weight: 700; }
 .project-member.flash { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 8px; }
+
+@media (min-width: 900px) {
+  .react-board-body { padding-top: 10px; }
+}
+.flow-report-preview { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; margin: auto; }

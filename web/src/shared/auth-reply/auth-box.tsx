@@ -34,7 +34,7 @@ interface Props {
   replies?: AuthMessage[];
   /** 這則在講一張等我決定的決策卡 */
   decisionCard?: DecisionCardRef;
-  onOpenCard?: (cardId: string) => void;
+  onOpenCard?: (cardId: string, stepId?: string) => void;
   /** 請示 commit 的列附「看程式變更」 */
   onReviewChanges?: (cardId: string) => void;
 }

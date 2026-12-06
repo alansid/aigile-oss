@@ -1,7 +1,7 @@
 // 卡片抽屜內的決策區塊（建議方案、結果／暫緩恢復、InlineAnswer 決策動作）
 import type { Participant } from '../../../shared/api/types';
 import { InlineAnswer, type InlineSubmitPayload } from '../../../shared/inline-answer';
-import { t } from '../../../shared/i18n';
+import { t, personName } from '../../../shared/i18n';
 import { toast } from '../../../shared/ui/toast';
 import { useCardAction, usePostMessage } from '../queries';
 import type { CardDetail } from '../types';
@@ -84,9 +84,9 @@ export function CardDecisionSection({
       </div>
       <dl className="dfields compact">
         <dt>{t('提案人')}</dt>
-        <dd>{decision.proposer?.name || '—'}</dd>
+        <dd>{personName(decision.proposer?.name || '—')}</dd>
         <dt>{t('決策者')}</dt>
-        <dd>{decision.decider?.name || '—'}</dd>
+        <dd>{personName(decision.decider?.name || '—')}</dd>
         <dt>{t('影響')}</dt>
         <dd>{decision.impact || '—'}</dd>
         <dt>{t('決定後')}</dt>

@@ -11,7 +11,15 @@ import { formatCountdownMmSs } from '../../logic';
 import { useDevices } from '../../queries';
 import { agoText, shortDate } from './time';
 
-export function DevicesModal({ meName, onClose }: { meName: string; onClose: () => void }) {
+export function DevicesModal({
+  meName,
+  viewOnly,
+  onClose,
+}: {
+  meName: string;
+  viewOnly?: boolean;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const { data: items = [], isLoading, error } = useDevices();
   const [pair, setPair] = useState<{ code: string; expiresAt: string } | null>(null);
@@ -102,62 +110,64 @@ export function DevicesModal({ meName, onClose }: { meName: string; onClose: () 
           )}
         </ul>
 
-        <div className="dev-pair">
-          {pair ? (
-            <>
-              <div
-                className={`pair-code${leftMs > 0 ? '' : ' expired'}`}
-                aria-label={L(
-                  `配對碼 ${pair.code.split('').join(' ')}`,
-                  `Pairing code ${pair.code.split('').join(' ')}`,
-                )}
-              >
-                {pair.code.slice(0, 3)}
-                <span> </span>
-                {pair.code.slice(3)}
-              </div>
-              <p className="small">
-                {L(
-                  `在新裝置打開 ${location.host}，登入頁選「配對裝置」，輸入這 6 位數字。`,
-                  `Open ${location.host} on the new device, choose "Pair device" on the sign-in page and enter these 6 digits. `,
-                )}
-                <span className="pair-left">
-                  {leftMs > 0
-                    ? L(
-                        `剩 ${formatCountdownMmSs(leftMs)}，只能用一次。`,
-                        `${formatCountdownMmSs(leftMs)} left, single use.`,
-                      )
-                    : L('已過期，請重新產生。', 'Expired, generate a new one.')}
+        {!viewOnly && (
+          <div className="dev-pair">
+            {pair ? (
+              <>
+                <div
+                  className={`pair-code${leftMs > 0 ? '' : ' expired'}`}
+                  aria-label={L(
+                    `配對碼 ${pair.code.split('').join(' ')}`,
+                    `Pairing code ${pair.code.split('').join(' ')}`,
+                  )}
+                >
+                  {pair.code.slice(0, 3)}
+                  <span> </span>
+                  {pair.code.slice(3)}
+                </div>
+                <p className="small">
+                  {L(
+                    `在新裝置打開 ${location.host}，登入頁選「配對裝置」，輸入這 6 位數字。`,
+                    `Open ${location.host} on the new device, choose "Pair device" on the sign-in page and enter these 6 digits. `,
+                  )}
+                  <span className="pair-left">
+                    {leftMs > 0
+                      ? L(
+                          `剩 ${formatCountdownMmSs(leftMs)}，只能用一次。`,
+                          `${formatCountdownMmSs(leftMs)} left, single use.`,
+                        )
+                      : L('已過期，請重新產生。', 'Expired, generate a new one.')}
+                  </span>
+                </p>
+                <button
+                  type="button"
+                  className="btn small"
+                  data-dev-pair=""
+                  onClick={() => void requestPairCode()}
+                >
+                  {L('重新產生', 'Regenerate')}
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn primary"
+                  data-dev-pair=""
+                  onClick={() => void requestPairCode()}
+                >
+                  {L('＋配對新裝置', '+ Pair new device')}
+                </button>
+                <span className="muted small">
+                  {L(
+                    '在新裝置的登入頁選「配對裝置」，輸入這裡出現的 6 位數字。',
+                    'On the new device choose "Pair device" on the sign-in page and enter the 6 digits shown here.',
+                  )}
                 </span>
-              </p>
-              <button
-                type="button"
-                className="btn small"
-                data-dev-pair=""
-                onClick={() => void requestPairCode()}
-              >
-                {L('重新產生', 'Regenerate')}
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className="btn primary"
-                data-dev-pair=""
-                onClick={() => void requestPairCode()}
-              >
-                {L('＋配對新裝置', '+ Pair new device')}
-              </button>
-              <span className="muted small">
-                {L(
-                  '在新裝置的登入頁選「配對裝置」，輸入這裡出現的 6 位數字。',
-                  'On the new device choose "Pair device" on the sign-in page and enter the 6 digits shown here.',
-                )}
-              </span>
-            </>
-          )}
-        </div>
+              </>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );

@@ -7,6 +7,7 @@ import { L, t } from '../../../../shared/i18n';
 import { cardRefsIn, type Notice, type Todo } from '../../../../shared/todo';
 import { confirmDialog } from '../../../../shared/ui/confirm';
 import { toast } from '../../../../shared/ui/toast';
+import { CardText } from '../../../messages/components/card-text';
 import { agoText } from '../../format';
 import { askShown } from '../../inbox-logic';
 import type { InboxWrites } from '../../inbox-queries';
@@ -77,7 +78,7 @@ export function AskSection({ items, todo, writes, actions }: Props) {
                 <span className="muted small ask-when">· {agoText(n.createdAt)}</span>
               </b>
             </label>
-            <Preview notice={n} />
+            <Preview notice={n} onOpenCard={actions.openCard} />
           </div>
           <div className="sugg-actions">
             <Shortcut notice={n} todo={todo} writes={writes} actions={actions} />
@@ -103,7 +104,7 @@ interface Props {
 }
 
 /** 收合 2 行（CSS 截），點一下就地展開全文。通知的 preview 是截短的，舊版顯示原文，這裡抓原文 */
-function Preview({ notice: n }: { notice: Notice }) {
+function Preview({ notice: n, onOpenCard }: { notice: Notice; onOpenCard: (cardId: string) => void }) {
   const [open, setOpen] = useState(false);
   const [clamp, setClamp] = useState(false);
   const text = useRef<HTMLSpanElement>(null);
@@ -138,7 +139,7 @@ function Preview({ notice: n }: { notice: Notice }) {
       }}
     >
       <span className="ask-pv-t" ref={text}>
-        {shown}
+        <CardText text={shown} onOpenCard={id => onOpenCard(id)} plain />
       </span>
       <span className="ask-more" aria-hidden="true">
         {open ? t('收合 ▴') : t('… 展開')}
@@ -166,7 +167,7 @@ function Shortcut({ notice: n, todo, writes, actions }: Omit<Props, 'items'> & {
         className="btn small primary"
         data-flow-goto={cardId}
         data-flow-step={n.flowStep || ''}
-        onClick={() => actions.openCard(cardId)}
+        onClick={() => actions.openCard(cardId, n.flowStep || undefined)}
       >
         {t(FLOW_LABEL[n.flowAction] || '去處理 ›')}
       </button>

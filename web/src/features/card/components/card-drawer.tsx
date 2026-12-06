@@ -9,9 +9,9 @@ import { NOTE_TYPE } from '../../../shared/cards';
 import type { InlineSubmitPayload } from '../../../shared/inline-answer';
 import { L, t } from '../../../shared/i18n';
 import { toast } from '../../../shared/ui/toast';
-import { canVerifyDone, cardDisplayStatus, isClosingSoon } from '../logic';
+import { canVerifyDone, cardDisplayStatus, isClosingSoon, shortTime } from '../logic';
 import { useCardAction, useCardDetail, usePatchCard, usePostMessage } from '../queries';
-import { CardHandoverModal, CardLinkModal } from './card-action-modals';
+import { CardLinkModal } from './card-action-modals';
 import { CardCompose } from './card-compose';
 import { CardDecisionSection } from './card-decision-section';
 import { CardEditForm } from './card-edit-form';
@@ -47,7 +47,6 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
     setEditingCardId(next ? cardId : null);
     if (!next) setEditPreset(null);
   };
-  const [handoverOpen, setHandoverOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [subCardOpen, setSubCardOpen] = useState(false);
   const [changesRound, setChangesRound] = useState<string | null | undefined>(undefined);
@@ -56,13 +55,13 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   useEffect(() => {
     if (!cardId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !handoverOpen && !linkOpen && !subCardOpen && changesRound === undefined) {
+      if (e.key === 'Escape' && !linkOpen && !subCardOpen && changesRound === undefined) {
         onClose();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [cardId, handoverOpen, linkOpen, subCardOpen, changesRound, onClose]);
+  }, [cardId, linkOpen, subCardOpen, changesRound, onClose]);
 
   const ro = readOnly || !!(card && me.readOnlyIn?.includes(card.project));
 
@@ -163,23 +162,44 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
             <span className="cid">{cardId}</span>
             {card && (
               <>
-                <span className="cst" data-st={card.status}>
-                  {cardDisplayStatus(card)}
-                </span>
-                <h2 id="drawer-title">{card.title}</h2>
+                <h2 id="drawer-title" data-nt>
+                  {card.title}
+                </h2>
                 <span className="muted small">
-                  {t('建立')} {card.createdAt ? card.createdAt.slice(5, 16).replace('T', ' ') : ''}
+                  {t('建立')} {shortTime(card.createdAt)}
                   {card.createdBy?.name ? ` · ${card.createdBy.name}` : ''}
                 </span>
-                <button
-                  type="button"
-                  className="link small side-toggle"
-                  data-side-toggle=""
-                  aria-expanded={sideOpen}
-                  onClick={() => setSideOpen(v => !v)}
-                >
-                  {L('詳細資訊', 'Details')}
-                </button>
+                <div className="drawer-chips">
+                  <span className="dchip">
+                    {canVerifyDone(card, me.participantId, me.memberType)
+                      ? L('等你驗收', 'Your review')
+                      : cardDisplayStatus(card)}
+                  </span>
+                  {card.workflow?.flowV2?.closedByHand && (
+                    <span className="card-manual-tag">{L('人工結案', 'Closed manually')}</span>
+                  )}
+                  <span className="dchip" data-nt>
+                    {card.owner?.name ?? L('未指派', 'Unassigned')}
+                  </span>
+                  {card.review?.version && (
+                    <span className="dchip">
+                      <code title={card.review.version}>
+                        {/^[0-9a-f]{40}/.test(card.review.version)
+                          ? card.review.version.slice(0, 7)
+                          : card.review.version}
+                      </code>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="link small dchip-more"
+                    data-side-toggle=""
+                    aria-expanded={sideOpen}
+                    onClick={() => setSideOpen(v => !v)}
+                  >
+                    {L('詳細資訊', 'Details')} {sideOpen ? '▴' : '▾'}
+                  </button>
+                </div>
                 {card.type === NOTE_TYPE && (
                   <details className="ui-fold lock-line">
                     <summary>
@@ -225,35 +245,62 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                 </div>
               </details>
             )}
+            {card && (
+              <details className="more-acts">
+                <summary
+                  className="btn icon"
+                  aria-label={L('其他動作', 'More actions')}
+                  title={L('其他動作', 'More actions')}
+                >
+                  ⋯
+                </summary>
+                <div className="more-list">
+                  <button
+                    type="button"
+                    className="btn act-btn"
+                    data-act="copy-id"
+                    onClick={e => {
+                      e.currentTarget.closest('details.more-acts')?.removeAttribute('open');
+                      void navigator.clipboard.writeText(card.cardId).then(
+                        () => toast(L(`已複製 ${card.cardId}`, `Copied ${card.cardId}`)),
+                        () => toast(L('複製失敗', 'Copy failed')),
+                      );
+                    }}
+                  >
+                    <b>{L('複製卡號', 'Copy card number')}</b>
+                    <span>{L('貼到訊息裡', 'Paste into messages')}</span>
+                  </button>
+                  {card.status !== '已封存' && canEdit && card.type !== NOTE_TYPE && (
+                    <button
+                      type="button"
+                      className="btn act-btn danger-outline"
+                      data-act="set-st"
+                      data-st={'已封存' /* i18n-ok */}
+                      onClick={e => {
+                        e.currentTarget.closest('details.more-acts')?.removeAttribute('open');
+                        void handleStatusChange('已封存');
+                      }}
+                    >
+                      <b>{L('封存', 'Archive')}</b>
+                      <span>
+                        {L('收起來，不在看板與 AI 預設查詢裡', 'Hide from board and default AI queries')}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </details>
+            )}
             {card && canEdit && !editing && (
-              <>
-                <button
-                  type="button"
-                  className="btn small"
-                  data-testid="card-handover-btn"
-                  onClick={() => setHandoverOpen(true)}
-                >
-                  {t('交接')}
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  data-testid="card-subcard-btn"
-                  onClick={() => setSubCardOpen(true)}
-                >
-                  {L('開子卡', 'Sub-card')}
-                </button>
-                <button
-                  type="button"
-                  className="btn small drawer-edit"
-                  data-act="edit"
-                  data-testid="card-edit-btn"
-                  title={t('編輯')}
-                  onClick={() => setEditing(true)}
-                >
-                  {t('編輯')}
-                </button>
-              </>
+              <button
+                type="button"
+                className="btn small drawer-edit"
+                data-act="edit"
+                data-testid="card-edit-btn"
+                title={t('編輯')}
+                onClick={() => setEditing(true)}
+              >
+                {t('編輯')}
+              </button>
             )}
             <button
               className="btn icon modal-x"
@@ -272,17 +319,29 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
         <div className="drawer-cols">
           {card && (
             <section
-              className="drawer-side dside"
+              className="drawer-side"
               style={sideOpen ? { display: 'block' } : undefined}
               aria-label={L('卡片資訊', 'Card details')}
             >
-              <dl className="dfields">
+              <dl className="dside">
                 <dt>{t('狀態')}</dt>
-                <dd>{cardDisplayStatus(card)}</dd>
+                <dd>
+                  <span>
+                    {canVerifyDone(card, me.participantId, me.memberType)
+                      ? L('等你驗收', 'Your review')
+                      : cardDisplayStatus(card)}
+                  </span>
+                  {card.workflow?.flowV2?.closedByHand && (
+                    <>
+                      {' '}
+                      <span className="card-manual-tag">{L('人工結案', 'Closed manually')}</span>
+                    </>
+                  )}
+                </dd>
+                <dt>{L('負責', 'Owner')}</dt>
+                <dd data-nt>{card.owner?.name ?? L('未指派', 'Unassigned')}</dd>
                 <dt>{t('專案')}</dt>
-                <dd>{projects.find(p => p.id === card.project)?.name ?? card.project}</dd>
-                <dt>{t('負責人')}</dt>
-                <dd>{card.owner?.name ?? t('未指派')}</dd>
+                <dd data-nt>{projects.find(p => p.id === card.project)?.name ?? card.project}</dd>
                 {card.review?.version && (
                   <>
                     <dt>{L('版本', 'Version')}</dt>
@@ -356,17 +415,64 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                   )}
 
                   {canVerifyDone(card, me.participantId, me.memberType) && (
-                    <div className="dmarks">
-                      <span className="cmark wait">{t('等驗收')}</span>
+                    <section className="now-acts" aria-label={L('現在要你處理', 'Action needed')}>
+                      <b className="now-title">{L('現在要你處理', 'Action needed')}</b>
                       <button
                         type="button"
-                        className="btn small primary"
+                        className="btn act-btn primary"
                         disabled={cardAction.isPending}
                         data-testid="card-verify-btn"
                         onClick={() => void handleVerify()}
                       >
-                        {t('驗收通過')}
+                        <b>{L('驗收通過', 'Verify')}</b>
+                        <span>{L('確認做好了，這張卡結案', 'Confirm it is done and close this card')}</span>
                       </button>
+                    </section>
+                  )}
+
+                  {(card.done || card.verified) && card.type !== NOTE_TYPE && !card.flow && (
+                    <div className="dmarks">
+                      {(() => {
+                        const doneSummary = [
+                          card.done
+                            ? L(
+                                `完成：${card.done.by?.name || ''} ${shortTime(card.done.at)}`,
+                                `Done: ${card.done.by?.name || ''} ${shortTime(card.done.at)}`,
+                              )
+                            : '',
+                          card.verified
+                            ? L(
+                                `驗收：${card.verified.by?.name || ''} ${shortTime(card.verified.at)}`,
+                                `Verified: ${card.verified.by?.name || ''} ${shortTime(card.verified.at)}`,
+                              )
+                            : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+                        return card.verified ? (
+                          <>
+                            <span className="cmark ok-bg" title={doneSummary}>
+                              ✓ {L('已完成', 'Done')}
+                            </span>
+                            <span className="muted small">{doneSummary}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="cmark wait" title={doneSummary}>
+                              {L('等驗收', 'Awaiting acceptance')}
+                            </span>
+                            <span className="muted small">{doneSummary}</span>
+                            {card.done?.by?.participantId === me.participantId && (
+                              <span className="muted small">
+                                {L(
+                                  '你是完成者，需由其他人或其他 AI 驗證。',
+                                  'You marked this done; someone else needs to verify.',
+                                )}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   )}
 
@@ -407,7 +513,10 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                       {(() => {
                         const isNote = card.type === NOTE_TYPE;
                         const fields: Array<[string, string | null | undefined]> = [
-                          [isNote ? L('內容', 'Details') : L('背景／緣由', 'Details'), card.reason],
+                          [
+                            isNote ? L('內容', 'Details') : L('背景／緣由', 'Background / reason'),
+                            card.reason,
+                          ],
                           [L('下一步', 'Next step'), card.next],
                           [L('完成條件', 'Done when'), card.criteria],
                         ];
@@ -471,7 +580,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                     onOpenLinkModal={() => setLinkOpen(true)}
                   />
                   {!editing && <CardTimingSection card={card} />}
-                  <CardTimeline key={card.cardId} card={card} />
+                  <CardTimeline key={card.cardId} card={card} onOpenCard={onSelectCard} />
                 </>
               )}
             </div>
@@ -487,15 +596,6 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
           </div>
         </div>
       </aside>
-
-      {card && handoverOpen && (
-        <CardHandoverModal
-          card={card}
-          participants={participants}
-          meId={me.participantId}
-          onClose={() => setHandoverOpen(false)}
-        />
-      )}
 
       {card && linkOpen && <CardLinkModal card={card} onClose={() => setLinkOpen(false)} />}
 

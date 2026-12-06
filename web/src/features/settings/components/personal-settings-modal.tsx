@@ -81,6 +81,10 @@ export function PersonalSettingsModal({
   onClose: () => void;
 }) {
   const queryClient = useQueryClient();
+  const viewOnly =
+    me.memberType === 'human' &&
+    !!me.projects?.length &&
+    me.projects.every(id => me.readOnlyIn?.includes(id));
   const tabs = tabNames().filter(([k]) => k !== 'delegation' || me.memberType === 'human');
   const [tab, setTab] = useState<SettingsTab>(
     () => initialTab ?? tabs.find(([k]) => k === store.get(TAB_KEY))?.[0] ?? 'look',
@@ -265,6 +269,7 @@ export function PersonalSettingsModal({
                         type="button"
                         className="style-opt"
                         data-style-opt={k}
+                        disabled={viewOnly}
                         aria-pressed={style === k}
                         onClick={() => void chooseStyle(k)}
                       >
@@ -338,7 +343,7 @@ export function PersonalSettingsModal({
             )}
             {tab === 'acct' && (
               <>
-                <PasswordSettings me={me} onDirtyChange={setPasswordDirty} />
+                {!viewOnly && <PasswordSettings me={me} onDirtyChange={setPasswordDirty} />}
                 <div className="field set-links">
                   <span className="field-label">{L('登入與裝置', 'Sign-in and devices')}</span>
                   <div className="row">
@@ -350,41 +355,47 @@ export function PersonalSettingsModal({
                     >
                       {L('我的裝置…', 'My devices…')}
                     </button>
-                    <button
-                      type="button"
-                      className="btn small"
-                      data-set-open="api"
-                      onClick={() => setSub('api')}
-                    >
-                      {L('API 資訊與登入碼…', 'API info & login code…')}
-                    </button>
+                    {!viewOnly && (
+                      <button
+                        type="button"
+                        className="btn small"
+                        data-set-open="api"
+                        onClick={() => setSub('api')}
+                      >
+                        {L('API 資訊與登入碼…', 'API info & login code…')}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="danger-zone">
-                  <b>{L('離開群組', 'Leave group')}</b>
-                  <p className="muted small">
-                    {L(
-                      '會停用你和你名下的所有 AI，其他成員將看不到你們，Token 全部失效。',
-                      'This disables you and all your AI; other members no longer see you and all tokens stop working.',
-                    )}
-                  </p>
-                  <button
-                    type="button"
-                    className="btn small danger-outline"
-                    id="set-leave"
-                    onClick={() => void leaveGroup()}
-                  >
-                    {L('離開群組', 'Leave group')}
-                  </button>
-                </div>
+                {!viewOnly && (
+                  <div className="danger-zone">
+                    <b>{L('離開群組', 'Leave group')}</b>
+                    <p className="muted small">
+                      {L(
+                        '會停用你和你名下的所有 AI，其他成員將看不到你們，Token 全部失效。',
+                        'This disables you and all your AI; other members no longer see you and all tokens stop working.',
+                      )}
+                    </p>
+                    <button
+                      type="button"
+                      className="btn small danger-outline"
+                      id="set-leave"
+                      onClick={() => void leaveGroup()}
+                    >
+                      {L('離開群組', 'Leave group')}
+                    </button>
+                  </div>
+                )}
               </>
             )}
           </section>
         </div>
       </div>
 
-      {sub === 'devices' && <DevicesModal meName={me.name} onClose={() => setSub(null)} />}
-      {sub === 'api' && <ApiInfoModal me={me} onClose={() => setSub(null)} />}
+      {sub === 'devices' && (
+        <DevicesModal meName={me.name} viewOnly={viewOnly} onClose={() => setSub(null)} />
+      )}
+      {sub === 'api' && !viewOnly && <ApiInfoModal me={me} onClose={() => setSub(null)} />}
     </Modal>
   );
 }

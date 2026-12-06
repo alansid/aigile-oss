@@ -6,7 +6,16 @@ import { t } from '../../../shared/i18n';
 
 const CARD_REF = /\b(?:C-\d{3,}|[A-Z]{2,5}-\d+)\b/g;
 
-export function CardText({ text, onOpenCard }: { text: string; onOpenCard: (cardId: string) => void }) {
+/** plain：只是藍字連結（收件匣、卡上時間軸，舊版 card-ref-link）；預設是帶狀態的膠囊 */
+export function CardText({
+  text,
+  onOpenCard,
+  plain = false,
+}: {
+  text: string;
+  onOpenCard: (cardId: string) => void;
+  plain?: boolean;
+}) {
   const cards = useCardsCache().data?.byId;
   const projects = useProjects().data?.items;
   const codes = new Set((projects ?? []).map(p => p.code).filter(Boolean));
@@ -17,6 +26,25 @@ export function CardText({ text, onOpenCard }: { text: string; onOpenCard: (card
     const card = cards?.[id];
     if (!card && !/^C-/.test(id) && !codes.has(id.split('-')[0])) continue;
     parts.push(<Fragment key={last}>{text.slice(last, found.index)}</Fragment>);
+    if (plain) {
+      parts.push(
+        <button
+          key={`c${found.index}`}
+          type="button"
+          className="link card-ref-link"
+          data-cap={id}
+          onClick={e => {
+            e.stopPropagation();
+            onOpenCard(id);
+          }}
+          onKeyDown={e => e.stopPropagation()}
+        >
+          {id}
+        </button>,
+      );
+      last = found.index + id.length;
+      continue;
+    }
     parts.push(
       <button
         key={`c${found.index}`}

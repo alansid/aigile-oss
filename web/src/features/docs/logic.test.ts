@@ -8,6 +8,7 @@ describe('docs logic', () => {
     assert.equal(fmtBytes(512), '512 B');
     assert.equal(fmtBytes(2048), '2.0 KB');
     assert.equal(fmtBytes(2 * 1048576), '2.0 MB');
+    assert.equal(fmtBytes(9 * 1073741824), '9.0 GB');
   });
 
   it('validates allowed file extensions and sizes', () => {

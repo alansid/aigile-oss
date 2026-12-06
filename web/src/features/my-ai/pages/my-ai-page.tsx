@@ -217,8 +217,11 @@ export function MyAiPage({ me, scope, onSkillLibrary, onProjectModels, onAskAi }
               {!!items.length && !found.length && <div className="fb-empty">{t('沒有符合的。')}</div>}
               {!ais.loaded && !ais.error && <p className="muted small">{t('載入中…')}</p>}
               {ais.loaded && !items.length && (
-                <div className="empty" data-testid="ai-empty">
+                <div className="empty-box" data-testid="ai-empty">
                   <p>{t('還沒有 AI。選一個角色範例，建一隻開始。')}</p>
+                  <button type="button" className="btn" onClick={() => setForm({ id: null })}>
+                    {t('＋ 新增 AI')}
+                  </button>
                 </div>
               )}
               {sorted.map(ai => (

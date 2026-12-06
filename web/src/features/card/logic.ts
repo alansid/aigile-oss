@@ -1,6 +1,7 @@
 // 看板乙純函式：狀態顯示、流程步驟分欄、範本欄位檢查、建卡／編輯送出資料整理
 import { NOTE_TYPE, cardColumn } from '../../shared/cards/logic.ts';
 import type { Card } from '../../shared/cards/types.ts';
+import { L } from '../../shared/i18n/index.ts';
 import type { CardTemplate, FlowStep, TemplateCheckFailure } from './types.ts';
 
 export { canVerifyDone, doneWaiting } from '../../shared/cards/logic.ts';
@@ -8,15 +9,22 @@ export { canVerifyDone, doneWaiting } from '../../shared/cards/logic.ts';
 export const ARCHIVE_DAYS = 7;
 const DAY_MS = 86_400_000;
 
+export function shortTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
 export function plainName(text: string | undefined | null): string {
   const s = String(text || '');
   return s.replace(/^\p{Extended_Pictographic}\uFE0F?\s*/u, '') || s;
 }
 
 export function noteStatusText(status: string): string {
-  if (status === '已完成') return '已整理';
-  if (status === '已封存') return '已封存';
-  return '收集中';
+  if (status === '已完成') return L('已整理', 'Organized');
+  if (status === '已封存') return L('已封存', 'Archived');
+  return L('收集中', 'Collecting');
 }
 
 export function cardDisplayStatus(
@@ -28,13 +36,13 @@ export function cardDisplayStatus(
     return card.statusName;
   }
   const map: Record<string, string> = {
-    待整理: '待處理',
-    待處理: '待處理',
-    進行中: '進行中',
-    受阻: '卡住',
-    待確認: '等確認',
-    已完成: '已完成',
-    已封存: '已封存',
+    待整理: L('待處理', 'To do'),
+    待處理: L('待處理', 'To do'),
+    進行中: L('進行中', 'In progress'),
+    受阻: L('卡住', 'Blocked'),
+    待確認: L('等確認', 'In review'),
+    已完成: L('已完成', 'Done'),
+    已封存: L('已封存', 'Archived'),
   };
   return map[col] ?? col;
 }

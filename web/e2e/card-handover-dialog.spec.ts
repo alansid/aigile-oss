@@ -14,24 +14,35 @@ test('交接視窗：# 選單插卡號，送出後換負責人', async ({ page, 
     ...{ roleKey: 'PG', role: 'PG', name: '開發助手' },
     ...{ duties: x, style: x, autonomy: x, mustConfirm: x, handoff: x },
   });
-  const card = async (requestId: string, title: string) =>
-    (await ok(server, token, '/api/cards', 'POST', { requestId, project: PJ, reason: 'r', title })) as {
+  const card = async (requestId: string, title: string, ownerId?: string) =>
+    (await ok(server, token, '/api/cards', 'POST', {
+      requestId,
+      project: PJ,
+      reason: 'r',
+      title,
+      ...(ownerId ? { ownerId } : {}),
+    })) as {
       cardId: string;
     };
   const other = await card('chd_1', 'Login failure');
-  const mine = await card('chd_2', '要交出去的卡');
+  const mine = await card(
+    'chd_2',
+    '要交出去的卡',
+    (boss.participant as { participantId: string }).participantId,
+  );
 
   await page.goto(`${server.url}/login`);
   await tokenLogin(page, server, token, `/p/main/work#card/${mine.cardId}`);
-  await page.getByRole('button', { name: '交接', exact: true }).click();
-  const form = page.locator('#card-handover-form');
-  const progress = form.locator('textarea').nth(0);
+  await page.locator('#card-drawer [data-act="compose-open"]').click();
+  await page.locator('#card-drawer [data-cmode="handover"]').click();
+  await page.locator('#card-drawer [data-ho-to]').selectOption(made.participantId as string);
+  const progress = page.locator(`#card-drawer [data-cdraft="h:${mine.cardId}"]`);
   await progress.pressSequentially('做到一半 #Login');
   await expect(page.getByRole('option', { name: /Login failure/ })).toBeVisible();
   await progress.press('Enter');
   await expect(progress).toHaveValue(new RegExp(other.cardId));
-  await form.locator('textarea').nth(1).fill('接著測');
-  await page.getByTestId('card-handover-submit').click();
+  await page.locator(`#card-drawer [data-cdraft="hn:${mine.cardId}"]`).fill('接著測');
+  await page.locator('#card-drawer [data-act="ho-go"]').click();
   await expect
     .poll(async () => (await ok(server, token, `/api/cards/${mine.cardId}`)).owner?.participantId)
     .toBe(made.participantId);

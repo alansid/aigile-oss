@@ -16,6 +16,7 @@ import { SettingsMembershipSection } from './components/membership-section';
 import { SettingsModelsSection } from './components/models-section';
 import { SettingsRepositoriesSection, type ProjectRepoInfo } from './components/repositories-section';
 import { SettingsReviewSection } from './components/review-section';
+import { useNavSummaries } from './use-nav-summaries';
 
 type ProjectItem = ProjectBasicsInfo & ProjectRepoInfo;
 
@@ -91,6 +92,9 @@ export function ProjectSettingsShell({
   const activeId = ALL_SECTIONS.some(([id]) => id === section) ? section : 'basics';
   const activeMeta = ALL_SECTIONS.find(([id]) => id === activeId) ?? ALL_SECTIONS[0]!;
   const projectName = project?.name ?? projectId;
+  const displayName =
+    projectId === '預設專案' && projectName === '預設專案' ? L(projectName, 'Default project') : projectName;
+  const summaries = useNavSummaries(projectId, project);
 
   function renderSection() {
     if (!project) return <p className="muted">{L('找不到專案', 'Project not found')}</p>;
@@ -129,11 +133,11 @@ export function ProjectSettingsShell({
       return <MemberRolesPanel project={projectId} canEdit={editable} />;
     }
     if (activeId === 'workflow') {
-      return <WorkflowSettingsTab project={projectId} projectName={projectName} canEdit={editable} />;
+      return <WorkflowSettingsTab project={projectId} projectName={displayName} canEdit={editable} />;
     }
     if (activeId === 'approval-rules') {
       return (
-        <SettingsApprovalRulesSection projectId={projectId} projectName={projectName} editable={editable} />
+        <SettingsApprovalRulesSection projectId={projectId} projectName={displayName} editable={editable} />
       );
     }
     if (activeId === 'review') {
@@ -162,7 +166,7 @@ export function ProjectSettingsShell({
       return <ProjectTimingReport project={projectId} onOpenCard={onOpenCard} />;
     }
     if (activeId === 'models') {
-      return <SettingsModelsSection projectId={projectId} projectName={projectName} editable={editable} />;
+      return <SettingsModelsSection projectId={projectId} projectName={displayName} editable={editable} />;
     }
     if (activeId === 'knowledge') {
       return (
@@ -221,7 +225,7 @@ export function ProjectSettingsShell({
           ‹ {header}
         </Link>
         <h1>{header}</h1>
-        <span>{projectName}</span>
+        <span>{displayName}</span>
         <small>{note}</small>
       </header>
       <nav className="settings-nav" aria-label={header}>
@@ -246,6 +250,7 @@ export function ProjectSettingsShell({
                     }}
                   >
                     <span>{L(sZh, sEn)}</span>
+                    <small data-settings-count={id}>{summaries[id]}</small>
                     {!editable && (
                       <span aria-hidden="true">
                         <LockIcon />

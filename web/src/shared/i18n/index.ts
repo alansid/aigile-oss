@@ -17,15 +17,19 @@ declare global {
 const fill = (text: string, vars?: Vars) =>
   vars ? text.replace(/\{(\w+)\}/g, (all, key) => (key in vars ? String(vars[key]) : all)) : text;
 
-export const lang = () => window.aigileI18n?.lang ?? 'zh';
-export const t = (key: string, vars?: Vars) => window.aigileI18n?.t(key, vars) ?? fill(key, vars);
+const win = typeof window !== 'undefined' ? window : undefined;
+
+export const lang = () => win?.aigileI18n?.lang ?? 'zh';
+export const t = (key: string, vars?: Vars) => win?.aigileI18n?.t(key, vars) ?? fill(key, vars);
 /** 中英組法不同的短句（舊版 L／uiTxt） */
 export const L = (zh: string, en: string) => (lang() === 'en' ? en : zh);
+/** 只有系統建的預設帳號「管理員」在英文介面顯示 Admin（舊版 personName），其他人名照原文 */
+export const personName = (name: string) => (name === '管理員' && lang() === 'en' ? 'Admin' : name);
 export const errorText = (code: string | undefined, message: string) =>
-  window.aigileI18n?.err(code, message) ?? message;
+  win?.aigileI18n?.err(code, message) ?? message;
 /** 英文字典載好（最多等 3 秒，照舊） */
 export const i18nReady = () =>
-  Promise.race([window.aigileI18n?.ready, new Promise(done => setTimeout(done, 3000))]);
+  Promise.race([win?.aigileI18n?.ready, new Promise(done => setTimeout(done, 3000))]);
 
 // 使用者打的字：交給翻譯程式記住，混在句子裡也照原文
 const USER_KEYS = new Set(

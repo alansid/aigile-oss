@@ -1,7 +1,6 @@
-// 依成員：左邊人／AI 清單，右邊所屬專案表（照舊版 permByMemberHtml）
+// 依成員：左邊人／AI 清單，右邊所屬專案表（照舊版 permByMemberHtml；舊版這裡不標同名短代碼）
 import type { ReactNode } from 'react';
-import { L } from '../../../../shared/i18n';
-import { dupNameSet, isDupIn } from '../../../../shared/team/dup-names';
+import { L, personName } from '../../../../shared/i18n';
 import { Menu, MenuItem } from '../../../../shared/ui/menu';
 import { SearchInput } from '../../../../shared/ui/search-input';
 import type { SelectOption } from '../../../../shared/ui/select';
@@ -29,7 +28,6 @@ export function MemberList(props: {
 }) {
   const { perm, query } = props;
   const all = perm.env.people;
-  const dups = dupNameSet(all);
   const q = query.trim().toLowerCase();
   const list = all.filter(p => findHit(p, q, ''));
   const item = (p: AdminParticipant) => (
@@ -42,8 +40,7 @@ export function MemberList(props: {
       onClick={() => props.onSelect(p.participantId)}
     >
       <b data-nt="name">
-        <Marked text={p.name} q={q} />
-        {isDupIn(p, dups) && <span className="name-code">{p.shortCode}</span>}
+        <Marked text={personName(p.name)} q={q} />
       </b>
       {perm.env.isAdmin && p.needsLogin && (
         <span className="pill-tag red">{L('要重設登入', 'Needs login reset')}</span>
@@ -93,7 +90,6 @@ interface DetailProps extends ViewActions {
 export function MemberDetail(props: DetailProps) {
   const { perm, person: p } = props;
   const { env } = perm;
-  const dups = dupNameSet(env.people);
   const c = perm.cur(p);
   const cross = perm.cross(p);
   const projects = cross ? env.projectIds : env.projectIds.filter(x => c.projects.has(x));
@@ -117,10 +113,7 @@ export function MemberDetail(props: DetailProps) {
     <>
       <div className="pm-dhead">
         <div className="pm-dtitle">
-          <strong data-nt="name">
-            {p.name}
-            {isDupIn(p, dups) && <span className="name-code">{p.shortCode}</span>}
-          </strong>
+          <strong data-nt="name">{personName(p.name)}</strong>
           {p.participantId === env.adminId ? (
             <span className="pill-tag blue">{L('管理員', 'Admin')}</span>
           ) : (

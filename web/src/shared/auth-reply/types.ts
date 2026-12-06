@@ -39,7 +39,7 @@ export interface Approval {
   shaMismatch?: { reported: string };
   batch?: { valid?: boolean; version?: string; currentVersion?: string };
 }
-type FlowStep = { cardId: string; stepName: string; text?: string };
+type FlowStep = { cardId: string; stepName: string; stepId?: string | null; link?: string; text?: string };
 /** 回覆後伺服器回的「算進卡片流程了沒」 */
 export interface FlowNote {
   counted?: FlowStep[];
