@@ -56,6 +56,18 @@ for (const lang of ['zh', 'en'] as const) {
     await form.locator('[name=name]').fill('Edited template');
     await form.getByRole('button', { name: label('存範本', 'Save template') }).click();
     await expect(templates.getByRole('row').filter({ hasText: 'Edited template' })).toBeVisible();
+    if (process.env.WEB === 'react') {
+      const edited = templates.getByRole('row').filter({ hasText: 'Edited template' });
+      await edited.getByRole('button', { name: label('刪除', 'Delete'), exact: true }).click();
+      await page.getByTestId('confirm-ok').click();
+      await expect(edited).toHaveCount(0);
+      const builtin = templates.getByRole('row').filter({ hasText: 'Slack' });
+      await builtin.getByRole('button', { name: label('複製', 'Copy'), exact: true }).click();
+      await expect(form.locator('[name=name]')).toHaveValue(/Slack/);
+      await form.locator('[name=name]').fill('Copied template');
+      await form.getByRole('button', { name: label('存範本', 'Save template') }).click();
+      await expect(templates.getByRole('row').filter({ hasText: 'Copied template' })).toBeVisible();
+    }
 
     const settings = '/p/main/settings';
     const header = page.locator('.project-settings-header > span');

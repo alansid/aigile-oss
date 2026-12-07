@@ -58,7 +58,7 @@ try {
   await new Promise(r => setTimeout(r, 1500));
   assert.equal(await bar(), '', '重新整理不再跳出');
   // 5. 側欄人數：過期一號留著待命心跳也不算待命；快到期二號從沒連線＝還沒接入；正常三號在線＝待命（修正前寫「2 待命」，跟紅條、我的 AI 說法不一）
-  await until(() => js("/AI 0 在做事、1 待命、1 還沒接入/.test(document.querySelector('.sb-presence-text')?.textContent || '')"), 10000, '側欄 AI 人數：' + await js("document.querySelector('.sb-presence-text')?.textContent"));
+  await until(() => js("/AI 0 在做事 · 1 待命 · 1 還沒接入/.test(document.querySelector('.sb-presence-text')?.textContent || '')"), 10000, '側欄 AI 人數：' + await js("document.querySelector('.sb-presence-text')?.textContent"));
   // 有新的過期才再出現：快到期二號也過期了
   kit.sql('UPDATE participants SET token_expires_at = ? WHERE id = ?', Date.now() - 1000, soon.id);
   const fresh = await mk('觸發重讀'); // 新增 AI 會讓平台重讀成員表

@@ -11,7 +11,7 @@ const kit = await startKit('launcher-pairing');
 try {
   const owner = (await kit.call(null, '/api/join', 'POST', {name:'Owner',role:'PO'})).body;
   const call = async (token, route, method, body) => {
-    const response = await kit.call(token, route, method, body);
+    const response = route === '/api/launcher/poll' ? await fetch(kit.BASE + route, {headers:{Authorization:'Bearer '+token,'X-Aigile-Local-Consent':'1'}}).then(async r=>({status:r.status,body:await r.json()})) : await kit.call(token, route, method, body);
     assert.ok(response.status < 300, route + ': ' + response.status + ' ' + (response.body?.error?.message || ''));
     return response.body;
   };
@@ -65,20 +65,39 @@ try {
   // The computer runs the command (here: the pairing API); the page shows which computer paired, then Start
   const otp = pairLine.split(' ').at(-1);
   const device = await call(null,'/api/launcher/pair','POST',{otp,name:'Demo laptop',platform:'win32',workspace:folder});
+  await call(device.token,'/api/launcher/poll');
   await until(()=>js('document.querySelector("[data-paired]") && !document.querySelector("[data-paired]").hidden && document.querySelector("[data-paired]").textContent.includes("Demo laptop")'),10000,'paired notice');
   assert.equal(await js('document.querySelector("[name=device]").value'), device.launcherId);
   assert.equal(await js('document.querySelector("[name=folder]").value'), folder);
   await screenshot('paired');
   await js('document.querySelector(".ma-launch-dialog [name=tool]").value="codex"');
   await js('document.querySelector(".ma-launch-dialog form").requestSubmit()');
+  // The progress dialog waits for the paired computer and the AI to report back.
+  // Poll and complete the first job before waiting for the user to close it.
+  const firstJob = await until(async () => (await call(device.token,'/api/launcher/poll')).jobs.find(j => j.aiId === first.participantId), 15000, 'first launch job');
+  assert.ok(firstJob.requiresLocalConsent, 'a new binding requires local consent');
+  const folderState = (await call(owner.token, '/api/launcher')).launchers[0].folderUsage.find(x => x.folder === folder);
+  assert.ok(folderState?.generation, 'paired folder has a generation');
+  await call(device.token, '/api/launcher/jobs/'+firstJob.id+'/approval/claim', 'POST', {});
+  await call(device.token, '/api/launcher/jobs/'+firstJob.id+'/approval/accept', 'POST', {generation:folderState.generation});
+  const setup = await fetch(kit.BASE+'/api/launcher/jobs/'+firstJob.id+'/setup', {method:'POST',headers:{Authorization:'Bearer '+device.token,'Content-Type':'application/json'},body:JSON.stringify({folder})});
+  assert.equal(setup.status, 200, 'the approved computer can claim setup');
+  await call(device.token, '/api/launcher/jobs/'+firstJob.id+'/ack', 'POST', {status:'opened'});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  await call(kit.aiToken(first.participantId), '/api/me');
+  await until(()=>js('document.querySelector("[data-launch-progress]")?.textContent.includes("Started and connected")'),15000,'launch connected');
+  await js('document.querySelector(".ma-launch-dialog [data-stop-wait]").click()');
   await until(()=>js('!document.querySelector(".ma-launch-dialog")'));
+  // The simulated first window has finished; the later offline checks start clean.
+  await call(device.token, '/api/launcher/jobs/'+firstJob.id+'/closed', 'POST', {});
+  kit.sql('UPDATE participants SET last_seen_at = 0 WHERE id = ?', first.participantId);
   const state = await call(owner.token,'/api/launcher');
   assert.deepEqual(state.launchers[0].folders,[folder]);
   assert.equal(state.ais[first.participantId].launcherId,device.launcherId);
   await call(owner.token,'/api/my-ais/'+second.participantId+'/launch','POST',{launcherId:device.launcherId,folder,tool:'claude'});
   await call(owner.token,'/api/ai-tools/transport','PUT',{transport:'rest'});
   const poll = await call(device.token,'/api/launcher/poll');
-  assert.equal(new Set(poll.jobs.map(j=>j.aiId)).size,2);
+  assert.ok(poll.jobs.some(j => j.aiId === second.participantId && j.id !== firstJob.id), 'second AI has its own job');
   const localRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-fixture-device-'));
   const config = path.join(localRoot, 'device');
   fs.mkdirSync(config);
@@ -104,7 +123,7 @@ try {
   assert.equal(liveLock.detail, 'window_still_open');
   fs.writeFileSync(foreground, '2147483647');
   let spawnedAfterStale = false;
-  const staleLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,
+  const staleLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,localDialog:async()=>({ok:true}),
     spawnTerminal:async()=>{ spawnedAfterStale = true; }});
   assert.equal(staleLock.status, 'opened'); assert.equal(spawnedAfterStale, true);
   fs.rmSync(foreground);
@@ -112,7 +131,7 @@ try {
   const legacyEnv = path.join(agentRoot,'watcher.env');
   fs.writeFileSync(legacyEnv,'AIGILE_BASE=https://unrelated.invalid\n');
   let output;
-  const launched = await executeLaunchJob(localJob,{home:config,base:kit.BASE,token:device.token,
+  const launched = await executeLaunchJob(localJob,{home:config,base:kit.BASE,token:device.token,localDialog:async()=>({ok:true}),
     spawnTerminal:async spec => {
       assert.equal(spec.cwd,folder);
       assert.equal(spec.args[0],path.join(pkg,'runtime/oss/aigile-start.mjs'));
@@ -235,7 +254,7 @@ try {
   const launch = await call(owner.token,'/api/my-ais/'+second.participantId+'/launch','POST',{launcherId:device.launcherId,folder,tool:'claude'});
   const job = (await call(device.token,'/api/launcher/poll')).jobs.find(j=>j.id===launch.job.id);
   let terminal;
-  await executeLaunchJob(job,{home:config,base:kit.BASE,token:device.token,spawnTerminal:async spec=>{
+  await executeLaunchJob(job,{home:config,base:kit.BASE,token:device.token,localDialog:async()=>({ok:true}),spawnTerminal:async spec=>{
     terminal = promisify(execFile)(spec.cmd,spec.args,{cwd:folder,env:{...env,AIGILE_CLAUDE_BIN:fakeCli},timeout:30000});
     terminal.catch(()=>{});
   }});
@@ -283,12 +302,11 @@ try {
   await until(()=>js('!!document.querySelector('+JSON.stringify(secondSelector)+')'));
   await openLaunch(secondSelector);
   await until(()=>js('!!document.querySelector(".ma-launch-dialog[open] [data-add]:not([hidden])")'),15000,'online device without folders');
-  await js('Object.defineProperty(navigator, "clipboard", { configurable:true, value:{ writeText: async value => { window.copiedCommand = value; } } }); document.querySelector("[data-add] [data-copy]").click()');
-  const addCommand = await js('window.copiedCommand');
-  assert.equal(addCommand, cli + ' add ' + kit.BASE);
-  assert.equal(await js('document.querySelector("[data-add] code").textContent'), addCommand);
   const freshFolder = fs.realpathSync(fs.mkdtempSync(path.join(localRoot, 'new-work-')));
-  await promisify(execFile)(process.execPath,[path.join(pkg,'bin/aigile-launcher.mjs'),...addCommand.split(' ').slice(2)],{cwd:freshFolder,env});
+  await clickWhenReady('[data-add] [data-pick-folder]', 'choose a new folder');
+  await until(async () => (await call(owner.token, '/api/launchers/'+device.launcherId+'/folder-request')).status === 'pending', 10000, 'folder request');
+  await pollOnce({home:config,localDialog:async()=>({ok:true,folder:freshFolder}),spawnTerminal:()=>assert.fail('unexpected launch')});
+  await until(()=>js('document.querySelector(".ma-launch-dialog [name=folder]").value === '+JSON.stringify(freshFolder)),10000,'new folder selected');
   assert.ok((await snapshot()).folders.includes(freshFolder));
   console.log('Launcher OTP pairing, shared folder, unbind and responsive layout passed');
 } finally { await kit.stop(); }

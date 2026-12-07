@@ -114,7 +114,7 @@ export function MemberDetail(props: DetailProps) {
       <div className="pm-dhead">
         <div className="pm-dtitle">
           <strong data-nt="name">{personName(p.name)}</strong>
-          {p.participantId === env.adminId ? (
+          {env.adminIds.includes(p.participantId) ? (
             <span className="pill-tag blue">{L('管理員', 'Admin')}</span>
           ) : (
             cross && <span className="pm-cross-tag">{L('跨專案', 'Cross-project')}</span>

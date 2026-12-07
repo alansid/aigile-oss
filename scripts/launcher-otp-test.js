@@ -14,7 +14,7 @@ const kit = await startKit('launcher-otp');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-launcher-otp-'));
 try {
   const call = async (token, route, method = 'GET', body) => {
-    const r = await kit.call(token, route, method, body);
+    const r = route === '/api/launcher/poll' ? await fetch(kit.BASE+route,{headers:{Authorization:'Bearer '+token,'X-Aigile-Local-Consent':'1'}}).then(async x=>({status:x.status,body:await x.json()})) : await kit.call(token, route, method, body);
     assert.ok(r.status < 300, route + ': ' + r.status + ' ' + (r.body?.error?.message || ''));
     return r.body;
   };
@@ -86,6 +86,8 @@ try {
   assert.equal(online.body.error.code, 'AI_ALREADY_ONLINE', '近期有心跳時不能另開視窗');
   kit.sql('UPDATE participants SET last_seen_at = 0 WHERE id = ?', ai.participantId);
   const launch = await call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', target);
+  await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/approval/claim', 'POST');
+  await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/approval/accept', 'POST', {generation:state.launchers[0].folderUsage.find(f=>f.folder===work).generation});
   await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/ack', 'POST', { status: 'opened' });
   kit.sql("UPDATE launcher_jobs SET setup_claimed_at = ?, stop_hash = 'fixture' WHERE id = ?", Date.now(), launch.job.id);
   state = await call(owner.token, '/api/launcher');

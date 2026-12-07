@@ -90,21 +90,21 @@ export function CardFlowQa({ cardId, action }: { cardId: string; action: FlowAct
             <div className="flow-stepbox-acts" data-flow-qa-acts>
               <button
                 type="button"
-                className="btn small"
-                data-qa="fix"
-                disabled={busy}
-                onClick={() => setFixing(true)}
-              >
-                {intake ? L('退回改…', 'Request changes…') : L('有地方不對…', 'Something is wrong…')}
-              </button>
-              <button
-                type="button"
                 className="btn small primary"
                 data-qa="confirm"
                 disabled={busy}
                 onClick={() => void confirm()}
               >
                 {intake ? L('確認並鎖版', 'Confirm and lock') : L('對，就是這樣', 'Yes, that is right')}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                data-qa="fix"
+                disabled={busy}
+                onClick={() => setFixing(true)}
+              >
+                {intake ? L('退回改…', 'Request changes…') : L('有地方不對…', 'Something is wrong…')}
               </button>
             </div>
           </>

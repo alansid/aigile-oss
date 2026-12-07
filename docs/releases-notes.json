@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.2",
+      "at": "2026-12-07T09:00:00.000Z",
+      "title": "啟動器新增與提示、卡片改動檢視、卡片鎖版草稿即時顯示、專案設定基本資料重新排版、看板拖曳提示 · Launcher setup and hints, card change viewer, live intake draft on locked steps, redesigned project basics settings, board drag hint"
+    },
+    {
       "version": "2.0.1",
       "at": "2026-12-07T03:48:54.056Z",
       "title": "搜尋含封存卡、啟動器自動升級、卡片上直接確認需求草稿、流程設定同步到進行中的卡、CI 修正 · Search includes archived cards, launcher self-update, confirm drafts on the card, workflow changes sync to running cards, CI fixes"

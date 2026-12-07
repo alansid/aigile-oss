@@ -1,7 +1,7 @@
 // 原 scripts/skills-by-project-ui-test.js：技能依專案分（同步清單分段、技能庫預設篩所在專案、多專案提醒、共用區提醒、按專案分組）
 import { expect, type Page } from '@playwright/test';
 import { aiToken, join, makeAi, openAiSkills, clickLibraryEntry, publish } from './skill-helpers';
-import { test, type Server } from './server';
+import { openDb, test, type Server } from './server';
 import { ok, request, tokenLogin } from './settings-helpers';
 
 const MAIN = '預設專案';
@@ -174,7 +174,7 @@ test('技能同步清單：只列所在專案、看全部分段、各段同步�
     })
     .toEqual([true, true, false]);
   // 叫醒指令帶 --project
-  const db = new (await import('node:sqlite')).DatabaseSync(`${server.dataDir}/switch.db`);
+  const db = openDb(server);
   const dm = db
     .prepare("SELECT text FROM dms WHERE ai_id = ? AND text LIKE '[技能同步]%' ORDER BY created_at DESC")
     .get(s.both) as { text: string };

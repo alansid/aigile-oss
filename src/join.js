@@ -21,12 +21,12 @@ export function registerJoin(d) {
   async function reviewer(ctx, me, pj) {
     requireHuman(me);
     requireDiscoverable(activeProject(pj), me);
-    const [leaders, admin] = [await loadLeaders(), adminOf(await peopleMap(ctx))];
-    const managing = admin?.id === me.id || workspaceAdmin(me) || platformAdmin(me);
+    const [leaders, people] = [await loadLeaders(), await peopleMap(ctx)];
+    const managing = adminOf.is(people, me) || workspaceAdmin(me) || platformAdmin(me);
     if (managing || (leaders[pj] || []).includes(me.id)) return { admin: managing };
     throw new ApiError(403, 'NOT_REVIEWER', `只有「${nameOf(pj)}」的專案負責人或群組管理員能處理申請。`);
   }
-  const reviewersOf = (pj, leaders, admin) => { const l = (leaders[pj] || []).filter(Boolean); return l.length ? l : admin ? [admin.id] : []; };
+  const reviewersOf = (pj, leaders, people) => { const l = (leaders[pj] || []).filter(Boolean); return l.length ? l : [...adminOf.ids(people)]; }; // 沒有專案負責人就通知全部管理員
 
   // leader／管理員：打開或關閉「開放申請」、寫給申請人看的說明
   route('PUT', '/api/projects/:id/join-settings', async ({ ctx, me, req, params }) => {
@@ -91,10 +91,10 @@ export function registerJoin(d) {
     const note = String(body.note ?? '').trim();
     if (note.length > JOIN_NOTE_MAX) throw invalid(`想做什麼最多 ${JOIN_NOTE_MAX} 字`);
     const id = randId('jr'), at = nowIso();
-    const [leaders, admin] = [await loadLeaders(), adminOf(await peopleMap(ctx))];
+    const [leaders, people] = [await loadLeaders(), await peopleMap(ctx)];
     try {
       await db.batch([['INSERT INTO join_requests (id, project, participant_id, note, status, created_at) VALUES (?,?,?,?,?,?)', [id, row.id, me.id, note, 'pending', at]],
-        ...reviewersOf(row.id, leaders, admin).map(pid => notice(pid, 'join_request', `${me.name} 申請加入「${row.name}」`))]);
+        ...reviewersOf(row.id, leaders, people).map(pid => notice(pid, 'join_request', `${me.name} 申請加入「${row.name}」`))]);
     } catch (e) {
       if (/UNIQUE/i.test(e.message)) throw new ApiError(409, 'JOIN_PENDING', '審核中，等專案負責人處理');
       throw e;
@@ -106,7 +106,7 @@ export function registerJoin(d) {
   route('GET', '/api/join-requests', async ({ ctx, me, url }) => {
     requireHuman(me);
     const [leaders, people] = [await loadLeaders(), await peopleMap(ctx)];
-    const isAdmin = adminOf(people)?.id === me.id || workspaceAdmin(me) || platformAdmin(me);
+    const isAdmin = adminOf.is(people, me) || workspaceAdmin(me) || platformAdmin(me);
     const pjs = PROJECTS.filter(pj => (isAdmin || (leaders[pj] || []).includes(me.id)) &&
       (activeProject(pj)?.visibility !== 'private' || projectsOf(me).includes(pj)));
     const only = url.searchParams.get('project');

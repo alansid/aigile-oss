@@ -1,3 +1,4 @@
+import { adminIdsOf } from '../../../shared/permissions/members';
 import { ttlLabel } from '../../../shared/ui/file-ttl';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type KeyboardEvent } from 'react';
@@ -74,7 +75,7 @@ export function MsgComposer({
   const mentionScope = {
     project: targetProject === 'all' ? null : targetProject,
     meId,
-    adminId: meta?.adminId,
+    adminIds: adminIdsOf(meta),
     readOnly: meta?.readOnly,
   };
   const mentionOptions = mentionOpen ? mentionPeople(people, mentionScope) : [];

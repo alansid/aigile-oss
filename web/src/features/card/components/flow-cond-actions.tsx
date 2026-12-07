@@ -241,9 +241,13 @@ export function FlowCondActions({
     );
   }
   if (!buttons.length) return null;
+  const isApprovePair = (cond.type === 'approve' || cond.type === 'approval') && !!cond.canDecide;
   return (
     <>
-      <div className="flow-stepbox-acts" data-flow-cond-acts={cond.id}>
+      <div
+        className={isApprovePair ? 'flow-stepbox-acts flow-cond-approve-acts' : 'flow-stepbox-acts'}
+        data-flow-cond-acts={cond.id}
+      >
         {buttons}
       </div>
       {ask && (

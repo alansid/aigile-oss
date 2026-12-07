@@ -7,7 +7,7 @@ import assert from 'node:assert';
 import { startKit, findBrowser, until, sleep } from './browser-kit.js';
 
 if (!findBrowser()) { console.log('launcher-stop-ui-test：略過（找不到 Chrome／Edge）'); process.exit(0); }
-const kit = await startKit('p549ui');
+const kit = await startKit('p549ui', { env: { PEOPLE_CHECK_MS: '1' } });
 try {
   const { call, sql } = kit;
   const ok = async (token, route, method, body) => { const r = await call(token, route, method, body); assert.ok(r.status < 300, route + '：' + r.status + ' ' + (r.body?.error?.message || '')); return r.body; };
@@ -22,6 +22,7 @@ try {
     const job = 'ljob_u' + (++n), at = Date.now() - 2 * 3600_000 + n;
     sql("INSERT INTO launcher_jobs (id, owner_id, ai_id, launcher_id, agent, folder, tool, status, created_at, updated_at, setup_claimed_at) VALUES (?,(SELECT owner_id FROM participants WHERE id = ?),?,?,'PG_X','D:/shop','codex','opened',?,?,?)", job, id, id, pc.launcherId, at, at, at);
     if (k) await session(job);
+    sql('UPDATE launcher_jobs SET window_closed_at = window_closed_at - 10000 WHERE ai_id = ? AND window_closed_at IS NOT NULL', id); // 上一個視窗關掉的時間要早於這次心跳 5 秒以上（真實使用都超過；測試連著跑太快）
     sql('UPDATE participants SET last_seen_at = ? WHERE id = ?', Date.now(), id);
     return job;
   };

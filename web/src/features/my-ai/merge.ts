@@ -11,10 +11,20 @@ export function mergeAis(items: MyAiItem[], launcher: LauncherInfo | undefined, 
     const bad = !!last && ['refused', 'offline', 'timeout'].includes(last.status);
     return {
       ...ai,
-      launcher: l,
+      launcher: bad && last?.launcherName ? { ...l, launcherName: last.launcherName } : l,
       openedAt: Date.parse(opened || l?.runningSince || '') || 0,
       launchError:
-        last?.detail === 'launcher_update_required' ? last.detail : bad ? last.detail || 'launch_failed' : '',
+        last?.detail === 'launcher_update_required'
+          ? last.detail
+          : bad
+            ? last.status === 'timeout'
+              ? 'confirmation_timeout'
+              : last.status === 'offline'
+                ? 'launcher_offline'
+                : last.detail || 'launch_failed'
+            : '',
+      launchErrorStatus: last?.status ?? '',
+      launchErrorAt: last?.finishedAt || last?.createdAt || '',
       otherComputers: l?.registered
         ? launcher.launchers.filter(x => x.ais?.some(a => a.aiId === ai.participantId)).length - 1
         : 0,

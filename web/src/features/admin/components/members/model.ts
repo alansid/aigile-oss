@@ -14,7 +14,7 @@ export interface PermEnv {
   projectIds: string[];
   projName: (id: string) => string;
   crossIds: string[];
-  adminId: string | null;
+  adminIds: string[];
   meId: string;
   isAdmin: boolean;
   leadIds: string[];
@@ -39,14 +39,14 @@ export function createPerm(env: PermEnv, drafts: Drafts) {
   const wasIn = (p: AdminParticipant, pj: string) => cross(p) || base(p).projects.has(pj);
   /** 管理員看得到所有專案，但在沒有專案角色的專案不算成員（照草稿的角色判斷） */
   const ghost = (p: AdminParticipant, pj: string) =>
-    p.memberType === 'human' && p.participantId === env.adminId && !cur(p).roles.get(pj);
+    p.memberType === 'human' && env.adminIds.includes(p.participantId) && !cur(p).roles.get(pj);
   const member = (p: AdminParticipant, pj: string) => inProj(p, pj) && !ghost(p, pj);
   const owner = (p: AdminParticipant) => byId(p.ownerParticipantId);
   const canEdit = (pj: string) => env.isAdmin || env.leadIds.includes(pj);
   const canRemove = (p: AdminParticipant, pj: string) =>
     canEdit(pj) &&
     !cross(p) &&
-    (env.isAdmin || (p.participantId !== env.adminId && p.participantId !== env.meId));
+    (env.isAdmin || (!env.adminIds.includes(p.participantId) && p.participantId !== env.meId));
 
   function set(p: AdminParticipant, next: Partial<MemberDraft>) {
     const b = base(p);

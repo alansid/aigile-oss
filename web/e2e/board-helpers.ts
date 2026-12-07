@@ -1,8 +1,6 @@
 // 看板甲畫面測試共用：建人、AI、卡片，並直接問伺服器核對
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
-import { admin, passwordLogin, type Server } from './server';
+import { admin, openDb, passwordLogin, type Server } from './server';
 
 // 測試只讀伺服器回應裡要核對的欄位
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -52,7 +50,7 @@ export async function setup(server: Server, projects: string[] = ['預設專案'
 
 /** 直接改這支測試的暫存庫（造舊時間、大量卡片這類 API 做不出來的狀態） */
 export function sql(server: Server, query: string, ...values: (string | number | null)[]) {
-  const db = new DatabaseSync(path.join(server.dataDir, 'switch.db'));
+  const db = openDb(server);
   try {
     db.prepare(query).run(...values);
   } finally {

@@ -109,9 +109,11 @@ export function FlowTemplatePicker({
         </div>
       )}
       {hasFlows && (
-        <label className="row">
-          <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />{' '}
-          {L('取代現在的流程（不勾＝加在後面）', 'Replace the current flows (unchecked = add after them)')}
+        <label className="small flow-chk">
+          <input type="checkbox" checked={replace} onChange={e => setReplace(e.target.checked)} />
+          <span>
+            {L('取代現在的流程（不勾＝加在後面）', 'Replace the current flows (unchecked = add after them)')}
+          </span>
         </label>
       )}
       {notes.map(n => (

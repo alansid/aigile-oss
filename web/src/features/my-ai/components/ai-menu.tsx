@@ -92,6 +92,7 @@ export function AiMenu({ ai, row, now, canRun, onAct }: Props) {
           L('不等收尾，停掉它的接入程式', 'Stops its connector without waiting to wrap up'),
         )}
       {local && row.btn?.[0] === 'force-stop' && item('how-stop', 'stop', L('怎麼停？', 'How to stop?'))}
+      {ai.launchError && item('copy-diagnostic', 'copy', L('複製診斷', 'Copy diagnostics'))}
       {local && ai.launcher?.registered && item('logs', 'monitor', L('看最近 20 筆紀錄', 'Last 20 launches'))}
       {local && (
         <>

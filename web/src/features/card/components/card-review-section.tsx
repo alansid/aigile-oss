@@ -8,6 +8,8 @@ import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
 import { shortSha, shortTime } from '../logic';
+import { ChangeReviewInfo } from './change-review-info';
+import { ChangeViewer } from './change-viewer';
 import { useCardAction, useReviewChangesManifest, useReviewSettings } from '../queries';
 import type { CardDetail, ReviewPerson } from '../types';
 
@@ -30,7 +32,7 @@ function rvToolName(p: ReviewPerson): string {
   return p.tool ? RV_TOOL[p.tool] || p.tool : L('工具不明', 'Tool unknown');
 }
 
-function RvWho({ person }: { person: ReviewPerson }) {
+export function RvWho({ person }: { person: ReviewPerson }) {
   const isAi = person.kind === 'ai';
   const cls = !isAi ? 'human' : person.tool && person.model ? 'ai' : 'unk';
   const tag = isAi
@@ -510,6 +512,9 @@ export function ReviewChangesModal({
       at: r.at,
       by: r.by,
       upload: false,
+      roundState: r.roundState,
+      approvedBeforeVoid: r.approvedBeforeVoid,
+      tests: r.tests,
     })),
     ...uploads.map(u => ({
       roundId: u.roundId,
@@ -519,6 +524,9 @@ export function ReviewChangesModal({
       at: u.at,
       by: u.by,
       upload: true,
+      roundState: undefined,
+      approvedBeforeVoid: undefined,
+      tests: undefined,
     })),
   ].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')));
   const [roundId, setRoundId] = useState(initialRoundId || entries[entries.length - 1]?.roundId || '');
@@ -566,6 +574,16 @@ export function ReviewChangesModal({
               </small>
             </section>
           </>
+        )}
+        {!isLoading && activeEntry && !activeEntry.upload && (
+          <ChangeReviewInfo
+            entry={activeEntry}
+            rounds={rounds}
+            history={card.review?.history ?? []}
+            manifestVersion={manifest?.version}
+            base={manifest?.base}
+            onPick={setRoundId}
+          />
         )}
         {!isLoading && manifest && (
           <>
@@ -615,31 +633,7 @@ export function ReviewChangesModal({
                   .join('；')}
               </p>
             )}
-            <div className="stack">
-              {(manifest.files ?? []).map((f, idx) => {
-                const fileName = f.name || f.path || '';
-                const patchText = f.lines?.length ? f.lines.join('\n') : f.patch;
-                return (
-                  <details
-                    key={`${f.origin || ''}:${fileName || idx}`}
-                    className="cc-file"
-                    open={!!patchText && (manifest.files?.length ?? 0) <= 5}
-                  >
-                    <summary>
-                      <code>{fileName}</code>{' '}
-                      <span className="muted small">
-                        +{f.added ?? 0}／−{f.removed ?? 0}
-                      </span>
-                    </summary>
-                    {patchText ? (
-                      <pre className="cc-patch">{patchText}</pre>
-                    ) : (
-                      <p className="muted small">{t('（此檔僅保留檔名與行數）')}</p>
-                    )}
-                  </details>
-                );
-              })}
-            </div>
+            <ChangeViewer manifest={manifest} />
           </>
         )}
         {!isLoading && !manifest && !error && (

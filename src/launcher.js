@@ -18,7 +18,7 @@ const OTP_RE = /^[A-HJKMNP-Z2-9]{8}$/;
 const randOtp = () => [...crypto.getRandomValues(new Uint8Array(8))].map(n => OTP_ALPHABET[n % OTP_ALPHABET.length]).join('');
 
 const safeDetails = new Set(['illegal_request', 'illegal_action', 'illegal_payload', 'folder not registered',
-  'folder missing', 'launcher_update_required', 'tool not allowed', 'spawn_failed', '電腦沒回應', '電腦已停用', '電腦不在線']);
+  'folder missing', 'window_still_open', 'launcher_update_required', 'tool not allowed', 'spawn_failed', 'awaiting_local_confirmation', 'local_confirmed', 'local_consent_required', 'consent_denied', 'dialog_unavailable', 'confirmation_timeout', 'request_expired', 'folder_changed', '電腦沒回應', '電腦已停用', '電腦不在線']);
 const safeDetail = value => safeDetails.has(value) ? value : value ? 'launch_failed' : '';
 
 export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, writeDm = null, projectsOf = () => [], savedAt = async () => 0, live = null, notifyLauncher = null, flowRuns = null, aliveMs = 20 * 60_000, reissuedAt = async () => 0 }) {
@@ -28,8 +28,8 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const cutoff = now - JOB_TIMEOUT_MS;
     if (ownerId) {
       await db.run(
-        "UPDATE launcher_jobs SET status = 'timeout', detail = '電腦沒回應', updated_at = ?, finished_at = ? WHERE owner_id = ? AND (status = 'pending' OR (status = 'opened' AND setup_claimed_at IS NULL)) AND created_at < ?",
-        now, now, ownerId, cutoff,
+        "UPDATE launcher_jobs SET status = 'timeout', detail = '電腦沒回應', updated_at = ?, finished_at = ? WHERE owner_id = ? AND ((status = 'pending' AND ((detail = 'awaiting_local_confirmation' AND updated_at < ? - 120000 + 30000) OR (detail = 'local_confirmed' AND updated_at < ?) OR (detail NOT IN ('awaiting_local_confirmation','local_confirmed') AND created_at < ?))) OR (status = 'opened' AND setup_claimed_at IS NULL AND created_at < ?))",
+        now, now, ownerId, cutoff, cutoff, cutoff, cutoff,
       );
     }
   }
@@ -88,13 +88,15 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       db.all('SELECT r.* FROM launcher_regs r JOIN launchers l ON l.id = r.launcher_id WHERE l.owner_id = ? AND l.revoked_at IS NULL ORDER BY r.updated_at DESC', me.id),
       db.all(`SELECT f.launcher_id, f.folder, f.generation, (SELECT r.id FROM launcher_folder_removals r WHERE r.launcher_id=f.launcher_id AND r.folder=f.folder AND r.generation=f.generation AND r.completed_at IS NULL) AS removal_id
         FROM launcher_folders f JOIN launchers l ON l.id = f.launcher_id WHERE l.owner_id = ? AND l.revoked_at IS NULL ORDER BY f.folder`, me.id),
-      db.all('SELECT id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, finished_at, setup_claimed_at, stop_hash, stop_requested_at, window_closed_at, wrap_requested_at, wrap_until, wrap_done_at, wrap_saved FROM launcher_jobs WHERE owner_id = ? ORDER BY created_at DESC', me.id),
+      db.all('SELECT id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, updated_at, finished_at, setup_claimed_at, stop_hash, stop_requested_at, window_closed_at, wrap_requested_at, wrap_until, wrap_done_at, wrap_saved FROM launcher_jobs WHERE owner_id = ? ORDER BY created_at DESC', me.id),
     ]);
+    const capabilityRows = await Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + c.id)));
+    const capabilitiesById = new Map(allComputers.map((c, i) => [c.id, (capabilityRows[i]?.value || '').split(',').filter(Boolean)]));
     const upgradeRows = await Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-upgrade:' + c.id)));
     const upgradeById = new Map(allComputers.map((c, i) => { try { return [c.id, JSON.parse(upgradeRows[i]?.value || 'null')]; } catch { return [c.id, null]; } }));
     const computers = allComputers.filter(c => c.revoked_at == null), compName = new Map(allComputers.map(c => [c.id, c.name])); // 紀錄上的電腦名稱，停用過的也要
     const waitingJob = j => j.status === 'pending' || (j.status === 'opened' && j.setup_claimed_at == null);
-    const late = jobs.filter(j => waitingJob(j) && j.created_at < now - JOB_TIMEOUT_MS);
+    const late = jobs.filter(j => waitingJob(j) && (j.status === 'pending' && j.detail === 'awaiting_local_confirmation' ? j.updated_at < now - 120000 : j.status === 'pending' && j.detail === 'local_confirmed' ? j.updated_at < now - JOB_TIMEOUT_MS : j.created_at < now - JOB_TIMEOUT_MS));
     if (late.length) { await expireOldJobs(me.id, now); for (const j of late) Object.assign(j, { status: 'timeout', detail: '電腦沒回應', finished_at: now }); }
     const myAis = [...people.values()].filter(p => p.kind === 'ai' && p.owner_id === me.id && p.status !== 'deleted');
     const aiMap = new Map(myAis.map(a => [a.id, a]));
@@ -128,7 +130,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const compMap = new Map(computers.map(c => [c.id, c]));
     const pendingRows = jobs.filter(waitingJob);
     const pendingByAi = new Map();
-    for (const j of pendingRows) if (!pendingByAi.has(j.ai_id)) pendingByAi.set(j.ai_id, { id: j.id, status: j.status, createdAt: new Date(j.created_at).toISOString() });
+    for (const j of pendingRows) if (!pendingByAi.has(j.ai_id)) pendingByAi.set(j.ai_id, { id: j.id, launcherId: j.launcher_id, folder: j.folder, tool: j.tool, status: j.status, detail: safeDetail(j.detail), createdAt: new Date(j.created_at).toISOString(), updatedAt: new Date(j.updated_at).toISOString() });
 
     const closed = jobs.filter(j => j.window_closed_at != null && !(lastRun.get(j.ai_id) > j.created_at));
     // 最近一次是從網頁停的：停好了、有沒有收尾（收到 AI 的收尾回報才算）
@@ -148,6 +150,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         launcherName: comp?.name || '',
         launcherOnline: comp ? isLauncherOnline(comp, now) : false,
         launcherLastSeenAt: comp?.last_seen_at ? new Date(comp.last_seen_at).toISOString() : null,
+        upgradeFailure: comp && upgradeById.get(comp.id)?.error !== 'ok' ? upgradeById.get(comp.id) : null,
         folder: r?.folder || '',
         tool: r?.tool || '',
         agent: r?.agent || agentDir(ai),
@@ -172,6 +175,9 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       detail: safeDetail(j.detail),
       createdAt: new Date(j.created_at).toISOString(),
       finishedAt: j.finished_at ? new Date(j.finished_at).toISOString() : null,
+      setupClaimed: !!j.setup_claimed_at,
+      windowClosed: !!j.window_closed_at,
+      connected: !!j.setup_claimed_at && !j.window_closed_at && (people.get(j.ai_id)?.last_seen_at || 0) > j.created_at,
     }));
 
     return {
@@ -180,6 +186,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         id: c.id,
         name: c.name,
         platform: c.platform,
+        capabilities: capabilitiesById.get(c.id) || [],
         upgradeFailure: upgradeById.get(c.id)?.error === 'ok' ? null : upgradeById.get(c.id),
         online: isLauncherOnline(c, now),
         lastSeenAt: c.last_seen_at ? new Date(c.last_seen_at).toISOString() : null,
@@ -457,6 +464,11 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const removalPending = () => db.get('SELECT id FROM launcher_folder_removals WHERE launcher_id=? AND folder=? AND completed_at IS NULL',reg.l_id,reg.folder);
     const stopping = () => new ApiError(409,'REMOVAL_PENDING','資料夾正在取消登記，請先撤回再啟動。');
     if (await removalPending()) throw stopping();
+    // Every launch uses the cancellable local-consent protocol, even when
+    // the device already has a saved grant; older launchers cannot safely
+    // honour cancellation and must update before receiving this job.
+    const caps = await db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + reg.l_id);
+    const localCapMissing = !(caps?.value || '').split(',').includes('local-consent-v1');
     if (explicit) { reg.tool = target.tool; reg.agent = agentDir(ai); }
     if (!ALLOWED_TOOLS.includes(reg.tool)) throw invalid('請選擇支援的工具');
     await assertToolOn(reg.tool);
@@ -478,17 +490,14 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     if (beat?.seen && now - beat.seen < aliveMs && beat.seen > Number(closedAt) + 5000 && beat.seen > await reissuedAt(ai.id)) {
       throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已經在線，可能是你自己開的視窗。關閉後最多等 20 分鐘，即可在這裡啟動。');
     }
+    if (localCapMissing) throw new ApiError(409, 'LAUNCHER_UPDATE_REQUIRED', 'Update the launcher before binding a new AI');
     await expireOldJobs(me.id, now);
     const pending = await db.get("SELECT id FROM launcher_jobs WHERE ai_id = ? AND status = 'pending'", ai.id);
     if (pending) throw new ApiError(409, 'ALREADY_PENDING', '這隻 AI 正在啟動');
     const changes = [lockDevice(reg.l_id), [
-      "INSERT INTO launcher_jobs (id, owner_id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, updated_at) SELECT ?,?,?,?,?,?,?,'pending','',?,? WHERE EXISTS (SELECT 1 FROM launcher_folders WHERE launcher_id = ? AND folder = ? AND generation = ?) AND NOT EXISTS (SELECT 1 FROM launcher_folder_removals WHERE launcher_id=? AND folder=? AND completed_at IS NULL) AND NOT EXISTS (SELECT 1 FROM launcher_jobs WHERE ai_id = ? AND status = 'pending')",
-      [jobId, me.id, ai.id, reg.l_id, reg.agent, reg.folder, reg.tool, now, now, reg.l_id, reg.folder, reg.generation, reg.l_id, reg.folder, ai.id],
+      "INSERT INTO launcher_jobs (id, owner_id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, updated_at) SELECT ?,?,?,?,?,?,?,'pending',?,?,? WHERE EXISTS (SELECT 1 FROM launcher_folders WHERE launcher_id = ? AND folder = ? AND generation = ?) AND NOT EXISTS (SELECT 1 FROM launcher_folder_removals WHERE launcher_id=? AND folder=? AND completed_at IS NULL) AND NOT EXISTS (SELECT 1 FROM launcher_jobs WHERE ai_id = ? AND status = 'pending')",
+      [jobId, me.id, ai.id, reg.l_id, reg.agent, reg.folder, reg.tool, 'local_consent_required', now, now, reg.l_id, reg.folder, reg.generation, reg.l_id, reg.folder, ai.id],
     ]];
-    if (explicit) {
-      changes.push(['DELETE FROM launcher_regs WHERE ai_id = ? AND EXISTS (SELECT 1 FROM launcher_jobs WHERE id = ?)', [ai.id, jobId]],
-        ['INSERT INTO launcher_regs (launcher_id, ai_id, agent, folder, tool, updated_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM launcher_jobs WHERE id = ?)', [reg.l_id, ai.id, reg.agent, reg.folder, reg.tool, now, jobId]]);
-    }
     await db.batch(changes);
     if (!await db.get('SELECT id FROM launcher_jobs WHERE id = ?', jobId)) {
       if (await removalPending()) throw stopping();
@@ -510,6 +519,16 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
   });
 
   // 停止：只有主人、只停畫面上那幾個視窗（綁 job，之後新開的不受影響）。action：wrap 先收尾／now 立刻關／wait 再等 2 分鐘／cancel 取消排著的
+  route('DELETE', '/api/my-ais/:id/launch/:jobId', async ({ me, params, ctx }) => {
+    requireHuman(me);
+    const ai = (await peopleMap(ctx)).get(params.id);
+    if (!ai || ai.kind !== 'ai' || ai.owner_id !== me.id) throw new ApiError(404, 'NOT_FOUND', 'AI not found');
+    const now = Date.now();
+    const result = await db.run("UPDATE launcher_jobs SET status='cancelled', detail='', updated_at=?, finished_at=? WHERE id=? AND ai_id=? AND owner_id=? AND status='pending' AND detail <> 'local_confirmed'", now, now, params.jobId, ai.id, me.id);
+    if (!result.changes) throw new ApiError(409, 'REQUEST_EXPIRED', 'Launch request is no longer waiting');
+    return {ok:true};
+  });
+
   route('POST', '/api/my-ais/:id/stop', async ({ me, params, ctx, req }) => {
     requireHuman(me);
     const ai = (await peopleMap(ctx)).get(params.id);
@@ -654,23 +673,83 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     return { ok: true };
   }, { open: true });
 
+  // A human can request a picker; only the authenticated computer can claim it
+  // and report its own selection. Each computer has at most one live request.
+  const folderRequestKey = id => 'launcher-folder-request:' + id;
+  const folderRequestRead = async id => {
+    const row = await db.get('SELECT value FROM app_settings WHERE key = ?', folderRequestKey(id));
+    let data = null; try { data = JSON.parse(row?.value || 'null'); } catch {}
+    return { raw: row?.value ?? null, data };
+  };
+  route('POST', '/api/launchers/:id/folder-request', async ({ me, params }) => {
+    requireHuman(me);
+    const ln = await db.get('SELECT * FROM launchers WHERE id = ? AND owner_id = ? AND revoked_at IS NULL', params.id, me.id);
+    if (!ln) throw new ApiError(404, 'NOT_FOUND', 'Computer not found');
+    if (!isLauncherOnline(ln)) throw new ApiError(409, 'LAUNCHER_OFFLINE', 'Computer is offline');
+    const caps = await db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + ln.id);
+    if (!(caps?.value || '').split(',').includes('local-consent-v1')) throw new ApiError(409, 'LAUNCHER_UPDATE_REQUIRED', 'Update the launcher before selecting a folder');
+    const previous = await folderRequestRead(ln.id), now = Date.now();
+    if (previous.data && ['pending','claimed'].includes(previous.data.status) && previous.data.expiresAt > now) throw new ApiError(409, 'ALREADY_PENDING', 'Folder selection is already pending');
+    const data = { id:randId('lfr'), status:'pending', createdAt:now, expiresAt:now + 120000 };
+    const raw = JSON.stringify(data), key = folderRequestKey(ln.id);
+    const changed = previous.raw === null
+      ? await db.run('INSERT INTO app_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO NOTHING', key, raw)
+      : await db.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', raw, key, previous.raw);
+    if (!changed.changes) throw new ApiError(409, 'ALREADY_PENDING', 'Folder selection changed');
+    return data;
+  });
+  route('GET', '/api/launchers/:id/folder-request', async ({ me, params }) => {
+    requireHuman(me);
+    const ln = await db.get('SELECT id FROM launchers WHERE id = ? AND owner_id = ? AND revoked_at IS NULL', params.id, me.id);
+    if (!ln) throw new ApiError(404, 'NOT_FOUND', 'Computer not found');
+    const { data } = await folderRequestRead(ln.id);
+    if (data && ['pending','claimed'].includes(data.status) && data.expiresAt <= Date.now()) return {...data,status:'timeout'};
+    return data || {};
+  });
+  route('POST', '/api/launcher/folder-request/:id/claim', async ({ req, params }) => {
+    const ln = await requireLauncher(req), previous = await folderRequestRead(ln.id);
+    if (!previous.data || previous.data.id !== params.id || previous.data.status !== 'pending' || previous.data.expiresAt <= Date.now()) throw new ApiError(409, 'REQUEST_EXPIRED', 'Folder request expired');
+    const data = {...previous.data,status:'claimed'};
+    const changed = await db.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', JSON.stringify(data), folderRequestKey(ln.id), previous.raw);
+    if (!changed.changes) throw new ApiError(409, 'REQUEST_EXPIRED', 'Folder request changed');
+    return {ok:true,expiresAt:data.expiresAt};
+  }, {open:true});
+  route('POST', '/api/launcher/folder-request/:id/result', async ({ req, params }) => {
+    const ln = await requireLauncher(req), body = await readJson(req), previous = await folderRequestRead(ln.id);
+    if (!previous.data || previous.data.id !== params.id || previous.data.status !== 'claimed' || previous.data.expiresAt <= Date.now()) throw new ApiError(409, 'REQUEST_EXPIRED', 'Folder request expired');
+    if (!['done','denied','unavailable','timeout'].includes(body.status)) throw invalid('Invalid folder result');
+    if (body.status === 'done') {
+      if (typeof body.folder !== 'string' || !(await db.get('SELECT folder FROM launcher_folders WHERE launcher_id = ? AND folder = ?', ln.id, body.folder))) throw invalid('Folder is not registered');
+    }
+    const data = {...previous.data,status:body.status,...(body.status === 'done' ? {folder:body.folder} : {})};
+    const changed = await db.run('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?', JSON.stringify(data), folderRequestKey(ln.id), previous.raw);
+    if (!changed.changes) throw new ApiError(409, 'REQUEST_EXPIRED', 'Folder request changed');
+    return {ok:true};
+  }, {open:true});
+
   route('GET', '/api/launcher/poll', async ({ req }) => {
     const ln = await requireLauncher(req);
     const now = Date.now();
     const pendingRemovals = await db.all('SELECT folder,generation FROM launcher_folder_removals WHERE launcher_id = ? AND completed_at IS NULL',ln.id);
     for (const r of pendingRemovals) await finishRemoval(ln.owner_id,ln.id,r.folder,r.generation);
+    const capabilities = (req.headers.get('x-aigile-launcher-caps') || '').split(',').map(cap => cap.trim());
+    const localConsentCap = req.headers.get('x-aigile-local-consent') === '1';
     const jobs = await db.all(
-      "SELECT id, ai_id, agent, folder, tool, created_at FROM launcher_jobs WHERE launcher_id = ? AND status = 'pending' AND created_at > ? ORDER BY created_at ASC LIMIT 10",
-      ln.id, now - JOB_MAX_POLL_AGE_MS,
+      "SELECT j.id, j.ai_id, j.agent, j.folder, j.tool, j.detail, j.created_at, p.name AS ai_name FROM launcher_jobs j JOIN participants p ON p.id = j.ai_id WHERE j.launcher_id = ? AND j.status = 'pending' AND (j.detail = '' OR (j.detail = 'local_consent_required' AND ? = 1)) AND j.created_at > ? ORDER BY j.created_at ASC LIMIT 10",
+      ln.id, localConsentCap ? 1 : 0, now - JOB_MAX_POLL_AGE_MS,
     );
     const transport = await launchTransport();
-    const capabilities = (req.headers.get('x-aigile-launcher-caps') || '').split(',').map(cap => cap.trim());
+    const safeCaps = [...(capabilities.includes('script') ? ['script'] : []), ...(localConsentCap ? ['local-consent-v1'] : [])].join(',');
+    const oldCaps = await db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + ln.id);
+    if (oldCaps?.value !== safeCaps) await db.run('INSERT INTO app_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', 'launcher-caps:' + ln.id, safeCaps);
     const runs = capabilities.includes('script') && flowRuns ? await flowRuns(ln) : null;
+    const folderRequest = (await folderRequestRead(ln.id)).data;
     return {
       launcherId: ln.id,
+      folderRequest: folderRequest?.status === 'pending' && folderRequest.expiresAt > now ? folderRequest : null,
       live: !!live,
       removals: await db.all('SELECT id, folder, generation FROM launcher_folder_removals WHERE launcher_id = ? AND completed_at IS NOT NULL AND synced_at IS NULL ORDER BY requested_at LIMIT 50', ln.id),
-      jobs: jobs.map(j => ({ id: j.id, action: 'launch', transport, aiId: j.ai_id, agent: j.agent, folder: j.folder, tool: j.tool, createdAt: j.created_at })),
+      jobs: jobs.map(j => ({ id: j.id, action: 'launch', transport, aiId: j.ai_id, aiName: j.ai_name, agent: j.agent, folder: j.folder, tool: j.tool, createdAt: j.created_at, requiresLocalConsent:j.detail === 'local_consent_required' })),
       ...(runs ? { runs } : {}),
     };
   }, { open: true });
@@ -704,6 +783,26 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     if (!ai) throw new ApiError(410, 'SETUP_UNAVAILABLE', 'AI 狀態已改變');
     return new Response(await launcherSetupText(ai, base, job.tool, setupRequest.currentToken), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
   }, { open: true });
+
+  // Only the paired device can reserve and complete the local prompt. The
+  // compare-and-swap prevents duplicate prompts and rejects stale approvals.
+  route('POST', '/api/launcher/jobs/:id/approval/claim', async ({ req, params }) => {
+    const ln = await requireLauncher(req), now = Date.now();
+    const result = await db.run("UPDATE launcher_jobs SET detail = 'awaiting_local_confirmation', updated_at = ? WHERE id = ? AND launcher_id = ? AND status = 'pending' AND detail IN ('','local_consent_required') AND created_at > ?", now, params.id, ln.id, now - JOB_TIMEOUT_MS);
+    if (!result.changes) throw new ApiError(409, 'REQUEST_EXPIRED', 'Launch request expired');
+    return {ok:true};
+  }, {open:true});
+  route('POST', '/api/launcher/jobs/:id/approval/accept', async ({ req, params }) => {
+    const ln = await requireLauncher(req), now = Date.now(), body = await readJson(req);
+    if (typeof body.generation !== 'string' || body.generation.length > 100) throw invalid('Invalid folder generation');
+    const [result] = await db.batch([
+      ["UPDATE launcher_jobs SET detail = 'local_confirmed', updated_at = ? WHERE id = ? AND launcher_id = ? AND status = 'pending' AND detail = 'awaiting_local_confirmation' AND updated_at > ? AND EXISTS (SELECT 1 FROM launcher_folders f WHERE f.launcher_id = launcher_jobs.launcher_id AND f.folder = launcher_jobs.folder AND f.generation = ?) AND NOT EXISTS (SELECT 1 FROM launcher_folder_removals r WHERE r.launcher_id = launcher_jobs.launcher_id AND r.folder = launcher_jobs.folder AND r.completed_at IS NULL) AND EXISTS (SELECT 1 FROM participants p WHERE p.id = launcher_jobs.ai_id AND p.owner_id = launcher_jobs.owner_id AND p.kind = 'ai' AND p.status = 'active')", [now, params.id, ln.id, now - 120000, body.generation]],
+      ["DELETE FROM launcher_regs WHERE ai_id = (SELECT ai_id FROM launcher_jobs WHERE id = ? AND launcher_id = ? AND status = 'pending' AND detail = 'local_confirmed' AND updated_at = ?)", [params.id, ln.id, now]],
+      ["INSERT INTO launcher_regs (launcher_id,ai_id,agent,folder,tool,updated_at) SELECT launcher_id,ai_id,agent,folder,tool,? FROM launcher_jobs WHERE id = ? AND launcher_id = ? AND status = 'pending' AND detail = 'local_confirmed' AND updated_at = ?", [now, params.id, ln.id, now]],
+    ]);
+    if (!result) throw new ApiError(409, 'REQUEST_EXPIRED', 'Launch request expired');
+    return {ok:true};
+  }, {open:true});
 
   route('POST', '/api/launcher/jobs/:id/session', async ({ req, params }) => {
     const device = await requireLauncher(req);

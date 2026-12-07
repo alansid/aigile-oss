@@ -57,7 +57,15 @@ async function drop(client: QueryClient, card: Card, column: BoardColumn, openCa
     return;
   }
   if (moved && card.status !== category) {
-    if (card.flow) return; // 開了流程的卡不能拖著改狀態
+    if (card.flow) {
+      toast(
+        L(
+          '此卡由流程控制狀態，請在卡片內操作流程。',
+          'This card’s status is controlled by its workflow; use the workflow inside the card.',
+        ),
+      );
+      return;
+    }
     const result = await patchStatus(client, card, category);
     if (!result) return;
     updated = result;

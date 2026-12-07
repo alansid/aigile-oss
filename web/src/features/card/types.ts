@@ -114,6 +114,9 @@ export interface ChangeManifestFile {
   patch?: string;
   lines?: string[];
   truncated?: boolean;
+  /** 截斷前的總行數 */
+  totalLines?: number;
+  previousName?: string;
   binary?: boolean;
   repository?: string;
 }
@@ -158,13 +161,29 @@ export interface FlowCondition {
     at?: string;
     docs?: FlowReportDocument[];
   }>;
-  rejects?: Array<{ by?: ParticipantRef; at?: string; reason: string }>;
+  rejects?: Array<{ by?: ParticipantRef; at?: string; reason: string; round?: number }>;
   ai?: { by?: ParticipantRef; result?: 'pass' | 'fail'; reason?: string };
   canReport?: boolean;
   canReportSha?: boolean;
   canDecide?: boolean;
   sha?: string;
+  need?: number;
+  have?: number;
+  by?: Array<ParticipantRef & { at?: string; onBehalf?: string; via?: string }>;
+  eligible?: ParticipantRef[];
+  pending?: ParticipantRef[];
   choices?: Array<{ ownerId: string }>;
+  approval?: {
+    have: number;
+    need: number;
+    done?: boolean;
+    by?: Array<ParticipantRef & { at?: string; onBehalf?: string }>;
+    missing?: ParticipantRef[];
+    asked?: boolean;
+    messageId?: string | null;
+  } | null;
+  held?: { by?: ParticipantRef; at?: string; reason?: string } | null;
+  released?: { by?: ParticipantRef; at?: string; reason?: string };
   canJudge?: boolean;
   canEscalate?: boolean;
   canUnhold?: boolean;
@@ -207,9 +226,9 @@ export interface FlowStep {
   skipText?: string;
   canMark?: boolean;
   canAssign?: boolean;
-  doer?: { participantId?: string; name?: string; how?: string } | string;
-  assignee?: { role?: string; name?: string; names?: string[] } | string;
-  assignees?: Array<{ role?: string; name?: string; names?: string[] }>;
+  doer?: { participantId?: string; memberType?: 'human' | 'ai'; name?: string; how?: string } | string;
+  assignee?: { participantId?: string; role?: string; name?: string; names?: string[] } | string;
+  assignees?: Array<{ participantId?: string; role?: string; name?: string; names?: string[] }>;
   conditions?: FlowCondition[];
   /** 收件整理、先問問題這類「做法」：草稿、題目都在最後一輪（rounds） */
   actions?: FlowAction[];
@@ -219,7 +238,7 @@ export interface FlowStep {
     question?: string;
     options?: Array<{ id?: string; label: string; target?: string }>;
     canChoose?: boolean;
-    who?: Array<{ name?: string }>;
+    who?: Array<{ participantId?: string; memberType?: 'human' | 'ai'; name?: string }>;
   };
   review?: {
     state: string;
@@ -249,6 +268,9 @@ export interface FlowStep {
     };
   };
   by?: ParticipantRef;
+  at?: string;
+  sha?: string;
+  phase?: string;
 }
 
 export interface CardWorkflow {

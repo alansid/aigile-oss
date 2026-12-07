@@ -446,6 +446,9 @@ export class LiveEngine {
       const kinds = this.sseKinds;
       this.sseKinds = new Set();
       if (kinds.has('message') || kinds.has('notify')) {
+        // 收件草稿、問答這類流程動作只寫事件與通知、不動卡片版本；開著的卡片詳情要自己重讀，不然停在舊畫面
+        if (this.openCardId)
+          void this.queryClient.invalidateQueries({ queryKey: keys.cardDetail(this.openCardId) });
         void this.catchUp();
         void this.queryClient.invalidateQueries({ queryKey: keys.notifications() });
       }

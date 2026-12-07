@@ -71,6 +71,7 @@ export function AiDialogs({ actions, items, launcher, tools, off, now, reload }:
           info={launcher}
           tool={tool}
           off={off}
+          context={rowContext(ai, tools, now)}
           onClose={close}
           onLaunched={picked => {
             tools.set(ai, picked);

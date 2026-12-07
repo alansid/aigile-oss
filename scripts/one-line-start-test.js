@@ -285,7 +285,7 @@ try {
   fs.writeFileSync(path.join(sw, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Bash(ls:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } }));
   r = await run(pub('aigile-setup.mjs'), ['--agent', pg.agent, '--base', BASE, '--tool', 'claude'], { cwd: sw });
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /✓ hook：\.claude\/settings\.local\.json 加了 3 個/);
+  assert.match(r.out, /✓ hook：\.claude\/settings\.local\.json 加了 3 個（打 \/clear 可以省用量，不打也能用，進度都存在平台上）/);
   let st = JSON.parse(fs.readFileSync(path.join(sw, '.claude', 'settings.local.json'), 'utf8'));
   assert.deepEqual(st.permissions, { allow: ['Bash(ls:*)'] }, '原本的設定保留');
   assert.deepEqual(st.hooks.SessionStart.map(g => g.matcher), ['clear', 'compact']);
@@ -341,7 +341,13 @@ try {
     qa.tok = saved;
   }
   const onb = fs.readFileSync(path.join(QD, 'onboarding.md'), 'utf8');
-  assert.ok(/9\. 接好就換新對話：[^\n]*打 \/clear（hook 會自動帶入/.test(onb) && !/重新貼接入提示/.test(onb), '一行啟動接的：第 9 步叫人打 /clear，不叫人重貼用過的接入提示');
+  assert.ok(/9\. 接好就換新對話（選用）：[^\n]*打 \/clear 可以省用量（不打也能用，進度都存在平台上）/.test(onb), '一行啟動接的：第 9 步改成白話說明，註明不打也能用');
+  assert.ok(!/hook 會自動帶入/.test(onb), '第 9 步不再叫 AI 對人講 hook 術語');
+  assert.match(onb, /用三行內白話回答（不提 hook、token 數字、ALREADY_RUNNING）/, '附帶被問為什麼時的三行內白話說明');
+  // CLI 內建（--bundled）與網站下載皆印出白話結尾，且不寫到真的家目錄
+  const bundledOut = await run(pub('aigile-setup.mjs'), ['--bundled', '--agent', pg.agent, '--base', BASE, '--tool', 'claude'], { cwd: sw });
+  assert.equal(bundledOut.code, 0, bundledOut.out);
+  assert.match(bundledOut.out, /接好了。打 \/clear 可以省用量（不打也能用，進度都存在平台上）。/, 'CLI 內建模式印出白話結尾');
   assert.ok(!onb.includes(qa.tok), 'onboarding.md 去掉 Token');
   // Windows PowerShell 5.1 reads BOM-less UTF-8 as ANSI (mojibake); the BOM makes Get-Content decode it correctly
   assert.equal(onb.charCodeAt(0) === 0xfeff, process.platform === 'win32', 'onboarding.md carries a UTF-8 BOM on Windows only');

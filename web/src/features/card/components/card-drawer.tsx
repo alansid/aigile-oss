@@ -57,7 +57,14 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   useEffect(() => {
     if (!cardId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !linkOpen && !subCardOpen && changesRound === undefined) {
+      if (
+        e.key === 'Escape' &&
+        !e.defaultPrevented &&
+        !document.querySelector('[role="menu"], [role="dialog"], .overlay') &&
+        !linkOpen &&
+        !subCardOpen &&
+        changesRound === undefined
+      ) {
         onClose();
       }
     };

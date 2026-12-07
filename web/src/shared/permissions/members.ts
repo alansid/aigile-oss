@@ -1,8 +1,25 @@
 // 管理員看得到、管得了所有專案，但在沒有專案角色的專案不算成員（舊版 memberIn／ghostAdmin）
 import type { Participant } from '../api/types';
 
-export function memberIn(p: Participant, projectId: string, adminId: string | null | undefined) {
-  const ghost = p.memberType === 'human' && p.participantId === adminId && !p.projectRoles?.[projectId];
+type Admins = string | readonly string[] | null | undefined;
+/** 這個人是不是任一位管理員（adminIds 優先，舊伺服器只有 adminId） */
+export function isAdminOf(
+  list: { adminId?: string | null; adminIds?: readonly string[] } | null | undefined,
+  id: string | null | undefined,
+) {
+  if (!list || !id) return false;
+  return list.adminIds ? list.adminIds.includes(id) : list.adminId === id;
+}
+export function adminIdsOf(
+  list: { adminId?: string | null; adminIds?: readonly string[] } | null | undefined,
+): string[] {
+  return list?.adminIds ? [...list.adminIds] : list?.adminId ? [list.adminId] : [];
+}
+const hasAdmin = (admins: Admins, id: string) =>
+  typeof admins === 'string' ? admins === id : !!admins?.includes(id);
+
+export function memberIn(p: Participant, projectId: string, admins: Admins) {
+  const ghost = p.memberType === 'human' && hasAdmin(admins, p.participantId) && !p.projectRoles?.[projectId];
   return !!p.projects?.includes(projectId) && !ghost;
 }
 

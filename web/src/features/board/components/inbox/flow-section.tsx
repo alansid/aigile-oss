@@ -11,7 +11,7 @@ const what = (x: FlowTodoItem) =>
     : x.kind === 'restate'
       ? L('請你確認整理的重點', 'Please confirm the points')
       : x.kind === 'draft'
-        ? L('請你看收件整理對不對', 'Please check the draft')
+        ? L('等你確認收件整理', 'Waiting for you to confirm the intake draft')
         : L('沒人答或輪數用完，請你決定', 'Please decide: no answer or out of rounds');
 
 export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Props) {
@@ -19,7 +19,10 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
   const delegated = flow.delegated.filter(mine);
   const qa = flow.qa.filter(mine);
   const late = flow.late.filter(mine);
-  const count = delegated.length + qa.length + late.length + approvals.length;
+  // 同一張卡同一步已經有「收件整理／問答」那一列，就不再列「等你同意」，免得一件事兩列
+  const asked = new Set(qa.filter(x => x.cardId).map(x => `${x.cardId}:${x.stepId || ''}`));
+  const approvalRows = approvals.filter(c => !asked.has(`${c.cardId}:${c.flow?.stepId || ''}`));
+  const count = delegated.length + qa.length + late.length + approvalRows.length;
   if (!count) return null;
 
   const openButton = (cardId: string) => (
@@ -31,7 +34,7 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
   return (
     <div data-flow-todo="">
       <Section title={L('流程等你', 'Workflow waiting for you')} count={count}>
-        {approvals.map(c => {
+        {approvalRows.map(c => {
           const stepId = c.flow?.stepId || '';
           const stepName = c.flow?.stepName || '';
           return (

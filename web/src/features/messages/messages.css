@@ -277,6 +277,121 @@
   }
 }
 
+/* 訊息頁篩選窄列（單排 48px，下拉隨內容寬度不撐滿，啟動時藍底高亮） */
+.tb-filter-btn.open {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+.tb-filter-btn .tb-flt-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--primary);
+  color: var(--primary-text, #fff);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.msg-flt-drawer {
+  min-height: 48px;
+  padding: 7px 16px;
+  box-sizing: border-box;
+}
+.msg-flt-drawer .flt-chk {
+  min-height: 32px;
+  font-size: 13px;
+}
+.msg-flt-drawer .msg-flt-sel {
+  width: auto;
+  flex: 0 1 auto;
+}
+.msg-flt-drawer .msg-flt-sel .ui-sel-btn {
+  width: auto;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 13px;
+  border-radius: 8px;
+}
+.msg-flt-drawer .msg-flt-sel .ui-sel-txt {
+  flex: 0 1 auto;
+  max-width: 150px;
+}
+.msg-flt-drawer .msg-flt-sel.on .ui-sel-btn {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  font-weight: 600;
+}
+.msg-flt-drawer .msg-flt-sel.on .flt-lbl {
+  color: inherit;
+  font-weight: 500;
+}
+.msg-flt-drawer .msg-flt-date {
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  box-sizing: border-box;
+}
+.msg-flt-drawer .msg-flt-clear {
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .tb-filter-btn.open {
+    border-color: #3b82f6;
+    color: #dbeafe;
+  }
+  :root:not([data-theme='light']) .msg-flt-drawer .msg-flt-sel.on .ui-sel-btn {
+    background: #1e3a8a;
+    border-color: #3b82f6;
+    color: #dbeafe;
+  }
+}
+:root[data-theme='dark'] .tb-filter-btn.open {
+  border-color: #3b82f6;
+  color: #dbeafe;
+}
+:root[data-theme='dark'] .msg-flt-drawer .msg-flt-sel.on .ui-sel-btn {
+  background: #1e3a8a;
+  border-color: #3b82f6;
+  color: #dbeafe;
+}
+@media (max-width: 899px) {
+  .msg-flt-drawer {
+    min-height: 0;
+    padding: 10px 12px;
+  }
+  .msg-flt-drawer .msg-flt-sel {
+    width: 100%;
+  }
+  .msg-flt-drawer .msg-flt-sel .ui-sel-btn {
+    width: 100%;
+    min-height: 40px;
+    height: auto;
+    padding: 6px 12px;
+    font-size: 14px;
+  }
+  .msg-flt-drawer .msg-flt-sel .ui-sel-txt {
+    margin-left: auto;
+    max-width: 65%;
+    text-align: right;
+  }
+  .msg-flt-drawer .msg-flt-clear {
+    align-self: flex-start;
+  }
+}
+
 /* The mobile filter sheet uses the legacy overlay level. Its portaled selects sit above it. */
 @media (max-width: 600px) {
   body:has(.messages-shell #msg-flt-drawer:not([hidden])) .ui-sel-menu.ui-sel-pop {

@@ -36,13 +36,6 @@ export function PlatformConnectionTemplates() {
         )}
         {open && query.data && (
           <>
-            <button
-              type="button"
-              className="btn small primary"
-              onClick={() => setEditing({ template: null, isEdit: false })}
-            >
-              {L('＋ 新增全平台範本', '+ Add platform template')}
-            </button>
             <FlowTemplatesTab
               endpoint={endpoint}
               own="platform"

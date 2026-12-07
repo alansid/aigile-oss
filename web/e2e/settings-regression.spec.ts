@@ -184,9 +184,13 @@ test('project-settings-ui: 專案設定分頁、未儲存確認、流程套用�
     await page.locator('.settings-panel textarea').fill('Project description');
   }
   await page.locator('[data-settings-save]').click();
-  await expect(page.locator('[data-settings-save]')).toBeHidden({
-    timeout: 8000,
-  });
+  if (react) {
+    await expect(page.locator('[data-settings-save]')).toBeDisabled({ timeout: 8000 });
+  } else {
+    await expect(page.locator('[data-settings-save]')).toBeHidden({
+      timeout: 8000,
+    });
+  }
 
   await page.goto(`${server.url}/p/main/settings/workflow`);
   await expect(page.locator('[data-workflow-summary]')).toBeVisible({

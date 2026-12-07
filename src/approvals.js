@@ -327,13 +327,16 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     ? db.readBatch(queries)
     : Promise.all(queries.map(([sql, args]) => db.all(sql, ...args)));
   async function loadFlow(c, ctx, previous = null) {
-    const [definition, exceptions] = previous
-      ? [previous.definition, previous.exceptions]
-      : await Promise.all([workflowOf([c.project]).then(definitions => definitions[c.project]), releaseBatches.except(c.seq), memberReady()]); // 唯讀名單、專案角色先載入
+    const [definition, exceptions, , v2Enabled] = await Promise.all([
+      previous ? previous.definition : workflowOf([c.project], ctx).then(definitions => definitions[c.project]),
+      previous ? previous.exceptions : releaseBatches.except(c.seq),
+      previous ? null : memberReady(), // 唯讀名單、專案角色先載入
+      v2On(c.project),
+    ]);
     let flow = definition?.mode === 'configured' ? releaseBatches.flowFor(definition, c, exceptions) : null;
     // 開關打開才讀新表；卡片第一次用到新版流程時鎖版本（快照），之後照鎖的跑。開關關著＝完全照舊
     let v2 = null;
-    if (await v2On(c.project)) {
+    if (v2Enabled) {
       let lock = await db.get('SELECT * FROM card_flows WHERE card_seq = ?', c.seq), fresh = false;
       if (lock?.flow_id === '') return { definition, flow: null, exceptions, manual: true };
       if (!lock && hasV2(flow)) {
@@ -358,17 +361,24 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }
     if (!flow) return { definition, flow: null, exceptions };
     const needDiff = flow.steps.some(s => BUILTIN.has(s.completion)) || !!v2; // 有內建動作才讀送審比較，其他卡不多讀
+    // 找請示（兩條掃訊息的 LIKE 查詢）只在流程有要人同意的步驟時才查；沒有的卡 rule.need 一律 0，用不到（PLAT-635）
+    const needAsks = flow.steps.some(s => s.approval?.required);
     const key = cardKey(c), leg = c.legacy_id || '';
     const queries = [
       ['SELECT step_id, name, status, revision, reason, sha, by_id, at FROM card_steps WHERE card_seq = ? AND flow_id = ?', [c.seq, flow.id]],
+    ];
+    if (needAsks) queries.push(
       ["SELECT DISTINCT a.message_id, a.action, a.repo, a.target, a.participant_id, a.at, m.text AS _msg_text, cm.card_seq AS _linked FROM approvals a JOIN messages m ON m.id = a.message_id LEFT JOIN card_msgs cm ON cm.message_id = a.message_id AND cm.card_seq = ? WHERE cm.card_seq IS NOT NULL OR (m.project = ? AND m.text LIKE '%[需確認]%' AND (m.text LIKE ? OR (? != '' AND m.text LIKE ?)))", [c.seq, c.project, `%${key}%`, leg, `%${leg}%`]],
       ["SELECT DISTINCT m.id, m.text, m.author_id, m.created_at, m.seq, cm.card_seq AS _linked FROM messages m LEFT JOIN card_msgs cm ON cm.message_id = m.id AND cm.card_seq = ? WHERE m.text LIKE '%[需確認]%' AND (cm.card_seq IS NOT NULL OR (m.project = ? AND (m.text LIKE ? OR (? != '' AND m.text LIKE ?)))) ORDER BY m.seq DESC LIMIT 50", [c.seq, c.project, `%${key}%`, leg, `%${leg}%`]],
-    ];
+    );
     if (needDiff) queries.push(
       ['SELECT round_id, version, manifest FROM review_change_sets WHERE card_seq = ?', [c.seq]],
       ["SELECT DISTINCT message_id, version, actor_id, at FROM card_reviews WHERE card_seq = ? AND ev = 'request' ORDER BY at DESC", [c.seq]],
     );
-    const rows = readRows(queries);
+    const rows = readRows(queries).then(([savedMarks, ...rest]) => { // 查詢省掉的位置補空陣列，後面照原樣取
+      const [rawRecs = [], rawAsks = []] = needAsks ? rest.splice(0, 2) : [];
+      return [savedMarks, rawRecs, rawAsks, ...rest];
+    });
     const [people, [savedMarks, rawRecs, rawAsks, sets = [], requests = []], repos, reviewResult, waivers] = await Promise.all([
       previous?.people ?? peopleMap(ctx),
       rows,
@@ -387,8 +397,8 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
 
   // 審查規則用的「要審的那一步」：undefined＝卡片沒套設定好的流程（照審查頁）；null＝流程沒有步驟要審。
   // 提交之前（含間接前置）的步驟優先；那一步標了不用審就換下一個要審的，都標了回 skipped
-  async function reviewStepOf(c) {
-    const definition = (await workflowOf([c.project]))[c.project];
+  async function reviewStepOf(c, ctx) {
+    const definition = (await workflowOf([c.project], ctx))[c.project];
     if (definition?.mode !== 'configured') return undefined;
     let flow = releaseBatches.flowFor(definition, c, await releaseBatches.except(c.seq));
     if (!flow) return undefined;

@@ -85,6 +85,12 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
       'reload',
       c.L('重新讀取', 'Reload'),
     ]);
+  if (l.pendingJob?.detail === 'awaiting_local_confirmation')
+    return row(
+      'spin',
+      c.L('等待電腦本人確認', 'Waiting for confirmation on the computer'),
+      c.L('請到電腦上按允許或拒絕', 'Allow or deny on the computer'),
+    );
   if (l.pendingJob)
     return row('spin', c.L('正在啟動…', 'Starting…'), c.L('等電腦收到', 'waiting for the computer'));
   const alive = isAlive(ai, c.now),
@@ -128,6 +134,13 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
       c.L('這隻 AI 的視窗確實還開著', 'This AI window is still open'),
       c.L(`${l.folder || ''}，請切過去用`, `${l.folder || ''} — switch to that window`),
       how,
+    );
+  if (l.upgradeFailure)
+    return row(
+      'warn',
+      c.L('啟動器自動更新失敗', 'Launcher automatic update failed'),
+      c.L('請更新啟動器後重試。', 'Update the launcher and retry.'),
+      ['how-update', c.L('怎麼更新？', 'How to update?')],
     );
   if (w) {
     const many =

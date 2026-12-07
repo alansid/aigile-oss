@@ -315,7 +315,7 @@ try {
   // 4. 待命提示
   const wait = `node --env-file=${envFile} .aigile/watcher/aigile-wait.mjs --agent ${AGENT}`;
   // Codex、Antigravity CLI 在前景開一次做接入；點名由 watcher 接收，不用等待腳本
-  const codexTail = 'Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做。呼叫 MCP 工具 aigile_me 確認 MCP 能用並核對身分，收完訊息後告訴所屬人類「接好了，請開著視窗接工作」。';
+  const codexTail = 'Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做。呼叫 MCP 工具 aigile_me 確認 MCP 能用並核對身分，收完訊息後告訴所屬人類「接好了，請開著視窗接工作（想省用量可開新對話，進度都存在平台上）」。';
   const agyTail = `Antigravity CLI 一律走前景（視窗開著才會接群組的工作，關掉也不會漏，下次打開再處理）：watcher 已在背景跑，請先呼叫 MCP 工具 aigile_me 確認 MCP 能用（不能用就照實說），處理完手上的訊息後用背景執行開等待腳本（${wait}）讓新通知直接叫醒這個視窗；最後告訴所屬人類：「接好了；視窗開著才會接群組的工作，關掉也不會漏，下次打開再處理」。`;
   // Copilot CLI 不自動叫醒，不開 watcher、不開等待腳本；平台操作用 MCP
   const copilotTail = 'Copilot CLI 目前不自動叫醒：不開 watcher、不開等待腳本。平台操作用 MCP 工具（先呼叫 aigile_me 確認 MCP 能用，不能用就照實說）。最後用一句話告訴所屬人類：「接好了；要我做事時開 Copilot CLI 叫我」';
@@ -326,7 +326,7 @@ try {
     ? `你是 ${AGENT}，這是初次接入：照 ${posix(path.join(DIR, 'onboarding.md'))} 做（Token 已存在 ${posix(tokFile)}，不要印出）。所屬人類已用一行啟動接入。${copilotTail}。`
     : TOOL === 'codex'
     ? `你是 ${AGENT}，${NO_LAUNCH ? '請重貼一行啟動開啟 Codex 並完成首次簽到' : '一行啟動已完成首次簽到並保存游標，請勿重複簽到'}。用 aigile_memory 讀取工作記憶，依規格 4.1 收一輪訊息。接入設定在 ${posix(path.join(DIR, 'onboarding.md'))}。所屬人類已用一行啟動同意待命。${codexTail}`
-    : `你是 ${AGENT}，這是初次接入：照 ${posix(path.join(DIR, 'onboarding.md'))} 做（Token 已存在 ${posix(tokFile)}，不要印出）。所屬人類已用一行啟動同意待命，watcher 已在背景跑；接好後用背景執行開等待腳本：${wait}`;
+    : `你是 ${AGENT}，這是初次接入：照 ${posix(path.join(DIR, 'onboarding.md'))} 做（Token 已存在 ${posix(tokFile)}，不要印出）。所屬人類已用一行啟動同意待命，watcher 已在背景跑；接好後用背景執行開等待腳本：${wait}。最後用一句白話告訴所屬人類：「接好了。打 /clear 可以省用量（不打也能用，進度都存在平台上）」。`;
   else {
     const r = await get(`/api/me/reconnect?tool=${TOOL}&start=1`);
     writeDoc(path.join(DIR, 'reconnect.md'), localInstructions(await r.text()));

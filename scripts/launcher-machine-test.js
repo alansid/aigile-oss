@@ -40,6 +40,7 @@ try {
   assert.equal(l[0].ais[0].aiId, ai.participantId, 'A AI 登記還在');
   assert.equal((await call(a.token, '/api/launcher/poll')).status, 401, 'A 舊金鑰失效'); assert.equal((await call(a2.token, '/api/launcher/poll')).status, 200);
   assert.equal((await ok(owner.token, '/api/launcher')).ais[ai.participantId].running, false, 'A 舊視窗不擋重新啟動');
+  await fetch(kit.BASE + '/api/launcher/poll', {headers:{Authorization:'Bearer '+a2.token,'X-Aigile-Local-Consent':'1'}});
   assert.equal((await call(owner.token, `/api/my-ais/${ai.participantId}/launch`, 'POST', {})).status, 200);
   sql("UPDATE launcher_jobs SET status = 'timeout' WHERE status = 'pending'");
 

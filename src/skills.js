@@ -84,7 +84,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     return { roles, ais };
   }
 
-  const isAdmin = (me, people) => me.kind === 'human' && (workspaceAdmin(me) || (workspaceOf(me) === 'default' && adminOf(people)?.id === me.id));
+  const isAdmin = (me, people) => me.kind === 'human' && (workspaceAdmin(me) || (workspaceOf(me) === 'default' && adminOf.is(people, me)));
   async function canManage(ctx, me, pj) {
     if (me.kind !== 'human' || !canDiscover(me, pj)) return false;
     const people = await peopleMap(ctx);

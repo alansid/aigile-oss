@@ -6,7 +6,7 @@
   try { performance.mark('aigile:app-js'); } catch {}
   const bootMark = name => { if (name in BOOT.marks) return; BOOT.marks[name] = performance.now(); try { performance.mark('aigile:' + name); } catch {} };
   const $ = sel => document.querySelector(sel);
-  const APP_VERSION = '2.0.1'; // 要跟 package.json 一樣（version-test 會檢查）
+  const APP_VERSION = '2.0.2'; // 要跟 package.json 一樣（version-test 會檢查）
   const TOKEN_KEY = 'aigile-switch-token';
   const THEME_KEY = 'aigile-switch-theme';
   const FILTER_KEY = 'aigile-switch-only-mine';
@@ -6487,11 +6487,11 @@
       ? `<div class="ctile-verify"><label class="sugg-check"><input type="checkbox" data-done-check="${esc(c.cardId)}" ${work.doneSel.has(c.cardId) ? 'checked' : ''} aria-label="${esc(`選取 ${c.cardId}`)}"></label><button type="button" class="btn small" data-done-ok="${esc(c.cardId)}">驗收通過</button></div>`
       : selfDoneNote(c) ? `<div class="ctile-verify">${selfDoneNote(c)}</div>` : '';
     const tile = c => `
-      <div class="ctile${c.flow?.urgent ? ' ctile-urgent' : ''}" role="button" tabindex="0" data-card="${esc(c.cardId)}" draggable="${wide() && !meRO(c.project) && (!c.flow || configured.some(col => col.category === c.status))}">
+      <div class="ctile${c.flow?.urgent ? ' ctile-urgent' : ''}" role="button" tabindex="0" data-card="${esc(c.cardId)}" draggable="${wide() && !meRO(c.project) && (!c.flow || configured.some(col => col.category === c.status))}"${c.flow ? ` aria-describedby="flow-hint-${esc(c.cardId)}"` : ''}>
         <div class="ctile-top">${familyWritable(c) && familyCard(c) ? `<input type="checkbox" class="ctile-status-check" data-board-status-check="${esc(c.cardId)}" aria-label="${esc(uiTxt('選取 ', 'Select ') + c.cardId)}"${batchStatusCards.has(c.cardId) ? ' checked' : ''}>` : ''}${cidHtml(c)}${typeTag(c)}${familyBadge(c)}</div>
         <b class="ctile-title">${cardPTag(c)} ${nt(cardTitle(c))}</b>
         ${c.flow?.urgent ? `<div class="small urgency-summary"><b>${esc(c.flow.stepName || c.flow.urgent.flowName)}</b><span data-nt>${esc(c.flow.urgent.by)} · ${esc(c.flow.urgent.reason)}</span></div>` : ''}
-        ${whoLine(c)}${verifyFoot(c)}
+        ${whoLine(c)}${verifyFoot(c)}${c.flow ? `<span id="flow-hint-${esc(c.cardId)}" class="ctile-flow-hint" role="tooltip">${esc(uiTxt('此卡由流程控制狀態；請在卡片內操作流程。', 'This card’s status is controlled by its workflow; use the workflow inside the card.'))}</span>` : ''}
       </div>`;
     const archFoot = work.archived.count ? `<button type="button" class="bfoot" data-show-archived>更早完成的 ${work.archived.count} 張已收進「已封存」· 查看</button>` : '';
     const colBody = (st, list, hiddenCount) => {
@@ -6868,7 +6868,7 @@
     if (category === '已完成' && c.status === '已完成' && colOf(c) !== category) {
       await verifyDone([id]);
     } else if (colOf(c) !== category && c.status !== category) {
-      if (c.flow) return;
+      if (c.flow) { toast(uiTxt('此卡由流程控制狀態，請在卡片內操作流程。', 'This card’s status is controlled by its workflow; use the workflow inside the card.')); return; }
       if (!await patchCard(id, {status:category})) return;
     }
     const updated = work.cards.get(id);
@@ -10895,7 +10895,7 @@
     return new Set(list.filter(c => !c.online && list.some(x => x !== c && x.name === c.name && x.platform === c.platform && (x.online || at(x) > at(c)))).map(c => c.id));
   }
   const seenText = c => c.online ? uiTxt('在線', 'Online') : c.lastSeenAt ? uiTxt('離線 · 最後在線 ', 'Offline · last seen ') + maWhen(c.lastSeenAt) : uiTxt('離線', 'Offline');
-  const MA_CLI = 'npx aigile-cli@1.4.4'; // 跟 packages/aigile-launcher 同版
+  const MA_CLI = 'npx aigile-cli@1.4.5'; // 跟 packages/aigile-launcher 同版
   async function launchDialog(ai, data, finish) {
     const dialog = document.createElement('dialog');
     dialog.className = 'ma-launch-dialog';
@@ -10907,12 +10907,12 @@
       <label>哪台電腦<select data-ui-sel data-ui-menu-max="520" name="device"></select></label>
       <div data-offline hidden><p>那台電腦沒開，或啟動器沒在跑。打開那台電腦，開終端機執行這一行；這裡變「在線」後按啟動。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
       <label data-existing>哪個資料夾<select data-ui-sel data-ui-menu-max="520" name="folder"></select><small data-folder-path></small><small data-folder-warning hidden></small></label>
-      <div data-add hidden><p>在所選電腦上，於要登記為 AI 工作資料夾的目錄開啟終端機，執行這一行。完成後重新開啟此視窗。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div></div>
+      <div data-add hidden><button class="btn small" type="button" data-pick-folder></button><p data-pick-note role="status"></p><div class="ma-launch-line" hidden><code></code><button class="btn small" type="button" data-copy>Copy</button></div></div>
       <div data-pair><p>在新電腦上，到這隻 AI 的工作資料夾開終端機，執行這一行。跑完就配好，不用再回來輸入。</p><div class="ma-launch-line"><code></code><button class="btn small" type="button" data-copy>複製</button></div>
         <p class="muted small" data-otp-note aria-live="polite"></p></div>
       <p data-paired role="status" hidden></p>
       <label>用什麼工具<select data-ui-sel name="tool"><option value="">請選擇工具</option>${tools.map(([key,label]) => `<option value="${esc(key)}">${esc(label)}</option>`).join('')}</select></label>
-      <p role="alert"></p></div><footer><small data-token-note>在新資料夾設定會發新 Token，用舊 Token 的連線會停止。</small><div><button class="btn" type="button" data-cancel>取消</button><button class="btn primary" type="submit" data-testid="launch-go" disabled>啟動</button></div></footer></form>`;
+      <p data-consent-notice role="status" hidden></p><p role="alert"></p></div><footer><small data-token-note>在新資料夾設定會發新 Token，用舊 Token 的連線會停止。</small><div><button class="btn" type="button" data-cancel>取消</button><button class="btn primary" type="submit" data-testid="launch-go" disabled>啟動</button></div></footer></form>`;
     const fillDevices = select => {
       const old = oldComputers(computers), opt = c => new Option(`${c.name} · ${platformName(c.platform)} · ${seenText(c)}`, c.id);
       const group = document.createElement('optgroup');
@@ -10931,7 +10931,8 @@
       section.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(command).catch(e => { error.textContent = e.message; });
       section.querySelector('.ma-launch-line').hidden = !command;
     };
-    setLine('[data-add]', cli + ' add ' + location.origin);
+    setLine('[data-add]', '');
+    form.querySelector('[data-add] [data-copy]').textContent = uiTxt('\u8907\u88fd', 'Copy');
     setLine('[data-offline]', cli + ' start ' + location.origin);
     setLine('[data-pair]', '');
     // 新電腦：網頁發一次性碼放進指令（綁目前登入的人、10 分鐘、用一次），電腦跑完網頁自己跳出配上哪台
@@ -10986,6 +10987,36 @@
         watchOffline();
       }, 3000);
     }
+    let picking = false;
+    const pick = form.querySelector('[data-pick-folder]'), pickNote = form.querySelector('[data-pick-note]');
+    pick.textContent = uiTxt('\u9078\u65b0\u8cc7\u6599\u593e\u2026', 'Choose a new folder\u2026');
+    pick.onclick = async () => {
+      const selected = device.value, c = computers.find(x => x.id === selected);
+      if (!c?.online || picking) return;
+      if (!c.capabilities?.includes('local-consent-v1')) {
+        pickNote.textContent = uiTxt('\u8acb\u5148\u66f4\u65b0\u555f\u52d5\u5668\u3002', 'Update the launcher first.');
+        setLine('[data-add]', cli + ' start ' + location.origin); return;
+      }
+      picking = true; pick.disabled = true; submit.disabled = true;
+      pickNote.textContent = uiTxt('\u8acb\u5728\u8a72\u96fb\u8166\u9078\u64c7\u8cc7\u6599\u593e\u3002', 'Choose a folder on that computer.');
+      try {
+        const endpoint = '/api/launchers/' + encodeURIComponent(selected) + '/folder-request';
+        const request = await api(endpoint, {method:'POST'});
+        while (dialog.isConnected && device.value === selected) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          const result = await api(endpoint);
+          if (result.id !== request.id) throw new Error(uiTxt('\u8acb\u6c42\u5df2\u6539\u8b8a\uff0c\u8acb\u91cd\u8a66\u3002','The request changed. Please try again.'));
+          if (result.status === 'pending' || result.status === 'claimed') continue;
+          if (result.status === 'done') {
+            computers = (await api('/api/launcher')).launchers;
+            update(); folder.value = result.folder; syncUiSelect(folder); showFolder(); refreshConsent(); submit.disabled = !folder.value || !tool.value;
+            pickNote.textContent = uiTxt('\u5df2\u9078\u64c7\u8cc7\u6599\u593e\u3002','Folder selected.');
+          } else pickNote.textContent = result.status === 'denied' ? uiTxt('\u5df2\u53d6\u6d88\u9078\u64c7\u3002','Selection cancelled.') : result.status === 'timeout' ? uiTxt('\u9078\u64c7\u903e\u6642\uff0c\u8acb\u91cd\u8a66\u3002','Selection timed out. Try again.') : uiTxt('\u7121\u6cd5\u958b\u555f\u8996\u7a97\uff0c\u8acb\u78ba\u8a8d\u5716\u5f62\u684c\u9762\u53ef\u7528\u3002','Could not open the picker. Check the graphical desktop.');
+          break;
+        }
+      } catch (e) { pickNote.textContent = e.message; }
+      finally { picking = false; pick.disabled = false; submit.disabled = !folder.value || !tool.value || !computers.find(c => c.id === device.value)?.online; }
+    };
     if (binding?.launcherId) device.value = binding.launcherId;
     tool.value = [binding?.tool, ai.tool, maTool(ai)].find(key => tools.some(([value]) => value === key)) || '';
     function update() {
@@ -11010,12 +11041,21 @@
       syncUiSelect(folder);
       syncUiSelect(device);
       showFolder();
-      submit.disabled = !c || !c.online || !folder.value;
+      refreshConsent();
+      submit.disabled = !c || !c.online || !folder.value || !tool.value;
       form.querySelector('[data-offline]').hidden = !c || c.online;
       form.querySelector('[data-token-note]').hidden = !!c && !justPaired;
       form.querySelector('[data-add]').hidden = !c?.online || !!justPaired;
       error.textContent = '';
       watchOffline();
+    }
+    function refreshConsent() {
+      const c = computers.find(x => x.id === device.value);
+      const needs = !!(c && folder.value && tool.value && !(binding?.launcherId === c.id && binding.folder === folder.value && binding.tool === tool.value));
+      const notice = form.querySelector('[data-consent-notice]');
+      notice.hidden = !needs;
+      notice.textContent = needs ? uiTxt('\u7b2c\u4e00\u6b21\u4f7f\u7528\u9019\u7d44\u8a2d\u5b9a\uff0c\u8acb\u5728\u96fb\u8166\u7aef\u78ba\u8a8d\u3002', 'For a new binding, confirm on the computer.') : '';
+      submit.textContent = needs ? uiTxt('\u9001\u51fa\uff0c\u7b49\u96fb\u8166\u78ba\u8a8d', 'Send and wait for confirmation') : uiTxt('\u555f\u52d5', 'Start');
     }
     function showFolder() {
       const opt = folder.selectedOptions[0];
@@ -11029,19 +11069,68 @@
       }
     }
     const warning = form.querySelector('[data-folder-warning]');
-    folder.onchange = () => { warning.hidden = true; folder.removeAttribute('aria-invalid'); showFolder(); submit.disabled = !folder.value || !computers.find(c=>c.id === device.value)?.online; };
+    folder.onchange = () => { warning.hidden = true; folder.removeAttribute('aria-invalid'); showFolder(); refreshConsent(); submit.disabled = !folder.value || !tool.value || !computers.find(c=>c.id === device.value)?.online; };
     device.onchange = () => { warning.hidden = true; folder.removeAttribute('aria-invalid'); justPaired = ''; update(); };
+    tool.onchange = () => { refreshConsent(); submit.disabled = !folder.value || !tool.value || !computers.find(c => c.id === device.value)?.online; };
+    async function showLaunchProgress(job) {
+      const computer = computers.find(c => c.id === job.launcherId), deviceName = computer?.name || '';
+      const selectedFolder = folder.value, selectedTool = toolName(tool.value);
+      const title = uiTxt('\u7b49\u5f85\u96fb\u8166\u78ba\u8a8d', 'Waiting for the computer');
+      form.innerHTML = `<div class="ma-launch-body"><h2>${esc(title)} \u00b7 ${esc(ai.name)}</h2><ol class="ma-steps"><li>${esc(uiTxt('\u8acb\u6c42\u5df2\u9001\u51fa','Request sent'))}</li><li data-launch-progress role="status"></li><li>${esc(uiTxt('\u555f\u52d5\u5de5\u5177\u4e26\u63a5\u5165','Start tool and connect'))}</li></ol><p data-launch-message></p><details><summary>${esc(uiTxt('\u627e\u4e0d\u5230\u78ba\u8a8d\u8996\u7a97\uff1f','Can\u2019t find the confirmation?'))}</summary><p>${esc(uiTxt('\u8acb\u67e5\u770b\u96fb\u8166\u7684\u5de5\u4f5c\u5217\u8207\u684c\u9762\u3002','Check the computer\u2019s taskbar and desktop.'))}</p></details><p role="alert" class="error"></p></div><footer><div><button class="btn" type="button" data-stop-wait>${esc(uiTxt('\u53d6\u6d88','Cancel'))}</button></div></footer>`;
+      const progress = form.querySelector('[data-launch-progress]'), message = form.querySelector('[data-launch-message]'), alert = form.querySelector('[role=alert]'), cancel = form.querySelector('[data-stop-wait]');
+      let done = false;
+      const onDialogCancel = event => { event.preventDefault(); if (!cancel.disabled) cancel.click(); };
+      dialog.addEventListener('cancel', onDialogCancel);
+      dialog.addEventListener('close', () => dialog.removeEventListener('cancel', onDialogCancel), {once:true});
+      cancel.onclick = async () => {
+        cancel.disabled = true;
+        try { await api('/api/my-ais/' + encodeURIComponent(ai.participantId) + '/launch/' + encodeURIComponent(job.id), {method:'DELETE'}); done = true; dialog.close(); await finish(); }
+        catch (e) { alert.textContent = e.message; cancel.disabled = false; }
+      };
+      while (dialog.isConnected && dialog.open && !done) {
+        try {
+          const state = await api('/api/launcher'), current = state.ais[ai.participantId]?.pendingJob, log = state.logs.find(x => x.id === job.id);
+          if (current?.id === job.id) {
+            cancel.disabled = current.detail === 'local_confirmed';
+            progress.textContent = current.detail === 'awaiting_local_confirmation' ? uiTxt('\u8acb\u5728\u96fb\u8166\u4e0a\u6309\u5141\u8a31\u6216\u62d2\u7d55\u3002', 'Allow or deny on the computer.') : uiTxt('\u6b63\u5728\u7b49\u5f85\u96fb\u8166\u3002', 'Waiting for the computer.');
+            const remaining = current.detail === 'awaiting_local_confirmation' ? Math.max(0, Math.ceil((Date.parse(current.updatedAt) + 120000 - Date.now()) / 1000)) : null;
+            message.textContent = deviceName + (remaining === null ? '' : uiTxt(` \u00b7 \u5269 ${remaining} \u79d2`, ` \u00b7 ${remaining}s remaining`));
+          } else if (log?.status === 'opened' && log.connected) {
+            done = true; progress.textContent = uiTxt('\u5df2\u555f\u52d5\u4e26\u63a5\u5165\u3002', 'Started and connected.');
+            message.textContent = `${deviceName} \u00b7 ${selectedFolder} \u00b7 ${selectedTool}`;
+            cancel.textContent = uiTxt('\u5b8c\u6210','Done'); cancel.onclick = async () => {dialog.close();await finish();};
+          } else if (log && (log.windowClosed || ['refused','timeout','offline','cancelled'].includes(log.status))) {
+            done = true; progress.textContent = uiTxt('\u555f\u52d5\u5931\u6557', 'Could not start');
+            const problem = maFailRow(ai, log.detail || 'launch_failed'); message.textContent = [problem.text,problem.sub].filter(Boolean).join(' \u00b7 ');
+            const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'btn'; copy.textContent = uiTxt('\u8907\u88fd\u8a3a\u65b7','Copy diagnostics');
+            copy.onclick = async () => { const diag = {status:log.status,error:log.detail || 'launch_failed',at:log.finishedAt || log.createdAt}; toast((await copyText(JSON.stringify(diag,null,2))) ? uiTxt('\u5df2\u8907\u88fd\u8a3a\u65b7','Diagnostics copied') : uiTxt('\u8907\u88fd\u5931\u6557','Copy failed')); };
+            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn primary'; retry.textContent = uiTxt('\u91cd\u8a66','Retry');
+            retry.onclick = async () => {dialog.close(); await launchDialog(ai,state,finish);};
+            cancel.before(copy); cancel.after(retry);
+            cancel.textContent = uiTxt('\u95dc\u9589','Close'); cancel.onclick = async () => {dialog.close();await finish();};
+          } else { progress.textContent = uiTxt('\u8996\u7a97\u5df2\u958b\u555f\uff0c\u7b49\u5f85\u63a5\u5165\u3002', 'Window opened; waiting for connection.'); cancel.disabled = true; }
+        } catch (e) { alert.textContent = e.message; }
+        if (!done) await new Promise(resolve => setTimeout(resolve, 1500));
+      }
+    }
     form.onsubmit = async event => {
       event.preventDefault();
       if (!tool.value) { error.textContent = '請選擇工具'; return; }
+      if (!device.value) return;
       submit.disabled = true;
+      const cancelButton = form.querySelector('[data-cancel]');
+      const blockClose = e => e.preventDefault();
+      cancelButton.disabled = true;
+      dialog.addEventListener('cancel', blockClose);
       try {
-        if (!device.value) return;
-        await api('/api/my-ais/' + encodeURIComponent(ai.participantId) + '/launch', {method:'POST',body:{launcherId:device.value,folder:folder.value,tool:tool.value}});
+        const result = await api('/api/my-ais/' + encodeURIComponent(ai.participantId) + '/launch', {method:'POST',body:{launcherId:device.value,folder:folder.value,tool:tool.value}});
         maSetTool(ai, tool.value);
-        dialog.close(); await finish();
+        dialog.removeEventListener('cancel', blockClose);
+        await showLaunchProgress(result.job);
       } catch (e) {
-        if (e.code !== 'WORKSPACE_CHANGED') { submit.disabled = false; error.textContent = e.message; return; }
+        dialog.removeEventListener('cancel', blockClose);
+        if (cancelButton.isConnected) cancelButton.disabled = false;
+        if (e.code !== 'WORKSPACE_CHANGED') { submit.disabled = false; error.textContent = e.code === 'LAUNCHER_UPDATE_REQUIRED' ? uiTxt('\u8acb\u5148\u66f4\u65b0\u555f\u52d5\u5668\u3002', 'Update the launcher first.') : e.message; return; }
         try { computers = (await api('/api/launcher')).launchers; }
         catch (refreshError) { error.textContent = refreshError.message; return; }
         update();
@@ -11079,6 +11168,11 @@
     const l = ai.launcher || {}, pc = l.launcherName || uiTxt('那台電腦', 'that computer'), tool = toolName(l.tool || maTool(ai)) || uiTxt('工具', 'the tool');
     const folderBtn = ['local-change', uiTxt('換資料夾…', 'Change folder…')], start = ['local-launch', uiTxt('啟動', 'Start')];
     const row = (dot, text, sub, btn) => ({ dot, text, sub, btn });
+    if (code === 'consent_denied') return row('warn', uiTxt('\u96fb\u8166\u7aef\u5df2\u62d2\u7d55', 'Denied on the computer'), uiTxt('\u53ef\u91cd\u8a66\u4e26\u5728\u96fb\u8166\u7aef\u78ba\u8a8d\u3002', 'Retry and confirm on the computer.'), start);
+    if (code === 'dialog_unavailable') return row('bad', uiTxt('\u96fb\u8166\u7121\u6cd5\u958b\u555f\u78ba\u8a8d\u8996\u7a97', 'The computer cannot open the confirmation'), uiTxt('\u8acb\u78ba\u8a8d\u5716\u5f62\u684c\u9762\u53ca\u5fc5\u8981\u5de5\u5177\u53ef\u7528\u3002', 'Check the graphical desktop and required tools.'), start);
+    if (code === 'confirmation_timeout' || code === 'request_expired') return row('warn', uiTxt('\u78ba\u8a8d\u5df2\u903e\u6642', 'Confirmation timed out'), uiTxt('\u8acb\u91cd\u8a66\u3002', 'Please retry.'), start);
+    if (code === 'folder_changed') return row('bad', uiTxt('\u8cc7\u6599\u593e\u5df2\u6539\u8b8a', 'The folder changed'), uiTxt('\u8acb\u91cd\u65b0\u9078\u64c7\u3002', 'Choose it again.'), folderBtn);
+    if (code === 'window_still_open') return row('warn', uiTxt('\u9019\u96bb AI \u7684\u8996\u7a97\u78ba\u5be6\u9084\u958b\u8457', 'This AI window is still open'), uiTxt('\u8acb\u5207\u904e\u53bb\u4f7f\u7528\u3002', 'Switch to that window.'), ['how-stop', uiTxt('\u600e\u9ebc\u505c\uff1f', 'How to stop?')]);
     if (code === 'launcher_update_required') return row('warn', uiTxt('這台電腦的啟動器要更新', 'The launcher on this computer needs an update'), '', ['how-update', uiTxt('怎麼更新？', 'How to update?')]);
     if (code === '電腦沒回應') return row('bad', uiTxt(`${pc} 30 秒沒回應`, `${pc} did not respond in 30 seconds`), uiTxt('確認電腦開著、啟動器有在跑', 'Check it is on and the launcher is running'), start);
     if (code === 'folder missing') return row('bad', uiTxt(`找不到資料夾 ${l.folder || ''}`, `Folder not found ${l.folder || ''}`), uiTxt('被移走或改名了，請重選資料夾', 'It was moved or renamed. Pick a folder again'), folderBtn);
@@ -11107,6 +11201,8 @@
     if (tokenLevel(ai.expiresAt) === 'expired') return row('bad', uiTxt('Token 已過期，連不上', 'Token expired, cannot connect'), '', reissue);
     if (ai.launcherLoading) return row('spin', uiTxt('讀取中…', 'Loading…'));
     if (ai.launcherFailed) return row('warn', uiTxt('讀不到電腦狀態', 'Can’t read computer status'), '', ['reload', uiTxt('重新讀取', 'Reload')]);
+    if (l.upgradeFailure) return row('warn', uiTxt('\u555f\u52d5\u5668\u81ea\u52d5\u66f4\u65b0\u5931\u6557', 'Launcher automatic update failed'), uiTxt('\u8acb\u66f4\u65b0\u555f\u52d5\u5668\u5f8c\u91cd\u8a66\u3002', 'Update the launcher and retry.'), ['how-update', uiTxt('\u600e\u9ebc\u66f4\u65b0\uff1f', 'How to update?')]);
+    if (l.pendingJob?.detail === 'awaiting_local_confirmation') return row('spin', uiTxt('\u7b49\u5f85\u96fb\u8166\u672c\u4eba\u78ba\u8a8d', 'Waiting for confirmation on the computer'), uiTxt('\u8acb\u5230\u96fb\u8166\u4e0a\u6309\u5141\u8a31\u6216\u62d2\u7d55\u3002', 'Allow or deny on the computer.'));
     if (l.pendingJob) return row('spin', uiTxt('正在啟動…', 'Starting…'), uiTxt('等電腦收到', 'waiting for the computer'));
     const alive = maAlive(ai), work = alive ? (ai.working ? uiTxt('做事中', 'Working') : uiTxt('待命中', 'Standing by')) : '';
     // watcher 回報的本機狀態：它還在線不代表叫得動。等核准、視窗不能接工、接入故障分開講
@@ -11339,7 +11435,7 @@
     const sub = l.running ? ['平台幫你開的（在電腦上跑）', l.runningSince ? ' · ' + maRan(l.runningSince) : '']
       : l.registered ? ['現在沒有平台開的視窗。', ''] : ['你自己接上的，不是平台開的視窗。', ''];
     const act = maCanRun(ai) ? (l.registered ? `${maBtn(ai, r.btn)}<button class="btn small" type="button" data-act="local-change" data-id="${id}">換電腦或資料夾…</button>` : maBtn(ai, r.btn)) : maBtn(ai, r.btn);
-    return `<div class="ma-now${on ? ' on' : ''}" role="group" aria-label="現況"><div class="ma-now-tx"><b><span class="dot" aria-hidden="true"></span><span>${st}</span>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}</b><span class="ma-small"><span>${sub[0]}</span>${esc(sub[1])}</span></div>${act ? `<div class="ma-now-btns">${act}</div>` : ''}</div>`;
+    return `<div class="ma-now${on ? ' on' : ''}" role="group" aria-label="現況"><div class="ma-now-tx"><b><span class="dot" aria-hidden="true"></span><span>${st}</span>${bits.length ? ` · ${esc(bits.join(' · '))}` : ''}</b><span class="ma-small"><span>${sub[0]}</span>${esc(sub[1])}</span></div>${act || ai.launchError ? `<div class="ma-now-btns">${act || ''}${ai.launchError ? `<button class="btn small" type="button" data-act="copy-diagnostic" data-id="${id}">${uiTxt('\u8907\u88fd\u8a3a\u65b7', 'Copy diagnostics')}</button>` : ''}</div>` : ''}</div>`;
   }
   const MA_STEPS = tool => maHasLine(tool) ? [['打開終端機，切到這隻 AI 要工作的資料夾。'], ['按「複製一行啟動」，貼到終端機，按 Enter。'], [uiTxt(`${toolName(tool)} 開起來做接入，這裡變成「在線」。`, `${toolName(tool)} opens and connects. This page turns "Online".`)]]
     : [['先打開你的 AI，開一個新的對話。資料夾選這隻 AI 要工作的地方。'], ['按「複製接入文字」，整段貼進那個對話送出。'], ['AI 會照文字做完設定並簽到。它說「已簽到」，這頁會變成「在線」。']];
@@ -11352,7 +11448,7 @@
         <div class="ma-f ma-step"><b>第 1 步：這隻 AI 用哪個工具？</b><span class="ma-tool" role="group" aria-label="這隻 AI 用的工具">${maToolsOn().map(([v, l]) => `<button type="button" data-act="tool" data-tool="${v}" data-testid="ai-tool-${v}" data-id="${id}" aria-pressed="${tool === v}">${l}</button>`).join('')}</span></div>
         <p class="ma-hint">${maToolsOff.has('other') ? '選了會記住，下次不用再選。' : '選了會記住，下次不用再選。opencode 等其他工具選「其他」；Codex 版會多幾行「怎麼開網路」。'}</p>`;
     const tips = `${tool === 'codex' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Codex 帶入接入提示（Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做）。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。</p>'
-          : tool === 'claude' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Claude Code 並帶入待命提示。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。/clear 後會自動接回，不用再貼。</p>'
+          : tool === 'claude' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝通用 MCP 與技能、在背景開 watcher，最後開 Claude Code 並帶入待命提示。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。打 /clear 可以省用量（不打也能用，進度都存在平台上）。</p>'
           : tool === 'antigravity' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝技能與規則、把通用 MCP 加進 Antigravity CLI 設定（不寫 Token、不動你原有的其他 MCP）、在背景開 watcher，最後開 Antigravity CLI 帶入接入提示。預設沙盒下 MCP 可直連平台，不用開完全權限；開著視窗才會處理，關掉就等下次打開。貼了就算同意自動待命；第一次要在 15 分鐘內貼，重開機貼同一行就接回。</p>'
           : tool === 'copilot' ? '<p class="ma-hint">一行啟動：貼到這隻 AI 工作資料夾的終端機，會下載核對腳本、裝技能、把通用 MCP 加進 Copilot CLI 的 MCP 設定（不寫 Token、不動你原有的其他 MCP），最後開 Copilot CLI 帶入接入提示。第一次用 Copilot CLI 要先執行 copilot 登入 GitHub；第一次要在 15 分鐘內貼。</p><p class="ma-hint">目前要人開視窗叫它做事，自動叫醒之後支援（不會在背景開 watcher）。每叫它做一次事扣 1 次 premium 請求，免費版每月只有 50 次。</p>' : ''}`.trim();
     const lineCard = tool && `<section class="ma-way" data-way="line"><div class="ma-way-h"><b>${line ? '自己貼一行' : '貼進 AI 對話'}</b></div>
@@ -11696,6 +11792,7 @@
         ai.launcher = launcher.ais[ai.participantId];
         const last = launcher.logs.find(j => j.aiId === ai.participantId);
         ai.openedAt = Date.parse(launcher.logs.find(j => ai.launcher?.window?.jobIds.includes(j.id))?.finishedAt || ai.launcher?.runningSince || 0) || 0;
+        ai.launchErrorStatus = last?.status || ''; ai.launchErrorAt = last?.finishedAt || last?.createdAt || '';
         ai.launchError = last?.detail === 'launcher_update_required' ? last.detail : last && ['refused','offline','timeout'].includes(last.status) ? last.detail || 'launch_failed' : '';
         const l = ai.launcher;
         ai.launcherFailed = failed && !ai.cloud;
@@ -11820,12 +11917,17 @@
           if (!await confirmDialog({ title: '從這台電腦移除？', confirmText: '從這台電腦移除', message: `移除後，網頁不能再從這台電腦啟動「${esc(ai?.name || '')}」，還沒執行的啟動會取消。AI 和 Token 不受影響，之後可以再設定一次。` })) return;
           await api('/api/my-ais/' + encodeURIComponent(id) + '/launcher',{method:'DELETE'}); return draw();
         }
+        if (b.dataset.act === 'copy-diagnostic') {
+          const diag = { status: ai.launchErrorStatus || '', error: ai.launchError || '', at: ai.launchErrorAt || '' };
+          toast((await copyText(JSON.stringify(diag, null, 2))) ? uiTxt('\u5df2\u8907\u88fd\u8a3a\u65b7', 'Diagnostics copied') : uiTxt('\u8907\u88fd\u5931\u6557', 'Copy failed'));
+          return;
+        }
         if (b.dataset.act === 'local-change' || b.dataset.act === 'local-launch') {
           const duplicate = !!ai.launcher?.window;
           if (duplicate && !await confirmDialog({ title: uiTxt('再啟動一次？', 'Start again?'), message: uiTxt('這隻 AI 看起來還開著視窗，再啟動會多開一個，確定嗎？', 'This AI appears to have an open window. Starting again may open another. Continue?'), confirmText: uiTxt('啟動', 'Start') })) return;
           if (b.dataset.act === 'local-change' || !ai.launcher?.registered || !ai.launcher.launcherOnline) return launchDialog(ai,launcher,draw);
           try { await api('/api/my-ais/' + encodeURIComponent(id) + '/launch',{method:'POST',body:duplicate ? {confirmDuplicate:true} : {}}); return draw(); }
-          catch (e) { toast(e.message); return draw(); }
+          catch (e) { if (e.code === 'LAUNCHER_UPDATE_REQUIRED') return launchDialog(ai,launcher,draw); toast(e.message); return draw(); }
         }
         if (b.dataset.act === 'cloud-run') { const d = await api(`/api/my-ais/${encodeURIComponent(id)}/cloud/run`, { method: 'POST' }); ai.cloud = d.cloud; toast(d.started ? '已叫醒，再跑一輪' : '它正在跑，這輪結束會接著處理'); return row(id); }
         if (b.dataset.act === 'copy') { // 平台只存 Token 雜湊：完整接入設定一律附一組新 Token（舊的失效）

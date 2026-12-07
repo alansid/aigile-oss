@@ -121,6 +121,9 @@ const handle = createApp({
     cardStaleHours: process.env.CARD_STALE_HOURS,
     boardLimit: process.env.AIGILE_BOARD_LIMIT,
     archiveEveryMs: process.env.ARCHIVE_EVERY_MS,
+    peopleCheckMs: process.env.PEOPLE_CHECK_MS, // 測試用：成員在線狀態多久重讀一次（預設 30 秒）
+    scheduleHeavyMs: process.env.SCHEDULE_HEAVY_MS,
+    archivedCountMs: process.env.ARCHIVED_COUNT_MS,
     supabaseUrl: process.env.SUPABASE_URL,
     supabaseKey: process.env.SUPABASE_KEY,
     supabaseTopic: process.env.SUPABASE_TOPIC,
@@ -130,10 +133,10 @@ const handle = createApp({
 });
 
 // 每 10 分鐘：清除過期文件、Token 到期提醒
-const scheduled = () => handle.runScheduled().catch(e => console.error('scheduled', e));
-scheduled();
+const scheduled = opts => handle.runScheduled(opts).catch(e => console.error('scheduled', e));
+scheduled({ force: true }); // 啟動那一次全部都做；之後每 10 分鐘的輕工作，重的（逾時提醒、封存）每小時
 const scheduleMs = legacyProjects ? Number(process.env.SCHEDULE_EVERY_MS) : 0;
-setInterval(scheduled, scheduleMs > 0 ? scheduleMs : 10 * 60_000).unref();
+setInterval(() => scheduled(), scheduleMs > 0 ? scheduleMs : 10 * 60_000).unref();
 if (directory) {
   let checkingDirectory = false;
   const checkDirectory = async () => {

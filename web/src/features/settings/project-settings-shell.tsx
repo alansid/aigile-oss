@@ -275,7 +275,12 @@ export function ProjectSettingsShell({
         )}
         <div className="settings-panel">{renderSection()}</div>
         {editable && activeId === 'basics' && project && (
-          <DangerZone projectId={projectId} projectName={projectName} dirty={dirty} />
+          <DangerZone
+            projectId={projectId}
+            projectName={projectName}
+            dirty={dirty}
+            canClearChat={!!(project.visibility && project.canManage)}
+          />
         )}
       </div>
     </article>

@@ -10,17 +10,17 @@ import { useParticipants, useProjects } from '../../shared/api/queries';
 import type { Me } from '../../shared/api/types';
 import { L, t } from '../../shared/i18n';
 import type { MessagesCacheState } from '../../shared/live/types';
-import { Select } from '../../shared/ui/select';
 import { toast } from '../../shared/ui/toast';
 import { NewCardModal } from '../card';
 import { AiNowStrip } from './components/ai-now-strip';
 import { MsgComposer } from './components/msg-composer';
+import { MsgFilterButton, MsgFilterDrawer, type MsgTimeRange } from './components/msg-filter-bar';
 import './messages.css';
 import { useCardsCache } from '../../shared/cards';
 import { cardRefsIn, decidingMe } from '../../shared/todo';
 import { FlowLineRow, MsgItemRow, SlimMsgRow, ThinMsgRow } from './components/msg-item';
 import { useTeamStatus } from '../../shared/todo/queries';
-import { filterMessages, MSG_TAGS } from './logic';
+import { filterMessages } from './logic';
 import {
   buildMessageBlocks,
   displayMessageTag,
@@ -208,7 +208,14 @@ export function MessagesPage({
   }
   const [aiVisible, setAiVisible] = useState(() => localStorage.getItem('aigile-ai-now') !== '0');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [range, setRange] = useState({ time: '', dateFrom: '', dateTo: '' });
+  const [range, setRange] = useState<MsgTimeRange>({ time: '', dateFrom: '', dateTo: '' });
+  const hasTimeFilter = !!(range.time && (range.time !== 'custom' || range.dateFrom || range.dateTo));
+  const activeFilterCount = (member ? 1 : 0) + (tag ? 1 : 0) + (hasTimeFilter ? 1 : 0);
+  const clearFilters = () => {
+    setMember('');
+    setTag('');
+    setRange({ time: '', dateFrom: '', dateTo: '' });
+  };
   const visibleMsgs = useMemo(() => {
     if (context) return context;
     const myAiIds = (partQ.data ?? [])
@@ -480,15 +487,11 @@ export function MessagesPage({
     />
   );
   const filterButton = (
-    <button
-      type="button"
-      className="tb-filter-btn"
-      aria-expanded={filtersOpen}
-      aria-controls="msg-flt-drawer"
-      onClick={() => setFiltersOpen(open => !open)}
-    >
-      {L('篩選', 'Filter')} {filtersOpen ? '▴' : '▾'}
-    </button>
+    <MsgFilterButton
+      open={filtersOpen}
+      activeCount={activeFilterCount}
+      onToggle={() => setFiltersOpen(open => !open)}
+    />
   );
 
   return (
@@ -507,88 +510,27 @@ export function MessagesPage({
         {scopeTabs}
         {filterButton}
       </div>
-      <div id="msg-flt-drawer" className="flt-drawer" hidden={!filtersOpen}>
-        <Select
-          label={L('\u6210\u54e1\u7be9\u9078', 'Filter by member')}
-          value={member}
-          options={[{ value: '', label: L('\u6240\u6709\u6210\u54e1', 'All members') }, ...memberOptions]}
-          member
-          testId="message-member-filter"
-          onChange={setMember}
-        />
-
-        <Select
-          label={L('類型篩選', 'Filter by tag')}
-          value={tag}
-          options={MSG_TAGS.map(([k]) => ({
-            value: k,
-            label: k ? `[${k}]` : L('全部類型', 'All tags'),
-            keep: true,
-          }))}
-          onChange={setTag}
-        />
-
-        <Select
-          label={L('時間', 'Time')}
-          value={range.time}
-          options={[
-            { value: '', label: L('時間：全部', 'All time'), keep: true },
-            { value: 'today', label: L('今天', 'Today'), keep: true },
-            { value: '3d', label: L('最近 3 天', 'Last 3 days'), keep: true },
-            { value: '7d', label: L('最近 7 天', 'Last 7 days'), keep: true },
-            { value: 'custom', label: L('自訂日期', 'Custom range'), keep: true },
-          ]}
-          onChange={time => setRange(r => ({ ...r, time }))}
-        />
-        {range.time === 'custom' && (
-          <>
-            <input
-              type="date"
-              data-flt-m-from
-              aria-label={L('開始日期', 'Start date')}
-              value={range.dateFrom}
-              onChange={e => setRange(r => ({ ...r, dateFrom: e.target.value }))}
-            />
-            <input
-              type="date"
-              data-flt-m-to
-              aria-label={L('結束日期', 'End date')}
-              value={range.dateTo}
-              onChange={e => setRange(r => ({ ...r, dateTo: e.target.value }))}
-            />
-          </>
-        )}
-
-        <div className="seg-scope flt-seg" role="group" aria-label={L('顯示', 'View')}>
-          <button
-            type="button"
-            data-msg-view="slim"
-            aria-pressed={slim}
-            onClick={() => changeViewMode('slim')}
-          >
-            {L('精簡', 'Compact')}
-          </button>
-          <button
-            type="button"
-            data-msg-view="full"
-            aria-pressed={!slim}
-            onClick={() => changeViewMode('full')}
-          >
-            {L('完整', 'Full')}
-          </button>
-        </div>
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={aiVisible}
-            onChange={e => {
-              setAiVisible(e.target.checked);
-              localStorage.setItem('aigile-ai-now', e.target.checked ? '1' : '0');
-            }}
-          />{' '}
-          {L('AI 現況', 'AI activity')}
-        </label>
-      </div>
+      <MsgFilterDrawer
+        open={filtersOpen}
+        member={member}
+        memberOptions={memberOptions}
+        onMemberChange={setMember}
+        tag={tag}
+        onTagChange={setTag}
+        range={range}
+        hasTimeFilter={hasTimeFilter}
+        onRangeChange={setRange}
+        slim={slim}
+        onViewModeChange={changeViewMode}
+        aiVisible={aiVisible}
+        onAiVisibleChange={checked => {
+          setAiVisible(checked);
+          localStorage.setItem('aigile-ai-now', checked ? '1' : '0');
+        }}
+        activeFilterCount={activeFilterCount}
+        onClearFilters={clearFilters}
+        onClose={() => setFiltersOpen(false)}
+      />
 
       <AiNowStrip view={view} on={aiVisible} />
 

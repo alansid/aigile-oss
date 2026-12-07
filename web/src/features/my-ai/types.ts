@@ -10,6 +10,17 @@ export interface LauncherWindow {
   /** 同一隻 AI 開了好幾個視窗時，各自在哪 */
   windows?: { launcherName?: string; folder?: string }[];
 }
+export interface PendingJob {
+  id: string;
+  launcherId?: string;
+  folder?: string;
+  tool?: string;
+  status?: string;
+  /** awaiting_local_confirmation＝等電腦本人按允許；其他是白名單代號 */
+  detail?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
 export interface AiLauncher {
   registered?: boolean;
   launcherId?: string;
@@ -18,7 +29,9 @@ export interface AiLauncher {
   folder?: string;
   tool?: string;
   runningSince?: string;
-  pendingJob?: unknown;
+  pendingJob?: PendingJob;
+  /** 啟動器自動更新失敗（725）：有值就提示更新 */
+  upgradeFailure?: { error?: string; at?: string; current?: string; required?: string } | null;
   running?: boolean;
   window?: LauncherWindow;
   computerRemoved?: boolean;
@@ -72,6 +85,9 @@ export interface MyAi {
   launcherLoading?: boolean;
   launcherFailed?: boolean;
   launchError?: string;
+  /** 最近一次失敗的狀態與時間，複製診斷用 */
+  launchErrorStatus?: string;
+  launchErrorAt?: string;
   openedAt: number;
   removalPending?: boolean;
   otherComputers?: number;
@@ -132,6 +148,9 @@ export interface LaunchJob {
   finishedAt?: string;
   createdAt?: string;
   launcherName?: string;
+  launcherId?: string;
+  connected?: boolean;
+  windowClosed?: boolean;
 }
 export interface LauncherInfo {
   ais: Record<string, AiLauncher & { runningSince?: string; window?: LauncherWindow }>;
@@ -143,6 +162,9 @@ export interface Computer {
   name: string;
   platform: string;
   online?: boolean;
+  /** 含 local-consent-v1 才能在網頁選新資料夾、新增綁定 */
+  capabilities?: string[];
+  upgradeFailure?: { error?: string; current?: string; required?: string } | null;
   lastSeenAt?: string | null;
   ais?: {
     aiId: string;

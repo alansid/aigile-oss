@@ -1,3 +1,4 @@
+import { isAdminOf } from '../shared/permissions/members';
 import { useEffect, useMemo, useState } from 'react';
 import { insertMentionInComposer } from '../shared/mention-insert';
 import { useQuery } from '@tanstack/react-query';
@@ -90,6 +91,7 @@ function readHashCardId(): string | null {
 function AuthenticatedApp({ me }: { me: Me }) {
   const navigate = useNavigate();
   const projData = useProjects().data;
+  const amAdmin = isAdminOf(projData, me.participantId);
   const projects = useMemo(() => projData?.items ?? [], [projData?.items]);
   const [hashCardId, setHashCardId] = useState<string | null>(readHashCardId);
   const [recoveryProj, setRecoveryProj] = useState<string | null>(null);
@@ -108,7 +110,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
       if (!ch) return;
       const tourCtx: TourContext = {
         myProjects: me.projects ?? [],
-        isAdmin: projData?.adminId === me.participantId,
+        isAdmin: amAdmin,
         leadersOf: (pj: string) => projData?.leaders?.[pj] ?? [],
         meId: me.participantId,
         currentRoute: () => parseRoute(location.pathname, projects, me.projects ?? []),
@@ -134,7 +136,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
     };
     window.addEventListener('aigile:start-tour', onTour);
     return () => window.removeEventListener('aigile:start-tour', onTour);
-  }, [me.projects, me.participantId, projData?.adminId, projData?.leaders, projects, navigate]);
+  }, [me.projects, me.participantId, amAdmin, projData?.leaders, projects, navigate]);
 
   function openCard(cardId: string | null, step?: string | null) {
     setHashCardId(cardId);
@@ -227,7 +229,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
           if (route.page === 'help') {
             const tourCtx: TourContext = {
               myProjects: me.projects ?? [],
-              isAdmin: projData?.adminId === me.participantId,
+              isAdmin: amAdmin,
               leadersOf: (pj: string) => projData?.leaders?.[pj] ?? [],
               meId: me.participantId,
               currentRoute: () => parseRoute(location.pathname, projects, me.projects ?? []),

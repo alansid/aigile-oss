@@ -1,4 +1,5 @@
 // 首頁「專案」分頁：搜尋、篩選、專案卡、加入與建立
+import { adminIdsOf } from '../../../shared/permissions/members';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
 import type { Me } from '../../../shared/api/types';
 import { L } from '../../../shared/i18n';
@@ -149,9 +150,9 @@ function Filters({ current }: { current: HubView['filter'] }) {
 function Tile({ project: p, todo, actions }: { project: HubProject; todo: Todo; actions: BoardActions }) {
   const star = useStarProject();
   const people = useParticipants().data ?? [];
-  const adminId = useProjects().data?.adminId;
+  const adminIds = adminIdsOf(useProjects().data);
   const messages = useLatestMessages();
-  const members = people.filter(m => m.status !== 'disabled' && memberIn(m, p.id, adminId));
+  const members = people.filter(m => m.status !== 'disabled' && memberIn(m, p.id, adminIds));
   const activity = messages.data?.filter(m => (m.project || null) === p.id).at(-1);
   const count = todo.counts[p.id];
   const waiting = messages.isLoading ? <i className="skel-line" aria-hidden="true" /> : '—';

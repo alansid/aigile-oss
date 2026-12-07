@@ -89,7 +89,7 @@ export function RoCell(
   const can =
     perm.canEdit(pj) &&
     !isNew &&
-    p.participantId !== perm.env.adminId &&
+    !perm.env.adminIds.includes(p.participantId) &&
     !perm.env.leaders[pj]?.includes(p.participantId);
   if (!can) return ro ? tag() : null;
   return (
@@ -120,7 +120,7 @@ export function LeadCell({ perm, person: p, project: pj, onStar }: CellProps & {
   const lead = perm.cur(p).leaders.has(pj);
   const changed = lead !== perm.base(p).leaders.has(pj);
   if (p.memberType !== 'human') return <Dash />;
-  if (p.participantId === perm.env.adminId)
+  if (perm.env.adminIds.includes(p.participantId))
     return <Dash title={L('管理員本來就能管所有專案', 'The admin already manages every project')} />;
   const name = perm.env.projName(pj);
   if (perm.env.isAdmin && !perm.cross(p))
@@ -173,7 +173,7 @@ function Lock({ why }: { why: string }) {
 
 export function ActCell(props: CellProps & { crossWhere: string; onRemove: () => void }) {
   const { perm, person: p, project: pj, crossWhere, onRemove } = props;
-  if (p.participantId === perm.env.adminId)
+  if (perm.env.adminIds.includes(p.participantId))
     return <Lock why={L('管理員自動在所有專案', 'The admin is in every project')} />;
   if (perm.cross(p))
     return (

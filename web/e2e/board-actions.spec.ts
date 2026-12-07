@@ -64,6 +64,98 @@ test('拖曳：改狀態、拖到已完成＝驗收通過、拖到卡住會打�
   await expect(page.locator('#card-drawer')).toContainText('拖到卡住');
 });
 
+async function createFlowCard(server: Server, s: Setup) {
+  const project = encodeURIComponent(PROJECT);
+  await call(server, s.token, `/api/projects/${project}/flow-v2`, 'PUT', { on: true });
+  const workflow = await call(server, s.token, `/api/projects/${project}/workflow`);
+  await call(server, s.token, `/api/projects/${project}/workflow`, 'PUT', {
+    mode: 'configured',
+    baseRevision: workflow.revision,
+    repositories: [],
+    flows: [
+      {
+        id: 'f1',
+        name: 'flow',
+        cardTypes: [],
+        isDefault: true,
+        emergency: false,
+        steps: [
+          {
+            id: 's1',
+            name: '開發',
+            scope: 'card',
+            completion: 'manual',
+            dependsOn: [],
+            skipWhen: 'never',
+            when: 'always',
+            conditions: { before: [], pass: [] },
+            approval: { required: false, count: 1, allowAuthor: false, eligibleIds: [] },
+            version: 2,
+            action: 'custom',
+            assignee: { kind: 'person', id: s.aiId },
+          },
+        ],
+      },
+    ],
+  });
+  return createCard(server, s, '流程控制卡');
+}
+
+test('流程卡不能跨狀態時明確提示，且不發出改狀態請求', async ({ page, server }, testInfo) => {
+  const s = await setup(server);
+  const id = await createFlowCard(server, s);
+  await showBoard(page, server);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const card = tile(page, id);
+  await expect(card).toHaveAttribute('draggable', 'false');
+  await card.hover();
+  await page.screenshot({ path: testInfo.outputPath('flow-card.png') });
+  await expect(card.locator('[role="tooltip"]')).toContainText('流程控制狀態');
+  await expect(card.locator('[role="tooltip"]')).toBeVisible();
+});
+
+test('流程卡英文提示', async ({ page, server }) => {
+  const s = await setup(server);
+  const id = await createFlowCard(server, s);
+  await showBoard(page, server, 'en');
+  const card = tile(page, id);
+  await card.hover();
+  await expect(card.locator('[role="tooltip"]')).toContainText('controlled by its workflow');
+});
+
+test('流程卡可在同類別自訂欄移動，跨狀態放下時提示且不送寫入', async ({ page, server }) => {
+  const s = await setup(server);
+  const id = await createFlowCard(server, s);
+  const before = await get(server, s, id);
+  for (const [i, name] of ['流程欄甲', '流程欄乙'].entries())
+    sql(
+      server,
+      'INSERT INTO project_statuses (project, name, category, position, color) VALUES (?, ?, ?, ?, ?)',
+      PROJECT,
+      name,
+      before.status,
+      20 + i,
+      '#2563eb',
+    );
+  await showBoard(page, server);
+  await page.setViewportSize({ width: 2200, height: 900 });
+  const card = tile(page, id);
+  await expect(card).toHaveAttribute('draggable', 'true');
+  let patches = 0;
+  page.on('request', req => {
+    if (req.method() === 'PATCH' && req.url().includes(`/api/cards/${id}`)) patches++;
+  });
+  const other = before.status === '進行中' ? '受阻' : '進行中';
+  await card.dragTo(column(page, other));
+  await expect(page.getByTestId('toast').or(page.locator('#toast'))).toContainText('流程控制狀態');
+  expect(patches).toBe(0);
+  expect((await get(server, s, id)).status).toBe(before.status);
+  const target = page.locator('.bcol[aria-label="流程欄乙"]');
+  await card.dragTo(target);
+  await expect(target.locator(`[data-card="${id}"]`)).toBeVisible();
+  expect((await get(server, s, id)).statusName).toBe('流程欄乙');
+});
+
 test('「等確認」欄：驗收通過一張、勾選一起驗收；自己做完的要別人驗', async ({ page, server }) => {
   const s = await setup(server);
   const ids = [];

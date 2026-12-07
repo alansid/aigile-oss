@@ -9,6 +9,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { handleScripts, scriptHeaders, scriptMain, stopScripts } from './scripts.js';
+import { runLocalDialog, dialogLanguage } from './local-dialog.js';
+import { ensureLocalBinding } from './local-binding.js';
 import { newerVersion, requestUpgrade } from './upgrade.js';
 
 export const ALLOWED_TOOLS = ['claude', 'codex', 'antigravity'];
@@ -229,7 +231,7 @@ export function bundledDir(base, root = runtimeRoot) {
   return path.join(root, site?.base && site.base === String(base || '').replace(/\/+$/, '') ? 'site' : 'oss');
 }
 
-export async function executeLaunchJob(job, { home = launcherHome(), base = '', token = '', spawnTerminal = defaultSpawnTerminal, fetchFn = fetch } = {}) {
+export async function executeLaunchJob(job, { home = launcherHome(), base = '', token = '', spawnTerminal = defaultSpawnTerminal, fetchFn = fetch, localDialog = runLocalDialog } = {}) {
   const ack = async (status, detail = '') => {
     appendLocalLog({ jobId: job?.id, aiId: job?.aiId, agent: job?.agent, folder: job?.folder, tool: job?.tool, status, detail }, home);
     if (base && token && job?.id) {
@@ -271,6 +273,32 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
         if (alive) return ack('refused', 'window_still_open');
       }
     }
+    const approvalUrl = `${base.replace(/\/+$/, '')}/api/launcher/jobs/${job.id}/approval/`;
+    const approval = async step => {
+      const response = await fetchFn(approvalUrl + step, {method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},body:JSON.stringify({generation:local.generation || 'legacy'})}).catch(() => null);
+      return !!response?.ok;
+    };
+    const grant = await ensureLocalBinding({home,base,aiId:job.aiId,aiName:job.aiName,agent:entry.agent,folder:entry.folder,tool:entry.tool,generation:local.generation || 'legacy',
+      confirm:async (kind,prompt) => await approval('claim') ? localDialog(kind,prompt) : {ok:false,reason:'request_expired'},
+      stillValid:() => approval('accept'),
+    });
+    if (grant.ok && grant.existing && (!await approval('claim') || !await approval('accept'))) return ack('refused', 'request_expired');
+    if (!grant.ok) {
+      const reason = ({denied:'consent_denied',timeout:'confirmation_timeout',no_graphical_session:'dialog_unavailable',dialog_unavailable:'dialog_unavailable',request_expired:'request_expired',folder_changed:'folder_changed',folder_missing:'folder missing'})[grant.reason] || 'consent_denied';
+      return ack('refused', reason);
+    }
+    // A window or folder can change while a person is deciding.
+    try { if (!pathEqual(fs.realpathSync(entry.folder), local.folder) || !fs.statSync(entry.folder).isDirectory()) return ack('refused', 'folder_changed'); }
+    catch { return ack('refused', 'folder_changed'); }
+    if (entry.tool === 'codex' || entry.tool === 'antigravity') {
+      let pid = 0;
+      try { pid = Number(fs.readFileSync(path.join(entry.folder, '.aigile', entry.agent, 'foreground.lock'), 'utf8').trim()); } catch {}
+      if (Number.isSafeInteger(pid) && pid > 0) {
+        let alive = false;
+        try { process.kill(pid, 0); alive = true; } catch (error) { alive = error.code === 'EPERM'; }
+        if (alive) return ack('refused', 'window_still_open');
+      }
+    }
     spec.args = [bundledStarter, '--agent', entry.agent, '--base', base, '--tool', entry.tool, '--launcher-job', job.id];
     if (job.transport === 'rest') spec.args.push('--no-mcp');
     spec.env.AIGILE_LAUNCHER_HOME = home;
@@ -285,7 +313,7 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
   }
 }
 
-export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTerminal = defaultSpawnTerminal } = {}) {
+export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTerminal = defaultSpawnTerminal, localDialog = runLocalDialog } = {}) {
   const cfg = readConfig(home);
   if (!cfg?.base || !cfg?.token) throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
   const receipts = path.join(home,'closed-sessions');
@@ -316,7 +344,7 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
     }
   }
   const r = await fetchFn(`${cfg.base.replace(/\/+$/, '')}/api/launcher/poll`, {
-    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', ...scriptHeaders(home), ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
+    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', ...scriptHeaders(home), 'X-Aigile-Local-Consent': '1', ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
     signal: AbortSignal.timeout(15_000),
   });
   if (r.status === 401) throw new Error('LAUNCHER_DISABLED: 啟動器已停用，請重新配對');
@@ -333,8 +361,30 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
     }).catch(() => null);
     if (!ack?.ok) console.warn('資料夾同步確認失敗，下次輪詢重試。');
   }
+  const request = data.folderRequest;
+  if (request?.status === 'pending' && /^lfr_[a-z0-9_-]+$/i.test(request.id) && request.expiresAt > Date.now()) {
+    const url = cfg.base + '/api/launcher/folder-request/' + request.id;
+    const headers = { Authorization:'Bearer ' + cfg.token, 'Content-Type':'application/json' };
+    const claim = await fetchFn(url + '/claim', {method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(10000)}).catch(() => null);
+    if (claim?.ok) {
+      const dialog = await localDialog('folder', dialogLanguage() === 'en' ? 'Choose a folder for Aigile' : '\u9078\u64c7\u8981\u8b93 Aigile \u4f7f\u7528\u7684\u8cc7\u6599\u593e', {timeoutMs:Math.max(1,request.expiresAt-Date.now())});
+      let status = dialog?.reason === 'timeout' ? 'timeout' : dialog?.reason === 'denied' ? 'denied' : 'unavailable', folder;
+      if (dialog?.ok && typeof dialog.folder === 'string' && path.isAbsolute(dialog.folder)) {
+        try {
+          folder = fs.realpathSync(dialog.folder);
+          if (!fs.statSync(folder).isDirectory()) throw new Error('not directory');
+          const reg = await fetchFn(cfg.base + '/api/launcher/folders', {method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(10000),body:JSON.stringify({folder,folderControl:folderControlVersion(folder,cfg.base,home)})});
+          if (!reg.ok) throw new Error('registration failed');
+          const registration = await reg.json(), digest = createHash('sha256').update(normPath(folder)).digest('hex');
+          writePrivateJson(path.join(home,'folders',digest+'.json'), {folder,generation:registration.generation || 'legacy'});
+          status = 'done';
+        } catch { status = 'unavailable'; }
+      }
+      await fetchFn(url + '/result', {method:'POST',headers,redirect:'error',signal:AbortSignal.timeout(10000),body:JSON.stringify({status,...(status === 'done' ? {folder} : {})})}).catch(() => null);
+    }
+  }
   for (const job of data.jobs || []) {
-    results.push(await executeLaunchJob(job, { home, base: cfg.base, token: cfg.token, spawnTerminal, fetchFn }));
+    results.push(await executeLaunchJob(job, { home, base: cfg.base, token: cfg.token, spawnTerminal, fetchFn, localDialog }));
   }
   const script = await handleScripts(data, { home, cfg, fetchFn, log: entry => appendLocalLog(entry, home) }).catch(() => null);
   return { ...data, results, script };

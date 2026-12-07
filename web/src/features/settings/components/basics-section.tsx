@@ -7,6 +7,7 @@ import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
+import './basics-section.css';
 
 export interface ProjectBasicsInfo {
   id: string;
@@ -526,7 +527,7 @@ export function SettingsBasicsSection({
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!dirty || !name.trim()) return;
     setSaving(true);
     try {
       await api(`/api/projects/${encodeURIComponent(project.id)}`, {
@@ -542,123 +543,202 @@ export function SettingsBasicsSection({
     }
   }
 
-  async function clearChat() {
-    const base = `/api/projects/${encodeURIComponent(project.id)}/messages`;
-    try {
-      const d = await api<{ count?: number; retainDays?: number }>(base + '/clear-preview');
-      const ok = await confirmDialog({
-        title: L('清空群聊？', 'Clear project chat?'),
-        message: L(
-          `會清空這個專案的 ${d.count ?? 0} 則群聊訊息（在復原期內可還原）。`,
-          `This will clear ${d.count ?? 0} messages in this project (recoverable during the retention period).`,
-        ),
-        confirmText: L('清空群聊', 'Clear project chat'),
-        danger: true,
-      });
-      if (!ok) return;
-      await api(base + '/clear', { method: 'POST', body: {} });
-      await qc.invalidateQueries({ queryKey: keys.messages() });
-      toast(L('已清空群聊', 'Project chat cleared'));
-    } catch (err) {
-      toast((err as Error).message);
-    }
-  }
+  const visText =
+    project.visibility === 'open'
+      ? L('開放', 'Open')
+      : project.visibility === 'review'
+        ? L('審核', 'Review')
+        : L('私人', 'Private');
 
   return (
-    <div>
-      {!editable ? (
-        <>
-          <div className="settings-detail">
-            <b>{L('名稱', 'Name')}</b>
-            <span>{project.name}</span>
-          </div>
-          <div className="settings-detail">
-            <b>{L('API 代號', 'API code')}</b>
-            <span>{project.id}</span>
-          </div>
-          <div className="settings-detail">
-            <b>{L('說明', 'Description')}</b>
-            <span>{project.description || '—'}</span>
-          </div>
-        </>
-      ) : (
-        <form className="stack" onSubmit={e => void save(e)}>
-          <label>
-            {L('名稱', 'Name')}
-            <input name="name" maxLength={30} required value={name} onChange={e => setName(e.target.value)} />
-          </label>
-          <div className="settings-detail">
-            <b>{L('API 代號', 'API code')}</b>
-            <span>{project.id}</span>
-          </div>
-          <label>
-            {L('說明', 'Description')}
-            <textarea
-              name="description"
-              maxLength={40}
-              rows={2}
-              value={description}
-              onChange={e => setDescription(e.target.value)}
-            />
-          </label>
-          {dirty && (
-            <div id="project-settings-save">
-              <span data-unsaved-count="">
-                {L(`有 ${changes} 處沒儲存`, `${changes} unsaved change${changes === 1 ? '' : 's'}`)}
-              </span>
-              <button type="submit" className="btn primary" data-settings-save="" disabled={saving}>
-                {saving ? t('儲存中…') : t('儲存')}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                data-settings-cancel=""
-                disabled={saving}
-                onClick={() => {
-                  setName(project.name);
-                  setDescription(project.description || '');
-                }}
-              >
-                {t('取消')}
-              </button>
+    <div className="settings-basics-cards" data-testid="settings-basics-sections">
+      <section className="settings-card" data-testid="settings-section-basics">
+        <div className="settings-card-head">
+          <h3>{L('基本資料', 'Basics')}</h3>
+          <p>
+            {L(
+              '專案的名稱和說明。API 代號是固定的，不能改。',
+              "The project's name and description. The API code is fixed and cannot be changed.",
+            )}
+          </p>
+        </div>
+        {!editable ? (
+          <div className="stack">
+            <div className="settings-detail">
+              <b>{L('名稱', 'Name')}</b>
+              <span>{project.name}</span>
             </div>
-          )}
-        </form>
-      )}
+            <div className="settings-detail">
+              <b>{L('API 代號', 'API code')}</b>
+              <span>{project.id}</span>
+            </div>
+            <div className="settings-detail">
+              <b>{L('說明', 'Description')}</b>
+              <span>{project.description || '—'}</span>
+            </div>
+          </div>
+        ) : (
+          <form className="stack" onSubmit={e => void save(e)}>
+            <label>
+              <span className="settings-field-head">
+                <span>{L('名稱', 'Name')}</span>
+                <span className="settings-field-hint">{L('最多 30 字', 'Up to 30 chars')}</span>
+              </span>
+              <input
+                name="name"
+                maxLength={30}
+                required
+                placeholder={L('專案名稱', 'Project name')}
+                value={name}
+                onChange={e => setName(e.target.value)}
+              />
+            </label>
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="settings-field-head">
+                <span style={{ fontWeight: 600, fontSize: 13.5 }}>{L('API 代號', 'API code')}</span>
+                <span className="settings-field-hint">{L('不能改', 'Read-only')}</span>
+              </span>
+              <div className="settings-ro-field" data-settings-api-code="">
+                {project.id}
+              </div>
+            </div>
+            <label>
+              <span className="settings-field-head">
+                <span>{L('說明', 'Description')}</span>
+                <span className="settings-field-hint">{L('最多 40 字', 'Up to 40 chars')}</span>
+              </span>
+              <textarea
+                name="description"
+                maxLength={40}
+                rows={2}
+                placeholder={L('這個專案做什麼', 'What this project is for')}
+                value={description}
+                onChange={e => setDescription(e.target.value)}
+              />
+            </label>
+            <div className="settings-save-row" data-settings-save-row="">
+              {dirty ? (
+                <span className="settings-save-status dirty" data-unsaved-count="">
+                  {L(`有 ${changes} 處沒儲存`, `${changes} unsaved change${changes === 1 ? '' : 's'}`)}
+                </span>
+              ) : (
+                <span className="settings-save-status" data-unsaved-empty="">
+                  {L('沒有未儲存的變更', 'No unsaved changes')}
+                </span>
+              )}
+              <div className="settings-save-actions">
+                <button
+                  type="button"
+                  className="btn"
+                  data-settings-cancel=""
+                  disabled={!dirty || saving}
+                  onClick={() => {
+                    setName(project.name);
+                    setDescription(project.description || '');
+                  }}
+                >
+                  {t('取消')}
+                </button>
+                <button
+                  type="submit"
+                  className="btn primary"
+                  data-settings-save=""
+                  disabled={!dirty || saving}
+                >
+                  {saving ? t('儲存中…') : t('儲存')}
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </section>
+
       {project.visibility && (
-        <div className="row wrap">
-          <button type="button" className="btn" data-project-access onClick={() => setShowAccess(true)}>
-            {L('專案成員與可見度', 'Project members and visibility')}
-          </button>
-          <button type="button" className="btn" data-project-columns onClick={() => setShowColumns(true)}>
-            {L('看板欄位', 'Board columns')}
-          </button>
-        </div>
+        <section className="settings-card" data-testid="settings-section-visibility">
+          <div className="settings-card-head">
+            <h3>{L('成員與可見度', 'Members and visibility')}</h3>
+            <p>
+              {L(
+                '誰能進這個專案、各自是什麼角色，以及專案對誰開放。',
+                'Who can enter this project, their roles, and who can see the project.',
+              )}
+            </p>
+          </div>
+          <div className="settings-action-row">
+            <span className="settings-action-copy">
+              {L(`目前可見度：${visText}`, `Current visibility: ${visText}`)}
+            </span>
+            <button type="button" className="btn" data-project-access="" onClick={() => setShowAccess(true)}>
+              {editable
+                ? L('管理成員與可見度', 'Manage members and visibility')
+                : L('查看成員與可見度', 'View members and visibility')}
+            </button>
+          </div>
+        </section>
       )}
-      {project.visibility && project.canManage && (
-        <div className="row wrap settings-btn-group" role="group" aria-label={L('群聊', 'Project chat')}>
-          {project.canManage && (
-            <>
-              <button
-                type="button"
-                className="btn danger-outline"
-                data-clear-project-chat
-                onClick={() => void clearChat()}
-              >
-                {L('清空群聊', 'Clear project chat')}
-              </button>
-              <button
-                type="button"
-                className="btn"
-                data-restore-cleared-chat
-                onClick={() => onOpenRecovery?.(project.id)}
-              >
-                {L('復原已清空的群聊', 'Restore cleared conversations')}
-              </button>
-            </>
-          )}
-        </div>
+
+      {project.visibility && (
+        <section className="settings-card" data-testid="settings-section-columns">
+          <div className="settings-card-head">
+            <h3>{L('看板欄位', 'Board columns')}</h3>
+            <p>{L('看板上有哪幾欄、順序和顏色。', 'Which columns the board has, their order and color.')}</p>
+          </div>
+          <div className="settings-action-row">
+            <span className="settings-action-copy">
+              {editable
+                ? L('可新增、改名、排序、刪除欄位', 'Add, rename, reorder or delete columns')
+                : L('查看看板上的欄位與順序', 'View board columns and order')}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              data-project-columns=""
+              onClick={() => setShowColumns(true)}
+            >
+              {editable ? L('編輯看板欄位', 'Edit board columns') : L('查看看板欄位', 'View board columns')}
+            </button>
+          </div>
+        </section>
       )}
+
+      {editable && project.visibility && project.canManage && (
+        <section
+          className="settings-card"
+          data-testid="settings-section-chat"
+          role="group"
+          aria-label={L('群聊', 'Project chat')}
+        >
+          <div className="settings-card-head">
+            <h3>{L('群聊', 'Project chat')}</h3>
+            <p>
+              {L(
+                '專案群聊的紀錄。清空後在復原期內可以還原。',
+                "The project's chat history. Cleared chat can be restored during the retention period.",
+              )}
+            </p>
+          </div>
+          <div className="settings-action-row">
+            <div className="settings-action-copy">
+              <b>{L('找回之前清空的訊息', 'Bring back messages cleared earlier')}</b>
+              <small className="muted">
+                {L(
+                  '要清空群聊，請到最下面的「危險操作」。',
+                  'To clear the chat, go to "Danger zone" at the bottom.',
+                )}
+              </small>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              data-restore-cleared-chat=""
+              onClick={() => onOpenRecovery?.(project.id)}
+            >
+              {L('復原已清空的群聊', 'Restore cleared conversations')}
+            </button>
+          </div>
+        </section>
+      )}
+
       {showAccess && <ProjectAccessModal project={project} onClose={() => setShowAccess(false)} />}
       {showColumns && <ProjectColumnsModal projectId={project.id} onClose={() => setShowColumns(false)} />}
     </div>

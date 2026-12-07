@@ -1,60 +1,22 @@
-import { FlowReportFiles } from './flow-report-files';
+import './card-flow-section.css';
 // 卡片抽屜內的流程進度條、步驟條件、決策點、暫停／跳轉／結案／改大小介入操作
 import { useState, type FormEvent } from 'react';
 import { ApiError } from '../../../shared/api/api';
 import { useParticipants } from '../../../shared/api/queries';
 import { NOTE_TYPE } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
+import { Menu, MenuItem, MenuSeparator } from '../../../shared/ui/menu';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
-import { groupFlowColumns, shortSha } from '../logic';
+import { stepApprovalMeta } from '../flow-step-meta';
+import { groupFlowColumns } from '../logic';
 import { useCardAction, useProjectWorkflow } from '../queries';
 import type { CardDetail, FlowStep } from '../types';
-import { CardFlowQa, pendingAction } from './card-flow-qa';
-import { FlowCondActions, condStateText, condTypeText } from './flow-cond-actions';
+import { FlowStepBox, type ReportTarget } from './flow-step-box';
 import { FlowAssignModal, FlowReviseModal, FlowStepAskModal, FlowStepReportModal } from './card-flow-modals';
 
 type FlowModalMode = 'pause' | 'close' | 'jump' | 'switch' | 'size' | null;
-
-function nameOf(v: FlowStep['doer'] | FlowStep['assignee']): string {
-  if (!v) return '';
-  if (typeof v === 'string') return v;
-  if ('names' in v && v.names?.length) return v.names.join('、');
-  return ('name' in v && v.name) || ('role' in v && v.role) || '';
-}
-
-// 這一步現在輪到誰、狀態叫什麼（不露出 passed／waiting 這類原始字）
-function stepTurn(step: FlowStep, meId: string): { mine: boolean; badge: string; who: string } {
-  const conds = step.conditions ?? [];
-  const approve = conds.some(
-    c => ['approve', 'approval', 'protect'].includes(c.type) && (c.canDecide || c.canReportSha),
-  );
-  const give = conds.some(c => c.canReport || c.canReportSha);
-  const judge = conds.some(c => c.canJudge);
-  const choose = !!step.decision?.open && !!step.decision.canChoose;
-  const reviewing = !!step.review?.reviewers?.some(r => r.participantId === meId && !r.result);
-  const mine = approve || give || judge || choose || reviewing || !!step.canMark;
-  const who =
-    (step.decision?.open &&
-      step.decision.who
-        ?.map(p => p.name)
-        .filter(Boolean)
-        .join('、')) ||
-    nameOf(step.doer) ||
-    nameOf(step.assignee) ||
-    step.assignees?.map(nameOf).join('、') ||
-    '';
-  let badge: string;
-  if (step.decision?.open) badge = choose ? L('等你選', 'Your choice') : L('等人選', 'Waiting for a choice');
-  else if (approve) badge = L('等你同意', 'Needs your approval');
-  else if (reviewing || judge) badge = L('等你判定', 'Needs your call');
-  else if (give) badge = L('輪到你交東西', 'Your turn to hand in');
-  else if (mine) badge = L('輪到你', 'Your turn');
-  else if (step.status === 'review') badge = L('審查中', 'In review');
-  else badge = who ? L(`等 ${who}`, `Waiting for ${who}`) : L('等別人', 'Waiting for others');
-  return { mine, badge, who };
-}
 
 export function CardFlowSection({
   card,
@@ -75,13 +37,7 @@ export function CardFlowSection({
   const [reviseOpen, setReviseOpen] = useState(false);
   const [askStep, setAskStep] = useState<{ id: string; name: string } | null>(null);
   const [assignStep, setAssignStep] = useState<{ id: string; name: string } | null>(null);
-  const [reportTarget, setReportTarget] = useState<{
-    stepId: string;
-    conditionId: string;
-    key: string;
-    itemType?: string;
-    label: string;
-  } | null>(null);
+  const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
   const [reason, setReason] = useState('');
   const [showNotRun, setShowNotRun] = useState(false);
   const [closeError, setCloseError] = useState('');
@@ -225,6 +181,11 @@ export function CardFlowSection({
   );
 
   const activeSteps = allSteps.filter(s => ['ready', 'review', 'stuck'].includes(s.status));
+  const hasActiveCardStep = activeSteps.some(s => s.scope !== 'batch');
+  const lastApprovedDone = !hasActiveCardStep
+    ? [...cardSteps].reverse().find(s => s.status === 'done' && !!stepApprovalMeta(s).approvedRecord)
+    : undefined;
+  const visibleSteps = lastApprovedDone ? [...activeSteps, lastApprovedDone] : activeSteps;
 
   return (
     <div className="flow-section-wrap" data-testid="card-flow-section">
@@ -320,32 +281,61 @@ export function CardFlowSection({
           )}
           {w.flowV2?.canIntervene && (
             <div className="flow-menu-wrap row">
-              <button type="button" className="btn small" onClick={() => setModal('switch')}>
-                {L('換流程', 'Switch')}
-              </button>
-              {!closedCard && !paused && (
-                <button type="button" className="btn small" onClick={() => setModal('pause')}>
-                  {L('暫停', 'Pause')}
-                </button>
-              )}
-              <button type="button" className="btn small" onClick={() => setModal('jump')}>
-                {L('跳步', 'Jump')}
-              </button>
-              <button type="button" className="btn small" onClick={() => setReviseOpen(true)}>
-                {L('改需求', 'Revise')}
-              </button>
-              {!closedCard && (
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => {
-                    setCloseError('');
-                    setModal('close');
-                  }}
-                >
-                  {L('結案', 'Close')}
-                </button>
-              )}
+              <Menu
+                label={L('更多流程操作', 'More workflow actions')}
+                className="av-menu flow-more-menu"
+                trigger={
+                  <button
+                    type="button"
+                    className="btn small flow-more-btn"
+                    data-act="flow-head-more"
+                    aria-label={L('更多流程操作', 'More workflow actions')}
+                  >
+                    ⋯
+                  </button>
+                }
+              >
+                <MenuItem asChild>
+                  <button type="button" data-act="flow-switch-open" onClick={() => setModal('switch')}>
+                    {L('換流程', 'Switch')}
+                  </button>
+                </MenuItem>
+                {!closedCard && !paused && (
+                  <MenuItem asChild>
+                    <button type="button" data-act="flow-pause-open" onClick={() => setModal('pause')}>
+                      {L('暫停', 'Pause')}
+                    </button>
+                  </MenuItem>
+                )}
+                <MenuItem asChild>
+                  <button type="button" data-act="flow-jump-open" onClick={() => setModal('jump')}>
+                    {L('跳步', 'Jump')}
+                  </button>
+                </MenuItem>
+                <MenuItem asChild>
+                  <button type="button" data-act="flow-revise-open" onClick={() => setReviseOpen(true)}>
+                    {L('改需求', 'Revise')}
+                  </button>
+                </MenuItem>
+                {!closedCard && (
+                  <>
+                    <MenuSeparator className="flow-menu-sep" />
+                    <MenuItem asChild>
+                      <button
+                        type="button"
+                        className="flow-menu-danger"
+                        data-act="flow-close"
+                        onClick={() => {
+                          setCloseError('');
+                          setModal('close');
+                        }}
+                      >
+                        {L('結案', 'Close')}
+                      </button>
+                    </MenuItem>
+                  </>
+                )}
+              </Menu>
             </div>
           )}
         </div>
@@ -381,293 +371,23 @@ export function CardFlowSection({
           </button>
         )}
 
-        {activeSteps.map(step => {
-          const turn = stepTurn(step, meId);
-          return (
-            <div
-              key={step.stepId}
-              className={`flow-stepbox small ${turn.mine ? 'mine' : 'others'}`}
-              data-flow-stepbox={step.stepId}
-              data-turn={turn.mine ? 'me' : 'other'}
-            >
-              <div className="flow-stepbox-h">
-                <b>{step.name}</b>
-                <span className="flow-turn-badge" data-flow-badge>
-                  {turn.badge}
-                </span>
-                {turn.who && (
-                  <span className="flow-turn-who muted">
-                    {L('輪到：', 'Turn: ')}
-                    <b>{turn.mine ? L('你', 'You') : turn.who}</b>
-                  </span>
-                )}
-                {step.notes && <span className="muted">{step.notes}</span>}
-              </div>
-
-              {card.project &&
-                allSteps
-                  .filter(previous => step.dependsOn?.includes(previous.stepId))
-                  .map(previous => {
-                    const docs = (previous.conditions ?? []).flatMap(cond =>
-                      (cond.reported ?? []).flatMap(report => report.docs ?? []),
-                    );
-                    return (
-                      docs.length > 0 && (
-                        <div key={previous.stepId} className="flow-prev-docs">
-                          <div className="muted small">
-                            {L(`「${previous.name}」交的`, `From “${previous.name}”`)}
-                          </div>
-                          <FlowReportFiles project={card.project} docs={docs} />
-                        </div>
-                      )
-                    );
-                  })}
-
-              {step.builtin?.uploaded && (
-                <div className="flow-builtin ok small">
-                  <b>✓ {L('比較已上傳', 'Comparison uploaded')}</b>{' '}
-                  <code>{shortSha(step.builtin.uploaded.version)}</code>
-                  {onOpenChanges && (
-                    <button
-                      type="button"
-                      className="link small"
-                      onClick={() => onOpenChanges(step.builtin?.uploaded?.roundId)}
-                    >
-                      {L('看比較 ›', 'View comparison ›')}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {step.decision?.open && step.decision.options && (
-                <div className="flow-stepbox-acts">
-                  <span>{step.decision.question || step.name}</span>
-                  {step.decision.canChoose &&
-                    step.decision.options.map(opt => (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        className="btn small primary"
-                        disabled={action.isPending}
-                        onClick={() =>
-                          void runStep(
-                            step.stepId,
-                            'choose',
-                            { optionId: opt.id || opt.label },
-                            t('已選擇「{label}」', { label: opt.label }),
-                          )
-                        }
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                </div>
-              )}
-
-              {step.conditions?.map(cond => (
-                <div key={cond.id} className="flow-cond">
-                  <span>
-                    {condTypeText(cond.type)}：
-                    {cond.text || cond.items?.map(i => i.label || i.key).join('、')} (
-                    {condStateText(cond.state)})
-                  </span>
-                  {cond.canReportSha && (
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() =>
-                        setReportTarget({
-                          stepId: step.stepId,
-                          conditionId: cond.id,
-                          key: 'sha',
-                          label: L('版本 SHA', 'Version SHA'),
-                        })
-                      }
-                    >
-                      {L('交版本…', 'Report version…')}
-                    </button>
-                  )}
-                  {cond.type === 'protect' && cond.canDecide && !!cond.choices?.length && (
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      disabled={!cond.sha || action.isPending}
-                      onClick={() =>
-                        action.mutate({
-                          cardId: card.cardId,
-                          path: `steps/${encodeURIComponent(step.stepId)}/protect`,
-                          body: { choice: 'approve', sha: cond.sha },
-                        })
-                      }
-                    >
-                      {cond.sha
-                        ? L(
-                            `同意 ${step.name} ${shortSha(cond.sha)}`,
-                            `Approve ${step.name} ${shortSha(cond.sha)}`,
-                          )
-                        : L(`同意 ${step.name}（還沒交版本）`, `Approve ${step.name} (no version yet)`)}
-                    </button>
-                  )}
-                  <FlowCondActions card={card} step={step} cond={cond} meId={meId} />
-                  {cond.canReport && cond.items?.length ? (
-                    <div className="flow-stepbox-acts">
-                      {cond.items
-                        .filter(item => item.key !== 'diff')
-                        .map(item => (
-                          <button
-                            key={item.ref || item.key}
-                            type="button"
-                            className="btn small"
-                            onClick={() =>
-                              setReportTarget({
-                                stepId: step.stepId,
-                                conditionId: cond.id,
-                                key: item.ref || item.key,
-                                itemType: item.key,
-                                label: item.label || item.key,
-                              })
-                            }
-                          >
-                            {L('回報', 'Report')} {item.label || item.key}
-                          </button>
-                        ))}
-                    </div>
-                  ) : null}
-                  {card.project &&
-                    (cond.reported ?? []).map(report =>
-                      report.docs?.length ? (
-                        <FlowReportFiles
-                          key={report.ref || report.key}
-                          project={card.project}
-                          docs={report.docs}
-                        />
-                      ) : null,
-                    )}
-                  {cond.canJudge && (
-                    <div className="flow-stepbox-acts">
-                      <button
-                        type="button"
-                        className="btn small primary"
-                        disabled={action.isPending}
-                        onClick={() =>
-                          void runStep(
-                            step.stepId,
-                            'decide',
-                            { conditionId: cond.id, result: 'pass' },
-                            t('已判定通過'),
-                          )
-                        }
-                      >
-                        {L('通過', 'Pass')}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small"
-                        disabled={action.isPending}
-                        onClick={() =>
-                          void runStep(
-                            step.stepId,
-                            'decide',
-                            { conditionId: cond.id, result: 'fail', reason: t('退回修改') },
-                            t('已退回'),
-                          )
-                        }
-                      >
-                        {L('退回', 'Send back')}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-
-              {(step.actions ?? [])
-                .filter(act => act.state !== 'done')
-                .slice(0, 1)
-                .map(act => (
-                  <CardFlowQa key={act.id} cardId={card.cardId} action={act} />
-                ))}
-
-              {step.canMark && canEdit && (
-                <div className="flow-stepbox-acts">
-                  {!pendingAction(step.actions) && (
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      disabled={action.isPending}
-                      onClick={() => {
-                        const sha = step.conditions?.find(cond => cond.type === 'protect')?.sha;
-                        action.mutate(
-                          {
-                            cardId: card.cardId,
-                            path: 'steps',
-                            body: {
-                              stepId: step.stepId,
-                              status: 'done',
-                              ...(sha ? { sha } : {}),
-                            },
-                          },
-                          {
-                            onSuccess: res => {
-                              toast(t('步驟已標完成'));
-                              const r = res as unknown as {
-                                flowV2?: { state?: { pickParent?: boolean } };
-                                workflow?: CardDetail['workflow'];
-                              };
-                              if (r?.flowV2?.state?.pickParent || r?.workflow?.flowV2?.state?.pickParent) {
-                                onPickParent?.();
-                              }
-                            },
-                          },
-                        );
-                      }}
-                    >
-                      {L('標完成', 'Mark done')}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => setAskStep({ id: step.stepId, name: step.name })}
-                  >
-                    {L('提問', 'Ask')}
-                  </button>
-                  {step.canAssign && (
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => setAssignStep({ id: step.stepId, name: step.name })}
-                    >
-                      {L('改派', 'Reassign')}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {step.review &&
-                step.status === 'review' &&
-                (step.review.reviewers ?? []).some(r => r.participantId === meId && !r.result) && (
-                  <div className="flow-stepbox-acts flow-rv-acts">
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      disabled={action.isPending}
-                      onClick={() =>
-                        void action
-                          .mutateAsync({
-                            cardId: card.cardId,
-                            path: 'review',
-                            body: { result: 'pass', comment: '' },
-                          })
-                          .then(() => toast(t('審查通過')))
-                      }
-                    >
-                      {L('通過', 'Pass')}
-                    </button>
-                  </div>
-                )}
-            </div>
-          );
-        })}
+        {visibleSteps.map(step => (
+          <FlowStepBox
+            key={step.stepId}
+            card={card}
+            step={step}
+            allSteps={allSteps}
+            meId={meId}
+            participants={participants}
+            canEdit={canEdit}
+            onOpenChanges={onOpenChanges}
+            onPickParent={onPickParent}
+            onAskStep={setAskStep}
+            onAssignStep={setAssignStep}
+            onReportTarget={setReportTarget}
+            onRunStep={runStep}
+          />
+        ))}
 
         {batchSteps.length > 0 && (
           <p className="small flow-batch muted" data-flow-batch>

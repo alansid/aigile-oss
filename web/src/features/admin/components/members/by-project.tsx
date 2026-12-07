@@ -144,7 +144,7 @@ export function ProjectMembers(props: Props) {
 
 function MemberRow(props: Props & { person: AdminParticipant; q: string }) {
   const { perm, project: pj, person: p, q, update } = props;
-  const { isAdmin, adminId, meId } = perm.env;
+  const { isAdmin, adminIds, meId } = perm.env;
   const isNew = !perm.wasIn(p, pj);
   const leadChanged = perm.cur(p).leaders.has(pj) !== perm.base(p).leaders.has(pj);
   const owner = perm.owner(p)?.name || '';
@@ -170,7 +170,7 @@ function MemberRow(props: Props & { person: AdminParticipant; q: string }) {
         ) : (
           <b>{name}</b>
         )}
-        {p.participantId === adminId ? (
+        {adminIds.includes(p.participantId) ? (
           <span className="pill-tag blue">{L('管理員', 'Admin')}</span>
         ) : (
           perm.cross(p) && <span className="pm-cross-tag">{L('跨專案', 'Cross-project')}</span>

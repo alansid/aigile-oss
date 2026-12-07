@@ -598,10 +598,21 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     }
     return definition;
   });
-  async function forProjects(projects) {
+  async function forProjects(projects, ctx) {
+    const cache = ctx?.cardWorkflowDefinitions;
+    const cacheKey = JSON.stringify([...projects].sort());
+    if (cache?.has(cacheKey)) return cache.get(cacheKey);
+    const result = loadProjects(projects);
+    if (cache) cache.set(cacheKey, result);
+    return result;
+  }
+  async function loadProjects(projects) {
     const definitions = Object.fromEntries(projects.map(p => [p, emptyWorkflow(p)]));
-    const legacy = (await getJson('review')) || {};
-    for (const row of await db.all("SELECT key,value FROM app_settings WHERE key >= 'workflow:' AND key < 'workflow;'")) {
+    const rows = await db.all("SELECT key,value FROM app_settings WHERE key = 'review' OR (key >= 'workflow:' AND key < 'workflow;')");
+    let legacy = {};
+    try { legacy = JSON.parse(rows.find(row => row.key === 'review')?.value || '{}') || {}; } catch {}
+    for (const row of rows) {
+      if (row.key === 'review') continue;
       const project = row.key.slice('workflow:'.length);
       if (!Object.hasOwn(definitions, project)) continue;
       const definition = JSON.parse(row.value).definition;

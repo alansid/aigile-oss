@@ -76,6 +76,10 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
   const { title } = useWork();
   const selectable = useSelectable();
   const flow = card.flow;
+  const flowHint = L(
+    '此卡由流程控制狀態；請在卡片內操作流程。',
+    'This card’s status is controlled by its workflow; use the workflow inside the card.',
+  );
   return (
     <div
       className={flow?.urgent ? 'ctile ctile-urgent' : 'ctile'}
@@ -83,6 +87,7 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
       tabIndex={0}
       data-card={card.cardId}
       draggable={draggable}
+      aria-describedby={flow ? `flow-hint-${card.cardId}` : undefined}
       onClick={() => onOpen(card.cardId)}
       onKeyDown={e => {
         if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(card.cardId);
@@ -105,6 +110,11 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
       )}
       <WhoLine card={card} />
       <VerifyFoot card={card} />
+      {flow && (
+        <span id={`flow-hint-${card.cardId}`} className="ctile-flow-hint" role="tooltip">
+          {flowHint}
+        </span>
+      )}
     </div>
   );
 }

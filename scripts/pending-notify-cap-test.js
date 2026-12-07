@@ -73,6 +73,22 @@ try {
   const ts = (await call(boss.token, '/api/team-status')).body.members.find(x => x.participantId === bossId);
   assert.equal(ts.pendingCount, 1, '團隊狀態的待處理數跟著變少');
   assert.ok(fs.readFileSync(new URL('../src/core.js', import.meta.url), 'utf8').includes('pendingAutoAcked: await autoAckPending()'), '排程有接上');
+  // R2（PLAT-635 第 4 點）：AI 的「全部／角色廣播」通知超過 3 天也自動確認；@ 指名、私訊、回覆、新的都不動；只改狀態不刪資料
+  const A = ai.participantId, d4 = new Date(Date.now() - 4 * 86400_000).toISOString(), d1 = new Date(Date.now() - 86400_000).toISOString();
+  const ins = async (id, rid, reasons, at) => { const mid = (await say(boss.token, { text: '測試廣播 ' + id, recipientIds: [] })).body.messageId; await db.run('INSERT INTO notifications (id, recipient_id, message_id, reasons, created_at) VALUES (?,?,?,?,?)', id, rid, mid, reasons, at); };
+  await ins('n_all_old', A, '["all"]', d4);
+  await ins('n_all_new', A, '["all"]', d1);
+  await ins('n_men_old', A, '["mention"]', d4);
+  await ins('n_rep_old', A, '["reply"]', d4);
+  await ins('n_dm_old', A, '["dm"]', d4);
+  await ins('n_all_human', bossId, '["all"]', d4);
+  const total = (await db.get('SELECT COUNT(*) AS n FROM notifications')).n;
+  assert.equal(await app.autoAckPending(true), 1, '只確認 AI 3 天前的廣播 1 則');
+  const stId = async id => (await db.get('SELECT status FROM notifications WHERE id = ?', id)).status;
+  assert.equal(await stId('n_all_old'), 'acked', 'AI 超過 3 天的廣播確認掉');
+  for (const id of ['n_all_new', 'n_men_old', 'n_rep_old', 'n_dm_old', 'n_all_human']) assert.equal(await stId(id), 'pending', id + ' 不動');
+  assert.equal((await db.get('SELECT COUNT(*) AS n FROM notifications')).n, total, '不刪資料');
+  assert.equal(await app.autoAckPending(true), 0, '再跑一次沒有東西可確認');
   console.log('pending-notify-cap-test：全部通過');
 } catch (e) {
   console.error('pending-notify-cap-test 失敗：', e.message);

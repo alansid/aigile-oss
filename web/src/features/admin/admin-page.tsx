@@ -1,3 +1,4 @@
+import { isAdminOf } from '../../shared/permissions/members';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -66,7 +67,7 @@ export function AdminPage({
 
   const narrow = useNarrow();
   const projData = projQ.data;
-  const isAdmin = projData?.adminId === me.participantId;
+  const isAdmin = isAdminOf(projData, me.participantId);
   const leadProjectIds = Object.entries(projData?.leaders ?? {})
     .filter(([, ids]) => ids.includes(me.participantId))
     .map(([pj]) => pj);

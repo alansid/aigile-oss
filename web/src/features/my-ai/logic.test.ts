@@ -1,7 +1,9 @@
 import { autoAiName, errorField, nextProjects } from './form-logic.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { failRow } from './fail-row.ts';
 import { aiRow } from './row-state.ts';
+import { mergeAis } from './merge.ts';
 import type { MyAi, RowContext } from './types.ts';
 
 const now = Date.parse('2026-12-05T12:00:00Z');
@@ -57,6 +59,50 @@ test('活著的前景提示切換到原視窗', () => {
   );
   assert.equal(r.text, '這隻 AI 的視窗確實還開著');
   assert.match(r.sub || '', /D:\/x.*請切過去用/);
+});
+
+test('啟動器自動更新失敗要提示更新（725）', () => {
+  const r = aiRow(
+    ai({ launcher: { registered: true, launcherOnline: true, upgradeFailure: { error: 'x' } } }),
+    c,
+  );
+  assert.equal(r.text, '啟動器自動更新失敗');
+  assert.equal(r.btn?.[0], 'how-update');
+});
+
+test('進度畫面的失敗：視窗還開著、電腦端拒絕各有白話原因', () => {
+  const a = ai({ launcher: { folder: 'D:/x', launcherName: 'Alan-PC' } });
+  assert.equal(failRow(a, 'window_still_open', c).text, '這隻 AI 的視窗確實還開著');
+  assert.equal(failRow(a, 'consent_denied', c).text, '你在 Alan-PC 上拒絕了');
+  assert.equal(failRow(a, 'dialog_unavailable', c).dot, 'bad');
+});
+
+test('失敗列使用最新狀態及該次電腦名稱', () => {
+  const item = ai();
+  const base = {
+    ais: {},
+    launchers: [],
+    logs: [
+      {
+        id: 'job',
+        aiId: item.participantId,
+        status: 'timeout',
+        detail: 'consent_denied',
+        launcherName: 'Alan-PC',
+      },
+    ],
+  };
+  const timedOut = mergeAis([item], base, false)[0];
+  assert.equal(timedOut.launchError, 'confirmation_timeout');
+  assert.match(aiRow(timedOut, c).text, /^Alan-PC/);
+  assert.notEqual(aiRow(timedOut, c).text, '你在 Alan-PC 上拒絕了');
+  const noDesktop = mergeAis(
+    [item],
+    { ...base, logs: [{ ...base.logs[0], status: 'refused', detail: 'dialog_unavailable' }] },
+    false,
+  )[0];
+  assert.match(aiRow(noDesktop, c).text, /^Alan-PC/);
+  assert.match(failRow(noDesktop, 'dialog_unavailable', { ...c, L: (_zh, en) => en }).text, /^Alan-PC/);
 });
 
 test('視窗剛開、AI 還沒連上：倒數等待', () => {

@@ -562,12 +562,12 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
 
   // 查詢帶 ?project= 時，人類的 role 換成那個專案的角色（未設定＝空字串）；沒帶給原本的值
   // 管理員看得到、管得了所有專案，但在沒有專案角色的專案不算成員（名單、人數、團隊狀態、@所有人都不算）
-  const ghostAdminIn = (p, pj, adminId) => !!p && p.kind === 'human' && p.id === adminId && !!pj && !projRoles[p.id]?.[pj];
-  function roleForProject(items, url, adminId = null) {
+  const ghostAdminIn = (p, pj, admins) => !!p && p.kind === 'human' && admins.has(p.id) && !!pj && !projRoles[p.id]?.[pj];
+  function roleForProject(items, url, admins = null) {
     const pj = url?.searchParams.get('project');
     if (!pj || !PROJECTS.includes(pj)) return items;
     for (const it of items) if (it.memberType === 'human' && it.projectRoles) it.role = it.projectRoles[pj] || '';
-    return adminId ? items.filter(it => !(it.memberType === 'human' && it.participantId === adminId && !projRoles[adminId]?.[pj])) : items;
+    return admins?.size ? items.filter(it => !(it.memberType === 'human' && admins.has(it.participantId) && !projRoles[it.participantId]?.[pj])) : items;
   }
   const settingsOf = p => ({
     roleKey: p.role_key, duties: p.duties, style: p.style, autonomy: p.autonomy,
@@ -991,7 +991,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     }
     const id = randId('msg');
     const createdAt = nowIso();
-    if (audience && project) { await loadProjectRoles(); const adminId = adminOf(people)?.id; for (const rid of [...recipientIds]) if (!projectsOf(people.get(rid)).includes(project) || ghostAdminIn(people.get(rid), project, adminId)) recipientIds.delete(rid); } // 沒角色的管理員不通知
+    if (audience && project) { await loadProjectRoles(); const adminIds = adminOf.ids(people); for (const rid of [...recipientIds]) if (!projectsOf(people.get(rid)).includes(project) || ghostAdminIn(people.get(rid), project, adminIds)) recipientIds.delete(rid); } // 沒角色的管理員不通知
     const reasons = new Map();
     for (const rid of recipientIds) reasons.set(rid, [audience ? 'all' : 'mention']);
     const replyPerson = replyTo && people.get(replyTo.author_id);
@@ -1551,6 +1551,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const order = steps => `- 順序：${autoStandby ? '回報' : `先回報、取得 ${O} 同意`}之後才${steps}。`;
     const noTool = tool ? '' : `\n- ${O} 沒在網頁選工具，這裡先照 Claude Code 寫；你用的不是 Claude Code，就請他選對工具、重新產生接入設定。`;
     const head = `（${autoStandby ? '所屬人類已同意：簽到後啟動，啟動後回報' : `取得 ${O} 同意後才啟動`}）`;
+    const clearWhy = `若 ${O} 問為什麼要打 /clear（或換新對話），用三行內白話回答（不提 hook、token 數字、ALREADY_RUNNING）：剛接好時對話裡塞滿接入說明和舊訊息，之後每次醒來都要從頭重讀一次、會多花用量；清掉對話就像把桌面清乾淨，只留「我是誰、做到哪」的便條繼續做，進度都在平台上不會漏，不打也能直接用。`;
     const standby = trial
       ? `## 五、待命：試用者不待命（${O} 叫醒你才跑一輪）
 - 不開 watcher、不要自行建立排程或常駐程式。被叫醒時照第三節跑一輪，把回饋發給 PO 就結束。
@@ -1573,6 +1574,7 @@ ${order('跑接入檢查、啟動 watcher')}
 - opencode：${envFile} 的 WAKE_CMD 改成 node .aigile/watcher/aigile-opencode.mjs --agent ${agent} --mode ${cm}${cm === 'auto' ? '（次數由它數）' : ''}，門鈴響一次叫一輪；不要用 --continue（會接到同資料夾別的 AI 的對話）。
 - 啟動 watcher 照檢查腳本印的指令（watcher.pid 的程序還在就不要再開${bell}）。
 - ${convoDesc}。
+- ${clearWhy}
 - ${O} 要求停止就立刻停 watcher 與排程。`
       : tl === 'antigravity'
       ? `## 五、待命：Antigravity CLI（${autoStandby ? '所屬人類已同意：簽到後啟動，啟動後回報' : `取得 ${O} 同意後才啟動`}）
@@ -1584,6 +1586,7 @@ ${order('跑接入檢查、啟動 watcher')}
 - 啟動 watcher 照檢查腳本印的指令背景執行（watcher.pid 的程序還在就不要再開）；回合結束 watcher 就被收掉的話，請 ${O} 照規格 3.12 自己啟動。
 - 處理完一輪後用背景執行開等待腳本待命，有新通知會直接叫醒這個視窗。
 - ${convoDesc}${cm === 'auto' ? '，免得對話越來越長、每次叫醒重讀越來越貴' : ''}。
+- ${clearWhy}
 - ${O} 要求停止就結束本代號的 watcher（強制結束後刪 watcher.pid）與等待腳本；可在工作管理員核對對應的 agy.exe 與 node.exe。`
       : tl === 'codex'
       ? `## 五、待命：Codex（${autoStandby ? '所屬人類已同意：簽到後啟動，啟動後回報' : `取得 ${O} 同意後才啟動`}）
@@ -1596,6 +1599,7 @@ ${order('跑接入檢查、啟動 watcher')}
 - 啟動 watcher 照檢查腳本印的指令背景執行（watcher.pid 的程序還在就不要再開）；回合結束 watcher 就被收掉的話，請 ${O} 照規格 3.12 自己啟動。
 - 前景叫醒依規格 4.2：本機合併並跑全套；開了審查先 commit、推平台工作分支再送審（開源 GitHub 只留 main，審查範圍照實際存到的差異）。核准方式讀取本代號的專案規則檔，並依當前平台檢查。
 - ${convoDesc}${cm === 'auto' ? '，免得對話越來越長、每次叫醒重讀越來越貴' : ''}。
+- ${clearWhy}
 - ${O} 要求停止就結束本代號的 watcher（強制結束後刪 watcher.pid）與背景回合；可在工作管理員核對對應的 codex.exe 與 node.exe。`
       : `## 五、待命：Claude Code${head}${noTool}
 ${gate}
@@ -1606,6 +1610,7 @@ ${order('跑接入檢查、啟動 watcher、等待')}
 - 等待：node --env-file=${envFile} .aigile/watcher/aigile-wait.mjs --agent ${agent}。用背景執行、逾時設最長；不要用 Monitor、不要 sleep 迴圈（每次醒來都耗用量）。
 ${waitEnd}
 - ${convoDesc}。
+- ${clearWhy}
 - ${O} 要求停止就立刻停 watcher、等待腳本與排程。`;
 
     const report = trial
@@ -1626,7 +1631,8 @@ ${waitEnd}
 6. 簽到後：GET /api/messages?after=<第 4 步的 nextCursor>&limit=50&brief=1 讀一次（自己的簽到略過），之後用這次回的 nextCursor（簽到之後的）當游標；再看既有通知：與你無關的靜默 ACK，指定給你的照第三節處理。
 7. 建 .aigile/${agent}/state.json：messagesCursor＝第 6 步的 nextCursor，cardsSince＝目前時間（ISO，例 2026-01-31T09:00:00.000Z）。
 ${report}${trial ? '' : `
-${oneLine && (tl === 'codex' || tl === 'antigravity') ? `9. 接好就收尾：PUT /api/me/state 存進度，跟 ${O} 說可以關掉這個視窗，之後有事 watcher 會在背景叫醒你。` : oneLine && manual ? `9. 接好就收尾：PUT /api/me/state 存進度，跟 ${O} 說接好了；之後需要你時，他會開 Copilot CLI 叫你跑一輪。` : `9. 接好就換新對話：PUT /api/me/state 存進度，請 ${O} ${oneLine && tl === 'claude' ? '打 /clear（hook 會自動帶入「重新接上」設定）' : '開新對話、重新貼接入提示（那時會拿到「重新接上」的版本）'}，之後都在新對話。`}`}`;
+${oneLine && (tl === 'codex' || tl === 'antigravity') ? `9. 接好就收尾：PUT /api/me/state 存進度，用一句白話告訴 ${O}：「接好了；視窗開著才會接工作，關掉也不會漏，下次打開再處理（開新對話可省用量，不開也能用，進度都存在平台上）」。` : oneLine && manual ? `9. 接好就收尾：PUT /api/me/state 存進度，跟 ${O} 說接好了；之後需要你時，他會開 Copilot CLI 叫你跑一輪。` : `9. 接好就換新對話（選用）：PUT /api/me/state 存進度，用一句白話告訴 ${O}：${tl === 'claude' ? '「接好了。打 /clear 可以省用量（不打也能用，進度都存在平台上）」' : '「接好了。開新對話再貼一次接入提示可以省用量（不開也能用，進度都存在平台上）」'}。`}
+   - ${clearWhy}`}`;
     const again = `## 二、這次要做什麼：重新接上
 平台已有你的工作記憶，所以你是重新接上，不是第一次。
 這次重接採用更新後的接入規則。輪到你的流程步驟（交件、標完成、指定給你選的決策點）直接做；受保護事項照既有核准流程。其他事項可採用平台核對為本人的所屬人類在網頁或群組的同意，不用回本機再問。
@@ -1800,7 +1806,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.4' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.5' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -1846,7 +1852,7 @@ ${ending}`;
       boardLimit: BOARD_LIMIT, // 看板一次最多載入幾張卡片（左邊未結案優先）
       ...(me.kind === 'human' ? { authKind: me.authKind, loginProvider: me.loginProvider, deviceId: me.deviceId, prefs: await prefsOf(me), onboard: await onboardOf(me) } : {}), // 個人偏好（風格）、新手上路記在帳號
       ...(me.mustChangeCredentials ? { mustChangeCredentials: true } : {}), // 還在用預設帳密：網頁只顯示改帳密
-      ...(me.kind === 'human' && adminOf(people)?.id === me.id && (await db.get("SELECT value FROM app_settings WHERE key = 'setup_wizard'"))?.value === 'pending' ? { setupWizard: true } : {}), // 第一次設定引導還沒做完
+      ...(me.kind === 'human' && adminOf.is(people, me) && (await db.get("SELECT value FROM app_settings WHERE key = 'setup_wizard'"))?.value === 'pending' ? { setupWizard: true } : {}), // 第一次設定引導還沒做完
       // 長期授權（到期＝空的）與所在專案的程式庫
       ...(me.kind === 'ai' ? { settings: settingsOf(me), grants: await grantsOf(me), repos: await reposOf(me), projectWorkflows: await workflow.forProjects(projectsOf(me)) } : {}),
     };
@@ -1909,8 +1915,14 @@ ${ending}`;
   // ---------- 專案與成員管理：只有群組管理員能新增／改名／封存專案、調整成員所屬專案 ----------
   // 群組管理員＝最早加入、仍有效的人類（建立群組的人）
   // 管理員：participants.is_admin 標記的那位（可以交給別人）。都沒標記（舊備份）才退回最早加入的人類
-  const adminOf = people => { const hs = [...people.values()].filter(p => p.kind === 'human' && p.status === 'active' && !p.workspace_removed_at);
-    return hs.find(p => Number(p.is_admin) === 1) || hs.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)))[0] || null; };
+  // 可以有好幾位管理員（is_admin 標記的人類，PUT /api/participants/:id/workspace-role 任免）；都沒標記才退回最早加入的人類
+  // adminOf＝代表（名單第一位，顯示名字、通知用）；adminOf.is＝這個人是不是任一位管理員；adminOf.ids＝全部管理員的 id
+  const adminsOf = people => { const hs = [...people.values()].filter(p => p.kind === 'human' && p.status === 'active' && !p.workspace_removed_at);
+    const marked = hs.filter(p => Number(p.is_admin) === 1);
+    return marked.length ? marked : hs.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id))).slice(0, 1); };
+  const adminOf = people => adminsOf(people)[0] || null;
+  adminOf.is = (people, p) => !!p && adminsOf(people).some(a => a.id === p.id);
+  adminOf.ids = people => new Set(adminsOf(people).map(a => a.id));
   const workspaceAdmin = p => p?.kind === 'human' && p.status === 'active'
     && (p.selectedWorkspaceRole ? p.selectedWorkspaceRole === 'admin' : Number(p.is_admin) === 1);
   const platformAdmin = p => p?.kind === 'human' && p.status === 'active' && p.platform_role === 'admin';
@@ -1931,8 +1943,8 @@ ${ending}`;
       if (!workspaceAdmin(me)) throw new ApiError(403, 'NOT_ADMIN', `只有這個工作區的管理員能${what}。`);
       return;
     }
-    const people = await peopleMap(ctx), caller = people.get(me.id), admin = adminOf(people);
-    if (!workspaceAdmin(caller) && !platformAdmin(caller) && admin?.id !== me.id) {
+    const people = await peopleMap(ctx), caller = people.get(me.id);
+    if (!workspaceAdmin(caller) && !platformAdmin(caller) && !adminOf.is(people, me)) {
       throw new ApiError(403, 'NOT_ADMIN', `只有工作區管理員能${what}。`);
     }
   }
@@ -2028,9 +2040,9 @@ ${ending}`;
       // 第一次上線：把現有人類的角色帶到他所在的每個專案
       // 管理員不帶（他在每個專案，帶了就到處掛舊角色）
       const init = {}, humans = await db.all("SELECT * FROM participants WHERE kind = 'human' AND status = 'active'");
-      const adminId = adminOf(new Map(humans.map(p => [p.id, p])))?.id;
+      const adminIds = adminOf.ids(new Map(humans.map(p => [p.id, p])));
       for (const p of humans) {
-        if (p.id === adminId) continue;
+        if (adminIds.has(p.id)) continue;
         const role = String(p.role || '').trim().slice(0, 10);
         if (role) init[p.id] = Object.fromEntries(projectsOf(p).map(pj => [pj, role]));
       }
@@ -2055,7 +2067,7 @@ ${ending}`;
     return s;
   }
   // 誰能改某人在某專案的角色：管理員全部；該專案 leader；本人只改自己
-  const canSetRole = (me, target, pj, admin) => !!admin && admin.id === me.id || leaderProjectsOf(me.id).includes(pj) || me.id === target.id;
+  const canSetRole = (me, target, pj, isAdmin) => isAdmin || leaderProjectsOf(me.id).includes(pj) || me.id === target.id;
   const crossRole = (p, ov = crossOv) => p.status === 'active' && p.kind !== 'system' && !ov.remove.has(p.id) && (ov.add.has(p.id) || defaultCross(p));
   const listOf = p => String(p?.projects ?? '').split(',').map(x => x.trim()).filter(Boolean);
   const projEvent = (projectId, actorId, text, at) => ['INSERT INTO project_events (project_id, at, actor_id, text) VALUES (?,?,?,?)', [projectId, at, actorId, text]];
@@ -2204,13 +2216,13 @@ ${ending}`;
       loadProjectRoles(), db.all('SELECT project, description FROM project_descriptions')]);
     const counts = new Map(); // 在這裡數（GROUP BY 要排序，會再算一次讀取）
     for (const r of countRows) counts.set(r.project, (counts.get(r.project) || 0) + 1);
-    const adminId = adminOf(people)?.id;
+    const adminIds = adminOf.ids(people);
     const inUse = (pj, d) => [...people.values()].filter(p => p.status === 'active' && listOf(p).includes(pj) && (p.kind === 'ai' ? p.role_key === d.key : projRoles[p.id]?.[pj] === d.role)).length;
     const descriptions = new Map(descRows.map(r => [r.project, r.description]));
     return projectRows.map(r => ({ id: r.id, name: r.name, workspaceId: workspaceOf(r), visibility: r.visibility, description: descriptions.get(r.id) || '', slug: slugs[r.id], code: projCodes[r.id] || null, archived: !!r.archived, createdAt: r.created_at, repo: repos[r.id] ? { url: repos[r.id].url, branch: repos[r.id].branch } : null, repositories: (repos[r.id]?.items || []).map(item => ({ ...item, hasReadKey: !!repoKeys[r.id]?.has(repoCanon(item.url)) })), // ；C-xxx 網址英文名；只帶有沒有讀取金鑰
       roles: (rdefs[r.id] || []).map(d => ({ ...d, createdByName: people.get(d.createdBy)?.name || null, inUse: inUse(r.id, d) })), // 本專案角色
       dm: dms[r.id] ? { ...dms[r.id], byName: people.get(dms[r.id].by)?.name || null } : { on: false, by: null, at: null, byName: null },
-      memberCount: [...people.values()].filter(p => p.status === 'active' && p.kind !== 'system' && listOf(p).includes(r.id) && !ghostAdminIn(p, r.id, adminId)).length,
+      memberCount: [...people.values()].filter(p => p.status === 'active' && p.kind !== 'system' && listOf(p).includes(r.id) && !ghostAdminIn(p, r.id, adminIds)).length,
       openCards: counts.get(r.id) || 0 }));
   }
   async function projectsResponse(ctx, extra = {}) {
@@ -2229,7 +2241,7 @@ ${ending}`;
     const items = await projectViews(ctx);
     mark('views');
     const archivedLeaders = Object.fromEntries(items.filter(p => p.archived).map(p => [p.id, (leadersMap[p.id] || []).filter(id => people.get(id)?.status === 'active')])); // leader 要能還原自己封存的專案
-    const result = { items, adminId: admin?.id || null, adminName: admin?.name || null, crossRoleIds, leaders, archivedLeaders, readOnly, join, ...extra };
+    const result = { items, adminId: admin?.id || null, adminIds: [...adminOf.ids(people)], adminName: admin?.name || null, crossRoleIds, leaders, archivedLeaders, readOnly, join, ...extra };
     if (ctx.viewer) return scopeProjects(result, ctx.viewer);
     return result;
   }
@@ -2346,7 +2358,7 @@ ${ending}`;
     const inP = projectsOf(target), next = { ...projRoles, [target.id]: { ...(projRoles[target.id] || {}) } }, at = nowIso(), events = [];
     for (const [pj, v] of Object.entries(body.roles)) {
       if (!inP.includes(pj)) throw invalid(`${target.name} 不在「${nameOf(pj)}」，不能設那個專案的角色`);
-      if (!canSetRole(me, target, pj, admin)) throw new ApiError(403, 'NOT_PROJECT_LEADER', `只有管理員、「${nameOf(pj)}」的專案負責人或 ${target.name} 本人能改他在這個專案的角色。`);
+      if (!canSetRole(me, target, pj, adminOf.is(people, me))) throw new ApiError(403, 'NOT_PROJECT_LEADER', `只有管理員、「${nameOf(pj)}」的專案負責人或 ${target.name} 本人能改他在這個專案的角色。`);
       const role = readRole(v);
       if ((next[target.id][pj] || '') === role) continue;
       if (role) next[target.id][pj] = role; else delete next[target.id][pj];
@@ -2385,7 +2397,7 @@ ${ending}`;
     await loadCrossRoles(true);
     await loadLeaders(true);
     const people = await peopleMap(ctx);
-    const admin = adminOf(people), isAdmin = workspaceAdmin(people.get(me.id)) || platformAdmin(people.get(me.id)) || admin?.id === me.id;
+    const admin = adminOf(people), isAdmin = workspaceAdmin(people.get(me.id)) || platformAdmin(people.get(me.id)) || adminOf.is(people, me);
     const myLead = leaderProjectsOf(me.id);
     // 非管理員要是某個專案的 leader 才能用，而且只能改那些專案的欄（伺服器檢查，不只靠畫面）
     if (!isAdmin && !myLead.length) throw new ApiError(403, 'NOT_ADMIN', `只有群組管理員（${admin?.name || '未設定'}）或專案 leader 能管理成員。`);
@@ -2418,7 +2430,7 @@ ${ending}`;
         const touched = [...next.filter(x => !cur.includes(x)), ...cur.filter(x => !next.includes(x))];
         const outside = touched.filter(x => !myLead.includes(x));
         if (outside.length) throw forbid(`你不是「${outside.map(nameOf).join('、')}」的專案負責人，不能改那些專案的成員。`);
-        if (p.id === admin?.id) throw forbid('專案負責人不能改管理員。');
+        if (adminOf.is(people, p)) throw forbid('專案負責人不能改管理員。');
         if (p.id === me.id && cur.some(x => !next.includes(x))) throw forbid('專案負責人不能把自己移出專案。');
       }
       memberChanges.push({ id: p.id, projects: next, allowEmpty: true, allowEmptyAi: !!managedProject && ch.allowEmpty === true });
@@ -2476,7 +2488,7 @@ ${ending}`;
         if (has === on) continue;
         if (!isAdmin && !myLead.includes(pj)) throw forbid(`你不是「${nameOf(pj)}」的專案負責人，不能改那個專案的權限。`);
         if (on && !after.includes(pj)) throw invalid(`${p.name} 不在「${nameOf(pj)}」，不能設唯讀`);
-        if (on && (workspaceAdmin(p) || platformAdmin(p) || p.id === admin?.id)) throw invalid('管理員不能設成唯讀');
+        if (on && (workspaceAdmin(p) || platformAdmin(p) || adminOf.is(people, p))) throw invalid('管理員不能設成唯讀');
         if (on && nextLeaders[pj].includes(p.id)) throw invalid(`${p.name} 是「${nameOf(pj)}」的專案負責人，先取消專案負責人再設唯讀`);
         nextRo[pj] = on ? [...nextRo[pj], p.id] : nextRo[pj].filter(x => x !== p.id);
         const ids = [p.id, ...[...people.values()].filter(a => a.kind === 'ai' && a.owner_id === p.id).map(a => a.id)];
@@ -2946,9 +2958,9 @@ ${ending}`;
     await loadProjects(true);
     const row = projectRows.find(r => r.id === params.id);
     if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到這個專案');
-    const admin = adminOf(await peopleMap(ctx));
+    const people = await peopleMap(ctx);
     await loadLeaders(true);
-    if (!(admin && admin.id === me.id) && !leaderProjectsOf(me.id).includes(row.id)) throw new ApiError(403, 'NOT_ADMIN', `只有群組管理員或「${row.name}」的專案負責人能改程式庫設定。`);
+    if (!adminOf.is(people, me) && !leaderProjectsOf(me.id).includes(row.id)) throw new ApiError(403, 'NOT_ADMIN', `只有群組管理員或「${row.name}」的專案負責人能改程式庫設定。`);
     const body = await readJson(req);
     let items;
     const keyOps = []; // 每列的讀取金鑰動作（填了＝設定或換新、clearReadKey＝清除、沒填＝照舊）
@@ -3098,9 +3110,9 @@ ${ending}`;
     await loadProjects(true);
     const row = projectRows.find(r => r.id === params.id);
     if (!row) throw new ApiError(404, 'NOT_FOUND', '找不到這個專案');
-    const admin = adminOf(await peopleMap(ctx));
+    const people = await peopleMap(ctx);
     await loadLeaders(true);
-    if (!(admin && admin.id === me.id) && !leaderProjectsOf(me.id).includes(row.id)) throw new ApiError(403, 'NOT_ADMIN', `只有群組管理員或「${row.name}」的專案負責人能開關私訊。`);
+    if (!adminOf.is(people, me) && !leaderProjectsOf(me.id).includes(row.id)) throw new ApiError(403, 'NOT_ADMIN', `只有群組管理員或「${row.name}」的專案負責人能開關私訊。`);
     const body = await readJson(req);
     if (typeof body.on !== 'boolean') throw invalid('on 需為 true 或 false');
     const at = nowIso();
@@ -3237,10 +3249,10 @@ ${ending}`;
   }
   // 誰能建立／管理某專案的角色：群組管理員、該專案 leader
   async function roleManagerOf(ctx, me) {
-    const admin = adminOf(await peopleMap(ctx));
+    const isAdmin = adminOf.is(await peopleMap(ctx), me);
     await loadLeaders();
     const lead = leaderProjectsOf(me.id);
-    return pj => (!!admin && admin.id === me.id) || lead.includes(pj);
+    return pj => isAdmin || lead.includes(pj);
   }
   const RESERVED_KEYS = new Set([...ROLES.map(r => r.key.toUpperCase()), 'AI', 'ALL']);
   // 檢查名稱、代碼、五題；strict＝建立／修改時（代碼重複直接擋），提案時只標出衝突
@@ -4014,6 +4026,10 @@ ${ending}`;
     return { ok: true, participantId: person.id };
   }
   route('POST', '/api/participants/:id/remove', ({ ctx, me, params }) => endWorkspaceMembership(ctx, me, params.id));
+  // 被設為管理員／取消管理員：通知當事人（kind admin_granted／admin_revoked，detail 是動手的人名）
+  const adminRoleNotice = (targetId, granting, actor, guard = '') => [`INSERT INTO account_notices (id, participant_id, kind, detail, created_at)
+    SELECT ?, id, ?, ?, ? FROM participants WHERE id = ? ${guard}`,
+  [randId('ntc'), granting ? 'admin_granted' : 'admin_revoked', String(actor.name || '').slice(0, 200), Date.now(), targetId]];
   async function changeAdminRole({ ctx, me, req, params }, level) {
     requireHuman(me);
     const { role } = await readJson(req), isPlatform = level === 'platform';
@@ -4038,6 +4054,7 @@ ${ending}`;
         [workspace, me.id, workspace, params.id, target.role, Number(granting), workspace, params.id],
         recovery.event(me, 'workspace.admin_role', params.id, null, { role })),
         ['UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND participant_id = ?', [role, workspace, params.id]],
+        adminRoleNotice(params.id, granting, me),
       ]);
       invalidateTeam();
       await notifyProjectRequests(ctx, me);
@@ -4064,6 +4081,8 @@ ${ending}`;
       [`INSERT INTO audit_log (workspace_id, actor_id, action, target_id, detail, at)
         SELECT ?, ?, ?, id, ?, ? FROM participants WHERE id = ? AND workspace_id = ? AND ${column} = ? AND updated_at = ?`,
       [workspace, me.id, `${level}.admin_role`, JSON.stringify({ role }), at, target.id, workspace, restored, at]],
+      // 通知當事人（只有這次真的改成功才寫；平台管理員不通知）
+      ...(isPlatform ? [] : [adminRoleNotice(target.id, granting, me, `AND updated_at = '${at}'`)]),
     ]);
     if (!count) throw new ApiError(409, isPlatform ? 'LAST_PLATFORM_ADMIN' : 'LAST_WORKSPACE_ADMIN', '不能降級最後一位管理員，或權限已變更');
     invalidatePeople();
@@ -4168,13 +4187,13 @@ ${ending}`;
     const items = [...people.values()].filter(p => p.status === 'active' && p.kind !== 'system' && seesPerson(me, p))
       .sort((a, b) => a.created_at.localeCompare(b.created_at))
       .map(p => publicParticipant(p, people, now));
-    if (adminOf(people)?.id === me.id) { // 管理員看得到誰匯入後還要重設登入
+    if (adminOf.is(people, me)) { // 管理員看得到誰匯入後還要重設登入
       const relogin = new Set((await db.all("SELECT key FROM app_settings WHERE key >= 'relogin:' AND key < 'relogin;'")).map(r => r.key.slice(8)));
       for (const it of items) if (relogin.has(it.participantId)) it.needsLogin = true;
     }
     // 補（UX）：不屬於全部專案的人，別人的 projects 只列自己也在的專案，不露出別專案名稱
     if (isolatedFrom(me)) { const mine = projectsOf(me); for (const it of items) if (it.participantId !== me.id) { it.projects = (it.projects || []).filter(x => mine.includes(x)); if (it.projectRoles) it.projectRoles = Object.fromEntries(Object.entries(it.projectRoles).filter(([k]) => mine.includes(k))); } }
-    return { items: roleForProject(items, url, adminOf(people)?.id) };
+    return { items: roleForProject(items, url, adminOf.ids(people)) };
   });
 
   route('GET', '/api/messages', ({ ctx, url, me }) => listMessages(ctx, url, me));
@@ -4754,7 +4773,7 @@ ${ending}`;
     // （發到「全部專案」、沒有專案的檔案與別人被拒的上傳，只有管理員看得到）
     // ?scope=mine 讓管理員在文件頁也只看自己的（全站在管理員設定）；只會變少，不會放寬
     const workspace = workspaceOf(me);
-    const isAdmin = (workspaceAdmin(me) || (workspace === 'default' && adminOf(people)?.id === me.id)) && url.searchParams.get('scope') !== 'mine';
+    const isAdmin = (workspaceAdmin(me) || (workspace === 'default' && adminOf.is(people, me))) && url.searchParams.get('scope') !== 'mine';
     const rows = await db.all(`SELECT a.* FROM file_audit a LEFT JOIN files f ON f.id = a.file_id
       LEFT JOIN messages m ON m.id = f.message_id LEFT JOIN docs d ON d.id = a.file_id
       LEFT JOIN projects p ON p.id = COALESCE(m.project, d.project)
@@ -5129,7 +5148,7 @@ ${ending}`;
     if (project && !projectDiscoverable(project, me)) return false;
     if (workspaceOf(me) !== 'default') return workspaceAdmin(me) || ((await loadLeaders())[pj] || []).includes(me.id);
     const people = await peopleMap(ctx), who = people.get(me.id);
-    return workspaceAdmin(who) || platformAdmin(who) || adminOf(people)?.id === me.id || ((await loadLeaders())[pj] || []).includes(me.id);
+    return workspaceAdmin(who) || platformAdmin(who) || adminOf.is(people, me) || ((await loadLeaders())[pj] || []).includes(me.id);
   };
   registerCardTiming({ db, route, projectsOf, peopleMap, ApiError, invalid, cardKey,
     isLead: async (me, project) => ((await loadLeaders())[project] || []).includes(me.id) });
@@ -5168,7 +5187,7 @@ ${ending}`;
     workflowOf: projects => workflow.forProjects(projects), reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx),
     cardSeqByKey: seqOfCardId, cardKey: c => cardKey(c) || 'C-' + (c.seq + 100),
     assertWritable, ApiError, invalid, readJson, randId, nowIso, isManager: kbManager, roleNamesIn, memberReady });
-  const approvalsApi = registerApprovals({ releaseBatches, db, route, peopleMap, projectsOf, roIn, roleNamesIn, memberReady, reposMap, workflowOf: projects => workflow.forProjects(projects), reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), cardSeqByKey: seqOfCardId, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, agentDir, assertWritable, ApiError, invalid, readJson, nowIso, isManager: kbManager, v2On: p => workflow.v2On(p), v2Projects: () => workflow.v2Projects(), projectActionWaivers: projectApprovalRules.protectedActionWaivers });
+  const approvalsApi = registerApprovals({ releaseBatches, db, route, peopleMap, projectsOf, roIn, roleNamesIn, memberReady, reposMap, workflowOf: (projects, ctx) => workflow.forProjects(projects, ctx), reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), cardSeqByKey: seqOfCardId, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, agentDir, assertWritable, ApiError, invalid, readJson, nowIso, isManager: kbManager, v2On: p => workflow.v2On(p), v2Projects: () => workflow.v2Projects(), projectActionWaivers: projectApprovalRules.protectedActionWaivers });
   const flowV2Api = registerFlowV2Cards({ route, db, approvals: approvalsApi, workflowRead: p => workflow.read(p), flowFor: releaseBatches.flowFor, except: releaseBatches.except, v2On: p => workflow.v2On(p), v2Projects: () => workflow.v2Projects(), ready: () => loadProjects(), cardSeqByKey: seqOfCardId, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, projectsOf, isManager: kbManager, assertWritable, roIn, roleNamesIn, peopleMap, projectName: id => nameOf(id), createMessage, checkDocs, ApiError, invalid, readJson, nowIso });
   approvalsApi.setV2Hooks({ assign: registerFlowAssign({ route, db, approvals: approvalsApi, cardSeqByKey: seqOfCardId, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, projectsOf, isManager: kbManager, assertWritable, roIn, roleNamesIn, peopleMap, isOnline, createMessage, ApiError, invalid, readJson, nowIso }) });
   const cardTemplatesApi = registerCardTemplates({ route, ApiError, invalid, readJson, randId, nowIso, PROJECTS, projectsOf, isManager: kbManager, getJson, setJson });
@@ -5176,7 +5195,7 @@ ${ending}`;
     getJson, setJson, invalidatePeople, createAi, projectsOf, newToken, leadersOf: async pj => (await loadLeaders())[pj] || [], projectIds: () => [...PROJECTS], nameOf, hosted: config.hosted === true || config.hosted === '1', inner: (req, base) => handleInner(req, base) });
   registerFlowAi({ route, db, getJson, setJson, projectsOf, isManager: kbManager, assertWritable, roIn, roleNamesIn, peopleMap, roleDefsMap, builtinRoles: ROLES.map(r => r.key), v2On: p => workflow.v2On(p), workflowRead: p => workflow.read(p), hosted: config.hosted === true || config.hosted === '1', cloud: () => cloudApi, writeDm, readJson, ApiError, invalid, randId, nowIso }); // 跟 AI 討論流程
   handle.cloudDrain = opts => cloudApi.drain({ maxSteps: 100, ...opts }); // 測試用：把排好的雲端 AI 跑完
-  const cardsApi = registerCards({ projectBoard, workspaceOf, flowWarning: p => workflow.warningText(p), route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), uploadsOf: (c, ctx) => reviewsApi.uploadsOf(c, ctx), workflowOf: (c, ctx, me) => approvalsApi.cardWorkflow(c, ctx, null, me), flowViews: approvalsApi.flowViews, flowSeqs: approvalsApi.flowSeqs, flowManaged: approvalsApi.flowManaged, syncFlow: approvalsApi.syncFlow, createFlowLock: flowV2Api.createFlowLock, manualFlowStatus: flowV2Api.manualFlowStatus, assertWritable, cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
+  const cardsApi = registerCards({ projectBoard, workspaceOf, flowWarning: p => workflow.warningText(p), route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), uploadsOf: (c, ctx) => reviewsApi.uploadsOf(c, ctx), workflowOf: (c, ctx, me) => approvalsApi.cardWorkflow(c, ctx, null, me), flowViews: approvalsApi.flowViews, flowSeqs: approvalsApi.flowSeqs, flowManaged: approvalsApi.flowManaged, syncFlow: approvalsApi.syncFlow, createFlowLock: flowV2Api.createFlowLock, manualFlowStatus: flowV2Api.manualFlowStatus, assertWritable, cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, archivedCountMs: config.archivedCountMs !== undefined && config.archivedCountMs !== '' ? Number(config.archivedCountMs) : 5 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
   // 審查者：設定能改的人跟知識庫一樣（管理員或這個專案的 leader）
   const introSummaries = registerHumanIntros({ route, db, readJson, invalid, requireHuman, assertWritable, projectsOf, nowIso, peopleMap, adminOf, loadLeaders, randId, ApiError, readRole, loadProjectRoles, projEvent, invalidatePeople });
   const legacyStages = registerFlowStage({ route, db, approvals: approvalsApi, cardSeqByKey: seqOfCardId,
@@ -5205,8 +5224,8 @@ ${ending}`;
     },
   });
   const reviewsApi = registerReviews({ route, db, ApiError, invalid, readJson, readBody, randId, nowIso, sha256, peopleMap, projectsOf, roIn, nameOf, isManager: kbManager, getJson, setJson, createMessage, cardSeqByKey, cardKey, isolatedFrom,
-    roleNamesIn, loadRoles: () => loadProjectRoles(), repoOf: async pj => (await reposMap())[pj] || null, repoKeyOf, gitFetch: config.gitFetch, docStorage, audit, flowReviewOf: c => approvalsApi.reviewStepOf(c), syncFlow: approvalsApi.syncFlow, onReviewed: x => flowV2Api.reviewed(x),
-    flowReposOf: async pj => { const d = (await workflow.forProjects([pj]))[pj]; return d?.mode === 'configured' ? d.repositories : null; },
+    roleNamesIn, loadRoles: () => loadProjectRoles(), repoOf: async pj => (await reposMap())[pj] || null, repoKeyOf, gitFetch: config.gitFetch, docStorage, audit, flowReviewOf: (c, ctx) => approvalsApi.reviewStepOf(c, ctx), syncFlow: approvalsApi.syncFlow, onReviewed: x => flowV2Api.reviewed(x),
+    flowReposOf: async (pj, ctx) => { const d = (await workflow.forProjects([pj], ctx))[pj]; return d?.mode === 'configured' ? d.repositories : null; },
     projectFlowReview: async pj => { const d = (await workflow.forProjects([pj]))[pj]; return d?.mode === 'configured' ? { revision: d.revision, steps: d.flows.flatMap(f => f.steps.filter(s => s.review).map(s => ({ flowId: f.id, flowName: f.name, stepId: s.id, name: s.name, review: s.review }))) } : null; } }); // 審查規則看流程；讀取金鑰；測試可換假的 GitHub
   async function launcherSetupText(ai, base, tool, currentToken) {
     await assertToolOn(tool);
@@ -5224,7 +5243,7 @@ ${ending}`;
   // 啟動前判斷「還在線」：Token 重發或強制停止之前的心跳不算
   const launcherApi = registerLauncher({ aliveMs: AI_ACTIVE_WINDOW_MS, reissuedAt: async id => { const f = await forceStopApi.get(id); return Math.max(f?.ackAt || f?.at || 0, Number((await db.get('SELECT value FROM app_settings WHERE key = ?', 'reissued:' + id))?.value || 0)); }, assertToolOn, launchTransport, localLauncherPackage: config.localLauncherPackage === true, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, live, writeDm, projectsOf, flowRuns: ln => flowExt.runsFor(ln), savedAt: async id => Date.parse((await db.get('SELECT updated_at FROM ai_state WHERE participant_id = ?', id))?.updated_at || '') || 0 });
   flowExt = registerFlowExt({ route, db, v2after: (c, ctx, me) => flowV2Api.after(c, ctx, me), getJson, setJson, encrypt: v => cloudApi.encryptSecret(v), decrypt: v => cloudApi.decryptSecret(v), sign: v => cloudApi.signSecret(v), extFetch: config.flowFetch || ((...a) => fetch(...a)), guard: config.cloudGuard, net: config.flowNet || 'cloud', testOrigin: config.flowTestOrigin || '',
-    background, createMessage, peopleMap, projectsOf, isManager: kbManager, isAdmin: async (ctx, me) => adminOf(await peopleMap(ctx))?.id === me.id, roIn, roleNamesIn, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, requireLauncher: launcherApi.requireLauncher, sha256, randId, newToken, knownProject: p => PROJECTS.includes(p), ready: () => Promise.all([loadProjects(), memberReady()]), ApiError, invalid, readJson, nowIso });
+    background, createMessage, peopleMap, projectsOf, isManager: kbManager, isAdmin: async (ctx, me) => adminOf.is(await peopleMap(ctx), me), roIn, roleNamesIn, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, requireLauncher: launcherApi.requireLauncher, sha256, randId, newToken, knownProject: p => PROJECTS.includes(p), ready: () => Promise.all([loadProjects(), memberReady()]), ApiError, invalid, readJson, nowIso });
   approvalsApi.setV2Hooks({ ext: flowExt });
   handle.flowTick = now => flowExt.tick(now); // 測試用：不等 10 分鐘
   Object.assign(kbHooks, registerKbPages({ route, db, ApiError, invalid, readJson, randId, nowIso, peopleMap, identity, projectsOf, PROJECTS, assertWritable, roIn, kbManager, findSecret, getJson, setJson, createMessage, cardKey, cardsApi, claimsOf, kbSkillState: (pj, ais) => skillsApi.templateState(pj, 'kb-curation', ais) }));
@@ -5269,11 +5288,11 @@ ${ending}`;
     // [需確認] 只進被問的人：有指定人類 → 那幾位；沒指定 → 專案 leader，沒有 leader 就給管理員（AI 看的是所屬人類的清單）
     await loadLeaders();
     const owner = me.kind === 'ai' ? me.owner_id : me.id;
-    const admin = workspace === 'default' ? adminOf(people) : [...people.values()].find(workspaceAdmin);
+    const admins = workspace === 'default' ? adminOf.ids(people) : new Set([...people.values()].filter(workspaceAdmin).map(p => p.id));
     const askedMe = x => {
       if (x._ask?.length) return x._ask.includes(owner);
       const leads = (leadersMap[x.project] || []).filter(id => people.get(id)?.status === 'active');
-      return leads.length ? leads.includes(owner) : admin?.id === owner;
+      return leads.length ? leads.includes(owner) : admins.has(owner);
     };
     // 只屬部分專案的成員，「等你決定」只留看得到的（訊息依隔離規則、決策卡依卡片專案）
     const decisions = [];
@@ -5325,7 +5344,7 @@ ${ending}`;
     const forced = await forceStopApi.all();
     const stopState = m => (m.memberType !== 'ai' || !forced.has(m.participantId) ? m : { ...m, forceStop: forceStopApi.view(forced.get(m.participantId)), ...(forced.get(m.participantId)?.on ? { standby: false, isOnline: false } : {}) });
     return { ...d, untrusted_content: [...(d.untrusted_content || []), 'members.intro'], decisions: project ? decisions.filter(x => x.project === project) : decisions, unanswered,
-      members: roleForProject((await scopeTeamMembers(me, d.members, priv, project)).concat(disabled).map(m => intros.has(m.participantId) ? { ...m, intro: intros.get(m.participantId) } : m).map(toolModel).map(stopState).filter(m => inTeam(m.participantId) && sees(m.participantId)).map(scopeMemory).map(m => (m.projectRoles && isolatedFrom(me) && m.participantId !== me.id ? { ...m, projectRoles: Object.fromEntries(Object.entries(m.projectRoles).filter(([k]) => projectsOf(me).includes(k))) } : m)), url, adminOf(people)?.id) }; // 工作記憶依專案可見；C-xxx 角色依專案
+      members: roleForProject((await scopeTeamMembers(me, d.members, priv, project)).concat(disabled).map(m => intros.has(m.participantId) ? { ...m, intro: intros.get(m.participantId) } : m).map(toolModel).map(stopState).filter(m => inTeam(m.participantId) && sees(m.participantId)).map(scopeMemory).map(m => (m.projectRoles && isolatedFrom(me) && m.participantId !== me.id ? { ...m, projectRoles: Object.fromEntries(Object.entries(m.projectRoles).filter(([k]) => projectsOf(me).includes(k))) } : m)), url, adminOf.ids(people)) }; // 工作記憶依專案可見；C-xxx 角色依專案
   }
   route('POST', '/api/decisions/:id/resolve', async ({ me, params }) => {
     requireHuman(me);
@@ -5345,6 +5364,7 @@ ${ending}`;
   handle.cleanupExpired = cleanupExpired;
   handle.flushBells = flushBells; // 排程等門鈴送完
   const AUTO_ACK_DAYS = 7;
+  const AUTO_ACK_AI_BROADCAST_DAYS = 3; // AI 的全部／角色廣播通知：沒人上線也不要一直累積（@ 指名、私訊、回覆不動）
   async function autoAckPending(force = false) {
     const t = new Date();
     if (!force && !(t.getUTCHours() === 19 && t.getUTCMinutes() < 10)) return 0; // 排程每 10 分鐘跑；只在台灣 03:00 那次做
@@ -5352,7 +5372,8 @@ ${ending}`;
       recipient_id IN (SELECT id FROM participants WHERE status != 'active')
       OR (recipient_id IN (SELECT id FROM participants WHERE workspace_removed_at IS NOT NULL)
         AND message_id NOT IN (SELECT m.id FROM messages m JOIN projects p ON p.id = m.project WHERE p.workspace_id <> 'default'))
-      OR (created_at < ? AND recipient_id IN (SELECT id FROM participants WHERE kind = 'human')))`, nowIso(), new Date(Date.now() - AUTO_ACK_DAYS * 86400_000).toISOString());
+      OR (created_at < ? AND recipient_id IN (SELECT id FROM participants WHERE kind = 'human'))
+      OR (created_at < ? AND reasons = '["all"]' AND recipient_id IN (SELECT id FROM participants WHERE kind = 'ai')))`, nowIso(), new Date(Date.now() - AUTO_ACK_DAYS * 86400_000).toISOString(), new Date(Date.now() - AUTO_ACK_AI_BROADCAST_DAYS * 86400_000).toISOString());
     if (r.changes) { pendCache = { at: 0, rows: null }; teamCache = { at: 0, data: null }; }
     return r.changes;
   }
@@ -5374,17 +5395,28 @@ ${ending}`;
     return html.split(DEFAULT_GROUP_NAME).join(name).replace('</title>', `</title>\n  ${meta}`);
   };
   handle.refreshDirectory = directoryAccess.refresh;
-  handle.runScheduled = async () => {
+  // 讀取成本（PLAT-635）：排程每 10 分鐘跑，但「掃整個專案的卡」的重工作（流程逾時／問答提醒、自動封存）
+  // 全站共用上次執行時間（app_settings 1 列），預設每小時才做一次。逾時最短 4 小時、封存 7 天，晚到不到 1 小時沒差。
+  // 伺服器啟動那一次（force）一定做；設 SCHEDULE_HEAVY_MS=0 就每次都做（測試用）
+  const HEAVY_EVERY_MS = config.scheduleHeavyMs !== undefined && config.scheduleHeavyMs !== '' ? Number(config.scheduleHeavyMs) : 3600_000;
+  async function heavyDue(name, force) {
+    if (!(HEAVY_EVERY_MS > 0)) return true;
+    const now = Date.now();
+    const r = await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE CAST(app_settings.value AS BIGINT) <= ?', 'sched_at:' + name, String(now), now - HEAVY_EVERY_MS).catch(() => ({ changes: 1 }));
+    return force || !!r.changes;
+  }
+  handle.runScheduled = async ({ force = false } = {}) => {
     const generation = await restoreWrites.snapshot();
     if (await backup.restoring()) return { skipped: 'restore-in-progress' };
     return restoreWrites.run(generation, async () => {
       const includeSecondary = await secondaryWritesReady();
-      return { projectsPurged: await expireProjects(includeSecondary), messagesPurged: await recovery.expireMessages(includeSecondary, withWorkspaceWrite), filesCleaned: await cleanupExpired(), cardsArchived: await autoArchive(db),
+      const flowRemind = await heavyDue('flow-remind', force), archive = await heavyDue('archive', force);
+      return { projectsPurged: await expireProjects(includeSecondary), messagesPurged: await recovery.expireMessages(includeSecondary, withWorkspaceWrite), filesCleaned: await cleanupExpired(), cardsArchived: archive ? await autoArchive(db) : 0,
     proposalsExpired: (await db.run("UPDATE avatar_proposals SET status = 'expired', data = NULL WHERE status = 'pending' AND created_at < ?", Date.now() - 24 * 3600_000).catch(() => ({ changes: 0 }))).changes,
     pendingAutoAcked: await autoAckPending().catch(() => 0),
-    flowTimeouts: await flowV2Api.remindTimeouts().catch(e => { console.error('flow timeouts failed:', e.message); return 0; }),
+    flowTimeouts: !flowRemind ? 0 : await flowV2Api.remindTimeouts().catch(e => { console.error('flow timeouts failed:', e.message); return 0; }),
     flowRuns: await flowExt.tick().catch(e => { console.error('flow runs failed:', e.message); return 0; }),
-    flowQa: await flowV2Api.remindQa().catch(e => { console.error('flow qa failed:', e.message); return 0; }),
+    flowQa: !flowRemind ? 0 : await flowV2Api.remindQa().catch(e => { console.error('flow qa failed:', e.message); return 0; }),
     cloudSteps: await cloudApi.drain({ maxSteps: 3 }).catch(e => { console.error('cloud drain failed:', e.message); return 0; }) }; // 卡住或排定重試的雲端 AI
     });
   };

@@ -1,7 +1,5 @@
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
-import { test, type Server } from './server';
+import { openDb, test, type Server } from './server';
 
 async function tokenLogin(page: Page, server: Server, token: string, pathUrl = '/') {
   await page.goto(`${server.url}/login`);
@@ -63,7 +61,7 @@ test('review-ui: 審查設定、送審視窗、要改與已審查、請你審查
   const PJ = encodeURIComponent('預設專案');
   const SET = `/api/projects/${PJ}/review-settings`;
   const sqlRun = (sqlText: string, ...params: (string | number | null)[]) => {
-    const db = new DatabaseSync(path.join(server.dataDir, 'switch.db'));
+    const db = openDb(server);
     try {
       db.prepare(sqlText).run(...params);
     } finally {
@@ -286,7 +284,7 @@ test('review-model-ui: 卡片審查欄顯示審查者工具與模型、規則說
   const PJ = encodeURIComponent('預設專案');
   const SET = `/api/projects/${PJ}/review-settings`;
   const sqlRun = (sqlText: string, ...params: (string | number | null)[]) => {
-    const db = new DatabaseSync(path.join(server.dataDir, 'switch.db'));
+    const db = openDb(server);
     try {
       db.prepare(sqlText).run(...params);
     } finally {

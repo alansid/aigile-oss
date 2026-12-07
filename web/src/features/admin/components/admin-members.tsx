@@ -1,4 +1,5 @@
 // 管理員設定 › 成員管理（照舊版 permByProjectHtml、permByMemberHtml 與底部變更列）
+import { adminIdsOf } from '../../../shared/permissions/members';
 import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { keys } from '../../../shared/api/keys';
@@ -48,7 +49,7 @@ export function AdminMembersSection(props: Props) {
     projectIds,
     projName,
     crossIds: projData?.crossRoleIds ?? [],
-    adminId: projData?.adminId ?? null,
+    adminIds: adminIdsOf(projData),
     meId,
     isAdmin,
     leadIds: leadProjectIds,
@@ -310,7 +311,7 @@ export function AdminMembersSection(props: Props) {
   const q = pq.trim().toLowerCase();
   const projectList = permProjects.filter(pj => !q || projName(pj).toLowerCase().includes(q));
   const members = env.people.filter(p => perm.member(p, project));
-  const admin = perm.byId(env.adminId ?? undefined);
+  const admin = perm.byId(env.adminIds[0]);
   const join = (projData as { join?: Record<string, JoinSetting> } | undefined)?.join?.[project];
   const changesIn = (pj: string) =>
     Object.keys(drafts).filter(id => {

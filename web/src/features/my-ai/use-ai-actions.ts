@@ -6,6 +6,7 @@ import { toast } from '../../shared/ui/toast';
 import { api } from '../../shared/api/api';
 import type { IssuedToken } from './components/token-dialog';
 import { canRun, isConnected } from './ai-state';
+import { copyDiagnostic } from './diagnostic';
 import { copyFull, copyShort, copyStartLine, markCopied } from './onboarding';
 import { useAiWrite } from './queries';
 import type { Tools } from './use-tools';
@@ -178,6 +179,10 @@ export function useAiActions({ openTab, reload, tools, owner, showWay }: Deps) {
     if (act === 'short' || act === 'start' || act === 'copy') return copy(ai, act, tool);
     const kind = DIALOGS.find(k => k === act);
     if (kind) return setDialog({ kind, id });
+    if (act === 'copy-diagnostic')
+      return void toast(
+        await copyDiagnostic({ status: ai.launchErrorStatus, error: ai.launchError, at: ai.launchErrorAt }),
+      );
     if (act === 'reload') return void (await reload());
     if (act === 'cloud-run') {
       try {

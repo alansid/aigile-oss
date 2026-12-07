@@ -329,8 +329,7 @@ export function registerCloudAi(d) {
   async function projectAccess(ctx, me, pj) {
     requireHuman(me);
     if (!projectIds().includes(pj)) throw new ApiError(404, 'NOT_FOUND', '找不到這個專案');
-    const admin = adminOf(await peopleMap(ctx));
-    const isAdmin = !!admin && admin.id === me.id;
+    const isAdmin = adminOf.is(await peopleMap(ctx), me);
     const manage = isAdmin || (await leadersOf(pj)).includes(me.id);
     if (!manage && !projectsOf(me).includes(pj)) throw new ApiError(403, 'NOT_MEMBER', '你不在這個專案');
     return { manage, isAdmin };
@@ -581,8 +580,7 @@ export function registerCloudAi(d) {
   route('GET', '/api/cloud-ai/options', async ({ ctx, me }) => {
     requireHuman(me);
     await migrateSiteWide(ctx);
-    const admin = adminOf(await peopleMap(ctx));
-    const isAdmin = !!admin && admin.id === me.id;
+    const isAdmin = adminOf.is(await peopleMap(ctx), me);
     const rows = await db.all("SELECT * FROM model_connections WHERE status = 'ok' AND project <> '' ORDER BY created_at");
     const projects = [];
     for (const pj of projectsOf(me)) { // AI 的專案不能超出所屬人類
@@ -599,8 +597,7 @@ export function registerCloudAi(d) {
     await migrateSiteWide(ctx);
     const pj = typeof body.project === 'string' ? body.project : '';
     if (!projectsOf(me).includes(pj)) throw invalid('請選這隻雲端 AI 屬於哪個專案（只能選一個你在的專案）');
-    const admin = adminOf(await peopleMap(ctx));
-    if (!(await canCreateIn(me, !!admin && admin.id === me.id, pj))) throw new ApiError(403, 'NOT_LEADER', `只有「${nameOf(pj)}」的專案負責人和管理員能新增雲端 AI`);
+    if (!(await canCreateIn(me, adminOf.is(await peopleMap(ctx), me), pj))) throw new ApiError(403, 'NOT_LEADER', `只有「${nameOf(pj)}」的專案負責人和管理員能新增雲端 AI`);
     const { c, model } = await readModelChoice(body, pj);
     const lim = readLimits(body);
     const tokenEnc = await encryptKey('probe'); // 先確定主密鑰可用，再建 AI
@@ -626,11 +623,11 @@ export function registerCloudAi(d) {
     requireHuman(me);
     const people = await peopleMap(ctx);
     const ai = people.get(aiId);
-    const admin = adminOf(people);
-    if (!ai || ai.kind !== 'ai' || (ai.owner_id !== me.id && admin?.id !== me.id)) throw new ApiError(404, 'NOT_FOUND', '找不到這位 AI');
+    const isAdmin = adminOf.is(people, me);
+    if (!ai || ai.kind !== 'ai' || (ai.owner_id !== me.id && !isAdmin)) throw new ApiError(404, 'NOT_FOUND', '找不到這位 AI');
     const ag = await agentOf(aiId);
     if (!ag) throw new ApiError(400, 'NOT_CLOUD', '這位 AI 不是雲端 AI');
-    return { ai, ag, isAdmin: admin?.id === me.id };
+    return { ai, ag, isAdmin };
   }
   route('PATCH', '/api/my-ais/:id/cloud', async ({ ctx, me, req, params }) => {
     const { ai, ag, isAdmin } = await canManageAi(ctx, me, params.id);

@@ -54,7 +54,9 @@ for (const result of ['done', 'dropped'] as const) {
     await openApp(page, server, '/p/main/inbox', 'en');
     const entry = page.locator(`[data-flow-card="${cardId}"]`);
     await entry.click();
-    await page.getByTestId('card-flow-section').getByRole('button', { name: 'Close', exact: true }).click();
+    const flowSection = page.getByTestId('card-flow-section');
+    await flowSection.locator('[data-act="flow-head-more"]').click();
+    await page.locator('[data-act="flow-close"]').click();
     const dialog = page.getByRole('dialog', { name: 'Close now' });
     const reason = 'Closing this fixture';
     await dialog.locator('textarea').fill(reason);

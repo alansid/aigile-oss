@@ -34,7 +34,7 @@ try {
   assert.equal(card.workflow.steps.find(s => s.stepId === 'a').status, 'done', '已完成紀錄保留');
   assert.equal(card.workflow.steps.find(s => s.stepId === 'b').name, '實作');
   assert.equal(card.workflow.steps.find(s => s.stepId === 'b').doer.participantId, pg.participant.participantId, '未完成步驟套用新的負責人');
-  if (!process.env.DATABASE_URL) {
+  if (!process.env.AIGILE_TEST_PG_URL && !process.env.DATABASE_URL) {
     kit.sql("CREATE TRIGGER reject_sync BEFORE INSERT ON card_log WHEN NEW.text LIKE '流程套用%' BEGIN SELECT RAISE(ABORT, 'sync interrupted'); END");
     const failed = await kit.call(lead.token, wf, 'PUT', {
       mode: 'configured', baseRevision: current.revision, repositories: [], flows: [flow([a, { ...renamed, name: '中斷測試' }])],

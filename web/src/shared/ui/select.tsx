@@ -27,6 +27,8 @@ interface Props {
   invalid?: boolean;
   /** 選單最寬（px） */
   menuMax?: number;
+  /** 按鈕左邊的短標籤（例：成員、類型、時間） */
+  prefix?: string;
   className?: string;
   testId?: string;
 }
@@ -120,10 +122,15 @@ function Options({
 }
 
 export function Select(props: Props) {
-  const { value, options, onChange, label, member = false, menuMax = 280, className = '' } = props;
+  const { value, options, onChange, label, member = false, menuMax = 280, prefix, className = '' } = props;
   const [open, setOpen] = useState(false);
   const current = options.find(o => o.value === value) ?? options[0];
   const shown = current ? text(current, member) : '';
+  const ariaLabel = prefix
+    ? L(`${prefix}：${shown}`, `${prefix}: ${shown}`)
+    : shown && !shown.includes(label)
+      ? `${label}: ${shown}`
+      : label;
 
   return (
     <div className={`ui-sel ${className}`}>
@@ -133,12 +140,13 @@ export function Select(props: Props) {
             type="button"
             className="ui-sel-btn"
             aria-haspopup="listbox"
-            aria-label={shown && !shown.includes(label) ? `${label}: ${shown}` : label}
+            aria-label={ariaLabel}
             aria-invalid={props.invalid || undefined}
             disabled={props.disabled}
             data-testid={props.testId}
             data-value={value}
           >
+            {prefix && <span className="flt-lbl">{prefix}</span>}
             <span className="ui-sel-txt">{shown}</span>
             <span className="ui-sel-caret" aria-hidden="true">
               ▾

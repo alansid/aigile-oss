@@ -1,0 +1,70 @@
+.platform-template-table .platform-template-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 24px 0 12px;
+}
+
+.platform-template-table table {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.platform-template-table th,
+.platform-template-table td {
+  text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.platform-template-table th {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.platform-template-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.platform-template-table th:nth-child(1) {
+  width: 32%;
+}
+.platform-template-table th:nth-child(2) {
+  width: 21%;
+}
+.platform-template-table th:nth-child(3) {
+  width: 24%;
+}
+.platform-template-table th:nth-child(4) {
+  width: 23%;
+}
+
+.platform-template-table .fa-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.platform-template-table .fa-ic {
+  flex: 0 0 36px;
+  display: grid;
+  place-items: center;
+  height: 36px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 700;
+}
+.platform-template-table .platform-template-empty {
+  padding: 20px;
+  text-align: center;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}

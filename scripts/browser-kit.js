@@ -89,6 +89,13 @@ function pgSync(dir, op, q, args) {
   return JSON.parse(r.stdout);
 }
 
+// 畫面測試直接開伺服器的暫存庫，介面跟 DatabaseSync 一樣（prepare().run／get、close）：SQLite 開檔，Postgres 模式走子程序（dataDir ＝ 伺服器的 DATA_DIR）
+export function openStageDb(dataDir) {
+  const dir = path.dirname(dataDir);
+  if (!PG) return new DatabaseSync(path.join(dataDir, 'switch.db'));
+  return { prepare: q => ({ run: (...v) => pgSync(dir, 'run', q, v), get: (...v) => pgSync(dir, 'get', q, v) }), close() {} };
+}
+
 export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服器環境變數（例如 AIGILE_TEST_PROJECTS: '0' ＝一般模式，有預設管理員）
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `aigile-${name}-`));
   const kids = [];

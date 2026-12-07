@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 import { react, test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
 
-test('plat695: 流程區收起沒走的路線、輪到你與輪到別人分開', async ({ page, server }) => {
+test('plat695: 流程區收起沒走的路線、輪到你與輪到別人分開', async ({ page, server }, testInfo) => {
   test.skip(!react, '新流程區只在 React 畫面');
   test.slow();
   const join = async (name: string, role: string) => {
@@ -93,14 +93,33 @@ test('plat695: 流程區收起沒走的路線、輪到你與輪到別人分開',
 
   // 選「快速」後：另一條分支收成「沒走的路線 1 步」，點開才看得到
   await box.getByRole('button', { name: '快速', exact: true }).click();
+  const devStep = page.locator('[data-flow-stepbox="quick"]');
+  await expect(devStep).toHaveAttribute('data-turn', 'other');
+  await expect(devStep.locator('[data-flow-badge]')).toContainText('等 Dev');
+  await expect(devStep).toContainText('輪到');
+  await expect(devStep).toContainText('可代他操作');
+  await expect(devStep.getByRole('button', { name: '標完成' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('plat743-after.png') });
   const toggle = page.locator('[data-flow-notrun]');
   await expect(toggle).toContainText('沒走的路線 1 步', { timeout: 10000 });
   await expect(page.locator('.flow-steps')).not.toContainText('開發（完整）');
   await toggle.click();
   await expect(page.locator('.flow-steps')).toContainText('開發（完整）');
 
+  // 可以代操作不代表這張卡是 Lead 的流程待辦。
+  const inboxLoaded = page.waitForResponse(response => response.url().includes('/api/flow-v2/delegated'));
+  await tokenLogin(page, server, lead.token, `/p/${slug}/inbox`);
+  await inboxLoaded;
+  for (const endpoint of ['/api/flow-qa', '/api/flow-v2/overdue', '/api/flow-v2/delegated']) {
+    const result = (await ok(server, lead.token, endpoint)) as { items: Array<{ cardId?: string }> };
+    expect(result.items.some(item => item.cardId === cardId)).toBe(false);
+  }
+  await expect(page.locator('[data-flow-todo]').getByText('route-card')).toHaveCount(0);
+
   // 同一步換成別人看：灰底、標明輪到誰，不露出原始英文狀態
   await tokenLogin(page, server, dev.token, `/p/${slug}/work#card/${cardId}`);
   await expect(page.locator('[data-flow-stepbox]').first()).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('[data-flow-stepbox="quick"]')).toHaveAttribute('data-turn', 'me');
+  await expect(page.locator('[data-flow-stepbox="quick"] [data-flow-badge]')).toHaveText('輪到你');
   await expect(page.locator('body')).not.toContainText(/\((passed|waiting|missing)\)/);
 });

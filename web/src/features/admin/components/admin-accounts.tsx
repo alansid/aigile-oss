@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
+import { adminIdsOf } from '../../../shared/permissions/members';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { useLeaveGuard } from '../../../shared/ui/leave-guard';
@@ -31,7 +32,8 @@ export function AdminAccountsSection({
     queryFn: () => api<{ items: DisabledParticipant[] }>('/api/participants/disabled'),
   });
 
-  const adminId = projQ.data?.adminId ?? null;
+  const adminIds = adminIdsOf(projQ.data);
+  const onlyOneAdmin = adminIds.length <= 1;
   const crossRoleIds = projQ.data?.crossRoleIds ?? [];
   const people = ((partQ.data ?? []) as AdminParticipant[]).filter(
     p => p.status !== 'disabled' && p.status !== 'deleted' && p.memberType !== 'system',
@@ -59,7 +61,7 @@ export function AdminAccountsSection({
     crossDraft[p.participantId] ?? crossRoleIds.includes(p.participantId);
 
   function toggleCross(p: AdminParticipant) {
-    if (p.participantId === adminId && isCross(p)) return;
+    if (adminIds.includes(p.participantId) && isCross(p)) return;
     const base = crossRoleIds.includes(p.participantId);
     const next = !isCross(p);
     setCrossDraft(prev => {
@@ -139,34 +141,72 @@ export function AdminAccountsSection({
     }
   }
 
-  async function transferAdmin(p: AdminParticipant) {
-    const ok = await confirmDialog({
-      title: L(`把群組管理員交給 ${p.name}？`, `Transfer admin to ${p.name}?`),
-      confirmText: L('交接管理員', 'Transfer admin'),
-      danger: true,
-      message: L('交接後你會變成一般成員。', 'You will become a regular member after transfer.'),
-    });
+  /** 設為／取消管理員：先確認，再由 api() 跳再驗證框，通過才生效 */
+  async function setAdmin(p: AdminParticipant, grant: boolean) {
+    const self = p.participantId === meId;
+    const others = adminIds.filter(id => id !== p.participantId).length;
+    const ok = await confirmDialog(
+      grant
+        ? {
+            title: L(`把 ${p.name} 設為管理員？`, `Make ${p.name} an admin?`),
+            confirmText: L('設為管理員', 'Make admin'),
+            message: L(
+              '管理員可以管理成員、專案與設定，權限和你一樣。他會收到通知。',
+              'Admins can manage members, projects and settings, with the same powers as you. They will be notified.',
+            ),
+          }
+        : self
+          ? {
+              title: L('取消你自己的管理員？', 'Remove your own admin role?'),
+              confirmText: L('取消我的管理員', 'Remove my admin role'),
+              danger: true,
+              message: L(
+                `取消後你會變成一般成員，不能再管理成員與設定，也不能自己再設回來。群組目前還有 ${others} 位其他管理員。`,
+                `You will become a regular member, lose access to member and settings management, and cannot make yourself admin again. The group still has ${others} other admin(s).`,
+              ),
+            }
+          : {
+              title: L(`取消 ${p.name} 的管理員？`, `Remove ${p.name} as admin?`),
+              confirmText: L('取消管理員', 'Remove admin'),
+              danger: true,
+              message: L(
+                '他會變成一般成員，不能再管理成員與設定。他會收到通知。',
+                'They become a regular member and can no longer manage members or settings. They will be notified.',
+              ),
+            },
+    );
     if (!ok) return;
     try {
-      await api('/api/admin/transfer', {
-        method: 'POST',
-        body: { participantId: p.participantId },
+      await api(`/api/participants/${encodeURIComponent(p.participantId)}/workspace-role`, {
+        method: 'PUT',
+        body: { role: grant ? 'admin' : 'member' },
       });
-      await qc.invalidateQueries({ queryKey: keys.projects() });
-      toast(L('已交接管理員', 'Admin transferred'));
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.projects() }),
+        qc.invalidateQueries({ queryKey: keys.participants() }),
+      ]);
+      toast(
+        grant
+          ? L(`已設 ${p.name} 為管理員，他會收到通知。`, `${p.name} is now an admin and will be notified.`)
+          : self
+            ? L('你已不是管理員。', 'You are no longer an admin.')
+            : L(`已取消 ${p.name} 的管理員。`, `${p.name} is no longer an admin.`),
+      );
     } catch (err) {
       toast((err as Error).message);
     }
   }
 
   function renderRow(p: AdminParticipant) {
-    const isAdm = p.participantId === adminId;
+    const isAdm = adminIds.includes(p.participantId);
+    const self = p.participantId === meId;
     const cross = isCross(p);
     return (
       <tr key={p.participantId} className="pm-tr">
         <td className="c-name">
           <b>{p.name}</b>
           {isAdm && <span className="pill-tag blue">{L('管理員', 'Admin')}</span>}
+          {self && <span className="pill-tag">{L('你', 'You')}</span>}
           {p.needsLogin && <span className="pill-tag red">{L('要重設登入', 'Needs login reset')}</span>}
           <span className="pm-sub"> · {p.memberType === 'ai' ? 'AI' : L('人類', 'Human')}</span>
         </td>
@@ -184,24 +224,53 @@ export function AdminAccountsSection({
         </td>
         <td className="c-reset">
           <span className="adm-acts">
-            {p.memberType === 'human' && p.participantId !== meId ? (
-              <>
-                <button type="button" className="btn small danger-outline" onClick={() => void reset(p)}>
-                  {L('重設登入…', 'Reset sign-in…')}
-                </button>
-                <button
-                  type="button"
-                  className="btn small danger-outline"
-                  onClick={() => void disablePerson(p)}
-                >
-                  {L('停用…', 'Disable…')}
-                </button>
-                <button type="button" className="btn small" onClick={() => void transferAdmin(p)}>
-                  {L('交接管理員…', 'Transfer admin…')}
-                </button>
-              </>
+            {p.memberType !== 'human' ? (
+              <span className="muted small">{L('AI 不能當管理員', 'AI cannot be an admin')}</span>
             ) : (
-              <span className="muted">—</span>
+              <>
+                {!self && (
+                  <>
+                    <button type="button" className="btn small danger-outline" onClick={() => void reset(p)}>
+                      {L('重設登入…', 'Reset sign-in…')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small danger-outline"
+                      onClick={() => void disablePerson(p)}
+                    >
+                      {L('停用…', 'Disable…')}
+                    </button>
+                  </>
+                )}
+                {isAdm ? (
+                  <button
+                    type="button"
+                    className="btn small"
+                    data-adm-revoke={p.participantId}
+                    disabled={onlyOneAdmin}
+                    onClick={() => void setAdmin(p, false)}
+                  >
+                    {L('取消管理員…', 'Remove admin…')}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn small"
+                    data-adm-grant={p.participantId}
+                    onClick={() => void setAdmin(p, true)}
+                  >
+                    {L('設為管理員…', 'Make admin…')}
+                  </button>
+                )}
+                {isAdm && onlyOneAdmin && (
+                  <span className="muted small">
+                    {L(
+                      '群組至少要有一位管理員，所以不能取消。再設一位管理員後才能取消。',
+                      'A group needs at least one admin. Make someone else an admin first.',
+                    )}
+                  </span>
+                )}
+              </>
             )}
           </span>
         </td>
@@ -216,8 +285,8 @@ export function AdminAccountsSection({
           <strong>{L('每個人的帳號', 'Accounts')}</strong>
           <span className="muted small">
             {L(
-              '跨專案角色開了會自動在所有專案；重設登入、停用、交接管理員會立即執行（會先確認）',
-              'Cross-project roles join all projects automatically. Reset, disable, and transfer take effect immediately after confirmation.',
+              '跨專案角色開了會自動在所有專案；重設登入、停用、設為／取消管理員會立即執行（會先確認）',
+              'Cross-project roles join all projects automatically. Reset, disable, and admin changes take effect immediately after confirmation.',
             )}
           </span>
         </div>

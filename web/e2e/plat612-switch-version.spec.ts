@@ -101,10 +101,8 @@ test('plat612: 換流程選最後一步、保留前段與僅顯示被移除步�
     await sel.selectOption('bclose');
     await page.locator('[data-switch-ok]').click();
   } else {
-    await page
-      .locator('button', { hasText: /^換流程$/ })
-      .first()
-      .click();
+    await page.getByTestId('card-flow-section').locator('[data-act="flow-head-more"]').click();
+    await page.locator('[data-act="flow-switch-open"]').click();
     const picker = page.locator('button[aria-label^="從哪一步開始"]').first();
     await expect(picker).toBeVisible({ timeout: 8000 });
     await picker.click();

@@ -3,9 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test as base, type Page } from '@playwright/test';
-import { startServer } from '../../scripts/browser-kit.js';
+import { openStageDb, startServer } from '../../scripts/browser-kit.js';
 import { removeBrowserFixture, stopChild } from '../../scripts/test-process.js';
 
+/** 直接開這支測試的暫存庫（SQLite 或 Postgres 都行；用完 close） */
+export const openDb = (server: { dataDir: string }) => openStageDb(server.dataDir);
 export const react = process.env.WEB === 'react';
 export const admin = { name: '王小明', role: 'PO', username: 'amy.wang', password: 'password-123' };
 

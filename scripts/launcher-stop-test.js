@@ -127,10 +127,14 @@ try {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-549-home-')), dev = path.join(home, 'device'), folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-549-work-')));
   fs.mkdirSync(dev); fs.writeFileSync(path.join(dev, 'config.json'), JSON.stringify({ base: kit.BASE, token: pc.token }));
   const a3 = await mk('AiThree');
-  await ok(pc.token, '/api/launcher/folders', 'POST', { folder, folderControl: 1 });
+  const registration = await ok(pc.token, '/api/launcher/folders', 'POST', { folder, folderControl: 1 });
+  const capablePoll = () => fetch(kit.BASE + '/api/launcher/poll', {headers:{Authorization:'Bearer '+pc.token,'X-Aigile-Local-Consent':'1'}}).then(r=>r.json());
+  await capablePoll();
   await ok(owner.token, '/api/ai-tools/transport', 'PUT', { transport: 'rest' });
   const launch = await ok(owner.token, `/api/my-ais/${a3.participantId}/launch`, 'POST', { launcherId: pc.launcherId, folder, tool: 'claude' });
-  const pj = (await online()).jobs.find(j => j.id === launch.job.id);
+  const pj = (await capablePoll()).jobs.find(j => j.id === launch.job.id);
+  await ok(pc.token, `/api/launcher/jobs/${pj.id}/approval/claim`, 'POST');
+  await ok(pc.token, `/api/launcher/jobs/${pj.id}/approval/accept`, 'POST', {generation:registration.generation});
   await ok(pc.token, `/api/launcher/jobs/${pj.id}/ack`, 'POST', { status: 'opened' });
   const fake = path.join(home, 'fake.mjs'), mark = path.join(home, 'child.pid');
   fs.writeFileSync(fake, `import { spawn } from 'node:child_process'; import fs from 'node:fs'; const c = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']); fs.writeFileSync(${JSON.stringify(mark)}, process.pid + ' ' + c.pid); setInterval(() => {}, 1000);`);

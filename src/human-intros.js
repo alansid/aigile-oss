@@ -7,7 +7,7 @@ export function registerHumanIntros({ route, db, readJson, invalid, requireHuman
     const people = await peopleMap(ctx);
     const target = params?.id ? people.get(params.id) : me;
     const self = target?.id === me.id;
-    const admin = adminOf(people)?.id === me.id;
+    const admin = adminOf.is(people, me);
     const projects = target ? projectsOf(target).filter(p => self || admin || projectsOf(me).includes(p)) : [];
     if (target?.kind !== 'human' || (!self && !admin && !projects.length)) throw new ApiError(404,'NOT_FOUND','Introduction unavailable');
     const leaders = await loadLeaders(true);
@@ -54,7 +54,7 @@ export function registerHumanIntros({ route, db, readJson, invalid, requireHuman
   }
   route('GET','/api/projects/:project/member-intros',async ({ctx,me,params}) => {
     const project = params.project, people = await peopleMap(ctx);
-    const admin = adminOf(people)?.id === me.id;
+    const admin = adminOf.is(people, me);
     if (!admin && !projectsOf(me).includes(project)) throw new ApiError(403,'FORBIDDEN','Project membership required');
     const leaders = await loadLeaders(true), roles = await loadProjectRoles(true);
     const rows = await db.all("SELECT participant_id,value,updated_by,updated_at FROM human_intro_fields WHERE project=? AND field='responsibility'",project);
@@ -71,7 +71,7 @@ export function registerHumanIntros({ route, db, readJson, invalid, requireHuman
   route('PATCH','/api/projects/:project/member-intros/:id',async args => {
     requireHuman(args.me);
     const {project,id:targetId} = args.params, people = await peopleMap(args.ctx), target = people.get(targetId);
-    const self = targetId === args.me.id, admin = adminOf(people)?.id === args.me.id, leaders = await loadLeaders(true);
+    const self = targetId === args.me.id, admin = adminOf.is(people, args.me), leaders = await loadLeaders(true);
     if (!target || target.kind !== 'human' || target.status !== 'active' || !projectsOf(target).includes(project) ||
         !(admin || (projectsOf(args.me).includes(project) && (self || leaders[project]?.includes(args.me.id))))) throw new ApiError(403,'FORBIDDEN','Cannot edit this project');
     await assertWritable(args.me,project);
@@ -137,7 +137,7 @@ export function registerHumanIntros({ route, db, readJson, invalid, requireHuman
     return {ok:true};
   });
   return async function summaries(me,people,project) {
-    const visible = new Map(), mine = projectsOf(me), admin = adminOf(people)?.id === me.id;
+    const visible = new Map(), mine = projectsOf(me), admin = adminOf.is(people, me);
     for (const p of people.values()) {
       if (p.kind !== 'human') continue;
       const shared = projectsOf(p).filter(k => admin || mine.includes(k));

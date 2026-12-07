@@ -411,7 +411,7 @@ if (TOOL === 'claude') {
     const sp = path.join('.claude', 'settings.local.json');
     let j = {}, ok = true;
     try { j = JSON.parse(fs.readFileSync(sp, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') ok = false; }
-    if (!ok || typeof j !== 'object' || Array.isArray(j)) out(`! ${sp.replace(/\\/g, '/')} 不是合法的 JSON，沒有加 hook（/clear 後要自己貼接入設定）`);
+    if (!ok || typeof j !== 'object' || Array.isArray(j)) out(`! ${sp.replace(/\\/g, '/')} 不是合法的 JSON，沒有加自動接回設定（打 /clear 後要自己重貼接入設定）`);
     else {
       const hooks = j.hooks && typeof j.hooks === 'object' ? j.hooks : (j.hooks = {});
       let add = 0;
@@ -429,7 +429,7 @@ if (TOOL === 'claude') {
       ensure('SessionStart', 'compact', 'session');
       ensure('Stop', '', 'stop');
       if (add) { fs.mkdirSync('.claude', { recursive: true }); fs.writeFileSync(sp, JSON.stringify(j, null, 2) + '\n'); }
-      out(`✓ hook：${sp.replace(/\\/g, '/')}${add ? ` 加了 ${add} 個` : ' 已有'}（/clear 後自動帶入重新接上；回合結束等待腳本不在會提醒一次）`);
+      out(`✓ hook：${sp.replace(/\\/g, '/')}${add ? ` 加了 ${add} 個` : ' 已有'}（打 /clear 可以省用量，不打也能用，進度都存在平台上）`);
     }
   }
 }
@@ -605,7 +605,13 @@ function copilotMcp(mcpPath) {
   } catch (e) { try { if (had !== null) fs.writeFileSync(file, had); } catch {} out(`! MCP：寫不進 ${shown}（${e.code || e.message}）`); return out(manual); }
   out(`✓ MCP：已在 ${shown} 加好通用的 aigile${bak ? `，原檔備份在 ${bak.replace(/\\/g, '/')}` : ''}；其他 MCP 沒動，新開的 Copilot CLI 就有 aigile 工具`);
 }
-out(TOOL === 'copilot' ? '完成：接好後開 Copilot CLI 叫它（一行啟動會自動開）。' : '完成：照上面兩行啟動（要先取得所屬人類同意的就先問）。');
+out(
+  TOOL === 'copilot'
+    ? '完成：接好後開 Copilot CLI 叫它（一行啟動會自動開）。'
+    : TOOL === 'claude'
+      ? '完成：照上面兩行啟動（要先取得所屬人類同意的就先問）。接好了。打 /clear 可以省用量（不打也能用，進度都存在平台上）。'
+      : '完成：照上面兩行啟動（要先取得所屬人類同意的就先問）。接好了，視窗開著就能接工作（開新對話可省用量，不開也能用，進度都存在平台上）。',
+);
 }
 } catch (e) {
   if (!(e instanceof Done)) {

@@ -96,22 +96,24 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
   const notFound = () => new ApiError(404, 'NOT_FOUND', '找不到這張卡片');
   async function cfgOf(pj) { return normReviewCfg(((await getJson('review')) || {})[pj] || {}); }
   // 這張卡用的審查規則：卡片套到設定好的流程就照流程那一步，沒套流程照舊看審查頁
-  async function cardCfg(c) {
-    const shared = await withContent(c.project, await cfgOf(c.project));
-    const step = await flowReviewOf(c);
+  async function cardCfg(c, ctx) {
+    const [shared, step] = await Promise.all([
+      cfgOf(c.project).then(cfg => withContent(c.project, cfg, null, ctx)),
+      flowReviewOf(c, ctx),
+    ]);
     return step === undefined ? shared : stepReviewCfg(shared, step);
   }
   // 能不能傳逐行內容只有一處可設：流程設定裡每個程式庫的「可傳程式內容」。
   // 專案沒開流程設定、或流程裡沒列到那個程式庫，才看舊的審查頁「送審附 diff」（升級不改變既有行為）。
-  async function contentAllowed(pj, urls = null, cfg = null) {
+  async function contentAllowed(pj, urls = null, cfg = null, ctx = null) {
     const legacy = !!(cfg || await cfgOf(pj)).diffUpload;
-    const flow = await flowReposOf(pj);
+    const flow = await flowReposOf(pj, ctx);
     if (!Array.isArray(flow) || !flow.length) return legacy;
     const targets = urls?.length ? urls : ((await repoOf(pj))?.items || []).map(item => item.url);
     if (!targets.length) return legacy;
     return targets.every(url => { const hit = flow.find(r => canonicalRepo(r.url) === canonicalRepo(url)); return hit ? hit.allowContent === true : legacy; });
   }
-  async function withContent(pj, cfg, urls = null) { return { ...cfg, diffUpload: await contentAllowed(pj, urls, cfg) }; }
+  async function withContent(pj, cfg, urls = null, ctx = null) { return { ...cfg, diffUpload: await contentAllowed(pj, urls, cfg, ctx) }; }
   async function logOf(pj) { return (((await getJson('review')) || {})[pj]?.log || []); }
   // 有設程式庫（GitHub）就給比較連結：有分支＝compare 預設分支...分支；只有 SHA＝那個 commit
   function githubRepo(repo) {
@@ -262,8 +264,8 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
 
   // 卡片的審查欄（GET /api/cards/:id 與 aigile_card_get 會帶）
   async function reviewOf(c, ctx) {
-    const cfg = await cardCfg(c);
-    const all = await allEventsOf(c.seq), evs = all.filter(e => e.ev !== 'ask');
+    const [cfg, all] = await Promise.all([cardCfg(c, ctx), allEventsOf(c.seq)]);
+    const evs = all.filter(e => e.ev !== 'ask');
     if (cfg.cards === 'off' && !evs.length) return null;
     const asks = {}; // 每則請同意 commit 的比對結果（伺服器發文時算好）：網頁照這個標綠框／紅框
     for (const e of all) if (e.ev === 'ask') { let d = {}; try { d = JSON.parse(e.comment || '{}'); } catch {} asks[e.message_id] = { reviewed: d.reviewed || null, mismatch: d.mismatch || null }; }

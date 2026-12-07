@@ -1,9 +1,8 @@
 // Legacy collecting-card upgrade, parent picking without auto-attach, and workflow editor parity (WEB=react and WEB=public)
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
-import { react, test } from './server';
+import { openDb, react, test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
 
 const SHOTS_DIR = process.env.SHOTS_DIR || '';
@@ -88,9 +87,7 @@ test('collection upgrade & manual parent picking workflow', async ({ page, serve
     requestId: 'legacy-child',
   })) as { cardId: string };
 
-  const dbFile = fs.readdirSync(server.dataDir).find(f => f.endsWith('.db'));
-  expect(dbFile).toBeTruthy();
-  const db = new DatabaseSync(path.join(server.dataDir, dbFile!));
+  const db = openDb(server);
   try {
     const row = db
       .prepare('SELECT seq FROM cards WHERE project = ? AND title = ?')

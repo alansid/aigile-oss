@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { call, openApp } from './board-helpers';
-import { passwordLogin, test } from './server';
+import { passwordLogin, react, test } from './server';
 
 test('editing project basics prompts before changing sections and saves to the server', async ({
   page,
@@ -15,8 +15,13 @@ test('editing project basics prompts before changing sections and saves to the s
   const description = page.locator('.settings-panel textarea').first();
   const workflow = page.locator('[data-settings-section=workflow]');
   const save = page.locator('[data-settings-save]:visible');
-  await expect(save).toHaveCount(0);
+  if (react) {
+    await expect(save).toBeDisabled();
+  } else {
+    await expect(save).toHaveCount(0);
+  }
   await description.fill('Review checklist');
+  await expect(save).toBeEnabled();
   await workflow.click();
 
   const warning = page.locator('.confirm-root');
@@ -37,7 +42,11 @@ test('editing project basics prompts before changing sections and saves to the s
       return items.find(project => project.id === id)?.description;
     })
     .toBe('Review checklist');
-  await expect(save).toHaveCount(0);
+  if (react) {
+    await expect(save).toBeDisabled();
+  } else {
+    await expect(save).toHaveCount(0);
+  }
   await workflow.click();
   await expect(page).toHaveURL(/\/settings\/workflow$/);
   await expect(warning).toHaveCount(0);

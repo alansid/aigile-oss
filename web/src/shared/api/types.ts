@@ -58,6 +58,8 @@ export interface ProjectRole {
 export interface ProjectList {
   items: Project[];
   adminId: string | null;
+  /** 全部管理員（可以有好幾位）；舊伺服器沒帶就只有 adminId */
+  adminIds?: string[];
   adminName?: string;
   crossRoleIds?: string[];
   leaders?: Record<string, string[]>;

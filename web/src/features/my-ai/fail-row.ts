@@ -21,6 +21,63 @@ export function failRow(ai: MyAi, code: string, c: RowContext): Row {
       c.L('確認電腦開著、啟動器有在跑', 'Check it is on and the launcher is running'),
       start,
     );
+  if (code === 'launcher_offline')
+    return row(
+      'bad',
+      c.L(`${pc} 不在線`, `${pc} is offline`),
+      c.L('確認電腦開著、啟動器有在跑', 'Check it is on and the launcher is running'),
+      start,
+    );
+  if (code === 'window_still_open')
+    return row(
+      'warn',
+      c.L('這隻 AI 的視窗確實還開著', 'This AI window is still open'),
+      c.L(`${l.folder || ''}，請切過去用`, `${l.folder || ''} — switch to that window`),
+      ['how-stop', c.L('怎麼找到視窗？', 'How to find the window?')],
+    );
+  if (code === 'consent_denied')
+    return row(
+      'warn',
+      c.L(`你在 ${pc} 上拒絕了`, `You denied it on ${pc}`),
+      c.L('重新送出，或換資料夾', 'Send again, or pick another folder'),
+      start,
+    );
+  if (code === 'dialog_unavailable')
+    return row(
+      'bad',
+      c.L(
+        `${pc} 沒有可彈出視窗的桌面（或缺少 zenity）`,
+        `${pc} has no desktop to show a window (or zenity is missing)`,
+      ),
+      c.L(
+        '改在有桌面的電腦，或裝 zenity 後重試；不會自動允許',
+        'Use a computer with a desktop, or install zenity and retry. It is never allowed automatically',
+      ),
+      start,
+    );
+  if (code === 'confirmation_timeout' || code === 'request_expired')
+    return row(
+      'warn',
+      c.L(
+        `${pc} 沒有收到確認（或視窗被關掉），視同拒絕`,
+        `No confirmation arrived on ${pc} (or the window was closed), treated as denied`,
+      ),
+      c.L(
+        '重新送出；找不到視窗請看那台電腦的工作列',
+        'Send again. If you cannot find the window, check that computer’s taskbar',
+      ),
+      start,
+    );
+  if (code === 'folder_changed')
+    return row(
+      'bad',
+      c.L(
+        `${l.folder || '資料夾'} 找不到或路徑改了`,
+        `${l.folder || 'The folder'} was not found or its path changed`,
+      ),
+      c.L('請重新選資料夾', 'Pick the folder again'),
+      folderBtn,
+    );
   if (code === 'folder missing')
     return row(
       'bad',

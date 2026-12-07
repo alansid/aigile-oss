@@ -766,8 +766,7 @@ export function registerLogin(d) {
         const row = await db.get('SELECT * FROM rescue_links WHERE token_hash = ?', await sha256(body.token));
         if (!row || row.used_at || row.expires_at <= now) return null;
         const restoring = await restoreSession();
-        const eligible = restoring?.by ?? adminOf(await peopleMap(ctx))?.id;
-        if (eligible !== row.participant_id) return null;
+        if (restoring?.by ? restoring.by !== row.participant_id : !adminOf.ids(await peopleMap(ctx)).has(row.participant_id)) return null;
         const r = await db.run(`UPDATE rescue_links SET used_at = ?, used_device = ? WHERE id = ? AND used_at IS NULL
           AND COALESCE((SELECT value FROM app_settings WHERE key = ?), 'generation:') = ${RESCUE_SCOPE_SQL}`,
         now, deviceLabelAs(RESCUE_DEVICE, req.headers.get('user-agent') || ''), row.id, 'rescue_scope:' + row.id);

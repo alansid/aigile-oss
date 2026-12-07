@@ -1,13 +1,11 @@
 // 原 scripts/project-models-ui-test.js（已刪）：模型設定各專案自己設定（總覽與搬家提示、負責人可編輯、成員唯讀、雲端 AI 先選專案）
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
-import { react, test, type Server } from './server';
+import { openDb, react, test, type Server } from './server';
 import { noHScroll, ok, tokenLogin } from './settings-helpers';
 
 /** 舊版留下的全站設定：一組有雲端 AI 在用、一組沒人用（伺服器第一次用到時搬到專案） */
 function seedOldConnections(server: Server, aiId: string) {
-  const db = new DatabaseSync(path.join(server.dataDir, 'switch.db'));
+  const db = openDb(server);
   try {
     const add = db.prepare(
       `INSERT INTO model_connections (id, name, kind, url, key_enc, key_last4, models, status, created_at, updated_at)

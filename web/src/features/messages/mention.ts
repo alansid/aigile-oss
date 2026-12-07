@@ -9,21 +9,22 @@ export interface MentionScope {
   /** 發到哪個專案；null＝跨專案 */
   project: string | null;
   meId: string;
-  adminId?: string | null;
+  adminIds?: readonly string[];
   readOnly?: Record<string, string[]>;
 }
 
 const humanOf = (p: Participant) => (p.memberType === 'ai' ? p.ownerParticipantId : p.participantId);
 
 export function mentionPeople(people: Participant[], scope: MentionScope): Participant[] {
-  const { project, meId, adminId, readOnly } = scope;
+  const { project, meId, adminIds, readOnly } = scope;
   return people.filter(p => {
     if (p.participantId === meId || p.status === 'disabled' || p.status === 'deleted') return false;
     if (p.memberType === 'system') return false;
     if (!project) return true;
     if (!p.projects?.includes(project)) return false;
     // 管理員在沒有專案角色的專案不算成員；唯讀的人不列
-    if (p.participantId === adminId && p.memberType === 'human' && !p.projectRoles?.[project]) return false;
+    if (adminIds?.includes(p.participantId) && p.memberType === 'human' && !p.projectRoles?.[project])
+      return false;
     return !readOnly?.[project]?.includes(humanOf(p) ?? '');
   });
 }

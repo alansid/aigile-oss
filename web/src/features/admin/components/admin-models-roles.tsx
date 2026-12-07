@@ -1,3 +1,4 @@
+import { isAdminOf } from '../../../shared/permissions/members';
 import { dueForMe } from '../../../shared/todo/logic';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
@@ -315,7 +316,7 @@ export function AdminTodoSection({
   const projects = useProjects().data;
   const now = Math.max(joinsQ.dataUpdatedAt, skillsQ.dataUpdatedAt, invQ.dataUpdatedAt);
   const due = (project: string, at: string) =>
-    !!projects && dueForMe(projects.leaders?.[project] ?? [], meId, projects.adminId === meId, at, now);
+    !!projects && dueForMe(projects.leaders?.[project] ?? [], meId, isAdminOf(projects, meId), at, now);
   const joins = (joinsQ.data ?? []).filter(j => due(j.project, j.createdAt));
   const skills = (skillsQ.data?.items ?? []).filter(s => s.canReview && due(s.project, s.uploadedAt));
   const soonInvites = (invQ.data?.items ?? []).filter(

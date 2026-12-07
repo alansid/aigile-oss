@@ -1,9 +1,7 @@
 // 原 scripts/review-model-ui-test.js 的 A（專案設定 › 審查：三段、選作者看誰可以審、儲存寫紀錄）、D（團隊頁 AI 詳情）與其英文
 // 沒搬（舊測試保留）：B 卡片審查欄的工具與模型、規則說明、歷次紀錄，及其英文（features/card，React 還沒有）
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
-import { react, test, type Server } from './server';
+import { openDb, react, test, type Server } from './server';
 import { noHScroll, ok, request, tokenLogin } from './settings-helpers';
 
 const OPUS = 'claude-opus-5-5';
@@ -12,7 +10,7 @@ const GPT = 'gpt-5.1-codex';
 
 /** 接入工具平常由技能同步回報，這裡直接寫進測試用資料庫 */
 function seedTool(server: Server, aiId: string, tool: string) {
-  const db = new DatabaseSync(path.join(server.dataDir, 'switch.db'));
+  const db = openDb(server);
   try {
     db.prepare('INSERT INTO skill_syncs (ai_id, tool) VALUES (?, ?)').run(aiId, tool);
   } finally {
