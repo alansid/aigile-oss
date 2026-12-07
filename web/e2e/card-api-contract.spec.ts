@@ -48,6 +48,9 @@ test('card-api-contract: 卡上回覆審查帶送審的 version 與 roundId，�
   const after = await call(server, s.token, `/api/cards/${card.cardId}`);
   expect(after.review.state).toBe('passed');
   await expect(box).toHaveClass(/rv-passed/);
+  // 回覆審查回的不是整張卡（只有 cardId、result、state、messageId），不能蓋進看板快取，否則卡片從看板消失
+  await page.waitForTimeout(500);
+  await expect(page.locator(`[data-card="${card.cardId}"]`, { hasText: '回覆審查卡' }).first()).toBeVisible();
 });
 
 test('card-api-contract: 加關聯送 kind 與 cardId，伺服器建立前置卡', async ({ page, server }) => {
@@ -76,6 +79,7 @@ test('card-api-contract: 加關聯送 kind 與 cardId，伺服器建立前置卡
   const back = await call(server, token, `/api/cards/${b.cardId}/links`);
   expect(back.links.blocks.map((x: { cardId: string }) => x.cardId)).toEqual([a.cardId]);
   await expect(page.locator('#card-drawer [data-testid="card-links"]')).toContainText(b.cardId);
+  await expect(page.locator(`[data-card="${a.cardId}"]`, { hasText: '要等別人的卡' }).first()).toBeVisible();
 });
 
 test('card-api-contract: 待確認的卡按驗收通過，改成已完成（跟舊版一樣 PATCH status）', async ({
