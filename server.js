@@ -33,7 +33,7 @@ try {
 // AIGILE_WEB_DIR=public 指定送舊版（舊畫面的測試用，全部轉完後拿掉）
 const built = fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
 const PUBLIC_DIR = path.resolve(ROOT, process.env.AIGILE_WEB_DIR || (built ? 'dist' : 'public'));
-if (!process.env.AIGILE_WEB_DIR && !built) console.warn('找不到 dist/，先送舊版網頁；要用新版請先跑 npm run web:build');
+if (!process.env.AIGILE_WEB_DIR && !built) console.warn('找不到 dist/，目前送的是舊版畫面。要用 React 新版，請先在專案資料夾執行：npm ci，再 npm run web:build，然後重新啟動 npm start');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 
 // 資料庫：沒設 DATABASE_URL＝SQLite（DATA_DIR/switch.db，照舊）；設了 postgres://…＝Postgres（要先 npm install）

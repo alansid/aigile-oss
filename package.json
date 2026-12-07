@@ -8,6 +8,7 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "prestart": "node scripts/ensure-web.mjs",
     "start": "node server.js",
     "smoke": "node scripts/smoke.js",
     "test": "node scripts/test-all.js",
