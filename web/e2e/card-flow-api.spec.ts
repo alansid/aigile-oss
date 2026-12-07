@@ -261,3 +261,31 @@ for (const result of ['pass', 'fail'] as const) {
     }
   });
 }
+
+test('card flow api: 沒有別的 AI 可判，負責人寫原因代勾通過', async ({ page, server }) => {
+  const s = await setup(server);
+  // 只有做的 AI 能判，做的不能判自己做的 → noJudge，由專案負責人代勾（伺服器要原因）
+  const judge = {
+    id: 'chk',
+    type: 'judge',
+    text: '有寫測試',
+    judge: { mode: 'ai', ai: [{ kind: 'person', id: s.aiId }] },
+  };
+  await useFlow(server, s, [step('dev', '開發', s, { conditions: { before: [], pass: [judge] } })]);
+  const { cardId } = await newCard(server, s, '代勾測試');
+  const path = `/api/cards/${cardId}`;
+  await call(server, s.ai, path + '/steps', 'POST', { stepId: 'dev', status: 'done' });
+  const ready = await call(server, s.token, path);
+  const chk = ready.workflow.steps[0].conditions.find((c: { id: string }) => c.id === 'chk');
+  expect(chk).toMatchObject({ state: 'noJudge', canJudge: true });
+
+  await openApp(page, server, `/p/main/work#card/${encodeURIComponent(cardId)}`);
+  await page.locator('[data-flow-stepbox="dev"]').getByRole('button', { name: '算通過…' }).click();
+  const dialog = page.getByRole('dialog', { name: /算通過/ });
+  await dialog.locator('textarea').fill('我看過測試');
+  const res = posted(page, u => u.endsWith(path + '/steps/dev/judge'));
+  await dialog.locator('button[type=submit]').click();
+  expect(await okBody(await res)).toEqual({ conditionId: 'chk', result: 'pass', reason: '我看過測試' });
+  const after = await call(server, s.token, path);
+  expect(after.workflow.steps[0].conditions.find((c: { id: string }) => c.id === 'chk').state).toBe('passed');
+});
