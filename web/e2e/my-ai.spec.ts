@@ -13,6 +13,51 @@ const AI = {
   handoff: 'x',
 };
 
+test('open window requires confirmation before another launch', async ({ page, server }) => {
+  test.skip(!react, 'React launcher UI');
+  const token = await server.createAdmin();
+  const ai = await server.post('/api/my-ais', { ...AI, name: '小幫手' }, token);
+  const id = ai.participantId;
+  await page.route('**/api/launcher', route =>
+    route.fulfill({
+      json: {
+        ais: {
+          [id]: {
+            registered: true,
+            launcherOnline: true,
+            launcherName: 'PC',
+            running: true,
+            runningSince: new Date(Date.now() - 3600000).toISOString(),
+            window: { online: true, canStop: false, jobIds: ['ljob_old'] },
+          },
+        },
+        launchers: [],
+        logs: [],
+      },
+    }),
+  );
+  let sends = 0;
+  await page.route(`**/api/my-ais/${id}/launch`, route => {
+    sends++;
+    expect(route.request().postDataJSON()).toEqual({ confirmDuplicate: true });
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.goto(server.url);
+  await passwordLogin(page, admin.username, admin.password);
+  await expect(page.getByTestId('app')).toBeVisible();
+  await page.goto(server.url + '/my-ai');
+  const row = page.getByTestId('ai-row');
+  const start = row.getByRole('button', { name: '啟動', exact: true });
+  await start.click();
+  await expect(page.getByText('這隻 AI 看起來還開著視窗，再啟動會多開一個，確定嗎？')).toBeVisible();
+  expect(sends).toBe(0);
+  await page.getByTestId('confirm-cancel').click();
+  expect(sends).toBe(0);
+  await start.click();
+  await page.getByTestId('confirm-ok').click();
+  await expect.poll(() => sends).toBe(1);
+});
+
 async function open(page: Page, server: Server, names: string[], lang = 'zh') {
   const token = await server.createAdmin();
   for (const name of names) await server.post('/api/my-ais', { ...AI, name }, token);

@@ -61,6 +61,8 @@ export function MsgComposer({
   const mentionAt = useRef<number | null>(null);
   const [tag, setTag] = useState('');
   const [text, setText] = useState('');
+  // 手機寬度：提示字改短，不然被截成「…mention a membe」
+  const phoneWidth = typeof matchMedia === 'function' && matchMedia('(max-width: 600px)').matches;
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
@@ -257,7 +259,11 @@ export function MsgComposer({
             rows={1}
             maxLength={2000}
             disabled={sending}
-            placeholder={L('輸入訊息，輸入 @ 提及成員', 'Type a message; type @ to mention a member')}
+            placeholder={
+              phoneWidth
+                ? L('輸入訊息…', 'Message…')
+                : L('輸入訊息，輸入 @ 提及成員', 'Type a message; type @ to mention a member')
+            }
             aria-describedby="composer-hint"
             value={text}
             onChange={e => {

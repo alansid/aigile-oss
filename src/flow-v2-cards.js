@@ -694,11 +694,15 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const newById = new Map(flow.steps.map(s => [s.id, s]));
     const upgrading = !!old && (old.revision !== definition.revision || old.flow_id !== flow.id);
     const preserved = new Set();
+    const changedChecks = new Set();
     if (upgrading) {
       const oldById = new Map((oldFlow?.steps || []).map(s => [s.id, s]));
       const settings = ({ id, name, dependsOn, ...step }) => JSON.stringify(step);
       for (const [oid, nid] of idMap) {
         const previous = oldById.get(oid), next = newById.get(nid);
+        if (previous && JSON.stringify([previous.conditions, previous.approval]) !== JSON.stringify([next.conditions, next.approval])) {
+          changedChecks.add(nid);
+        }
         // Retain existing evidence only for equivalent requirements. Protected actions
         // in the restarted range must still use the normal approval checks.
         if (previous && !PROTECT_ACTIONS.has(next.action) && settings(previous) === settings(next)) {
@@ -706,7 +710,8 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
         }
       }
     }
-    const range = [from, ...descendants(flow, from)].filter(id => !preserved.has(id));
+    // 即使使用者選了後面的步驟，先前改過的檢查或保護仍需重新通過。
+    const range = [...new Set([from, ...descendants(flow, from), ...changedChecks])].filter(id => !preserved.has(id));
     const retainedNames = [...preserved].map(id => newById.get(id).name);
     const at = nowIso();
     const stmts = [
@@ -796,16 +801,15 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
       if (!reason) throw invalid('暫停一定要寫原因（reason）');
       const now = await approvals.cardWorkflow(c, ctx, loaded, me);
       const notifyIds = Array.isArray(body.notifyIds) ? [...new Set(body.notifyIds.map(String).filter(Boolean))] : null;
-      await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-        c.seq, '__flow__', '__pause__', 'pause', null, notifyIds ? JSON.stringify({ notifyIds }) : null, reason, me.id, at);
-      await log(c, me, `暫停流程（原因：${reason}）`);
+      await db.batch([
+        eventStmt(c, '__flow__', '__pause__', 'pause', null, notifyIds ? JSON.stringify({ notifyIds }) : null, reason, me.id, at),
+        logStmt(c, me, `暫停流程（原因：${reason}）`),
+      ]);
       const targets = notifyIds || [...new Set([c.owner_id, ...now.steps.filter(s => ['ready', 'review'].includes(s.status) && s.doer?.participantId).map(s => s.doer.participantId)].filter(Boolean))];
       if (targets.length) await notify(ctx, me, c, targets, `[通知] ${key(c)} 流程已暫停（原因：${reason}），先不要往下做，等專案負責人繼續。`, `flowv2_pause_${c.seq}_${at}`);
       return approvals.cardWorkflow(c, ctx, null, me);
     }
-    await db.run('INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) VALUES (?,?,?,?,?,?,?,?,?)',
-      c.seq, '__flow__', '__pause__', 'resume', null, null, null, me.id, at);
-    await log(c, me, '繼續流程');
+    await db.batch([eventStmt(c, '__flow__', '__pause__', 'resume', null, null, null, me.id, at), logStmt(c, me, '繼續流程')]);
     return after(c, ctx, me);
   });
 
@@ -1040,8 +1044,10 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (down && (me.kind !== 'human' || roIn(me, c.project) || !await isManager(ctx, me, c.project))) throw new ApiError(403, 'MANAGER_ONLY', '改成小改、取消「有動資料庫」只有專案負責人能改');
     if (down && !reason) throw invalid('改成小改、取消「有動資料庫」要寫原因（reason）');
     const at = nowIso();
-    await db.run('INSERT INTO card_sizes (card_seq, size, touches_db, reason, by_id, at) VALUES (?,?,?,?,?,?)', c.seq, body.size, body.touchesDb ? 1 : 0, reason || null, me.id, at);
-    await log(c, me, `卡片大小：${body.size === 'major' ? '大改' : '小改'}、${body.touchesDb ? '有動資料庫' : '沒動資料庫'}${reason ? '：' + reason : ''}`);
+    await db.batch([
+      ['INSERT INTO card_sizes (card_seq, size, touches_db, reason, by_id, at) VALUES (?,?,?,?,?,?)', [c.seq, body.size, body.touchesDb ? 1 : 0, reason || null, me.id, at]],
+      logStmt(c, me, `卡片大小：${body.size === 'major' ? '大改' : '小改'}、${body.touchesDb ? '有動資料庫' : '沒動資料庫'}${reason ? '：' + reason : ''}`),
+    ]);
     return after(c, ctx, me);
   });
 
@@ -1163,6 +1169,6 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     }
     return { items };
   });
-  const qa = registerFlowQa({ route, db, approvals, after, v2Projects, ready, cardOf, stepOf, log, managers, key, projectsOf, projectName, peopleMap, assertWritable, createMessage, ApiError, invalid, readJson, nowIso });
+  const qa = registerFlowQa({ route, db, approvals, after, v2Projects, ready, cardOf, stepOf, log, managers, key, projectsOf, projectName, peopleMap, assertWritable, createMessage, ApiError, invalid, readJson, nowIso, logArgs });
   return { createFlowLock, manualFlowStatus, after, reviewed, remindTimeouts, remindQa: qa.remind };
 }

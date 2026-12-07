@@ -11,6 +11,7 @@ import { toast } from '../../../shared/ui/toast';
 import { groupFlowColumns, shortSha } from '../logic';
 import { useCardAction, useProjectWorkflow } from '../queries';
 import type { CardDetail, FlowStep } from '../types';
+import { CardFlowQa, pendingAction } from './card-flow-qa';
 import { FlowCondActions, condStateText, condTypeText } from './flow-cond-actions';
 import { FlowAssignModal, FlowReviseModal, FlowStepAskModal, FlowStepReportModal } from './card-flow-modals';
 
@@ -579,41 +580,50 @@ export function CardFlowSection({
                 </div>
               ))}
 
+              {(step.actions ?? [])
+                .filter(act => act.state !== 'done')
+                .slice(0, 1)
+                .map(act => (
+                  <CardFlowQa key={act.id} cardId={card.cardId} action={act} />
+                ))}
+
               {step.canMark && canEdit && (
                 <div className="flow-stepbox-acts">
-                  <button
-                    type="button"
-                    className="btn small primary"
-                    disabled={action.isPending}
-                    onClick={() => {
-                      const sha = step.conditions?.find(cond => cond.type === 'protect')?.sha;
-                      action.mutate(
-                        {
-                          cardId: card.cardId,
-                          path: 'steps',
-                          body: {
-                            stepId: step.stepId,
-                            status: 'done',
-                            ...(sha ? { sha } : {}),
+                  {!pendingAction(step.actions) && (
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      disabled={action.isPending}
+                      onClick={() => {
+                        const sha = step.conditions?.find(cond => cond.type === 'protect')?.sha;
+                        action.mutate(
+                          {
+                            cardId: card.cardId,
+                            path: 'steps',
+                            body: {
+                              stepId: step.stepId,
+                              status: 'done',
+                              ...(sha ? { sha } : {}),
+                            },
                           },
-                        },
-                        {
-                          onSuccess: res => {
-                            toast(t('步驟已標完成'));
-                            const r = res as unknown as {
-                              flowV2?: { state?: { pickParent?: boolean } };
-                              workflow?: CardDetail['workflow'];
-                            };
-                            if (r?.flowV2?.state?.pickParent || r?.workflow?.flowV2?.state?.pickParent) {
-                              onPickParent?.();
-                            }
+                          {
+                            onSuccess: res => {
+                              toast(t('步驟已標完成'));
+                              const r = res as unknown as {
+                                flowV2?: { state?: { pickParent?: boolean } };
+                                workflow?: CardDetail['workflow'];
+                              };
+                              if (r?.flowV2?.state?.pickParent || r?.workflow?.flowV2?.state?.pickParent) {
+                                onPickParent?.();
+                              }
+                            },
                           },
-                        },
-                      );
-                    }}
-                  >
-                    {L('標完成', 'Mark done')}
-                  </button>
+                        );
+                      }}
+                    >
+                      {L('標完成', 'Mark done')}
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn small"

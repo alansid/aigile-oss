@@ -13,8 +13,10 @@ export function releaseData(version, notes, log = []) {
     const r = byVer.get(v);
     r.commits.push({ sha, at, title: subject.replace(VER, '').trim() });
     for (const c of subject.match(CARD) || []) r.cards.add(c);
-    if (m) { last = v; r.at = at; } // 版本時間＝帶版本號的那個 commit
+    if (m) { last = v; r.at = at; r.main = r.commits.length - 1; } // 版本時間＝帶版本號的那個 commit
   }
+  // 發行說明寫了標題的版本：帶版本號的那個 commit 用發行說明的標題（commit 標題是英文時，版本紀錄也要看得到中英文摘要）
+  for (const n of notes.releases) { const r = byVer.get(n.version); if (n.title && r?.main != null) r.commits[r.main].title = n.title; }
   // 發行說明寫的版本：git 沒有的補上（時間、標題照寫的）
   for (const n of notes.releases) if (!byVer.has(n.version)) byVer.set(n.version, { version: n.version, at: new Date(n.at).toISOString(), commits: n.title ? [{ sha: '', at: new Date(n.at).toISOString(), title: n.title }] : [], cards: new Set() });
   const items = [...byVer.values()].map(r => ({

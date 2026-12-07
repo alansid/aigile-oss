@@ -4,7 +4,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './e2e',
   retries: 0,
-  workers: process.env.CI ? 1 : 2,
+  workers: Number(process.env.PW_WORKERS) || (process.env.CI ? 1 : 2),
   outputDir: './test-results',
   use: { channel: 'chrome', locale: 'zh-TW', trace: 'retain-on-failure', screenshot: 'only-on-failure' },
 });

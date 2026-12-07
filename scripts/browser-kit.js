@@ -197,5 +197,13 @@ export async function startKit(name, { env = {} } = {}) { // env：覆寫伺服�
     if (verify) ok(await call(token, '/api/auth/reauth', 'POST', { password }));
     return { ...joined, token };
   };
-  return { BASE, call, deviceJoin, aiToken, sql, get, browser, stop, dir }; // dir：測試另開一份伺服器讀同一個暫存庫
+  // 模擬寫到一半中斷：之後往 table 新增符合 when（NEW.欄位 的條件式）的那一筆時直接失敗；healInsert 拿掉
+  const breakInsert = (table, when = 'TRUE') => {
+    if (PG) {
+      sql("CREATE OR REPLACE FUNCTION test_broken_fn() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'interrupted'; END $$ LANGUAGE plpgsql");
+      sql(`CREATE TRIGGER broken BEFORE INSERT ON ${table} FOR EACH ROW WHEN (${when}) EXECUTE FUNCTION test_broken_fn()`);
+    } else sql(`CREATE TRIGGER broken BEFORE INSERT ON ${table} WHEN ${when} BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+  };
+  const healInsert = (table) => sql(PG ? `DROP TRIGGER broken ON ${table}` : 'DROP TRIGGER broken');
+  return { BASE, call, deviceJoin, aiToken, sql, get, breakInsert, healInsert, browser, stop, dir }; // dir：測試另開一份伺服器讀同一個暫存庫
 }

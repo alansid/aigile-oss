@@ -125,6 +125,19 @@ try {
   const idFinder = (await call(null, '/api/join', 'POST', { name: '完整卡號測試員', role: 'PG' })).body;
   await call(boss.token, '/api/participants/' + idFinder.participant.participantId + '/projects', 'PUT', { projects: ['第二專案'] });
   const findId = p => call(idFinder.token, p);
+  // PLAT-723：搜尋含已封存的卡；完整卡號一定找到；沒結案的排前面；一般卡片列表預設仍不含已封存
+  const oldCard = await addCard('第二專案', '歸檔舊單 723');
+  const liveCard = await addCard('第二專案', '進行中單 723');
+  let closed = await call(boss.token, '/api/cards/' + encodeURIComponent(oldCard.cardId), 'PATCH', { status: '已完成', statusReason: '測試結案' });
+  assert.equal(closed.status, 200, JSON.stringify(closed.body));
+  closed = await call(boss.token, '/api/cards/' + encodeURIComponent(oldCard.cardId), 'PATCH', { status: '已封存', statusReason: '測試封存' });
+  assert.equal(closed.status, 200, JSON.stringify(closed.body));
+  assert.equal((await call(boss.token, '/api/cards/' + encodeURIComponent(oldCard.cardId))).body.status, '已封存', '測試卡確實已封存');
+  const archived = (await findId('/api/search?q=' + q(oldCard.cardId))).body.cards;
+  assert.equal(archived[0]?.cardId, oldCard.cardId, '完整卡號找得到已封存的卡');
+  const byText = (await findId('/api/search?q=' + q('單 723'))).body.cards.map(c => c.cardId);
+  assert.deepEqual(byText.slice(0, 2), [liveCard.cardId, oldCard.cardId], '文字搜尋含封存卡，沒結案的排前面');
+  assert.ok(!(await findId('/api/cards?q=' + q('單 723'))).body.items.some(c => c.cardId === oldCard.cardId), '一般卡片列表預設不含已封存');
   for (const cardKey of [first.cardId, first.legacyId]) {
     const keyword = q(cardKey.toLowerCase());
     const top = (await findId('/api/search?q=' + keyword)).body.cards;

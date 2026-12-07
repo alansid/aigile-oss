@@ -50,6 +50,15 @@ test('啟動失敗的原因翻成白話', () => {
   assert.equal(r.btn?.[0], 'local-change');
 });
 
+test('活著的前景提示切換到原視窗', () => {
+  const r = aiRow(
+    ai({ launchError: 'window_still_open', launcher: { folder: 'D:/x', window: { online: true } } }),
+    c,
+  );
+  assert.equal(r.text, '這隻 AI 的視窗確實還開著');
+  assert.match(r.sub || '', /D:\/x.*請切過去用/);
+});
+
 test('視窗剛開、AI 還沒連上：倒數等待', () => {
   const window = { online: true, canStop: true };
   const waiting = aiRow(ai({ openedAt: now - 60_000, launcher: { window } }), c);

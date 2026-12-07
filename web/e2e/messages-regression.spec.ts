@@ -463,16 +463,19 @@ test('approval-buttons-ui: 請同意 push/部署/正式庫遷移 按鈕合併、
 
   // 送出 mA, mB (加想法), mC, mE
   await page.locator(`#msg-${mA.messageId} [data-q-send]`).click();
-  await page
-    .locator(`#msg-${mB.messageId} [data-q-text], #msg-${mB.messageId} textarea`)
-    .first()
-    .fill('記得看 CI');
+  await expect(page.locator(`#msg-${mA.messageId} .answered`)).toBeVisible();
+  const mBText = page.locator(`#msg-${mB.messageId} [data-q-text], #msg-${mB.messageId} textarea`).first();
+  await mBText.fill('記得看 CI');
+  await expect(mBText).toHaveValue('記得看 CI');
   await page.locator(`#msg-${mB.messageId} [data-q-send]`).click();
+  await expect(page.locator(`#msg-${mB.messageId} .answered`)).toBeVisible();
   await page.locator(`#msg-${mC.messageId} [data-q-send]`).click();
+  await expect(page.locator(`#msg-${mC.messageId} .answered`)).toBeVisible();
   await page
     .locator(`#msg-${mE.messageId} [data-q-hold], #msg-${mE.messageId} button:has-text("暫緩處理")`)
     .first()
     .click();
+  await expect(page.locator(`#msg-${mE.messageId} .answered`)).toBeVisible();
 
   // 英文介面看 mF 按鈕翻英文、送出仍為中文規格原文
   await page.evaluate(() => localStorage.setItem('aigile-lang', 'en'));

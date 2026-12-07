@@ -94,19 +94,20 @@ for (const b of ['https://other.example', SITE + '.evil.example', 'http://site.e
 // 5. 接入檢查：假站台
 let want = {};
 const server = http.createServer((req, res) => {
-  const body = req.url === '/api/me' ? { memberType: 'ai', name: 'T', participantId: 'p_t', projects: [] }
+  const body = req.url === '/api/mcp' ? { jsonrpc: '2.0', id: 1, result: { tools: [{ name: 'aigile_me' }] } }
+    : req.url === '/api/me' ? { memberType: 'ai', name: 'T', participantId: 'p_t', projects: [] }
     : req.url === '/api/me/watcher-env' ? { agent: 'PG_TEST', env: 'SUPABASE_URL=\n', ...want } : {};
   res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body));
 }).listen(0, '127.0.0.1');
 await once(server, 'listening');
 const base = 'http://127.0.0.1:' + server.address().port;
-const run = async edition => {
+const run = async (edition, tool = 'other', extraEnv = {}) => {
   const cwd = fs.mkdtempSync(path.join(tmp, 'ws-'));
   fs.mkdirSync(path.join(cwd, '.aigile', 'PG_TEST'), { recursive: true });
   fs.writeFileSync(path.join(cwd, '.aigile', 'PG_TEST', '.token'), 'fixture-token');
   const old = path.join(cwd, '.aigile', 'watcher', 'watcher.mjs');
   fs.mkdirSync(path.dirname(old)); fs.writeFileSync(old, '// old\n');
-  const r = await new Promise(done => execFile(process.execPath, [path.join(root, edition, 'aigile-setup.mjs'), '--bundled', '--agent', 'PG_TEST', '--base', base, '--tool', 'other'], { cwd, env: { ...process.env, AIGILE_TOKEN: '', AIGILE_TOKEN_PG_TEST: '' } }, (err, stdout) => done({ code: err?.code || 0, stdout })));
+  const r = await new Promise(done => execFile(process.execPath, [path.join(root, edition, 'aigile-setup.mjs'), '--bundled', '--agent', 'PG_TEST', '--base', base, '--tool', tool], { cwd, env: { ...process.env, AIGILE_TOKEN: '', AIGILE_TOKEN_PG_TEST: '', ...extraEnv } }, (err, stdout) => done({ code: err?.code || 0, stdout })));
   return { ...r, watcher: fs.readFileSync(old, 'utf8'), names: fs.readdirSync(path.dirname(old)) };
 };
 const hashes = ed => JSON.parse(fs.readFileSync(path.join(root, ed, 'edition.json'), 'utf8')).files;
@@ -115,6 +116,25 @@ const cfgOf = ed => { const { 'aigile-setup.mjs': setup, 'poll.mjs': poll, 'aigi
 want = cfgOf('site');
 const same = await run('site');
 assert.equal(same.code, 0, same.stdout); assert.doesNotMatch(same.stdout, /跟站台/); assert.match(same.watcher, /\/\/ site\n$/);
+
+// CLI 內建版本也要安裝限定於 Aigile 的 Codex 工具設定，家目錄與 Codex 都用測試替身。
+const codexHome = path.join(tmp, 'isolated-codex');
+const isolatedHome = path.join(tmp, 'isolated-home');
+fs.mkdirSync(codexHome); fs.mkdirSync(isolatedHome);
+const codex = await run('site', 'codex', { CODEX_HOME: codexHome, AIGILE_HOME: isolatedHome,
+  AIGILE_CODEX_BIN: path.join(here, 'scripts', 'fake-codex.mjs') });
+assert.equal(codex.code, 0, codex.stdout);
+const codexConfig = fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8');
+assert.match(codexConfig, /\[mcp_servers\.aigile\.tools\.aigile_me\]\s*approval_mode = "approve"/);
+assert.match(codexConfig, /\[mcp_servers\.aigile\.tools\.aigile_step_report\]\s*approval_mode = "approve"/);
+assert.doesNotMatch(codexConfig, /mcp_servers\.aigile\.tools\.aigile_review_diff/);
+assert.doesNotMatch(codexConfig, /(?:^|\n)\s*approval_policy\s*=/);
+const customConfig = codexConfig.replace('[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "approve"', '[mcp_servers.aigile.tools.aigile_me]\napproval_mode = "prompt"') + '\n[mcp_servers.other]\ncommand = "other"\n';
+fs.writeFileSync(path.join(codexHome, 'config.toml'), customConfig);
+const again = await run('site', 'codex', { CODEX_HOME: codexHome, AIGILE_HOME: isolatedHome,
+  AIGILE_CODEX_BIN: path.join(here, 'scripts', 'fake-codex.mjs') });
+assert.equal(again.code, 0, again.stdout);
+assert.equal(fs.readFileSync(path.join(codexHome, 'config.toml'), 'utf8'), customConfig, '既有逐工具選擇與其他 MCP 設定要保留');
 
 // 每一類（一般腳本、接入檢查自己、選用、輪詢工具）只要一支不同，專給站台的那份都停、不寫檔
 for (const [label, change] of [

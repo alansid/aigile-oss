@@ -137,18 +137,17 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
                   <>
                     <span className="nw">{L(`人類 ${online} 在線`, `Humans: ${online} online`)}</span>
                     <br />
-                    <span className="nw">{L(`AI ${working} 在做事、`, `AIs: ${working} working, `)}</span>
-                    <wbr />
                     <span className="nw">
                       {L(
-                        `${standby} 待命${notConnected ? '、' : ''}`,
-                        `${standby} on standby${notConnected ? ',' : ''}`,
+                        `AI ${working} 在做事 · ${standby} 待命`,
+                        `AIs: ${working} working · ${standby} on standby`,
                       )}
                     </span>
                     {notConnected > 0 && (
                       <>
                         <wbr />
                         <span className="nw">
+                          {' · '}
                           {L(`${notConnected} 還沒接入`, `${notConnected} not connected yet`)}
                         </span>
                       </>

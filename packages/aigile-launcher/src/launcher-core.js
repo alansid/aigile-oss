@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { handleScripts, scriptHeaders, scriptMain, stopScripts } from './scripts.js';
+import { newerVersion, requestUpgrade } from './upgrade.js';
 
 export const ALLOWED_TOOLS = ['claude', 'codex', 'antigravity'];
 const FORBIDDEN_JOB_KEYS = ['command', 'cmd', 'script', 'eval', 'exec', 'url', 'download', 'shell', 'args', 'code'];
@@ -261,6 +262,15 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
     await checkLauncherVersion(base, fetchFn);
     const spec = buildLaunchSpec(entry, base);
     if (!/^ljob_[a-z0-9_-]+$/i.test(job.id) || typeof entry.agent !== 'string' || !/^[A-Z0-9]+_[A-Z0-9]+$/.test(entry.agent)) return ack('refused', 'illegal_request');
+    if (entry.tool === 'codex' || entry.tool === 'antigravity') {
+      let pid = 0;
+      try { pid = Number(fs.readFileSync(path.join(entry.folder, '.aigile', entry.agent, 'foreground.lock'), 'utf8').trim()); } catch {}
+      if (Number.isSafeInteger(pid) && pid > 0) {
+        let alive = false;
+        try { process.kill(pid, 0); alive = true; } catch (error) { alive = error.code === 'EPERM'; }
+        if (alive) return ack('refused', 'window_still_open');
+      }
+    }
     spec.args = [bundledStarter, '--agent', entry.agent, '--base', base, '--tool', entry.tool, '--launcher-job', job.id];
     if (job.transport === 'rest') spec.args.push('--no-mcp');
     spec.env.AIGILE_LAUNCHER_HOME = home;
@@ -521,9 +531,18 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
 
   if (cmd === 'run') {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+    if (env.AIGILE_LAUNCHER_UPGRADE === '1') installAutostart({ home, env });
     const nonce = randomUUID();
     const instanceFile = path.join(home,'daemon-instance.json');
     writePrivateJson(instanceFile, { pid:process.pid, nonce, version:packageVersion });
+    if (env.AIGILE_LAUNCHER_UPGRADE === '1') {
+      const cfg = readConfig(home);
+      if (cfg?.base && cfg.token) await fetchFn(cfg.base + '/api/launcher/upgrade-status', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+        headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ current: packageVersion, required: packageVersion, error: 'ok' }),
+      }).catch(() => null);
+    }
     const cleanup = () => {
       stopScripts(home);
       if (readJsonFile(instanceFile,null)?.nonce === nonce) fs.rmSync(instanceFile,{force:true});
@@ -535,7 +554,28 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
     let stopped = false;
     const loop = async () => {
       while (!stopped && readJsonFile(instanceFile,null)?.nonce === nonce && readJsonFile(path.join(home,'stop-request.json'),null)?.nonce !== nonce) {
-        try { await pollOnce({ home, fetchFn, spawnTerminal }); }
+        try {
+          await pollOnce({ home, fetchFn, spawnTerminal });
+          const cfg = readConfig(home);
+          if (cfg?.base) {
+            const health = await fetchFn(cfg.base + '/api/health', { redirect: 'error', signal: AbortSignal.timeout(10000) });
+            if (health.ok) {
+              const version = (await health.json()).launcherVersions?.max;
+              if (newerVersion(version, packageVersion)) {
+                const result = await requestUpgrade({ version, current: packageVersion, home, nonce, env });
+                if (result.takenOver) { stopped = true; break; }
+                if (result.error) {
+                  await fetchFn(cfg.base + '/api/launcher/upgrade-status', {
+                    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+                    headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ current: packageVersion, required: version, error: result.error }),
+                  }).catch(() => null);
+                  await new Promise(r => setTimeout(r, 60000));
+                }
+              }
+            }
+          }
+        }
         catch (e) { if (String(e?.message || '').startsWith('LAUNCHER_DISABLED')) { stopped = true; break; } }
         await new Promise(r => setTimeout(r, intervalMs));
       }

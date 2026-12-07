@@ -3080,7 +3080,7 @@ html, body { overflow-x: clip; }
 /* 手機上方列：每頁同一組（‹／標題、搜尋、私訊、選單、頭像），375px 不擠掉頭像 */
 .mobile-top .dm-top-btn { padding: 0 11px; }
 .mobile-top .dm-top-btn .dm-btn-t { display: none; }
-.mobile-top .dm-top-btn.off { opacity: .45; }
+.mobile-top .dm-top-btn.off { opacity: .75; } /* 點了會說為什麼不能私訊，不是停用：別淡到像壞掉（UX 12/7） */
 .mobile-top .menu-btn .badge[hidden] { display: none; }
 .mobile-top .top-btn, .mobile-top .av-btn { flex: none; }
 .sheet-emoji { width: 22px; text-align: center; font-size: 17px; line-height: 1; }
@@ -3877,7 +3877,7 @@ button.ob-toggle:focus-visible { outline: 2px solid var(--primary); }
 .doc-ref:hover { border-color: var(--primary); }
 .doc-ref:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .doc-ref-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--primary); }
-.viewer { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; background: rgba(15, 23, 42, .94); color: #f1f5f9; }
+.viewer { position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column; pointer-events: auto; background: rgba(15, 23, 42, .94); color: #f1f5f9; }
 .vw-top { display: flex; align-items: center; gap: 8px; padding: 10px 14px; }
 .vw-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .vw-btn { font-size: 14px; white-space: nowrap; }
@@ -6225,3 +6225,23 @@ button.ma-tag { border: 0; cursor: pointer; font: inherit; font-size: 11px; font
 
 /* PLAT-715 #17：設定頁的儲存列捲動時固定在底部 */
 .save-sticky { position: sticky; bottom: 0; z-index: 2; padding: 10px 0; background: var(--surface); border-top: 1px solid var(--border); }
+
+/* PLAT-711 #6：卡片右欄 280px、名字不拆行；沒內容的區塊收成一行；時間軸有最小高度；「卡住」跟「下一步」同樣的小標題 */
+.drawer-cols { grid-template-columns: minmax(0, 1fr) 280px; }
+.dside { grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; }
+.dside dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmeta-h { display: grid; gap: 2px; }
+.dmeta-k { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.family-fold > summary { cursor: pointer; padding: 2px 0; list-style: none; }
+.family-fold > summary::-webkit-details-marker { display: none; }
+.family-fold > summary::before { content: '▸ '; }
+.family-fold[open] > summary::before { content: '▾ '; }
+.family-fold[open] > summary { margin-bottom: 6px; }
+.flow-bar.none { border: 0; background: none; padding: 0; font-size: 12.5px; color: var(--muted); }
+.drawer-body .card-timeline, .drawer-body .dtimeline, .drawer-body [data-card-timeline] { min-height: 240px; }
+/* PLAT-711 尾巴：手機文件頁分頁被截時，右邊淡出提示還能往右滑 */
+@media (max-width: 600px) {
+  .files-page .seg-scope, .modal .seg-scope[aria-label] { max-width: 100%; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+  .files-page .seg-scope::-webkit-scrollbar { display: none; }
+  .files-page .seg-scope button { flex: none; }
+}

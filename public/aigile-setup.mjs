@@ -507,10 +507,10 @@ function antigravityWorkspace() {
 // 已有就跳過；改之前先備份；只附加這一段、不動其他段落；改完用 codex mcp get aigile 驗證，失敗或寫不進去就還原備份、印設定請人貼。
 // 沒開網路的沙盒設定只偵測、印清楚，不幫忙改。AIGILE_CODEX_BIN 給測試用假的 codex
 async function codexMcp(mcpPath, manual) {
-  const modulePath = path.resolve('.aigile', 'watcher', 'aigile-codex-ui.mjs');
-  const missingToolApprovals = bundled
-    ? config => ({ config, missing: [] })
-    : (await import(pathToFileURL(modulePath).href)).missingToolApprovals;
+  const modulePath = bundled
+    ? fileURLToPath(new URL('./aigile-codex-ui.mjs', import.meta.url))
+    : path.resolve('.aigile', 'watcher', 'aigile-codex-ui.mjs');
+  const { missingToolApprovals } = await import(pathToFileURL(modulePath).href);
   // AIGILE_TEST_CODEX_HOME：測試的保險（CODEX_HOME 被設成空字串時也不會落到真的 ~/.codex）；一般使用不會設
   const dir = process.env.CODEX_HOME || process.env.AIGILE_TEST_CODEX_HOME || path.join(os.homedir(), '.codex');
   const file = path.join(dir, 'config.toml');

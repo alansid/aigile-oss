@@ -1,7 +1,8 @@
 import { killTree } from './test-process.js';
 import { listProcesses, pickLeftovers, stopLeftovers } from './sweep-leftovers.js';
 // npm test 一次跑完全部測試（scripts/*-test.js 與冒煙測試 smoke.js），最後列出沒過的。
-// 依序跑（各測試自己開暫存資料夾與隨機埠，但有幾個會起 watcher 子程序，並行容易互相拖慢逾時）。
+// 預設依序跑。環境變數 TEST_JOBS=N（N>1）時同時跑 N 支：每支各用自己的暫存家目錄；
+//   寫死連接埠的測試（const PORT = 3996 這類）彼此排隊，不會同時跑，其餘並行。CI 用 TEST_JOBS=3。
 // 用法：
 //   npm test                 全部
 //   npm test -- c341 s4      只跑檔名含這些字的
@@ -24,6 +25,7 @@ const COPILOT_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-copilothome-')
 const dir = fileURLToPath(new URL('.', import.meta.url));
 const filters = process.argv.slice(2).filter(a => !a.startsWith('-'));
 const TIMEOUT_MS = (Number(process.env.TEST_TIMEOUT_SEC) || 300) * 1000;
+const JOBS = Math.max(1, Math.floor(Number(process.env.TEST_JOBS)) || 1);
 const NO_RETRY = process.argv.includes('--no-retry'); // 要看第一次就失敗的真實狀況時用
 const files = fs.readdirSync(dir).filter(f => /-test\.js$/.test(f) || f === 'smoke.js').sort()
   .filter(f => !filters.length || filters.some(k => f.includes(k)));
@@ -31,10 +33,20 @@ if (!files.length) { console.error(`沒有符合「${filters.join(' ')}」的測
 
 // run-all 自己與它開過的每支測試（PID → 開始、結束時間），全套跑完用來核對殘留程序是不是這次開的
 const roots = new Map([[process.pid, [{ at: Date.now() - process.uptime() * 1000, f: 'run-all' }]]]);
+// 寫死連接埠的測試（同一個埠號只能一支用）；並行時它們共用一把鎖
+const usesFixedPort = f => /(?:const|let)\s+PORT\s*=\s*\d{4,5}|\.listen\(\s*\d{4,5}/.test(fs.readFileSync(path.join(dir, f), 'utf8'));
+let jobSeq = 0;
+const homesFor = () => { // 並行時每次執行各用一組家目錄；依序跑維持原本共用的
+  if (JOBS === 1) return { home: HOME_TMP, codex: CODEX_TMP, gemini: GEMINI_TMP, copilot: COPILOT_TMP };
+  const base = path.join(RUN_TMP, 'homes-' + ++jobSeq);
+  const mk = n => { const d = path.join(base, n); fs.mkdirSync(d, { recursive: true }); return d; };
+  return { home: process.env.AIGILE_HOME || mk('aigile'), codex: mk('codex'), gemini: mk('gemini'), copilot: mk('copilot') };
+};
 const run = f => new Promise(resolve => {
   const started = Date.now();
+  const h = homesFor();
   let out = '', timedOut = false;
-  const p = spawn(process.execPath, [f], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, AIGILE_WEB_DIR: process.env.AIGILE_WEB_DIR || 'public', TEMP: RUN_TMP, TMP: RUN_TMP, TMPDIR: RUN_TMP, FORCE_COLOR: '0', AIGILE_HOME: process.env.AIGILE_HOME || HOME_TMP, AIGILE_TEST_CODEX_HOME: CODEX_TMP, CODEX_HOME: CODEX_TMP, COPILOT_HOME: COPILOT_TMP, AIGILE_TEST_COPILOT_HOME: COPILOT_TMP, AIGILE_TEST_GEMINI_HOME: GEMINI_TMP, AIGILE_GEMINI_HOME: GEMINI_TMP, AIGILE_CODEX_BIN: fileURLToPath(new URL('./fake-codex.mjs', import.meta.url)), AIGILE_ANTIGRAVITY_BIN: fileURLToPath(new URL('./fake-antigravity.mjs', import.meta.url)) } });
+  const p = spawn(process.execPath, [f], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, AIGILE_WEB_DIR: process.env.AIGILE_WEB_DIR || 'public', TEMP: RUN_TMP, TMP: RUN_TMP, TMPDIR: RUN_TMP, FORCE_COLOR: '0', AIGILE_HOME: process.env.AIGILE_HOME || h.home, AIGILE_TEST_CODEX_HOME: h.codex, CODEX_HOME: h.codex, COPILOT_HOME: h.copilot, AIGILE_TEST_COPILOT_HOME: h.copilot, AIGILE_TEST_GEMINI_HOME: h.gemini, AIGILE_GEMINI_HOME: h.gemini, AIGILE_CODEX_BIN: fileURLToPath(new URL('./fake-codex.mjs', import.meta.url)), AIGILE_ANTIGRAVITY_BIN: fileURLToPath(new URL('./fake-antigravity.mjs', import.meta.url)) } });
   const root = { at: started, f: f.replace(/^scripts\//, '') };
   if (p.pid) roots.set(p.pid, [...(roots.get(p.pid) || []), root]);
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
@@ -56,9 +68,10 @@ async function dropTestSchemas() {
 }
 if (PG_URL) { await dropTestSchemas(); console.log('資料庫：Postgres（AIGILE_TEST_PG_URL）\n'); }
 
+const SLOW_FIRST = ['user-text-i18n-ui-test.js', 'codex-hardening-test.js', 'single-online-test.js', 'project-approvals-test.js', 'boot-shell-ui-test.js', 'commit-approval-gate-test.js', 'launcher-stop-test.js', 'launcher-stop-ui-test.js']; // 2026-12 v1.0.11 CI 最慢的幾支
 const failed = [], flaky = [], skippedBrowser = [];
 const t0 = Date.now();
-for (const f of files) {
+async function one(f) {
   let r = await run('scripts/' + f);
   const last = r.out.trim().split('\n').pop() || '';
   // 沒過先自動重跑一次；重跑過了算「偶發」（另外列出、結束碼照算失敗），才看得出哪些是時好時壞
@@ -70,6 +83,19 @@ for (const f of files) {
   if (!r.ok || flake) console.log(shown.out.trim().split('\n').slice(-20).map(l => '    ' + l).join('\n'));
   if (flake) flaky.push(f); else if (!r.ok) failed.push(f);
 }
+// 慢的先跑（並行時才有差：最後不會剩一支很久的獨自拖尾）；寫死埠的排隊
+const portLock = { tail: Promise.resolve() };
+const oneLocked = f => {
+  if (JOBS === 1 || !usesFixedPort(f)) return one(f);
+  const turn = portLock.tail.then(() => one(f));
+  portLock.tail = turn.catch(() => {});
+  return turn;
+};
+const queue = [...files];
+if (JOBS > 1) { const first = new Set(SLOW_FIRST); queue.sort((a, b) => first.has(b) - first.has(a)); }
+await Promise.all(Array.from({ length: Math.min(JOBS, queue.length) }, async () => {
+  while (queue.length) await oneLocked(queue.shift());
+}));
 const left = await sweepLeftovers(t0);
 console.log(`\n${files.length - failed.length - flaky.length}/${files.length} 通過，共 ${((Date.now() - t0) / 1000).toFixed(0)} 秒${skippedBrowser.length ? `；略過 ${skippedBrowser.length} 支畫面測試（找不到 Chrome／Edge）` : ''}${failed.length ? `；沒過：${failed.join('、')}` : ''}${flaky.length ? `；偶發（重跑才過）：${flaky.join('、')}` : ''}${left}`);
 if (PG_URL) await dropTestSchemas();

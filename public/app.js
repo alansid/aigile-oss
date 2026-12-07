@@ -3633,8 +3633,20 @@
     const prevVis = state.messages.slice(0, -1).reverse().find(visible);
     if ((m.replyToMessageId && state.byId.has(m.replyToMessageId)) || (visible(m) && (isFlowLine(m) || effCard(m) || isCheckin(m) || needReply(m) || (prevVis && dayKey(new Date(prevVis.createdAt)) !== dayKey(new Date(m.createdAt)))))) { // 簽到合併、等你回、換日都要重畫
       const box = $('#messages'), top = box.scrollTop;
+      // 重畫整串訊息前先保留正在輸入的快速回覆草稿與游標，避免其他人回覆到達時清空內容
+      const activeQ = document.activeElement?.closest?.('[data-q-text]');
+      const qKeep = activeQ?.dataset?.qText || '';
+      const qSel = qKeep ? [activeQ.selectionStart, activeQ.selectionEnd] : null;
+      if (qKeep) quickState(qKeep).text = activeQ.value;
       renderMessages(stick);
       if (stick) trimWindow(); else box.scrollTop = top;
+      if (qKeep) {
+        const nextQ = box.querySelector(`[data-q-text="${CSS.escape(qKeep)}"]`);
+        if (nextQ) {
+          nextQ.focus();
+          if (qSel && qSel[0] != null && qSel[1] != null) nextQ.setSelectionRange(qSel[0], qSel[1]);
+        }
+      }
       drawNewPill();
       if (!isMine(m) && (isToMe(m) || isReplyToMe(m))) refreshInboxCount();
       return;
@@ -7506,7 +7518,9 @@
     const groups = familyGroups(d);
     const rows = id => (groups.get(id) || []).map(c => `<li><div class="family-row${familyClosed(c) ? ' is-done' : ''}">${parentLink(c)}<span>${esc(stName(c.status))}${!d.parent && ['已完成', '已封存'].includes(c.status) ? ` <span class="muted small" data-mounted-on>· ${uiTxt(`掛在 ${mountedName(d.title)}`, `On ${mountedName(d.title)}`)}</span>` : ''}</span><span data-nt>${esc(c.owner?.name || '')}</span>${w ? `<details class="family-row-menu"><summary class="btn small" aria-label="${uiTxt('子卡操作', 'Sub-card actions')}">⋯</summary><div>${!familyClosed(c) ? familyButton('family-move', uiTxt('移到別張母卡…', 'Move to another parent…'), c.cardId) : ''}${familyButton('family-remove', uiTxt('移出', 'Remove'), c.cardId)}</div></details>` : ''}</div>${c.childCount ? `<details class="family-subtree"><summary>${familyProgress(c)}</summary><ul>${rows(c.cardId)}</ul></details>` : ''}</li>`).join('');
     const filter = d.childCount ? familyButton('family-filter', uiTxt('在看板篩選子卡', 'Filter sub-cards on board')) : '';
-    return `${heading}${prompt}<section class="card-family" data-card-family><header><strong>${uiTxt(`子卡 ${d.childCount} 張`, `Sub-cards ${d.childCount}`)}</strong><span class="muted">${uiTxt(`已完成 ${d.doneChildCount}`, `Done ${d.doneChildCount}`)}</span>${d.childCount ? `<progress value="${d.doneChildCount}" max="${d.childCount}" aria-label="${uiTxt('子卡完成進度', 'Sub-card progress')}"></progress>` : ''}<div class="family-actions">${filter}${open && w ? familyButton('family-add', uiTxt('＋加現有卡…', '+ Add existing…')) + familyButton('family-new-child', uiTxt('＋開新子卡', '+ New sub-card')) : ''}</div></header>${d.childCount ? `<ul>${rows(d.cardId)}</ul>` : ''}${notSet && !prompt ? `<p class="muted small">${uiTxt('沒有母卡', 'No parent')} ${notSet}</p>` : ''}</section>`;
+    const fold = !d.childCount && !d.parent && !prompt; // 沒有子卡也沒有母卡：收成一行小字，點了才展開
+    const foldIn = html => fold ? `<details class="family-fold"><summary class="muted small">${uiTxt('子卡 0 張 · 沒有母卡', 'Sub-cards 0 · No parent')}</summary>${html}</details>` : html;
+    return `${heading}${prompt}${foldIn(`<section class="card-family" data-card-family><header><strong>${uiTxt(`子卡 ${d.childCount} 張`, `Sub-cards ${d.childCount}`)}</strong><span class="muted">${uiTxt(`已完成 ${d.doneChildCount}`, `Done ${d.doneChildCount}`)}</span>${d.childCount ? `<progress value="${d.doneChildCount}" max="${d.childCount}" aria-label="${uiTxt('子卡完成進度', 'Sub-card progress')}"></progress>` : ''}<div class="family-actions">${filter}${open && w ? familyButton('family-add', uiTxt('＋加現有卡…', '+ Add existing…')) + familyButton('family-new-child', uiTxt('＋開新子卡', '+ New sub-card')) : ''}</div></header>${d.childCount ? `<ul>${rows(d.cardId)}</ul>` : ''}${notSet && !prompt ? `<p class="muted small">${uiTxt('沒有母卡', 'No parent')} ${notSet}</p>` : ''}</section>`)}`;
   }
   async function applyFamily(ids, parent, { drawer, versions = true } = {}) {
     const cards = ids.map(id => ({ id, ...(versions && work.cards.get(id)?.version ? { version: work.cards.get(id).version } : {}) }));
@@ -7684,7 +7698,7 @@
       ...(d.claim ? [['正在做', `${esc(d.claim.by?.name || '')} · ${esc(shortTime(d.claim.at))} 起`]] : []), ...(d.flow ? [] : d.status === '受阻' ? [['', `<span class="cwho bad"><span>${esc(cardWho(d).text)}</span></span>`]] : [[wait && d.waitFor ? uiTxt('等誰', 'Waiting on') : uiTxt('卡住', 'Blocked'), esc((d.waitFor ? wait.replace(/^等\s?/, '') : wait) || uiTxt('沒有', 'None'))]])];
     const fields = [[note ? '內容' : '背景／緣由', d.reason], [uiTxt('下一步', 'Next step'), d.next], ['完成條件', d.criteria]];
     const filled = fields.filter(([, v]) => v), blank = fields.filter(([, v]) => !v).map(([k]) => k);
-    return `${meta.length ? `<div class="dmeta">${meta.map(([k, v]) => `<span class="dmeta-i">${k ? `<span class="muted">${k}</span> ` : ''}<span>${v}</span></span>`).join('')}</div>` : ''}
+    return `${meta.length ? `<div class="dmeta">${meta.map(([k, v]) => `<span class="dmeta-i${k ? ' dmeta-h' : ''}">${k ? `<b class="dmeta-k">${k}</b>` : ''}<span>${v}</span></span>`).join('')}</div>` : ''}
           ${filled.length ? `<dl class="dstack">${filled.map(([k, v]) => `<dt>${k}</dt><dd data-nt>${esc(v)}</dd>`).join('')}</dl>` : ''}
           ${blank.length ? `<div class="dblank"><span><span class="dblank-l">還沒填：</span>${blank.map(k => `<span class="dblank-k">${k}</span>`).join('')}</span>${meRO(d.project) ? '' : '<button type="button" class="btn small" data-act="edit">＋ 補上</button>'}</div>` : ''}`;
   }
@@ -10034,13 +10048,15 @@
     }
   });
   document.addEventListener('keydown', e => { if (e.target.id === 'dm-input' && e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && isDesktop()) { e.preventDefault(); dmSend(); } }); // 跟群組一樣：Enter 送出、Shift+Enter 換行
-  // 側欄人數拆開：人類 N 在線 · AI N 在做事、N 待命
+  // 手機寬度的訊息輸入框提示字改短（不然被截斷）
+  { const ph = () => { const el = document.getElementById('input'); if (el) el.placeholder = matchMedia('(max-width: 600px)').matches ? uiTxt('輸入訊息…', 'Message…') : uiTxt('輸入訊息，輸入 @ 提及成員', 'Type a message; type @ to mention a member'); }; ph(); matchMedia('(max-width: 600px)').addEventListener('change', ph); }
+  // 側欄人數拆開：人類 N 在線／AI N 在做事 · N 待命
   function drawPresence(list) {
     if (!state.team) return;
     const humans = [...state.participants.values()].filter(p => p.memberType === 'human' && p.status !== 'disabled' && p.isOnline).length;
     const w = list.filter(x => x.now.kind === 'work').length, i = list.filter(x => x.now.kind === 'idle').length;
     const nw = list.filter(x => x.now.why === 'new').length; // 建好還沒接入的也寫出來（不然剛建好的 AI 在總覽看不到）
-    document.querySelectorAll('.sb-presence-text').forEach(el => { el.innerHTML = `<span class="nw">人類 ${humans} 在線</span><br><span class="nw">AI ${w} 在做事、</span><wbr><span class="nw">${nw ? `${i} 待命、` : `${i} 待命`}</span>${nw ? `<wbr><span class="nw">${nw} 還沒接入</span>` : ''}`; }); // <wbr>：英文在段與段之間換行（中文本來就能斷）
+    document.querySelectorAll('.sb-presence-text').forEach(el => { el.innerHTML = `<span class="nw">人類 ${humans} 在線</span><br><span class="nw">AI ${w} 在做事 · ${i} 待命</span>${nw ? `<wbr> · <span class="nw">${nw} 還沒接入</span>` : ''}`; }); // 兩行：人類一行、AI 一行；還沒接入的接在後面，窄時才換行
   }
   function openAiNowSheet() {
     const list = aiNowList(), dups = viewDups();
@@ -10879,7 +10895,7 @@
     return new Set(list.filter(c => !c.online && list.some(x => x !== c && x.name === c.name && x.platform === c.platform && (x.online || at(x) > at(c)))).map(c => c.id));
   }
   const seenText = c => c.online ? uiTxt('在線', 'Online') : c.lastSeenAt ? uiTxt('離線 · 最後在線 ', 'Offline · last seen ') + maWhen(c.lastSeenAt) : uiTxt('離線', 'Offline');
-  const MA_CLI = 'npx aigile-cli@1.4.3'; // 跟 packages/aigile-launcher 同版
+  const MA_CLI = 'npx aigile-cli@1.4.4'; // 跟 packages/aigile-launcher 同版
   async function launchDialog(ai, data, finish) {
     const dialog = document.createElement('dialog');
     dialog.className = 'ma-launch-dialog';
@@ -11099,6 +11115,7 @@
     if (rt?.transport === 'auth_failed' || rt?.transport === 'disconnected') return row('bad', uiTxt('接入故障', 'Connection fault'), uiTxt('到那台電腦跑 aigile-doctor 看原因', 'run aigile-doctor on that computer'), w?.canStop ? stop : null);
     if (rt?.wakeCapUntil && Date.parse(rt.wakeCapUntil) > Date.now()) return row('warn', uiTxt('喚醒上限中', 'Wake limit reached'), uiTxt(`${maWhen(rt.wakeCapUntil)} 後再叫`, `resumes ${maWhen(rt.wakeCapUntil)}`), w?.canStop ? stop : null);
     if (rt?.circuitOpen) return row('warn', uiTxt('派工異常', 'Delivery problem'), uiTxt('連續叫不進去，到那台電腦跑 aigile-doctor 看原因', 'Wakes keep failing; run aigile-doctor on that computer'), w?.canStop ? stop : null);
+    if (ai.launchError === 'window_still_open') return row('warn', uiTxt('這隻 AI 的視窗確實還開著', 'This AI window is still open'), uiTxt(`${l.folder || ''}，請切過去用`, `${l.folder || ''} — switch to that window`), how);
     if (w) {
       const many = (w.jobIds?.length || 1) > 1 ? uiTxt(`開了 ${w.jobIds.length} 個視窗`, `${w.jobIds.length} windows open`) : '';
       if (w.stopping) {
@@ -11112,8 +11129,8 @@
       if (ai.reissuedAt && Date.parse(ai.reissuedAt) > ai.openedAt) return row('warn', uiTxt('剛重發 Token，視窗還在用舊的，要重開', 'Token was reissued; this window still uses the old one. Restart it'), '', w.canStop ? stop : how);
       const linked = maSeen(ai) >= ai.openedAt - SEEN_SLACK;
       if (maLinking(ai)) return row('spin', linked ? uiTxt('正在連上視窗…', 'Connecting to the window…') : uiTxt('視窗開了，等 AI 連上…', 'Window open, waiting for AI…'), '', null, linked ? {} : { since: ai.openedAt });
-      if (!linked) return row('warn', uiTxt(`視窗開了，但 AI ${maMin(Date.now() - ai.openedAt)} 分鐘沒連上`, `Window open, but the AI has not connected for ${maMin(Date.now() - ai.openedAt)} min`), pc, how);
-      if (!alive) return row('warn', uiTxt(`視窗開著，AI ${maMin(Date.now() - maSeen(ai))} 分鐘沒回應`, `Window open, AI silent for ${maMin(Date.now() - maSeen(ai))} min`), pc, w.canStop ? stop : how);
+      if (!linked) return row('warn', uiTxt(`視窗開了，但 AI ${maMin(Date.now() - ai.openedAt)} 分鐘沒連上`, `Window open, but the AI has not connected for ${maMin(Date.now() - ai.openedAt)} min`), pc, l.registered && l.launcherOnline ? start : how);
+      if (!alive) return row('warn', uiTxt(`視窗開著，AI ${maMin(Date.now() - maSeen(ai))} 分鐘沒回應`, `Window open, AI silent for ${maMin(Date.now() - maSeen(ai))} min`), pc, w.canStop ? stop : l.registered && l.launcherOnline ? start : how);
       if (!w.canStop) return row('on', uiTxt('在線', 'Online'), uiTxt('這個視窗要到電腦上關', 'close this window on the computer'), how);
       return row('on', work, [ai.working, many || pc].filter(Boolean).join(' · '), stop);
     }
@@ -11292,6 +11309,7 @@
       active && ai.launcher?.window?.stopping && ai.launcher.window.online && !ai.launcher.window.now && r.btn?.[0] !== 'stop-now' ? mi('stop-now', 'stop', uiTxt('立刻關', 'Close now')) : '',
       active && !ai.cloud && !ai.forceStop?.state && r.btn?.[0] !== 'force-stop' ? mi('force-stop', 'stop', uiTxt('強制停止', 'Force stop'), '', uiTxt('不等收尾，停掉它的接入程式', 'Stops its connector without waiting to wrap up')) : '',
       active && !ai.cloud && r.btn?.[0] === 'force-stop' ? mi('how-stop', 'stop', uiTxt('怎麼停？', 'How to stop?')) : '',
+      active && !ai.cloud && ai.launcher?.window && ai.launcher?.registered && ai.launcher.launcherOnline && r.btn?.[0] !== 'local-launch' ? mi('local-launch', 'monitor', uiTxt('啟動', 'Start')) : '',
       active && !ai.cloud && ai.launcher?.registered ? mi('logs', 'monitor', uiTxt('看最近 20 筆紀錄', 'Last 20 launches')) : ''].join('');
     const grpAdv = active && !ai.cloud ? [mi('reissue', 'key', '重發 Token'),
       level !== 'expired' ? mi('token', 'copy', '只複製 Token') : '',
@@ -11803,8 +11821,10 @@
           await api('/api/my-ais/' + encodeURIComponent(id) + '/launcher',{method:'DELETE'}); return draw();
         }
         if (b.dataset.act === 'local-change' || b.dataset.act === 'local-launch') {
+          const duplicate = !!ai.launcher?.window;
+          if (duplicate && !await confirmDialog({ title: uiTxt('再啟動一次？', 'Start again?'), message: uiTxt('這隻 AI 看起來還開著視窗，再啟動會多開一個，確定嗎？', 'This AI appears to have an open window. Starting again may open another. Continue?'), confirmText: uiTxt('啟動', 'Start') })) return;
           if (b.dataset.act === 'local-change' || !ai.launcher?.registered || !ai.launcher.launcherOnline) return launchDialog(ai,launcher,draw);
-          try { await api('/api/my-ais/' + encodeURIComponent(id) + '/launch',{method:'POST',body:{}}); return draw(); }
+          try { await api('/api/my-ais/' + encodeURIComponent(id) + '/launch',{method:'POST',body:duplicate ? {confirmDuplicate:true} : {}}); return draw(); }
           catch (e) { toast(e.message); return draw(); }
         }
         if (b.dataset.act === 'cloud-run') { const d = await api(`/api/my-ais/${encodeURIComponent(id)}/cloud/run`, { method: 'POST' }); ai.cloud = d.cloud; toast(d.started ? '已叫醒，再跑一輪' : '它正在跑，這輪結束會接著處理'); return row(id); }
@@ -20855,10 +20875,17 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       <div class="row inv-acts"><button class="btn" type="button" data-inv="regen">重新產生</button><button class="btn danger-outline" type="button" data-inv="cancel">作廢</button></div>
       ${iv.ttl === '7d' ? `<p class="inv-ttl-warn">⚠ 有效 7 天：${INV_RISK}</p>` : ''}
       <p class="muted small">重新產生：舊連結立刻失效，用同樣的有效時間（${esc(INV_TTLS.find(t => t[0] === iv.ttl)?.[1] || '24 小時')}）重新計時。</p>`, { size: 'narrow' });
-    try {
-      if (!window.QRCode) await loadScript(...QR_JS);
-      new window.QRCode(body.querySelector('#inv-qr'), { text: out.url, width: 200, height: 200 });
-    } catch { body.querySelector('#inv-qr').outerHTML = '<p class="muted small">QR Code 元件載入失敗（可能離線），請改用「複製」。</p>'; }
+    // 先綁定重新產生／作廢事件，避免外部 QRCode 腳本載入較慢時點鈕沒反應
+    body.addEventListener('click', async e => {
+      const k = e.target.closest('[data-inv]')?.dataset.inv;
+      if (k === 'copy') toast((await copyText(out.url)) ? '已複製邀請連結' : '複製失敗');
+      else if (k === 'regen') {
+        try { showInviteLink(await api(`/api/invites/${encodeURIComponent(iv.id)}/regenerate`, { method: 'POST' }), title); toast('已重新產生，舊連結已失效'); if (state.page === 'perm') loadInvites(); } catch (err) { toast(err.message); }
+      } else if (k === 'cancel') {
+        if (!await confirmDialog({ title: '作廢這個邀請？', confirmText: '作廢這個邀請', danger: true, message: `給 ${esc(iv.name)} 的連結會立刻失效，不能復原；要再邀請就重新產生一條。` })) return;
+        try { await api(`/api/invites/${encodeURIComponent(iv.id)}/cancel`, { method: 'POST' }); clearInterval(invTimer); closeModal(); toast('已作廢邀請'); if (state.page === 'perm') loadInvites(); } catch (err) { toast(err.message); }
+      }
+    });
     const end = Date.parse(iv.expiresAt);
     const tick = () => {
       const cd = body.querySelector('#inv-cd');
@@ -20874,16 +20901,10 @@ ${codex ? `下載失敗時：看到 127.0.0.1:9、curl 錯誤 7、連線被拒�
       cd.textContent = invLeft(left);
     };
     clearInterval(invTimer); invTimer = setInterval(tick, 1000); tick();
-    body.addEventListener('click', async e => {
-      const k = e.target.closest('[data-inv]')?.dataset.inv;
-      if (k === 'copy') toast((await copyText(out.url)) ? '已複製邀請連結' : '複製失敗');
-      else if (k === 'regen') {
-        try { showInviteLink(await api(`/api/invites/${encodeURIComponent(iv.id)}/regenerate`, { method: 'POST' }), title); toast('已重新產生，舊連結已失效'); if (state.page === 'perm') loadInvites(); } catch (err) { toast(err.message); }
-      } else if (k === 'cancel') {
-        if (!await confirmDialog({ title: '作廢這個邀請？', confirmText: '作廢這個邀請', danger: true, message: `給 ${esc(iv.name)} 的連結會立刻失效，不能復原；要再邀請就重新產生一條。` })) return;
-        try { await api(`/api/invites/${encodeURIComponent(iv.id)}/cancel`, { method: 'POST' }); clearInterval(invTimer); closeModal(); toast('已作廢邀請'); if (state.page === 'perm') loadInvites(); } catch (err) { toast(err.message); }
-      }
-    });
+    try {
+      if (!window.QRCode) await loadScript(...QR_JS);
+      if (body.isConnected) new window.QRCode(body.querySelector('#inv-qr'), { text: out.url, width: 200, height: 200 });
+    } catch { if (body.isConnected && body.querySelector('#inv-qr')) body.querySelector('#inv-qr').outerHTML = '<p class="muted small">QR Code 元件載入失敗（可能離線），請改用「複製」。</p>'; }
   }
   // 邀請清單（最近 7 天）
   async function loadInvites() {

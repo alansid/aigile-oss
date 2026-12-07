@@ -49,7 +49,10 @@ test('startup retries network errors and signs out only after an invalid session
   expect(await retryCounter()).toBeNull();
 
   await call(server, original!, '/api/auth/logout', 'POST');
-  await page.reload();
+  // 登出後背景輪詢／即時連線收到 401 可能同步觸發 location.replace('/')，與手動 reload 競態屬預期導向
+  await page.reload().catch(err => {
+    if (!/ERR_ABORTED|frame was detached/i.test(String(err))) throw err;
+  });
   await expect(login).toBeVisible({ timeout: 20_000 });
   expect(await token()).toBeNull();
 });

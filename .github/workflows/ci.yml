@@ -54,6 +54,8 @@ jobs:
         env:
           CI: 'true'
           TEST_TIMEOUT_SEC: '300'
+          TEST_JOBS: '3' # 舊全套同時跑 3 支（寫死埠的測試自己排隊）
+          PW_WORKERS: '2' # 畫面測試 2 個 worker
       # React frontend (web/): types, lint, format. Unit tests, the build and the browser tests are part of npm test above
       - name: Check the React frontend
         if: success() || failure()
@@ -93,6 +95,8 @@ jobs:
         env:
           CI: 'true'
           TEST_TIMEOUT_SEC: '300'
+          TEST_JOBS: '3' # 舊全套同時跑 3 支（寫死埠的測試自己排隊）
+          PW_WORKERS: '2' # 畫面測試 2 個 worker
           AIGILE_TEST_PG_URL: postgres://postgres:test@localhost:5432/aigile_test
 
   docker:

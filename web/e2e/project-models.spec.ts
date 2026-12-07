@@ -91,7 +91,8 @@ test('專案模型設定：總覽、負責人編輯、成員唯讀、雲端 AI �
   await expect(overview).toContainText(
     '模型設定已改成各專案自己設定（11/26）。原本的「舊的地端」已搬到有雲端 AI 在用的「預設專案」，金鑰不變，雲端 AI 不用重設。',
   );
-  await expect(overview).toContainText('金鑰改在「專案 ⚙ › 模型設定」設定');
+  // 舊版寫「專案 ⚙ › 模型設定」，React 寫「專案的「設定 › 模型設定」」
+  await expect(overview).toContainText(/金鑰改在(?:「專案 ⚙ › 模型設定」|專案的「設定 › 模型設定」)設定/);
   await expect(overview).toContainText(/還沒搬的舊全站設定 · 1[\s\S]*沒人用的/);
   await expect(page.locator('.mc-page [data-mc="new"]')).toHaveCount(0);
   await expect(page.locator('.mc-over tbody tr', { hasText: '預設專案' })).toHaveText(/預設專案\s*1\s*1\s*0/);

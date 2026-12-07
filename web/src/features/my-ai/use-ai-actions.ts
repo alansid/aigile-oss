@@ -105,9 +105,27 @@ export function useAiActions({ openTab, reload, tools, owner, showWay }: Deps) {
 
   /** 啟動器登記好又在線就直接開，不然開對話框選電腦 */
   async function launch(ai: MyAiItem, act: string) {
+    const duplicate = !!ai.launcher?.window;
+    if (
+      duplicate &&
+      !(await confirmDialog({
+        title: L('再啟動一次？', 'Start again?'),
+        message: L(
+          '這隻 AI 看起來還開著視窗，再啟動會多開一個，確定嗎？',
+          'This AI appears to have an open window. Starting again may open another. Continue?',
+        ),
+        confirmText: L('啟動', 'Start'),
+      }))
+    )
+      return;
     if (act === 'local-change' || !ai.launcher?.registered || !ai.launcher.launcherOnline)
       return setDialog({ kind: 'launch', id: ai.participantId });
-    await send(api(aiPath(ai.participantId, 'launch'), { method: 'POST', body: {} }));
+    await send(
+      api(aiPath(ai.participantId, 'launch'), {
+        method: 'POST',
+        body: duplicate ? { confirmDuplicate: true } : {},
+      }),
+    );
   }
 
   async function removeComputer(ai: MyAiItem) {

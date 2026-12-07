@@ -122,6 +122,13 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
       ),
       w?.canStop ? stop : null,
     );
+  if (ai.launchError === 'window_still_open')
+    return row(
+      'warn',
+      c.L('這隻 AI 的視窗確實還開著', 'This AI window is still open'),
+      c.L(`${l.folder || ''}，請切過去用`, `${l.folder || ''} — switch to that window`),
+      how,
+    );
   if (w) {
     const many =
       (w.jobIds?.length || 1) > 1
@@ -191,7 +198,7 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
           `Window open, but the AI has not connected for ${minutes(c.now - ai.openedAt)} min`,
         ),
         pc,
-        how,
+        l.registered && l.launcherOnline ? start : how,
       );
     if (!alive)
       return row(
@@ -201,7 +208,7 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
           `Window open, AI silent for ${minutes(c.now - seen(ai))} min`,
         ),
         pc,
-        w.canStop ? stop : how,
+        w.canStop ? stop : l.registered && l.launcherOnline ? start : how,
       );
     if (!w.canStop)
       return row(

@@ -90,6 +90,8 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         FROM launcher_folders f JOIN launchers l ON l.id = f.launcher_id WHERE l.owner_id = ? AND l.revoked_at IS NULL ORDER BY f.folder`, me.id),
       db.all('SELECT id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, finished_at, setup_claimed_at, stop_hash, stop_requested_at, window_closed_at, wrap_requested_at, wrap_until, wrap_done_at, wrap_saved FROM launcher_jobs WHERE owner_id = ? ORDER BY created_at DESC', me.id),
     ]);
+    const upgradeRows = await Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-upgrade:' + c.id)));
+    const upgradeById = new Map(allComputers.map((c, i) => { try { return [c.id, JSON.parse(upgradeRows[i]?.value || 'null')]; } catch { return [c.id, null]; } }));
     const computers = allComputers.filter(c => c.revoked_at == null), compName = new Map(allComputers.map(c => [c.id, c.name])); // 紀錄上的電腦名稱，停用過的也要
     const waitingJob = j => j.status === 'pending' || (j.status === 'opened' && j.setup_claimed_at == null);
     const late = jobs.filter(j => waitingJob(j) && j.created_at < now - JOB_TIMEOUT_MS);
@@ -153,7 +155,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         // 視窗還開著、而且那台電腦的啟動器在線，才算「已在執行」（重開機後舊視窗不算）
         running: sessions.length > 0,
         ...stopStateOf(ai.id, compMap, openWindows, stopped, now),
-        lastClosed: lastClosedOf(ai.id, closed),
+        lastClosed: lastClosedOf(ai.id, jobs),
         computerRemoved: !r && jobs.some(j => j.ai_id === ai.id && !compMap.has(j.launcher_id)),
         runningSince: sessions.length ? new Date(Math.min(...sessions.map(w => w.created_at))).toISOString() : null,
       };
@@ -178,6 +180,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         id: c.id,
         name: c.name,
         platform: c.platform,
+        upgradeFailure: upgradeById.get(c.id)?.error === 'ok' ? null : upgradeById.get(c.id),
         online: isLauncherOnline(c, now),
         lastSeenAt: c.last_seen_at ? new Date(c.last_seen_at).toISOString() : null,
         createdAt: new Date(c.created_at).toISOString(),
@@ -460,7 +463,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const now = Date.now();
     const running = await db.get(`SELECT j.id FROM launcher_jobs j JOIN launchers l ON l.id = j.launcher_id AND l.revoked_at IS NULL
       WHERE j.ai_id = ? AND j.status = 'opened' AND j.window_closed_at IS NULL AND l.last_seen_at > ?`, ai.id, now - ONLINE_WINDOW_MS);
-    if (running) throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已在執行');
+    if (running && target?.confirmDuplicate !== true) throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已在執行');
     const jobId = randId('ljob');
     if (!isLauncherOnline({ last_seen_at: reg.l_seen, revoked_at: reg.l_revoked }, now)) {
       await db.run(
@@ -637,6 +640,20 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     return { ok: true };
   }, { open: true });
 
+  // A launcher can report only its own bounded, non-sensitive update status.
+  route('POST', '/api/launcher/upgrade-status', async ({ req }) => {
+    const ln = await requireLauncher(req);
+    const body = await readJson(req);
+    const version = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+    if (typeof body.current !== 'string' || body.current.length > 40 || !version.test(body.current) ||
+        typeof body.required !== 'string' || body.required.length > 40 || !version.test(body.required) ||
+        !['spawn_failed', 'npm_failed', 'takeover_timeout', 'ok'].includes(body.error)) throw invalid('Invalid launcher upgrade status');
+    const key = 'launcher-upgrade:' + ln.id;
+    await db.run('INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      key, JSON.stringify({ current: body.current, required: body.required, error: body.error, at: Date.now() }));
+    return { ok: true };
+  }, { open: true });
+
   route('GET', '/api/launcher/poll', async ({ req }) => {
     const ln = await requireLauncher(req);
     const now = Date.now();
@@ -708,7 +725,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
   route('POST', '/api/launcher/jobs/:id/closed', async ({ req, params }) => {
     const device = await requireLauncher(req);
     // 啟動器看到視窗的程序已不在（關掉或重開機）；有 session 金鑰的視窗來不及寫收據時也靠這裡關
-    const result = await db.run("UPDATE launcher_jobs SET window_closed_at = COALESCE(window_closed_at, ?) WHERE id = ? AND launcher_id = ? AND status = 'opened'", Date.now(), params.id, device.id);
+    const result = await db.run("UPDATE launcher_jobs SET window_closed_at = COALESCE(window_closed_at, ?) WHERE id = ? AND launcher_id = ? AND status IN ('pending','opened')", Date.now(), params.id, device.id);
     if (!result.changes) throw new ApiError(404, 'NOT_FOUND', '找不到已開啟的視窗');
     return { closed: true };
   }, { open: true });

@@ -26,9 +26,9 @@ test('搜尋結果顯示總數並可載入更多', async ({ page, server }) => {
   await openApp(page, server, '/p/main/work');
   const modal = page.getByRole('dialog', { name: '搜尋' });
   await page.locator('[data-tb-search-toggle]:visible').click();
-  const topField = page.locator('.tb-search input[type=search]');
-  await topField.fill('草莓');
-  await topField.press('Enter');
+  const searchField = modal.getByRole('searchbox');
+  await searchField.fill('草莓');
+  await searchField.press('Enter');
   const cards = modal.locator('#search-res .sr-sec').nth(0);
   const messages = modal.locator('#search-res .sr-sec').nth(1);
   await expect(cards.locator('h3')).toHaveText('卡片 20 / 45');

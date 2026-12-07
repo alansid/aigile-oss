@@ -1,6 +1,29 @@
-import { expect } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { call, openApp, sql } from './board-helpers';
 import { test } from './server';
+
+// 已經展開就不再點（點第二次會收起來）
+async function openAdvanced(form: Locator) {
+  const details = form.locator('details.np-adv');
+  if (!(await details.evaluate((d: HTMLDetailsElement) => d.open)))
+    await details.locator('> summary').click();
+}
+
+// 舊版用原生 <select>，React 版用網站統一的下拉：兩邊都能選到值
+async function pickOption(page: Page, form: Locator, testId: string, legacy: string, value: string) {
+  const custom = form.getByTestId(testId);
+  if (await custom.count()) {
+    await custom.click();
+    await page.locator(`.ui-sel-pop .ui-sel-opt[data-value="${value}"]`).click();
+  } else {
+    await form.locator(legacy).selectOption(value);
+  }
+}
+async function expectOption(form: Locator, testId: string, legacy: string, value: string) {
+  const custom = form.getByTestId(testId);
+  if (await custom.count()) await expect(custom).toHaveAttribute('data-value', value);
+  else await expect(form.locator(legacy)).toHaveValue(value);
+}
 
 test('new project validates and persists repository details, and custom board columns can be reordered', async ({
   page,
@@ -62,10 +85,9 @@ test('workspace templates save visibility and board columns and apply them to ne
   await open();
   const form = page.locator('#np-form');
   const dialog = page.getByRole('dialog');
-  await form.locator('details.np-adv > summary').click();
+  await openAdvanced(form);
   await form.locator('[data-template-name]').fill('Private review');
-  await form.getByTestId('np-visibility').click();
-  await page.locator('.ui-sel-pop .ui-sel-opt[data-value="private"]').click();
+  await pickOption(page, form, 'np-visibility', '[data-template-visibility]', 'private');
   await form.locator('details:not(.np-adv) > summary').click();
   await form.locator('[data-template-add]').click();
   const column = form.locator('[data-template-rows] [data-column-row]').last();
@@ -76,10 +98,10 @@ test('workspace templates save visibility and board columns and apply them to ne
 
   await dialog.locator('.modal-x').click();
   await open();
-  await form.getByTestId('np-template').click();
-  await page.locator(`.ui-sel-pop .ui-sel-opt[data-value="${template.id}"]`).click();
-  await form.locator('details.np-adv > summary').click();
-  await expect(form.getByTestId('np-visibility')).toHaveAttribute('data-value', 'private');
+  await openAdvanced(form); // 舊版的範本下拉在「進階」裡
+  await pickOption(page, form, 'np-template', '[data-template]', template.id);
+  await openAdvanced(form);
+  await expectOption(form, 'np-visibility', '[data-template-visibility]', 'private');
   await form.locator('[name=name]').fill('Template project');
   await form.locator('[name=slug], #np-slug').fill('template-project');
   await page.locator('#np-form button[type=submit], button[form=np-form]').click();

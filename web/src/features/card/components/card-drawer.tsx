@@ -341,9 +341,13 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                   )}
                 </dd>
                 <dt>{L('負責', 'Owner')}</dt>
-                <dd data-nt>{card.owner?.name ?? L('未指派', 'Unassigned')}</dd>
+                <dd data-nt title={card.owner?.name}>
+                  {card.owner?.name ?? L('未指派', 'Unassigned')}
+                </dd>
                 <dt>{t('專案')}</dt>
-                <dd data-nt>{projects.find(p => p.id === card.project)?.name ?? card.project}</dd>
+                <dd data-nt title={projects.find(p => p.id === card.project)?.name ?? card.project}>
+                  {projects.find(p => p.id === card.project)?.name ?? card.project}
+                </dd>
                 {card.review?.version && (
                   <>
                     <dt>{L('版本', 'Version')}</dt>
@@ -352,7 +356,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                     </dd>
                   </>
                 )}
-                {card.waitFor && (
+                {card.waitFor && card.flow && (
                   <>
                     <dt>{t('等誰')}</dt>
                     <dd>{personName(card.waitFor.name)}</dd>
@@ -526,10 +530,10 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                           <>
                             {!card.flow && (
                               <div className="dmeta">
-                                <span className="dmeta-i">
-                                  <span className="muted">
+                                <span className="dmeta-i dmeta-h">
+                                  <b className="dmeta-k">
                                     {card.waitFor ? L('等誰', 'Waiting on') : L('卡住', 'Blocked')}
-                                  </span>{' '}
+                                  </b>
                                   <span>
                                     {(card.waitFor && personName(card.waitFor.name)) ||
                                       card.blocker ||

@@ -1800,7 +1800,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.3' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.4' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -4208,7 +4208,7 @@ ${ending}`;
     const page = Math.min(parseLimit(url, 20, 50), 50), cardOffset = Math.max(0, Number.parseInt(url.searchParams.get('cardOffset') || '0', 10) || 0);
     const sub = (path, extra = '') => new URL(`http://local${path}?q=${encodeURIComponent(kw)}&limit=${page}${extra}`);
     const [cards, messages] = await Promise.all([
-      only === 'messages' ? { items: [], hasMore: false } : cardsApi.listCards({ ctx, me, url: sub('/api/cards', `&offset=${cardOffset}`) }, { quota: false, searchProject: project }),
+      only === 'messages' ? { items: [], hasMore: false } : cardsApi.listCards({ ctx, me, url: sub('/api/cards', `&include=archived&offset=${cardOffset}`) }, { quota: false, searchProject: project, search: true }),
       oneDigit || only === 'cards' ? { items: [], nextBefore: null } : searchMessages(ctx, me, sub('/api/search/messages', url.searchParams.get('before') ? `&before=${encodeURIComponent(url.searchParams.get('before'))}` : ''), { quota: false }),
     ]);
     return { cards: cards.items, cardTotal: cards.total ?? cards.items.length, cardsMore: !!cards.hasMore, messages: messages.items, messagesMore: !!messages.nextBefore, nextBefore: messages.nextBefore ?? null };

@@ -1,10 +1,9 @@
 // 流程操作一次要寫好幾筆（選答案、建議、同意、退回、升級、跳轉）：寫到一半中斷要整個沒寫，再按一次能成功
 // 做法：讓卡片紀錄那一筆寫入直接失敗（紀錄寫在事件後面），事件和步驟狀態不能留下來
-// 用法：node scripts/flow-atomic-writes-test.js（用 SQLite 觸發器模擬中斷，PostgreSQL 不跑）
+// 用法：node scripts/flow-atomic-writes-test.js（用資料庫觸發器模擬中斷，SQLite 與 PostgreSQL 都跑）
 import assert from 'node:assert/strict';
 import { startKit } from './browser-kit.js';
 
-if (process.env.DATABASE_URL) { console.log('flow-atomic-writes-test：PostgreSQL 略過'); process.exit(0); }
 const kit = await startKit('atomic-writes');
 try {
   const ok = (r, msg = '') => { assert.ok(r.status < 300, `${msg} ${r.status} ${JSON.stringify(r.body)}`); return r.body; };
@@ -38,9 +37,9 @@ try {
   const interrupted = async (label, token, path, body) => {
     ok(await kit.call(lead, `/api/cards/${path.split('/')[0]}`), '先讀卡');
     const before = snapshot();
-    kit.sql("CREATE TRIGGER broken BEFORE INSERT ON card_log BEGIN SELECT RAISE(ABORT, 'interrupted'); END");
+    kit.breakInsert('card_log');
     const r = await kit.call(token, `/api/cards/${path}`, 'POST', body);
-    kit.sql('DROP TRIGGER broken');
+    kit.healInsert('card_log');
     assert.equal(r.status, 500, `${label}：故障時要失敗 ${JSON.stringify(r.body)}`);
     assert.equal(snapshot(), before, `${label}：中斷不能只寫一半`);
     ok(await kit.call(token, `/api/cards/${path}`, 'POST', body), `${label}：再按一次`);

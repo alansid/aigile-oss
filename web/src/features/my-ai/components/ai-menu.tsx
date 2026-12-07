@@ -70,6 +70,11 @@ export function AiMenu({ ai, row, now, canRun, onAct }: Props) {
       {active && ai.cloud && item('cloud-limit', 'gauge', t('每輪上限'))}
       {local && item('skills', 'skills', t('技能'))}
       {canRun && item('local-change', 'monitor', t('換電腦或資料夾…'))}
+      {canRun &&
+        w &&
+        ai.launcher?.registered &&
+        ai.launcher.launcherOnline &&
+        item('local-launch', 'monitor', L('啟動', 'Start'))}
       {canStop && item('stop', 'stop', t('停止視窗'), t('關掉正在跑的視窗，之後還能再啟動'))}
       {active &&
         w?.stopping &&

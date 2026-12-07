@@ -258,12 +258,17 @@ test.describe('電腦 1280', () => {
     await expect(viewer).toBeVisible();
     await expect(page.locator('.vw-title')).toHaveText(/^2 \/ 3 · 截圖-\d{8}-\d{6}-2\.png/);
     // 大圖疊在退回框上面
-    expect(
-      await page.locator('.viewer .vw-x').evaluate(el => {
-        const r = el.getBoundingClientRect();
-        return !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.viewer');
-      }),
-    ).toBe(true);
+    await expect
+      .poll(() =>
+        page.locator('.viewer .vw-x').evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return (
+            r.width > 0 &&
+            !!document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.closest('.viewer')
+          );
+        }),
+      )
+      .toBe(true);
     await page.keyboard.press('Escape');
     await expect(viewer).toHaveCount(0);
     await expect(reason).toBeVisible(); // Esc 只關大圖

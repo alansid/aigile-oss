@@ -41,7 +41,7 @@ try {
   const tpl = await js("[...document.querySelectorAll('[data-nc-tpl]')].map(b => b.textContent.trim()).join()");
   assert.ok(!/\p{Extended_Pictographic}/u.test(tpl), '範本名稱沒有 emoji：' + tpl);
   const types = await js("[...document.querySelectorAll('[data-nt]')].filter(b => b.tagName === 'BUTTON').map(b => b.dataset.nt + '=' + b.textContent.trim()).join()");
-  assert.match(types, /人類紀錄=人的紀錄/, '標籤是人的紀錄、資料值不變：' + types);
+  assert.match(types, /人類紀錄=備忘/, '標籤是備忘、資料值不變：' + types);
 
   // 9 要你處理：每列都是次要按鈕，藍底只有整批那顆（決策卡的建議選項另算）
   await go('/p/main/inbox', "!!document.querySelector('[data-ver-ok]')");

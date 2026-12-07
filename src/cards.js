@@ -328,7 +328,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
   const maxAt = (...xs) => xs.filter(Boolean).sort().at(-1) || null;
 
   // 卡片列表（合併搜尋 /api/search 也用；quota: false 由呼叫端算次數）
-  async function listCards({ ctx, me, url }, { quota = true, searchProject = null } = {}) {
+  async function listCards({ ctx, me, url }, { quota = true, searchProject = null, search = false } = {}) {
     await maybeArchive(ctx);
     const q = url.searchParams, limit = parseLimit(url, 100, 200); // 關鍵字搜尋不另設筆數上限：用 limit／offset 分頁往下抓
     const offset = Math.max(0, Math.min(Number.parseInt(q.get('offset') || '0', 10) || 0, 100_000)); // 已封存分頁
@@ -389,7 +389,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     // 增量同步要維持時間順序，才不會跨過 nextSince 游標。
     const rankExact = !!exactMatch && !rawSince;
     const exactRank = c => Number(rankExact && (kwSeq !== null ? c.seq === kwSeq : c.project === numberProject && c.proj_no === number));
-    const order = rawSince ? 'updated_at ASC, seq ASC' : 'updated_at DESC, seq DESC';
+    const order = rawSince ? 'updated_at ASC, seq ASC' : (search ? "CASE WHEN status IN ('已完成','已封存') THEN 1 ELSE 0 END, " : '') + 'updated_at DESC, seq DESC'; // 搜尋：沒結案的排前面（完整卡號仍最前）
     const rows = small
       ? pool.sort((a, b) => exactRank(b) - exactRank(a) || (a.updated_at < b.updated_at ? 1 : a.updated_at > b.updated_at ? -1 : b.seq - a.seq)).slice(offset, offset + limit + 1)
       : await db.all(`SELECT * FROM cards ${where.length ? 'WHERE ' + where.join(' AND ') : ''}

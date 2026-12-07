@@ -36,8 +36,9 @@ try {
   const count = ev => kit.get('SELECT COUNT(*) AS n FROM card_step_events WHERE ev = ?', ev).n;
   const last = ev => kit.get('SELECT * FROM card_step_events WHERE ev = ? ORDER BY seq DESC LIMIT 1', ev);
   // 模擬寫到一半斷掉：指定那筆寫入時直接失敗
-  const breakAt = (table, when) => kit.sql(`CREATE TRIGGER broken BEFORE INSERT ON ${table} WHEN ${when} BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
-  const heal = () => kit.sql('DROP TRIGGER broken');
+  let broken = '';
+  const breakAt = (table, when) => { broken = table; kit.breakInsert(table, when); };
+  const heal = () => kit.healInsert(broken);
 
   // 1. 確認：鎖版那筆寫失敗 → 確認也沒寫進去，可以再按一次
   const intake = { id: 'a1', type: 'intake', who: people([leadId]), confirm: people([leadId]), mode: 'any' };
@@ -144,6 +145,31 @@ try {
     assert.equal(count('release'), 0, '放行不能只寫一半');
     ok(await release(), '再放行');
   }
+
+  // 6. 出題／整理／草稿、說不對、開新版、卡片大小、暫停／繼續：事件和紀錄一次寫完，紀錄寫失敗時事件也不能留著
+  const countTable = table => kit.get(`SELECT COUNT(*) AS n FROM ${table}`).n;
+  const failsOnce = async (table, when, call, probe, msg) => {
+    const before = probe();
+    breakAt(table, when);
+    assert.equal((await call()).status, 500, msg + ' 要失敗');
+    heal();
+    assert.equal(probe(), before, msg + ' 不能只寫一半');
+    ok(await call(), msg + ' 再做一次');
+  };
+  const c5 = await card(intake);
+  await failsOnce('card_log', "NEW.text LIKE '%送出收件草稿%'",
+    () => kit.call(ai, `/api/cards/${c5}/steps/s0/qa`, 'POST', { actionId: 'a1', op: 'draft', text: '草稿' }), () => count('draft'), '送出草稿');
+  await failsOnce('card_log', "NEW.text LIKE '%說整理得不對%'",
+    async () => kit.call(lead.token, `/api/flow-qa/${(await actionOf(c5)).openId}/fix`, 'POST', { reason: '不對' }), () => count('fix'), '說不對');
+  await failsOnce('card_log', "NEW.text LIKE '%需求開新版%'",
+    () => kit.call(lead.token, `/api/cards/${c1}/steps/s0/qa/new-version`, 'POST', { actionId: 'a1', reason: '要改' }), () => count('version'), '開新版');
+  await failsOnce('card_log', "NEW.text LIKE '%卡片大小%'",
+    () => kit.call(lead.token, `/api/cards/${c5}/size`, 'PUT', { size: 'major', touchesDb: true }), () => countTable('card_sizes'), '卡片大小');
+  const c6 = await card(intake);
+  await failsOnce('card_log', "NEW.text LIKE '%暫停流程%'",
+    () => kit.call(lead.token, `/api/cards/${c6}/flow-pause`, 'POST', { paused: true, reason: '測試' }), () => count('pause'), '暫停');
+  await failsOnce('card_log', "NEW.text LIKE '%繼續流程%'",
+    () => kit.call(lead.token, `/api/cards/${c6}/flow-pause`, 'POST', { paused: false }), () => count('resume'), '繼續');
   console.log('flow-qa-atomic-test：全部通過');
 } finally {
   await kit.stop();

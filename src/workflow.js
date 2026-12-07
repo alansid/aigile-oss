@@ -24,6 +24,18 @@ export const WRITTEN = 'written';
 export const SYSTEM_ACTIONS = new Set(['develop', 'commit', 'pushBranch', 'pushMain', 'migrate', 'deploy']);
 export const ownersOf = step => (Array.isArray(step?.assignees) && step.assignees.length ? step.assignees : step?.assignee ? [step.assignee] : []);
 
+// 只把不改步驟或檢查規則的設定自動套用；保護與審查設定必須一致。
+// 逐張比較鎖定的快照，避免把更舊的結構變更一併套進去。
+export function compatibleFlowSettings(previous, next) {
+  const shape = flow => (flow?.steps || []).map(step => {
+    const { name, assignee, assignees, text, decision, conditions, ...rest } = step;
+    const { who, ...decisionRules } = decision || {};
+    return { ...rest, ...(decision ? { decision: decisionRules } : {}),
+      ...(conditions ? { conditions } : {}) };
+  });
+  return JSON.stringify(shape(previous)) === JSON.stringify(shape(next));
+}
+
 export function emptyWorkflow(project) {
   return { project, revision: 0, mode: 'auto', flows: [], repositories: [] };
 }
@@ -547,10 +559,31 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     const write = old.revision
       ? ['UPDATE app_settings SET value=? WHERE key=? AND value=?', [value, key(project), row.value]]
       : ['INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO NOTHING', [key(project), value]];
-    const [saved] = await db.batch([write, [
+    const oldFlows = new Map((old.flows || []).map(f => [f.id, f]));
+    const settingsFlows = definition.mode === 'configured' && await v2On(project)
+      ? definition.flows.filter(f => hasV2(f) && oldFlows.has(f.id) &&
+          JSON.stringify(oldFlows.get(f.id)) !== JSON.stringify(f) && compatibleFlowSettings(oldFlows.get(f.id), f))
+      : [];
+    const updates = [];
+    for (const flow of settingsFlows) {
+      const cards = await db.all(`SELECT cf.card_seq, cf.revision, cf.snapshot FROM card_flows cf JOIN cards c ON c.seq = cf.card_seq
+        WHERE c.project = ? AND c.status NOT IN ('已完成','已封存') AND cf.flow_id = ? AND cf.revision < ?`, project, flow.id, definition.revision);
+      for (const card of cards) {
+        let snapshot;
+        try { snapshot = JSON.parse(card.snapshot); } catch { continue; }
+        if (!snapshot || !compatibleFlowSettings(snapshot, flow)) continue;
+        const newSnapshot = JSON.stringify(flow);
+        updates.push(['UPDATE card_flows SET snapshot = ?, revision = ? WHERE card_seq = ? AND flow_id = ? AND revision = ? AND snapshot = ? AND EXISTS (SELECT 1 FROM app_settings WHERE key = ? AND value = ?) AND EXISTS (SELECT 1 FROM cards WHERE seq = ? AND project = ? AND status NOT IN (\'已完成\',\'已封存\'))',
+          [newSnapshot, definition.revision, card.card_seq, flow.id, card.revision, card.snapshot, key(project), value, card.card_seq, project]]);
+        updates.push(['INSERT INTO card_log (card_seq, at, by_id, via, text) SELECT ?,?,?,?,? WHERE EXISTS (SELECT 1 FROM card_flows WHERE card_seq = ? AND flow_id = ? AND revision = ? AND snapshot = ?) AND EXISTS (SELECT 1 FROM app_settings WHERE key = ? AND value = ?)',
+          [card.card_seq, at, me.id, '系統', `流程套用 v${definition.revision} 設定（${flow.name}）`.slice(0, 500), card.card_seq, flow.id, definition.revision, newSnapshot, key(project), value]]);
+      }
+    }
+    const results = await db.batch([write, [
       'INSERT INTO project_events(project_id,at,actor_id,text) SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM app_settings WHERE key=? AND value=?)',
       [project, at, me.id, ('流程設定 v' + definition.revision + (extra.length ? '（' + extra.join('；') + '）' : '')).slice(0, 500), key(project), value]
-    ]]);
+    ], ...updates]);
+    const [saved] = results;
     if (!saved) throw conflict();
     await createMessage(ctx, me, { project, text: '[通知] ' + me.name + ' 已更新專案流程（v' + definition.revision + '）。', audience: 'all', replyFrom: [], requestId: 'workflow_' + project + '_' + definition.revision });
     await notifyNewer(ctx, me, project, old, definition).catch(e => console.error('flow newer notice failed:', e.message));

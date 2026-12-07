@@ -187,8 +187,7 @@ test('card-detail-ui: 卡片詳情排版、唯讀與英文介面', async ({ page
     await page.goto(`${server.url}/p/main/work`);
     await openCard(page, server, full.cardId, { humanNote: true });
     await expect(page.locator(`${D} .dblank`)).toHaveCount(0);
-    const dts = await page.locator(`${D} .dstack dt`).allTextContents();
-    expect(dts).toEqual(['內容', '下一步', '完成條件']);
+    await expect(page.locator(`${D} .dstack dt`)).toHaveText(['內容', '下一步', '完成條件']);
     await expect(page.locator(`${D} .timeline`)).toContainText('先看行動版能不能貼上');
     await expect(page.locator(`${D} .timeline`)).toContainText('紀錄（只存卡上）');
 

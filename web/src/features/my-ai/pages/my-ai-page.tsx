@@ -33,11 +33,21 @@ interface TopProps {
   onAll?: () => void;
   onSkills: () => void;
 }
-const never = () => () => {};
 const topBar = () => document.getElementById('tb-act');
+function subscribeTopBar(onChange: () => void) {
+  if (topBar()) return () => {};
+  const observer = new MutationObserver(() => {
+    if (topBar()) {
+      observer.disconnect();
+      onChange();
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: true });
+  return () => observer.disconnect();
+}
 function TopActions({ onNew, onAll, onSkills }: TopProps) {
-  // 直接開這頁時外框跟這頁同一輪才畫出來：畫完再看一次，不然按鈕要等下一次重畫才出現
-  const host = useSyncExternalStore(never, topBar);
+  // 直接開這頁時外框可能與本頁同一輪才掛上 DOM：等 #tb-act 出現後重讀一次
+  const host = useSyncExternalStore(subscribeTopBar, topBar);
   if (!host) return null;
   return createPortal(
     <>

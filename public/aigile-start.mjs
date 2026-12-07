@@ -47,6 +47,11 @@ try {
   if (Number(process.versions.node.split('.')[0]) < 22) fail('Node 版本', `目前 ${process.versions.node}，要 22 以上`, '請安裝 Node 22 以上');
   if (launcherJob) {
     if (!/^[A-Z0-9]+_[A-Z0-9]+$/.test(AGENT) || !/^ljob_[a-z0-9_-]+$/i.test(launcherJob)) fail('身分', '啟動授權格式錯誤', '請重新按啟動');
+    if (!NO_LAUNCH) {
+      const windows = path.join(process.env.AIGILE_LAUNCHER_HOME || path.join(os.homedir(), '.aigile-launcher'), 'windows');
+      fs.mkdirSync(windows, { recursive: true, mode: 0o700 });
+      fs.writeFileSync(path.join(windows, launcherJob), String(process.pid), { mode: 0o600 });
+    }
     // A selected workspace may already contain links. Never follow them when
     // writing the credential or the setup files on behalf of the owner.
     for (const target of ['.aigile', DIR, W, ...['.token', 'watcher.env', 'launcher-origin', 'launcher-binding.json', 'onboarding.md', 'codex-checkin.pending', 'antigravity-checkin.pending'].map(name => path.join(DIR, name))]) {
@@ -167,12 +172,6 @@ try {
 
   // 記號：這台是用一行啟動接的＝所屬人類同意待命（/clear 的 hook 拿重新接上設定時帶 start=1）
   try { fs.writeFileSync(path.join(DIR, 'started-by-line'), new Date().toISOString()); } catch {}
-
-  if (launcherJob && !NO_LAUNCH) {
-    const windows = path.join(process.env.AIGILE_LAUNCHER_HOME || path.join(os.homedir(), '.aigile-launcher'), 'windows');
-    fs.mkdirSync(windows, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(path.join(windows, launcherJob), String(process.pid), { mode: 0o600 });
-  }
 
   // 3. watcher
   const lock = path.join(DIR, 'foreground.lock');

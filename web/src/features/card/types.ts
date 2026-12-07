@@ -171,6 +171,24 @@ export interface FlowCondition {
   canWithdraw?: boolean;
 }
 
+export interface FlowAction {
+  id: string;
+  type: 'intake' | 'ask' | string;
+  state: 'todo' | 'waiting' | 'answered' | 'fix' | 'confirming' | 'done' | 'escalated' | string;
+  openId?: string | null;
+  canAnswer?: boolean;
+  canConfirm?: boolean;
+  warning?: string;
+  rounds?: Array<{
+    id: string;
+    kind: 'ask' | 'restate' | 'draft' | string;
+    text?: string;
+    points?: Array<{ text: string; assumed?: boolean }>;
+    fixes?: Array<{ by?: { name?: string }; reason?: string }>;
+    confirms?: Array<{ by?: { name?: string } }>;
+  }>;
+}
+
 export interface FlowStep {
   stepId: string;
   name: string;
@@ -193,6 +211,8 @@ export interface FlowStep {
   assignee?: { role?: string; name?: string; names?: string[] } | string;
   assignees?: Array<{ role?: string; name?: string; names?: string[] }>;
   conditions?: FlowCondition[];
+  /** 收件整理、先問問題這類「做法」：草稿、題目都在最後一輪（rounds） */
+  actions?: FlowAction[];
   decision?: {
     open?: boolean;
     chosen?: string;

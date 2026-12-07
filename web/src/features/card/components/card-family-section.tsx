@@ -74,6 +74,93 @@ export function CardFamilySection({
     toast(L('已移除母卡', 'Parent removed'));
   }
 
+  // 沒有子卡也沒有母卡：先收成一行小字，點了才展開
+  const fold = totalCount === 0 && !card.parentId;
+  const familySection = (
+    <section className="card-family" data-card-family="" data-testid="card-family-section">
+      <header>
+        <strong>{L(`子卡 ${totalCount} 張`, `Sub-cards ${totalCount}`)}</strong>
+        <span className="muted">{L(`已完成 ${doneCount}`, `Done ${doneCount}`)}</span>
+        {totalCount > 0 && (
+          <progress value={doneCount} max={totalCount} aria-label={L('子卡完成進度', 'Sub-card progress')} />
+        )}
+        {canEdit && open && (
+          <div className="family-actions">
+            <button
+              type="button"
+              className="btn small"
+              data-testid="card-add-existing-child"
+              onClick={() => setPickerMode('child')}
+            >
+              {L('＋加現有卡…', '+ Add existing…')}
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              data-testid="card-add-new-child"
+              onClick={onOpenNewSubCard}
+            >
+              {L('＋開新子卡', '+ New sub-card')}
+            </button>
+          </div>
+        )}
+      </header>
+
+      {children.length > 0 && (
+        <ul>
+          {children.map(ch => (
+            <li key={ch.cardId}>
+              <div
+                className={`family-row${['已完成', '已封存', '已取消'].includes(ch.status) ? ' is-done' : ''}`}
+              >
+                <button type="button" className="link" onClick={() => onSelectCard?.(ch.cardId)}>
+                  {ch.cardId} {ch.title}
+                </button>
+                <span>
+                  {cardDisplayStatus(ch)}
+                  {!parentId && ['已完成', '已封存'].includes(ch.status) && (
+                    <span className="muted small" data-mounted-on>
+                      {' · '}
+                      {L(`掛在 ${mountedName(card.title)}`, `On ${mountedName(card.title)}`)}
+                    </span>
+                  )}
+                </span>
+                <span data-nt>{ch.owner?.name || ''}</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!parentId && canEdit && open && !pickParentPrompt && (
+        <p className="muted small">
+          {L('沒有母卡', 'No parent')}{' '}
+          <button
+            type="button"
+            className="btn small"
+            data-testid="card-set-parent"
+            onClick={() => setPickerMode('parent')}
+          >
+            {L('設母卡…', 'Set parent…')}
+          </button>
+        </p>
+      )}
+
+      {activeMode && (
+        <ChooseFamilyModal
+          card={card}
+          mode={activeMode}
+          parentOptions={activeMode === 'prompt' ? parentOptions : undefined}
+          candidates={Object.values(cache?.byId ?? {})}
+          onClose={() => {
+            setPickerMode(null);
+            onClosePrompt?.();
+          }}
+        />
+      )}
+    </section>
+  );
+
   return (
     <>
       {parentCard && (
@@ -124,92 +211,14 @@ export function CardFamilySection({
         </p>
       )}
 
-      <section className="card-family" data-card-family="" data-testid="card-family-section">
-        <header>
-          <strong>{L(`子卡 ${totalCount} 張`, `Sub-cards ${totalCount}`)}</strong>
-          <span className="muted">{L(`已完成 ${doneCount}`, `Done ${doneCount}`)}</span>
-          {totalCount > 0 && (
-            <progress
-              value={doneCount}
-              max={totalCount}
-              aria-label={L('子卡完成進度', 'Sub-card progress')}
-            />
-          )}
-          {canEdit && open && (
-            <div className="family-actions">
-              <button
-                type="button"
-                className="btn small"
-                data-testid="card-add-existing-child"
-                onClick={() => setPickerMode('child')}
-              >
-                {L('＋加現有卡…', '+ Add existing…')}
-              </button>
-              <button
-                type="button"
-                className="btn small"
-                data-testid="card-add-new-child"
-                onClick={onOpenNewSubCard}
-              >
-                {L('＋開新子卡', '+ New sub-card')}
-              </button>
-            </div>
-          )}
-        </header>
-
-        {children.length > 0 && (
-          <ul>
-            {children.map(ch => (
-              <li key={ch.cardId}>
-                <div
-                  className={`family-row${['已完成', '已封存', '已取消'].includes(ch.status) ? ' is-done' : ''}`}
-                >
-                  <button type="button" className="link" onClick={() => onSelectCard?.(ch.cardId)}>
-                    {ch.cardId} {ch.title}
-                  </button>
-                  <span>
-                    {cardDisplayStatus(ch)}
-                    {!parentId && ['已完成', '已封存'].includes(ch.status) && (
-                      <span className="muted small" data-mounted-on>
-                        {' · '}
-                        {L(`掛在 ${mountedName(card.title)}`, `On ${mountedName(card.title)}`)}
-                      </span>
-                    )}
-                  </span>
-                  <span data-nt>{ch.owner?.name || ''}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {!parentId && canEdit && open && !pickParentPrompt && (
-          <p className="muted small">
-            {L('沒有母卡', 'No parent')}{' '}
-            <button
-              type="button"
-              className="btn small"
-              data-testid="card-set-parent"
-              onClick={() => setPickerMode('parent')}
-            >
-              {L('設母卡…', 'Set parent…')}
-            </button>
-          </p>
-        )}
-
-        {activeMode && (
-          <ChooseFamilyModal
-            card={card}
-            mode={activeMode}
-            parentOptions={activeMode === 'prompt' ? parentOptions : undefined}
-            candidates={Object.values(cache?.byId ?? {})}
-            onClose={() => {
-              setPickerMode(null);
-              onClosePrompt?.();
-            }}
-          />
-        )}
-      </section>
+      {fold ? (
+        <details className="family-fold">
+          <summary className="muted small">{L('子卡 0 張 · 沒有母卡', 'Sub-cards 0 · No parent')}</summary>
+          {familySection}
+        </details>
+      ) : (
+        familySection
+      )}
     </>
   );
 }

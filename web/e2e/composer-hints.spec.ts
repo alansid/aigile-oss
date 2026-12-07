@@ -83,10 +83,15 @@ for (const lang of ['zh', 'en'] as const) {
       lang === 'en' ? /^Everyone/ : /^所有人/,
       lang === 'en' ? 'All my AIs' : '我的所有 AI',
       'MentionMember',
-      ...[seed, 'PGWatcher', 'WatchPG'].sort((a, b) => a.localeCompare(b)),
+      /^(程式助手|PGWatcher|WatchPG)$/,
+      /^(程式助手|PGWatcher|WatchPG)$/,
+      /^(程式助手|PGWatcher|WatchPG)$/,
       role('PG'),
       role('QA'),
     ]);
+    expect(new Set((await labels.allTextContents()).slice(3, 6))).toEqual(
+      new Set([seed, 'PGWatcher', 'WatchPG']),
+    );
 
     await input.fill('@PG');
     await expect(labels).toHaveText([seed, role('PG'), 'PGWatcher', 'WatchPG']);

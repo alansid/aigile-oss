@@ -95,6 +95,19 @@ try {
   assert.equal(rejected.detail,'launcher_update_required');
   const agentRoot = path.join(folder,'.aigile',localJob.agent);
   fs.mkdirSync(agentRoot,{recursive:true});
+  const foreground = path.join(agentRoot, 'foreground.lock');
+  const localFetch = async url => url.endsWith('/api/health') ? Response.json({launcherVersions:{min:'1.0.0',max:'9.0.0'}}) : Response.json({});
+  fs.writeFileSync(foreground, String(process.pid));
+  const lockJob = { ...localJob, tool: 'codex' };
+  const liveLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,
+    spawnTerminal:()=>assert.fail('活著的前景不能重複啟動')});
+  assert.equal(liveLock.detail, 'window_still_open');
+  fs.writeFileSync(foreground, '2147483647');
+  let spawnedAfterStale = false;
+  const staleLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,
+    spawnTerminal:async()=>{ spawnedAfterStale = true; }});
+  assert.equal(staleLock.status, 'opened'); assert.equal(spawnedAfterStale, true);
+  fs.rmSync(foreground);
   fs.writeFileSync(path.join(agentRoot,'.token'),second.token);
   const legacyEnv = path.join(agentRoot,'watcher.env');
   fs.writeFileSync(legacyEnv,'AIGILE_BASE=https://unrelated.invalid\n');

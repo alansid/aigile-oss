@@ -20,9 +20,11 @@ for (const lang of ['zh', 'en']) {
     const sidebar = page.locator('.sidebar:visible');
     const toggle = sidebar.locator('#side-toggle');
     const collapsed = () => expect(sidebar).toHaveCSS('width', '64px');
+    const expanded = () => expect(sidebar).toHaveCSS('width', '264px');
     const tooltip = page.locator('.side-hint:visible');
     for (const width of [1280, 1600]) {
       await page.setViewportSize({ width, height: 810 });
+      await expanded();
       const main = page.locator('.main:visible');
       const before = (await main.boundingBox())!.width;
       await toggle.click();
@@ -55,6 +57,7 @@ for (const lang of ['zh', 'en']) {
       await page.locator('#sidebar-keyboard-fixture').evaluate(input => input.remove());
       await page.keyboard.press('[');
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expanded();
     }
     await page.goto(server.url + '/p/main/messages');
     await toggle.click();
