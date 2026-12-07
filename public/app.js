@@ -6,7 +6,7 @@
   try { performance.mark('aigile:app-js'); } catch {}
   const bootMark = name => { if (name in BOOT.marks) return; BOOT.marks[name] = performance.now(); try { performance.mark('aigile:' + name); } catch {} };
   const $ = sel => document.querySelector(sel);
-  const APP_VERSION = '1.0.12'; // 要跟 package.json 一樣（version-test 會檢查）
+  const APP_VERSION = '2.0.1'; // 要跟 package.json 一樣（version-test 會檢查）
   const TOKEN_KEY = 'aigile-switch-token';
   const THEME_KEY = 'aigile-switch-theme';
   const FILTER_KEY = 'aigile-switch-only-mine';

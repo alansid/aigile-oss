@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.1",
+      "at": "2026-12-07T03:48:54.056Z",
+      "title": "搜尋含封存卡、啟動器自動升級、卡片上直接確認需求草稿、流程設定同步到進行中的卡、CI 修正 · Search includes archived cards, launcher self-update, confirm drafts on the card, workflow changes sync to running cards, CI fixes"
+    },
+    {
       "version": "1.0.12",
       "at": "2026-12-06T22:56:04.802Z",
       "title": "新接入修正、流程區重做、新專案預設新版流程、搜尋看完全部、全畫面 UX 調整 · Onboarding fix, redesigned flow area, new projects start on the new workflow, search shows everything, UX polish across screens"
