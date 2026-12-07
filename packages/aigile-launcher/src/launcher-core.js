@@ -531,7 +531,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
     };
     process.on('SIGINT', cleanup);
     process.on('SIGTERM', cleanup);
-    const intervalMs = Math.max(500, Number(opts.interval || env.AIGILE_LAUNCHER_POLL_MS) || 3000);
+    const intervalMs = Math.max(500, Number(opts.interval || env.AIGILE_LAUNCHER_POLL_MS) || 15000);
     let stopped = false;
     const loop = async () => {
       while (!stopped && readJsonFile(instanceFile,null)?.nonce === nonce && readJsonFile(path.join(home,'stop-request.json'),null)?.nonce !== nonce) {
