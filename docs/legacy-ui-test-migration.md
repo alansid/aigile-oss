@@ -75,3 +75,5 @@ PO 決定不補舊版 F12 `aigileTiming()` 計時表，故刪除僅測該工具�
 已移除只操作舊 DOM 的 `topbar-ui-test`；未對應項目包括英文提示文字、私訊圖示外觀、不同寬度的篩選列及 Escape 復焦。`topbar-regression.spec.ts` 保留了 Escape 失敗案例，PLAT-744 負責修正；其餘缺少逐項覆蓋，不視為已通過。
 
 以 2.0.3 整合基底 `1ab6ccd3f0c46ab8ffe1c58077c72d8952349795` 合入 PLAT-744 的 `265de4d544becc3f5c58f1a61df04acad184d8d6` 後，`topbar-regression.spec.ts` 的桌機／手機版面與英文 Escape 復焦兩項均已通過。
+
+2.0.3 發布後的遷移：workflow-skill、workflow-delegation、release-batches 保留原有 API 斷言。個人代理設定與訊息批次作廢提示仍做 React 畫面驗證。步驟技能設定、卡片同意者轉交、卡片發布批次明細依發布交接另排 2.0.4。workflow-builtin 保留比較腳本的狀態 API 斷言和 React 完成方式選單測試，舊版卡片的等待／過期提示和分組樣式未遷移。

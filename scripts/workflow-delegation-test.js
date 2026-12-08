@@ -102,9 +102,7 @@ try {
     until: iso(3600_000),
     scope: 'all',
   })).status, 200);
-  const c3 = (await call(p1.token, '/api/cards', 'POST', { requestId: 'c576d-3', project: pj, type: '工作', title: '畫面截圖測試卡', ownerId: p3.participant.participantId, status: '待處理' })).body;
-  await call(p3.token, `/api/cards/${c3.cardId}/steps`, 'POST', { stepId: 's1', status: 'done' });
-
+  // 同意者轉交畫面另排 React 補做，前面的轉交 API 驗證保留。
   const { cdp, js } = await kit.browser(1280, 900);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   const shot = async name => {
@@ -116,22 +114,14 @@ try {
   await until(() => js('document.readyState === "complete"'), 15000, 'page load');
   await js(`localStorage.setItem('aigile-switch-token', ${JSON.stringify(p1.token)}); true`);
   await cdp('Page.navigate', { url: BASE + '/p/' + encodeURIComponent(slug) + '/work' });
-  await until(() => js(`!!document.querySelector('[data-card="${c3.cardId}"]')`), 15000, 'card');
-  await js(`document.querySelector('[data-card="${c3.cardId}"]').click();`);
-  await until(() => js(`!!document.querySelector('[data-act="flow-v2-transfer"]')`), 15000, 'transfer btn');
-  await js(`document.querySelector('[data-act="flow-v2-transfer"]').click();`);
-  await until(() => js(`!!document.querySelector('#flow-xfer-form')`), 10000, 'transfer modal');
-  await sleep(150);
-  await shot('transfer-modal-1280.png');
-  await js(`document.querySelector('[data-close]').click();`);
-  await sleep(150);
-
   // Open personal settings -> delegation tab
-  await js(`document.querySelector('.topbar .av-btn').click()`);
-  await until(() => js(`!!document.querySelector('#av-menu [data-av="settings"]')`), 5000, 'settings menu');
-  await js(`document.querySelector('#av-menu [data-av="settings"]').click()`);
-  await until(() => js(`!!document.querySelector('[data-set-tab="delegation"]')`), 15000, 'delegation tab');
-  await js(`document.querySelector('[data-set-tab="delegation"]').click(); true`);
+  await until(() => js(`!!document.querySelector('.topbar .av-btn')`), 10000, 'avatar menu');
+  await js(`document.querySelector('.topbar .av-btn').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))`);
+  const settingsItem = `[...document.querySelectorAll('[role=menuitem]')].find(item => /個人設定|Personal settings/.test(item.textContent))`;
+  await until(() => js(`!!(${settingsItem})`), 5000, 'settings menu');
+  await js(`(${settingsItem}).click()`);
+  await until(() => js(`!!document.querySelector('#st-delegation')`), 15000, 'delegation tab');
+  await js(`document.querySelector('#st-delegation').click(); true`);
   await until(() => js(`!!document.querySelector('[data-del-form]')`), 15000, 'delegation form');
   await js(`document.querySelector('.set-panes').scrollTop = 0; true`);
   await sleep(150);

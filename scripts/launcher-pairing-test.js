@@ -27,14 +27,18 @@ try {
     button.click();
     return true;
   })()`), 15000, label);
-  const clickFolder = target => clickWhenReady(
-    'button[data-device=' + JSON.stringify(device.launcherId) + '][data-folder=' + JSON.stringify(target) + ']',
-    'unregister folder ' + target
-  );
+  const pickCodex = async () => { await clickWhenReady("[data-testid=launch-tool]", "tool"); await clickWhenReady("[role=option][data-value=codex]", "Codex"); };
+  const clickFolder = target => until(() => js(`(() => {
+    const folder = [...document.querySelectorAll('.ma-folder-row')].find(r => r.querySelector('code')?.textContent === ${JSON.stringify(target)});
+    if (!folder) return false;
+    folder.querySelector('details').open = true;
+    folder.querySelector('button.danger-outline').click();
+    return true;
+  })()`), 15000, 'unregister folder');
   const selector = '[data-ma="'+first.participantId+'"] .ma-more';
-  const openLaunch = async row => { await clickWhenReady(row, 'AI menu'); await clickWhenReady('.ma-menu [data-act="local-change"]', 'change computer'); };
+  const openLaunch = async row => { await until(() => js(`!!document.querySelector(${JSON.stringify(row)})`), 15000, 'AI menu'); await js(`document.querySelector(${JSON.stringify(row)}).dispatchEvent(new PointerEvent("pointerdown", {bubbles:true,button:0,pointerType:"mouse"}));true`); await clickWhenReady('[data-testid="ai-menu-local-change"]', 'change computer'); };
   await openLaunch(selector);
-  await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
+  await until(()=>js('!!document.querySelector(".ma-launch-dialog[role=dialog]")'));
   const cliVersion = JSON.parse(fs.readFileSync(path.resolve(process.env.LAUNCHER_CLI_DIR || 'packages/aigile-launcher', 'package.json'), 'utf8')).version;
   const cli = 'npx --yes aigile-cli@' + cliVersion;
   // New computer: the page shows the command with a one-time code; there is no code input
@@ -50,7 +54,7 @@ try {
     fs.writeFileSync(path.join(process.env.LAUNCHER_SHOTS,name+'.png'),Buffer.from(shot.result.data,'base64'));
   };
   assert.ok(await js('document.querySelector(".ma-launch-dialog [type=submit]").disabled'));
-  await js('document.querySelector("[name=tool]").value="codex"');
+
   for (const width of [1280,375]) {
     await cdp('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
     assert.ok(await js('document.documentElement.scrollWidth <= innerWidth + 1'));
@@ -66,12 +70,12 @@ try {
   const otp = pairLine.split(' ')[1];
   const device = await call(null,'/api/launcher/pair','POST',{otp,name:'Demo laptop',platform:'win32',workspace:folder});
   await call(device.token,'/api/launcher/poll');
-  await until(()=>js('document.querySelector("[data-paired]") && !document.querySelector("[data-paired]").hidden && document.querySelector("[data-paired]").textContent.includes("Demo laptop")'),10000,'paired notice');
-  assert.equal(await js('document.querySelector("[name=device]").value'), device.launcherId);
-  assert.equal(await js('document.querySelector("[name=folder]").value'), folder);
+  await until(()=>js('[...document.querySelectorAll(".ma-launch-dialog [role=status]")].some(node=>node.textContent.includes("Demo laptop"))'),10000,'paired notice');
+  assert.equal(await js('document.querySelector("[data-testid=launch-device]").dataset.value'), device.launcherId);
+  assert.equal(await js('document.querySelector("[data-testid=launch-folder]").dataset.value'), folder);
   await screenshot('paired');
-  await js('document.querySelector(".ma-launch-dialog [name=tool]").value="codex"');
-  await js('document.querySelector(".ma-launch-dialog form").requestSubmit()');
+  await pickCodex();
+  await clickWhenReady("[data-testid=launch-go]", "start");
   // The progress dialog waits for the paired computer and the AI to report back.
   // Poll and complete the first job before waiting for the user to close it.
   const firstJob = await until(async () => (await call(device.token,'/api/launcher/poll')).jobs.find(j => j.aiId === first.participantId), 15000, 'first launch job');
@@ -85,8 +89,8 @@ try {
   await call(device.token, '/api/launcher/jobs/'+firstJob.id+'/ack', 'POST', {status:'opened'});
   await new Promise(resolve => setTimeout(resolve, 20));
   await call(kit.aiToken(first.participantId), '/api/me');
-  await until(()=>js('document.querySelector("[data-launch-progress]")?.textContent.includes("Started and connected")'),15000,'launch connected');
-  await js('document.querySelector(".ma-launch-dialog [data-stop-wait]").click()');
+  await until(()=>js('document.querySelector(\'[data-testid="launch-progress"]\')?.textContent.includes("Started and connected")'),15000,'launch connected');
+  await js('[...document.querySelectorAll(".ma-launch-dialog button")].find(b=>b.textContent.trim()==="Done").click()');
   await until(()=>js('!document.querySelector(".ma-launch-dialog")'));
   // The simulated first window has finished; the later offline checks start clean.
   await call(device.token, '/api/launcher/jobs/'+firstJob.id+'/closed', 'POST', {});
@@ -149,19 +153,19 @@ try {
   const third = await create('DemoThree');
   const secondSelector = '[data-ma="'+third.participantId+'"] .ma-more';
   const openSecond = async () => {
-    await js('document.querySelector(".ma-launch-dialog")?.close()');
+    await js('[...document.querySelectorAll(".ma-launch-dialog button")].find(b=>b.textContent.trim()==="Cancel")?.click()');
     await goto('/my-ai');
     await openLaunch(secondSelector);
-    await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
+    await until(()=>js('!!document.querySelector(".ma-launch-dialog[role=dialog]")'));
   };
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:850,deviceScaleFactor:1,mobile:false});
   await openSecond();
-  assert.equal(await js('document.querySelector("[name=tool]").value'),'');
-  assert.ok(await js('document.querySelector("[data-token-note]").hidden'));
+  assert.equal(await js('document.querySelector("[data-testid=launch-tool]").dataset.value'),'');
+  assert.ok(await js('!document.querySelector(".ma-launch-dialog footer").textContent.includes("Token")'));
   await screenshot('registered');
   kit.sql('UPDATE launcher_folders SET folder=? WHERE launcher_id=?','D:/updated',device.launcherId);
-  await js('document.querySelector("[name=tool]").value="codex"; document.querySelector(".ma-launch-dialog form").requestSubmit()');
-  await until(()=>js('!document.querySelector("[data-folder-warning]").hidden'));
+  await pickCodex(); await clickWhenReady("[data-testid=launch-go]", "start");
+  await until(()=>js('!!document.querySelector("[data-folder-warning]")'));
   await screenshot('folder-changed');
   kit.sql('UPDATE launcher_folders SET folder=? WHERE launcher_id=?',folder,device.launcherId);
   // A paired computer rerun with a new code keeps its record
@@ -171,7 +175,7 @@ try {
   kit.sql('UPDATE launchers SET last_seen_at = 0 WHERE id = ?',device.launcherId);
   kit.sql("UPDATE launcher_jobs SET status='timeout' WHERE ai_id=? AND status='pending'",first.participantId);
   await openSecond();
-  await until(()=>js('!document.querySelector(".ma-launch-dialog [data-offline]").hidden'));
+  await until(()=>js('!!document.querySelector(".ma-launch-dialog [data-offline]")'));
   const offlineRow = '[data-ma="' + first.participantId + '"] .ma-row';
   assert.match(await js(`document.querySelector(${JSON.stringify(offlineRow)}).textContent`), /offline/i);
   assert.equal(await js(`!!document.querySelector(${JSON.stringify(offlineRow + ' [data-act="local-launch"]')})`), false, 'An offline computer cannot start an AI');
@@ -180,9 +184,9 @@ try {
   await screenshot('offline');
   // The launcher comes back; the dialog turns online by itself
   kit.sql('UPDATE launchers SET last_seen_at = ? WHERE id = ?',Date.now(),device.launcherId);
-  await until(()=>js('document.querySelector(".ma-launch-dialog [data-offline]").hidden'),10000,'device back online');
+  await until(()=>js('!document.querySelector(".ma-launch-dialog [data-offline]")'),10000,'device back online');
   kit.sql('UPDATE launchers SET last_seen_at = 0 WHERE id = ?',device.launcherId);
-  await js('document.querySelector(".ma-launch-dialog").close()');
+  await js('[...document.querySelectorAll(".ma-launch-dialog button")].find(b=>b.textContent.trim()==="Cancel")?.click()');
   const removeUrl = '/api/launchers/' + device.launcherId + '/unregister-folder';
   const binding = {jobId: localJob.id, folder};
   const checkBinding = () => call(second.token, '/api/me/launcher-binding', 'POST', binding);
@@ -194,9 +198,9 @@ try {
   assert.equal((await kit.call(outsider.token, removeUrl, 'POST', confirmed)).status, 404);
   kit.sql("UPDATE launcher_jobs SET status='opened', window_closed_at=NULL WHERE launcher_id=?",device.launcherId);
   assert.equal((await kit.call(owner.token, removeUrl, 'POST', confirmed)).status, 409);
-  await clickWhenReady('[data-manage]', 'manage devices');
+  await clickWhenReady('.ma-computers-head button', 'manage devices');
   await clickFolder(folder);
-  await until(()=>js('!!document.querySelector(".ma-unregister[open]")'));
+  await until(()=>js('!!document.querySelector(".ma-unregister[role=dialog]")'));
   await js('document.querySelector(".ma-unregister input").click()');
   assert.ok(await js('document.querySelector(".ma-unregister [type=submit]").disabled'));
   for (const width of [1280, 375]) {
@@ -205,9 +209,9 @@ try {
     await screenshot('manual-close-' + width);
   }
   kit.sql("UPDATE launcher_jobs SET window_closed_at=? WHERE launcher_id=?",Date.now(),device.launcherId);
-  await js('document.querySelector(".ma-unregister [data-recheck]").click()');
-  await until(()=>js('!document.querySelector(".ma-unregister [data-recheck]")'));
-  await js('document.querySelector(".ma-unregister").close()');
+  await js('document.querySelector(".ma-unregister .ma-launch-body button").click()');
+  await until(()=>js('!document.querySelector(".ma-unregister .ma-launch-body button")'));
+  await js('document.querySelector(".ma-unregister footer button[type=button]").click()');
   const latest = await call(owner.token, '/api/launcher');
   confirmed.confirmedAiIds = latest.launchers[0].ais.filter(a=>a.folder === folder).map(a=>a.aiId);
   assert.equal((await checkBinding()).bound, confirmed.confirmedAiIds.includes(second.participantId));
@@ -265,7 +269,7 @@ try {
   const wrongKey = await kit.call(device.token,'/api/launcher/jobs/'+job.id+'/session','POST',{key:'0'.repeat(64),closed:true});
   assert.equal(wrongKey.status,409);
   await goto('/my-ai');
-  await clickWhenReady('[data-manage]', 'manage devices');
+  await clickWhenReady('.ma-computers-head button', 'manage devices');
   for (const width of [375,1280]) {
     await cdp('Emulation.setDeviceMetricsOverride',{width,height:850,deviceScaleFactor:1,mobile:false});
     await js('document.querySelector(".ma-computer").scrollIntoView({block:"center"})');
@@ -273,7 +277,7 @@ try {
     await screenshot('folder-management-'+width);
   }
   await clickFolder(folder);
-  await until(()=>js('!!document.querySelector(".ma-unregister[open]")'));
+  await until(()=>js('!!document.querySelector(".ma-unregister[role=dialog]")'));
   await js('document.querySelector(".ma-unregister input").click()');
   assert.equal(await js('document.querySelector(".ma-unregister [type=submit]").disabled'),false);
   for (const width of [1280,375]) {
@@ -282,7 +286,11 @@ try {
   }
   await js('document.querySelector(".ma-unregister form").requestSubmit()');
   await assert.rejects(terminal, e => e.code === 75, 'stopped from the web');
-  await until(async ()=>(await snapshot()).folders.length===0,15000,'automatic unregistration after confirmed exit');
+  await until(async () => {
+    // The fixture has no background launcher loop. Drive the same poll that finalizes pending removals.
+    await call(device.token, '/api/launcher/poll');
+    return (await snapshot()).folders.length === 0;
+  }, 15000, 'automatic unregistration after confirmed exit');
   assert.ok(fs.existsSync(fakeCli));
   // A missing legacy folder can be removed only after the owner confirms every listed window.
   const moved = folder + '-moved';
@@ -292,21 +300,21 @@ try {
   assert.equal((await kit.call(owner.token,removeUrl,'POST',legacy)).body.error.code,'UPGRADE_REQUIRED');
   assert.equal((await kit.call(owner.token,removeUrl,'POST',{...legacy,manuallyClosed:true})).status,409);
   await goto('/my-ai');
-  await clickWhenReady('[data-manage]', 'manage devices');
+  await clickWhenReady('.ma-computers-head button', 'manage devices');
   await clickFolder(moved);
-  await until(()=>js('!!document.querySelector("[name=manuallyClosed]")'));
+  await until(()=>js('!!document.querySelector(".ma-unregister input[type=checkbox]")'));
   assert.ok(await js('document.querySelector(".ma-unregister [type=submit]").disabled'));
-  await js('document.querySelector("[name=manuallyClosed]").click(); document.querySelector(".ma-unregister form").requestSubmit()');
+  await js('document.querySelector(".ma-unregister input[type=checkbox]").click(); document.querySelector(".ma-unregister form").requestSubmit()');
   await until(async()=>!(await snapshot()).folders.includes(moved));
   await login(owner.token, '/my-ai');
   await until(()=>js('!!document.querySelector('+JSON.stringify(secondSelector)+')'));
   await openLaunch(secondSelector);
-  await until(()=>js('!!document.querySelector(".ma-launch-dialog[open] [data-add]:not([hidden])")'),15000,'online device without folders');
+  await until(()=>js('!!document.querySelector(".ma-launch-dialog[role=dialog] [data-add]:not([hidden])")'),15000,'online device without folders');
   const freshFolder = fs.realpathSync(fs.mkdtempSync(path.join(localRoot, 'new-work-')));
-  await clickWhenReady('[data-add] [data-pick-folder]', 'choose a new folder');
+  await clickWhenReady('[data-add] [data-testid=launch-pick-folder]', 'choose a new folder');
   await until(async () => (await call(owner.token, '/api/launchers/'+device.launcherId+'/folder-request')).status === 'pending', 10000, 'folder request');
   await pollOnce({home:config,localDialog:async()=>({ok:true,folder:freshFolder}),spawnTerminal:()=>assert.fail('unexpected launch')});
-  await until(()=>js('document.querySelector(".ma-launch-dialog [name=folder]").value === '+JSON.stringify(freshFolder)),10000,'new folder selected');
+  await until(()=>js('document.querySelector(".ma-launch-dialog [data-testid=launch-folder]").dataset.value === '+JSON.stringify(freshFolder)),10000,'new folder selected');
   assert.ok((await snapshot()).folders.includes(freshFolder));
   console.log('Launcher OTP pairing, shared folder, unbind and responsive layout passed');
 } finally { await kit.stop(); }

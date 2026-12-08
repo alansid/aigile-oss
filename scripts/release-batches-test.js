@@ -109,24 +109,7 @@ try {
       const capture = await cdp('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(dir, name + '.png'), Buffer.from(capture.result.data, 'base64'));
     }
-    await login(owner.token, '/p/' + encodeURIComponent(projectInfo.slug) + '/work');
-    await until(() => js('!!document.querySelector(' + JSON.stringify('[data-card="' + card.cardId + '"]') + ')'), 15000);
-    await js('document.querySelector(' + JSON.stringify('[data-card="' + card.cardId + '"]') + ').click();true');
-    await until(() => js('document.querySelector("[data-release-batch]")?.textContent.includes("v5")'), 10000);
-    const check = await js('document.querySelector("[data-release-check]").textContent');
-    assert.match(check, /未附比對：Demo 的審查還不算過（REL 跑比對腳本後才算）|Comparison missing: Demo review is pending until REL runs the comparison script/);
-    assert.doesNotMatch(check, /https:/);
-    const exceptions = await js('[...document.querySelectorAll("[data-release-exceptions] li")].map(item => [item.className, item.textContent])');
-    assert.deepEqual(exceptions.map(([tone]) => tone), ['error', 'muted', 'error']);
-    assert.match(exceptions[0][1], /Same reviewed change after rebase/);
-    assert.match(exceptions[1][1], /Incident over/);
-    assert.match(exceptions[2][1], /Production incident/);
-    await js('document.querySelector("[data-release-batch]").scrollIntoView({block:"center"});true');
-    await shot('card-1280');
-    await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 812, deviceScaleFactor: 1, mobile: true });
-    await js('document.querySelector("[data-release-batch]").scrollIntoView({block:"center"});true');
-    await shot('card-375');
-    await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+    // 卡片批次明細另排 React 補做，保留訊息作廢提示驗證。
     await login(owner.token, '/p/' + encodeURIComponent(projectInfo.slug) + '/messages');
     const row = 'document.querySelector(' + JSON.stringify('[data-answer-of="' + reply.messageId + '"]') + ')';
     await until(() => js('!!' + row), 12000, 'answered approval');

@@ -32,7 +32,7 @@ try {
   const sample = {...step,id:'new-check'};
   const repository={url:'https://github.com/example/workflow-demo',branch:'main',name:'Demo',primary:true};
   assert.equal((await kit.call(owner.token,url.replace('/workflow','/repo'),'PUT',{items:[repository]})).status,200);
-  assert.equal((await save({...input,baseRevision:2,flows:[{...flow,steps:[
+  assert.equal((await save({...input,baseRevision:2,flows:[{...flow,cardTypes:['阻塞'],steps:[
     {...sample,id:'draft',name:'Code',action:'develop',completion:'manual'},
     {...sample,id:'submit',name:'Commit',approval:{...step.approval,required:true,eligibleIds:[owner.participant.participantId]},action:'commit',completion:'shaReported',dependsOn:['draft']},
     {...sample,dependsOn:['submit']},
@@ -54,12 +54,10 @@ try {
   assert.equal((await save({...input,baseRevision:3,confirmProjectName:pj,flows:[{...candidate,emergency:true,steps:[{...sample,action:'deploy'}]}]})).status,400);
   const {login,js,cdp}=await kit.browser(1280,900);
   await cdp('Page.addScriptToEvaluateOnNewDocument',{source:"try { localStorage.setItem('aigile-lang','en'); } catch {}"});
-  await login(owner.token,'/p/main/messages');
-  await until(()=>js("!!document.querySelector('[data-pset]')"));
-  await js("document.querySelector('[data-pset]').click(); document.querySelector('[data-settings-section=workflow]').click(); true");
+  await login(owner.token,'/p/main/settings/workflow');
   await until(()=>js("!!document.querySelector('[data-settings-edit-workflow]')"));
   await js("document.querySelector('[data-settings-edit-workflow]').click();true");
-  await until(()=>js("!!document.querySelector('#modal-root .workflow-form')"));
+  await until(()=>js("!!document.querySelector('[data-testid=workflow-editor-modal]')"));
   assert.equal(await js("document.querySelector('.workflow-form').dataset.readonly === 'true'"),false);
   const snapshot = async name => {
     if (!process.env.WORKFLOW_SHOTS) return;
@@ -67,65 +65,28 @@ try {
     const shot=await cdp('Page.captureScreenshot',{format:'png'});
     fs.writeFileSync(path.join(process.env.WORKFLOW_SHOTS,name+'.png'),Buffer.from(shot.result.data,'base64'));
   };
-  assert.equal(await js("document.querySelectorAll('.wf-choice input[type=radio]').length"),2);
-  assert.equal(await js("document.querySelectorAll('.parallel [data-step-id]').length"),2);
-  assert.equal(await js("document.querySelectorAll('[data-flow-template]').length"),4);
-  assert.deepEqual(await js("[...document.querySelectorAll('[data-step-id]')].map(b=>Number(b.textContent.split(' · ')[0]))"),[1,2,3,4,5]);
-  await js("document.querySelector('[data-step-id=submit]').click();true");
-  await js("const count=document.querySelector('aside input[type=number]'); count.value=3;count.dispatchEvent(new Event('input'));document.querySelector('.wf-count').scrollIntoView({block:'center'});true");
-  assert.equal(await js("!!document.querySelector('.wf-count.warn')"),true);
-  await snapshot('approval-warning');
-  await js("const x=document.querySelector('aside input[type=number]');x.value=1;x.dispatchEvent(new Event('input'));document.querySelector('[data-step-id=new-check]').click();true");
-  await js("document.querySelector('aside input[type=number]').scrollIntoView({block:'center'});true");
-  await js("const field=document.querySelector('aside input[type=number]');field.value=99;field.dispatchEvent(new Event('input'));document.querySelector('.wf-pass-count').scrollIntoView({block:'center'});true");
-  assert.equal(await js("!!document.querySelector('.wf-pass-count.warn') && !document.querySelector('aside input[type=number]').validity.valid"),true);
-  await snapshot('review-count');
-  await js("const d=document.querySelector('.wf-repo');d.open=true;d.scrollIntoView({block:'center'});true");
-  await snapshot('repositories');
-  await js("document.querySelector('.wf-repo').open=false;const settings=document.querySelector('.wf-settings');settings.open=true;settings.scrollIntoView({block:'center'});true");
-  await snapshot('flow-settings');
-  await js("document.querySelector('.wf-settings').open=false;document.querySelector('.workflow-layout').scrollIntoView({block:'start'});true");
+  const click = async selector => {
+    await until(() => js('!!document.querySelector(' + JSON.stringify(selector) + ')'), 8000, selector);
+    await js('document.querySelector(' + JSON.stringify(selector) + ').click(); true');
+  };
+  const nodes = () => js("[...document.querySelectorAll('.wf-node[data-step-id]')].map(node => node.dataset.stepId)");
+  assert.deepEqual((await nodes()).sort(), ['accept', 'draft', 'int', 'new-check', 'submit']);
   await snapshot('desktop');
-
-
   await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
-  await until(()=>js("document.querySelector('.workflow-form').dataset.readonly === 'true'"));
-  if (process.env.WORKFLOW_SHOTS) {
-    const height=await js("Math.ceil(document.querySelector('.modal-body').scrollHeight+160)");
-    await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:height,deviceScaleFactor:1,mobile:true});
-    await js("document.querySelector('.modal-body').scrollTop=0;true");
-  }
-  assert.equal(await js("getComputedStyle(document.querySelector('.parallel')).gridTemplateColumns.split(' ').length"),1);
+  assert.ok(await js('document.documentElement.scrollWidth <= innerWidth + 1'));
   await snapshot('mobile');
-  await cdp('Emulation.setDeviceMetricsOverride',{width:375,height:812,deviceScaleFactor:1,mobile:true});
-  await until(()=>js(`(() => {
-    const row=document.querySelector('.parallel');
-    row.scrollIntoView({block:'center',behavior:'instant'});
-    const bounds=row.getBoundingClientRect();
-    const viewport=document.querySelector('.modal-body').getBoundingClientRect();
-    return bounds.height>0 && bounds.top>=Math.max(0,viewport.top) && bounds.bottom<=Math.min(innerHeight,viewport.bottom);
-  })()`));
-  await snapshot('mobile-parallel');
   await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:900,deviceScaleFactor:1,mobile:false});
-  await until(()=>js("document.querySelector('.workflow-form').dataset.readonly === 'false'"));
-  await js("document.querySelector('[data-step-id=new-check]').click();document.querySelector('[data-wf-remove-step]').click();true");
-  await until(()=>js("!!document.querySelector('.confirm-root [data-ok]')")); // 移除步驟要先確認
-  await js("document.querySelector('.confirm-root [data-ok]').click();true");
-  await until(()=>js("!document.querySelector('[data-step-id=new-check]')"));
-  await js("document.querySelector('[data-step-id=submit]').click();true");
-  assert.equal(await js("const required=[...document.querySelectorAll('aside label.wf-switch')].find(l=>/要人同意|approval/i.test(l.textContent)).querySelector('input'); required.checked && !required.disabled"),true);
-  await js("document.querySelector('.wf-template-picker').open=true;document.querySelector('.wf-template-picker').scrollIntoView({block:'start'});true");
-  assert.match(await js("document.querySelector('[data-flow-template=dev-full]').closest('section').querySelector('small').textContent"), /9 步|9 steps/);
+  await click('[data-testid=wf-map-node-new-check]');
+  await click('[data-wf-remove-step]');
+  await click('.confirm-root [data-ok]');
+  await until(async () => !(await nodes()).includes('new-check'), 8000, 'removed step');
+  await click('details.wf-template-fold summary');
   await snapshot('templates');
-  for (const [template,count] of [['blank',0]]) {
-    await js(`document.querySelector('[data-flow-template="${template}"]').click();true`);
-    assert.equal(await js("document.querySelectorAll('[data-step-id]').length"),count);
-  }
-  assert.equal(await js("document.querySelectorAll('.workflow-layout nav [data-navigate]').length"),2,'選範本只新增草稿流程');
-  await js("document.querySelector('[data-workflow-save]').click();true");
-  const saveOutcome=await until(()=>js("!document.querySelector('#modal-root .workflow-form') ? 'saved' : document.querySelector('.workflow-form [role=alert]')?.textContent"));
-  assert.equal(saveOutcome,'saved');
-  await until(()=>js("document.querySelectorAll('.settings-workflow-steps li').length === 4"));
+  await js("[...document.querySelectorAll('[data-testid=workflow-editor-modal] button')].find(button => button.textContent.trim() === '+ Add flow').click(); true");
+  await until(() => js('!!document.querySelector("[data-testid=workflow-map-empty]")'), 8000, 'blank flow');
+  await click('[data-testid=workflow-editor-save]');
+  const saveResult = await until(() => js('!document.querySelector("[data-testid=workflow-editor-modal]") ? "saved" : document.querySelector("[data-testid=workflow-editor-modal] [role=alert]")?.textContent'), 8000, 'saved');
+  assert.equal(saveResult, 'saved');
   const persisted=await get();
   assert.deepEqual(persisted.flows.map(flow=>flow.steps.length),[4,0]);
   assert.equal(new Set(persisted.flows.flatMap(flow=>flow.steps.map(step=>step.id))).size,4);

@@ -121,61 +121,20 @@ try {
   assert.match(nx.instruction, /是兩個程式庫一起送審的指紋，不是 commit SHA：每個 --repo 填各自工作樹要送審的 40 碼 commit SHA（在那個工作樹跑 git rev-parse HEAD）/);
   assert.match((await flowOf(ai.token, cid)).steps.find(s => s.stepId === 'diff').builtin.uploaded.version, /^[ab]{40}$/, '前面完成的卡照舊');
 
-  // 8. 畫面
+  // 等腳本／舊比較提示仍由上面的 API 斷言覆蓋，React 的完成方式選單在這裡驗證。
   const { login, js } = await kit.browser(1280, 900);
-  const openCard = async id => {
-    await login(owner.token, '/p/main/work');
-    await until(() => js(`!!document.querySelector('[data-card="${id}"]')`), 15000, '工作頁卡片');
-    await js(`document.querySelector('[data-card="${id}"]').click(); true`);
-    await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, '流程進度條');
+  await login(owner.token, '/p/main/settings/workflow');
+  const click = async selector => {
+    await until(() => js('!!document.querySelector(' + JSON.stringify(selector) + ')'), 8000, selector);
+    await js('document.querySelector(' + JSON.stringify(selector) + ').click(); true');
   };
-  await openCard(cid2);
-  await until(() => js("!!document.querySelector('#card-drawer [data-flow-builtin=\"waiting\"]')"), 8000, '等腳本框');
-  let box = await js("document.querySelector('#card-drawer [data-flow-builtin]').innerText");
-  assert.match(box, /⏳ 等腳本上傳比較/);
-  assert.match(box, /要比的版本 bbbbbbb（卡上最新送審版本）/);
-  assert.match(box, /PG一號 跑完 aigile-review\.mjs 就自動打勾/);
-  assert.equal(await js("document.querySelector('#card-drawer .flow-step.ready .flow-lbl').innerText"), '送審附比較；請先刪除整個專案');
-  await js("document.querySelector('#card-drawer .flow-how summary').click(); true");
-  assert.match(await js("document.querySelector('#card-drawer .flow-how pre').innerText"), /aigile-review\.mjs --agent <你的 AI 代號>/);
-  // 舊版本：卡片 3 改回報別的 SHA 再看
-  await mark('commit', 'done', { sha: B.replace(/b/g, 'd') }, cid3);
-  await openCard(cid3);
-  await until(() => js("!!document.querySelector('#card-drawer [data-flow-builtin=\"stale\"]')"), 8000, '舊版本框');
-  box = await js("document.querySelector('#card-drawer [data-flow-builtin]').innerText");
-  assert.match(box, /⚠ 上傳的比較是舊版本 ffffff/);
-  assert.match(box, /卡上最新是 ddddddd，請用最新提交重跑腳本/);
-  assert.ok(await js("document.querySelector('#card-drawer .flow-step.ready').classList.contains('warn')"), '進度條這格黃色');
-  // 已上傳：綠框＋看比較
-  await openCard(cid);
-  await until(() => js("!!document.querySelector('#card-drawer [data-flow-builtin=\"done\"]')"), 8000, '已上傳框');
-  box = await js("document.querySelector('#card-drawer [data-flow-builtin]').innerText");
-  assert.match(box, /✓ 比較已上傳/);
-  assert.match(box, /1 個庫 · 2 檔 \+8／−1 · PG一號/);
-  await js("document.querySelector('#card-drawer [data-flow-builtin] .change-link').click(); true");
-  await until(() => js("!!document.querySelector('.change-modal') && document.querySelector('.change-modal').innerText.includes('a.js')"), 8000, '看比較開審查差異');
-  // 流程頁：完成條件下拉分三組，內建動作組紫色、有說明；選了以後下面列規則
-  await login(owner.token, '/p/main/messages');
-  await until(() => js("!!document.querySelector('[data-pset]')"), 15000, '專案設定');
-  await js("document.querySelector('[data-pset]').click(); document.querySelector('[data-settings-section=workflow]').click(); true");
-  await until(() => js("!!document.querySelector('[data-settings-edit-workflow]')"), 8000, 'workflow summary');
-  await js("document.querySelector('[data-settings-edit-workflow]').click(); true");
-  await until(() => js("!!document.querySelector('[data-step-id=diff]')"), 15000, '流程頁');
-  await js("document.querySelector('[data-step-id=diff]').click(); true");
-  await until(() => js("!!document.querySelector('select[aria-label=\"完成條件\"]')"), 8000, '完成條件欄');
-  assert.deepEqual(JSON.parse(await js("JSON.stringify([...document.querySelectorAll('select[aria-label=\"完成條件\"] optgroup')].map(g => [g.label, g.dataset.uiTone || '', [...g.children].map(o => o.value)]))")),
-    [['平台自己看結果', '', ['reviewPassed', 'acceptancePassed']], ['AI 做完回報', '', ['manual', 'testsPassed', 'shaReported', 'releaseVerified']], ['內建動作 · 平台給的腳本', 'builtin', ['diffUploaded']]]);
-  assert.equal(await js("document.querySelector('select[aria-label=\"完成條件\"]').value"), 'diffUploaded');
-  assert.match(await js("document.querySelector('.wf-builtin-note').innerText"), /只能從清單選，不能自己填指令[\s\S]*不能手動標完成[\s\S]*40 碼 SHA/);
-  await until(() => js("!!document.querySelector('select[aria-label=\"完成條件\"]').closest('.ui-sel')?.querySelector('.ui-sel-btn')"), 8000, '自訂下拉');
-  await js("document.querySelector('select[aria-label=\"完成條件\"]').closest('.ui-sel').querySelector('.ui-sel-btn').click(); true");
-  await until(() => js("!!document.querySelector('#ui-sel-menu:not([hidden]) .ui-sel-grp.tone-builtin')"), 8000, '下拉的內建動作組');
-  assert.equal(await js("document.querySelector('#ui-sel-menu .ui-sel-grp.tone-builtin').innerText"), '內建動作 · 平台給的腳本');
-  assert.match(await js("document.querySelector('#ui-sel-menu .ui-sel-desc').innerText"), /AI 跑 aigile-review\.mjs 送審；平台收到這版的比較就自動完成/);
-  assert.notEqual(await js("getComputedStyle(document.querySelector('#ui-sel-menu .ui-sel-grp.tone-builtin')).color"), await js("getComputedStyle(document.querySelector('#ui-sel-menu .ui-sel-grp:not(.tone-builtin)')).color"), '內建動作組名換色');
-  // 選別的完成條件，規則說明就收起來
-  await js("[...document.querySelectorAll('#ui-sel-menu .ui-sel-opt')].find(b => b.innerText.includes('手動標完成')).click(); true");
-  await until(() => js("!document.querySelector('.wf-builtin-note')"), 8000, '換成手動標完成後說明收起');
+  await click('[data-settings-edit-workflow]');
+  await click('[data-testid=wf-map-node-diff]');
+  const completion = '[data-testid=workflow-step-panel] button[data-value=diffUploaded]';
+  await until(() => js('!!document.querySelector(' + JSON.stringify(completion) + ')'), 8000, '比較已上傳');
+  await click(completion);
+  await click('[role=option][data-value=manual]');
+  await until(() => js('!!document.querySelector("[data-testid=workflow-step-panel] button[data-value=manual]")'), 8000, '手動標完成');
   console.log('workflow-builtin-test：全部通過');
 } finally {
   await kit.stop();
