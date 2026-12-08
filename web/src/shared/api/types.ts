@@ -1,3 +1,11 @@
+export interface CustomStyle {
+  id: string;
+  name: string;
+  description?: string;
+  light: Record<string, string>;
+  dark: Record<string, string>;
+  radius?: string;
+}
 export interface Me {
   participantId: string;
   name: string;
@@ -10,7 +18,7 @@ export interface Me {
   setupWizard?: boolean;
   projects?: string[];
   readOnlyIn?: string[];
-  prefs?: { style?: string };
+  prefs?: { style?: string; customStyles?: CustomStyle[]; aiThemeReady?: boolean };
   fileTtlHours?: number;
   boardLimit?: number;
   onboard?: Onboard;

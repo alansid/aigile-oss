@@ -145,6 +145,7 @@ export function FlowStepBox({
     title: string;
     ok: string;
     done: string;
+    managerOverride?: boolean;
   } | null>(null);
   const [judgeReason, setJudgeReason] = useState('');
 
@@ -398,7 +399,7 @@ export function FlowStepBox({
           </div>
         ) : null}
         {docsNodes}
-        {cond.canJudge && (
+        {(cond.canJudge || cond.canManagerJudge) && (
           <div className="flow-stepbox-acts">
             <button
               type="button"
@@ -406,15 +407,18 @@ export function FlowStepBox({
               data-act="flow-judge-pass"
               disabled={action.isPending}
               onClick={() => {
-                const needReason = cond.turn === 'lead' || (!!cond.ai && cond.ai.result !== 'pass');
+                const needReason =
+                  cond.canManagerJudge || cond.turn === 'lead' || (!!cond.ai && cond.ai.result !== 'pass');
                 if (needReason) {
+                  const label = cond.canManagerJudge ? L('放行', 'Allow') : L('通過', 'Pass');
                   setJudgeReason('');
                   setJudgeAsk({
                     condId: cond.id,
                     result: 'pass',
-                    title: `${L('通過', 'Pass')}：${step.name}`,
-                    ok: L('通過', 'Pass'),
+                    title: `${label}：${step.name}`,
+                    ok: label,
                     done: t('已判定通過'),
+                    managerOverride: cond.canManagerJudge,
                   });
                   return;
                 }
@@ -426,7 +430,7 @@ export function FlowStepBox({
                 );
               }}
             >
-              {L('通過', 'Pass')}
+              {cond.canManagerJudge ? L('放行', 'Allow') : L('通過', 'Pass')}
             </button>
             {cond.turn !== 'self' && (
               <button
@@ -439,6 +443,7 @@ export function FlowStepBox({
                   setJudgeAsk({
                     condId: cond.id,
                     result: 'fail',
+                    managerOverride: cond.canManagerJudge,
                     title: `${L('退回', 'Send back')}：${step.name}`,
                     ok: L('退回', 'Send back'),
                     done: t('已退回'),
@@ -783,7 +788,12 @@ export function FlowStepBox({
               await onRunStep(
                 step.stepId,
                 'judge',
-                { conditionId: judgeAsk.condId, result: judgeAsk.result, reason: trimmed },
+                {
+                  conditionId: judgeAsk.condId,
+                  result: judgeAsk.result,
+                  reason: trimmed,
+                  ...(judgeAsk.managerOverride ? { managerOverride: true } : {}),
+                },
                 judgeAsk.done,
               );
               setJudgeAsk(null);

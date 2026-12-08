@@ -34,7 +34,8 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
   const l = ai.launcher || {},
     w = l.window,
     pc = l.launcherName || '';
-  const start: Action = ['local-launch', c.L('啟動', 'Start')],
+  const start: Action = ['local-launch', c.L('自動啟動', 'Auto start')],
+    manual: Action = ['conn-line', c.L('手動接上', 'Connect manually')],
     stop: Action = ['stop', c.L('停止', 'Stop')],
     how: Action = ['how-stop', c.L('怎麼停？', 'How to stop?')];
   const connect: Action = ['conn', c.L('接上…', 'Connect…')],
@@ -74,8 +75,13 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
     return row(
       'warn',
       c.L('已強制停止，但還在送心跳', 'Force stopped · still sending heartbeats'),
-      c.L(`已回停止 ${fs.beats} 次（舊版接入程式？）`, `replied stop ${fs.beats} times (old connector?)`),
+      c.L(`已回停止 ${fs.beats} 次，啟動前會警告`, `replied stop ${fs.beats} times · warns before start`),
       how,
+      {
+        secondaryBtn: start,
+        extraBtn: manual,
+        btnDisabled: !!(l.registered && !l.launcherOnline),
+      },
     );
   if (tokenLevel(ai.expiresAt, c.now) === 'expired')
     return row('bad', c.L('Token 已過期，連不上', 'Token expired, cannot connect'), '', reissue);
@@ -263,12 +269,14 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
           c.L('已停止', 'Stopped'),
           `${c.when(stopped.at)}${stopped.saved ? c.L(' · 進度已存', ' · progress saved') : ''}`,
           start,
+          { secondaryBtn: manual, btnDisabled: !!(l.registered && !l.launcherOnline) },
         )
       : row(
           'warn',
           c.L('已停止 · 沒收尾，最後一步可能沒存', 'Stopped without wrapping up; the last step may be lost'),
           c.when(stopped.at),
           start,
+          { secondaryBtn: manual, btnDisabled: !!(l.registered && !l.launcherOnline) },
         );
   // 電腦已離線就別拿舊的失敗紀錄放「啟動」；「30 秒沒回應」那格定稿照放
   if (
@@ -294,6 +302,7 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
           ? c.L(' · 可能是工具登入過期', ' · the tool may be signed out')
           : ''),
       start,
+      { secondaryBtn: manual },
     );
   const closedTool = c.closedTool;
   if (closedTool)
@@ -321,7 +330,9 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
       return row(
         'off',
         isConnected(ai) ? c.L('沒在跑', 'Not running') : c.L('還沒啟動過', 'Never started'),
-        c.L(`${pc} 離線，開機後這裡會變「啟動」`, `${pc} is offline. Start appears when it is back`),
+        c.L(`「${pc}」離線，開機後可按自動啟動`, `"${pc}" is offline; Auto start works once it is back`),
+        start,
+        { secondaryBtn: manual, btnDisabled: true },
       );
     return isConnected(ai)
       ? row(
@@ -340,22 +351,25 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
             .filter(Boolean)
             .join(' · '),
           start,
+          { secondaryBtn: manual },
         )
-      : row('off', c.L('還沒啟動過', 'Never started'), pc, start);
+      : row('off', c.L('還沒啟動過', 'Never started'), pc, start, { secondaryBtn: manual });
   }
   if (l.computerRemoved)
     return row(
       'off',
       c.L('沒在跑', 'Not running'),
       c.L('原本的電腦已移除', 'its computer was removed'),
-      connect,
+      start,
+      { secondaryBtn: manual },
     );
   if (isConnected(ai))
     return row(
       'off',
       c.L('沒在跑', 'Not running'),
-      c.L('上次是自己開的視窗', 'last run in your own window'),
-      connect,
+      c.L('上次是自己開的視窗，還沒登記啟動器', 'last run in your own window · no launcher registered'),
+      start,
+      { secondaryBtn: manual },
     );
   const copied = c.copiedAt,
     tool = c.tool;
@@ -372,6 +386,7 @@ export function aiRow(ai: MyAi, c: RowContext): Row {
         : !canRun(ai, c.tool)
           ? c.L('這個工具要自己貼一行', 'this tool connects by pasting one line')
           : '',
-    connect,
+    start,
+    { secondaryBtn: manual },
   );
 }

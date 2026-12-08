@@ -1,17 +1,19 @@
 // 卡片流程步驟（特別是「提交」與要人同意步驟）的版本 SHA、程式比較（changeUploads）與同意狀態整理
 import type { ChangeUpload, FlowCondition, FlowStep } from './types.ts';
 
-function pickStepReportedSha(step: FlowStep): string | null {
+function pickStepReportedSha(step: FlowStep): { sha: string; at: string } | null {
+  let latest: { sha: string; at: string } | null = null;
   for (const cond of step.conditions ?? []) {
     const reports = cond.reported ?? [];
     for (let i = reports.length - 1; i >= 0; i -= 1) {
       const r = reports[i];
       if ((r.key === 'sha' || r.ref === 'sha') && r.value?.trim()) {
-        return r.value.trim();
+        const at = r.at ?? '';
+        if (!latest || at > latest.at) latest = { sha: r.value.trim(), at };
       }
     }
   }
-  return null;
+  return latest;
 }
 
 function findAncestorSha(step: FlowStep, allSteps: FlowStep[]): string | null {
@@ -27,9 +29,10 @@ function findAncestorSha(step: FlowStep, allSteps: FlowStep[]): string | null {
     seen.add(id);
     const anc = byId.get(id);
     if (!anc) continue;
-    const sha = pickStepReportedSha(anc) || anc.sha || anc.builtin?.uploaded?.version || null;
+    const report = pickStepReportedSha(anc);
+    const sha = report?.sha || anc.sha || anc.builtin?.uploaded?.version || null;
     if (sha) {
-      found.push({ sha, at: anc.at ?? '' });
+      found.push({ sha, at: report?.at || anc.at || '' });
     }
     for (const dep of anc.dependsOn ?? []) {
       if (!seen.has(dep)) queue.push(dep);
@@ -61,10 +64,9 @@ export function resolveStepSha(
   const protectSha = step.conditions?.find(c => c.type === 'protect' && c.sha)?.sha?.trim();
   if (protectSha) return protectSha;
 
-  if (step.sha?.trim()) return step.sha.trim();
-
   const reportedSha = pickStepReportedSha(step);
-  if (reportedSha) return reportedSha;
+  if (reportedSha) return reportedSha.sha;
+  if (step.sha?.trim()) return step.sha.trim();
 
   if (step.builtin?.uploaded?.version?.trim()) return step.builtin.uploaded.version.trim();
 

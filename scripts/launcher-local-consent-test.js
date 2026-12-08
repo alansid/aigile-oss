@@ -43,7 +43,7 @@ try {
  const snapshot=await fetch(kit.BASE+'/api/launcher/poll',{headers:{Authorization:'Bearer '+pc.token,'X-Aigile-Local-Consent':'1'}}).then(x=>x.json());
  const agentDir=path.join(folder,'.aigile',snapshot.jobs[0].agent);fs.mkdirSync(agentDir,{recursive:true});
  const raced=await pollOnce({home,spawnTerminal:async()=>{spawned++;},localDialog:async()=>{fs.writeFileSync(path.join(agentDir,'foreground.lock'),String(process.pid));return {ok:true};}});
- assert.equal(raced.results[0].detail,'window_still_open');assert.equal(spawned,0);
+ assert.equal(raced.results[0].status,'opened');assert.equal(spawned,1);spawned=0;
  fs.rmSync(path.join(agentDir,'foreground.lock'));
  const known=await call(owner.token,'/api/my-ais/'+ai.participantId+'/launch','POST',{launcherId:pc.launcherId,folder,tool:'codex'});
  const knownRace=await pollOnce({home,localDialog:async()=>assert.fail('known binding must not prompt again'),spawnTerminal:async()=>{spawned++;},fetchFn:async (url,init)=>{if(String(url).endsWith('/approval/accept'))kit.sql("UPDATE launcher_jobs SET status='cancelled' WHERE id=?",known.job.id);return fetch(url,init);}});

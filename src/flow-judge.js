@@ -113,15 +113,21 @@ export function computeJudge({ step, cond, events, live, aiPool, humanPool, doer
   return { id: cond.id, type: 'judge', text: cond.text, mode, state, ...(ai ? { ai: show(ai) } : {}), ...(human ? { human: show(human) } : {}), ...(self ? { self: { by: who(self.by_id), at: self.at } } : {}),
     judges: { ai: needAi ? (schedule ? (schedule.active ? [who(schedule.active)] : []) : aiPool.map(who)) : [], human: mode === 'human' || mode === 'aiThenHuman' ? humanPool.map(who) : [] },
     ...(schedule ? { judgeAssignment: schedule.detail, judgeCalls: schedule.calls, ...(schedule.next ? { judgeNext: schedule.next } : {}) } : {}),
-    open: open && ['waiting', 'aiDone', 'noJudge'].includes(state) && mode !== 'self', turn: open || mode === 'self' ? turn : null, canJudge: !!mine && ['waiting', 'aiDone', 'noJudge'].includes(state) };
+    open: open && ['waiting', 'aiDone', 'noJudge'].includes(state) && mode !== 'self', turn: open || mode === 'self' ? turn : null, canJudge: !!mine && ['waiting', 'aiDone', 'noJudge'].includes(state),
+    canManagerJudge: !!(open && needAi && manager && me?.kind === 'human' && ['waiting', 'aiDone', 'noJudge'].includes(state)) };
 }
 
 // 這一票怎麼記：回 { error: [狀態碼, 代碼, 訊息] } 或 { stage, final, overrode }
-export function judgeVote(cur, me, result, reason, doers) {
+export function judgeVote(cur, me, result, reason, doers, managerOverride = false) {
   const err = (status, code, message) => ({ error: [status, code, message] });
   if (!['pass', 'fail'].includes(result)) return err(400, 'INVALID_REQUEST', 'result 只能是 pass 或 fail');
   if (['passed', 'failed', 'released', 'escalated'].includes(cur.state)) return err(409, 'CONDITION_NOT_READY', cur.state === 'escalated' ? '退回超過上限，等升級處理' : '這一條已經判過了');
   if (!cur.turn) return err(409, 'CONDITION_NOT_READY', '還沒輪到判（前置、要交都要先過、這一步要先標完成）');
+  if (managerOverride) {
+    if (me.kind !== 'human' || !cur.canManagerJudge) return err(403, 'NOT_JUDGE', '只有專案負責人可以直接判這一條');
+    if (!reason) return err(400, 'REASON_REQUIRED', '專案負責人放行或退回需要填理由');
+    return { stage: 'human', final: result, overrode: !!cur.ai && cur.ai.result !== result, managerOverride: true };
+  }
   if (cur.turn === 'ai' && me.kind === 'ai' && doers.has(me.id)) return err(403, 'JUDGE_IS_DOER', '做的 AI 不能判自己做的');
   if (!cur.canJudge) return err(403, 'NOT_JUDGE', cur.turn === 'ai' ? '這一條先由 AI 判' : cur.turn === 'lead' ? '沒有別的 AI 可判，要專案負責人勾' : '你不在能判這一條的人裡');
   if (cur.turn === 'self') return result === 'pass' ? { stage: 'self', final: 'pass' } : err(400, 'INVALID_REQUEST', '自己確認只能勾「符合」；不符合就先改好');

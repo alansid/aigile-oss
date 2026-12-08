@@ -351,6 +351,7 @@ export function MyAiPage({ me, scope, onSkillLibrary, onProjectModels, onAskAi }
           off={ais.toolsOff}
           owner={String(me.name || '')}
           onClose={actions.closeToken}
+          onSetup={ai => void actions.run(ai, 'local-change')}
         />
       )}
     </div>

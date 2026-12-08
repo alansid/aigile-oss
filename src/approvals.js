@@ -4,6 +4,7 @@ import { afterSteps, askFirst, byProtect, flowText, notReadyText } from './flow-
 import { BUILTIN_COMPLETION, ownersOf, WRITTEN } from './workflow.js';
 import { actionNext } from './flow-qa.js';
 import { choicesOf, routeTo, computeV2, protectSha, hasV2, isV2, PROTECT_ACTIONS, resetsOf, lastEscalation, stepTimeout } from './flow-v2.js';
+import { DB_CHILD_SQL } from './card-db.js';
 import { flowSkillCatalog, resolveFlowSkills, skillUse, skillUseWrites, withSkillInstallation } from './flow-skills.js';
 import { JUDGE_ONLINE_MS } from './flow-judge.js';
 import { COLLECTION_BASE } from './flow-collection-urgent.js';
@@ -326,6 +327,12 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
   const readRows = queries => db.readBatch
     ? db.readBatch(queries)
     : Promise.all(queries.map(([sql, args]) => db.all(sql, ...args)));
+  // 沒人設過＝不確定，照「有動資料庫」走（結案的卡維持原樣）；子卡有動，母卡一定走
+  function sizeOf(c, row, dbChild) {
+    const size = row ? { size: row.size, touchesDb: !!row.touches_db, by: row.by_id, at: row.at, set: true }
+      : { size: 'major', touchesDb: !['已完成', '已封存', '已取消'].includes(c.status), set: false };
+    return dbChild ? { ...size, touchesDb: true, basis: cardKey(dbChild) } : size;
+  }
   async function loadFlow(c, ctx, previous = null) {
     const [definition, exceptions, , v2Enabled] = await Promise.all([
       previous ? previous.definition : workflowOf([c.project], ctx).then(definitions => definitions[c.project]),
@@ -352,11 +359,12 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         const newer = !own ? { from: lock.revision, to: definition.revision, gone: true } : lock.revision < definition.revision && hasV2(own) && JSON.stringify(own) !== lock.snapshot ? { from: lock.revision, to: definition.revision } : null;
         const upgradedFromCollection = !!snap?.collection;
         flow = parentFlow(snap);
-        const [events, [size]] = await readRows([
+        const [events, [size], [dbChild]] = await readRows([
           ['SELECT * FROM card_step_events WHERE card_seq = ? ORDER BY seq', [c.seq]],
           ['SELECT size, touches_db, by_id, at FROM card_sizes WHERE card_seq = ? ORDER BY seq DESC LIMIT 1', [c.seq]],
+          [DB_CHILD_SQL, [c.seq, c.project, c.project]],
         ]);
-        v2 = { lock, fresh, newer, ...(upgradedFromCollection ? { upgradedFromCollection: true } : {}), events: afterManualClose(events), size: size ? { size: size.size, touchesDb: !!size.touches_db, by: size.by_id, at: size.at, set: true } : { size: 'major', touchesDb: false, set: false } };
+        v2 = { lock, fresh, newer, ...(upgradedFromCollection ? { upgradedFromCollection: true } : {}), events: afterManualClose(events), size: sizeOf(c, size, dbChild) };
       }
     }
     if (!flow) return { definition, flow: null, exceptions };
@@ -757,7 +765,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }) : [];
     return { ...(stage ? { stage } : {}), ...(urgent ? { urgent } : {}), ...(guide ? { flowText: guide + (stage?.text ? '\n' + stage.text : '') } : {}), ...(pickNext.length ? { pickNext } : {}), flowId: flow.id, flowName: flow.name, revision: definition.revision, steps, next, ...(f.notices?.length ? { notices: f.notices } : {}), ...metadata, ...(removed.length ? { removed } : {}),
       ...(v2 ? { flowV2: { ...(state ? { state } : {}), ...(paused ? { paused } : {}), ...(closedByHand(f.v2.events) ? { closedByHand: (h => ({ ...h, by: nameOf(people, h.by) }))(closedByHand(f.v2.events)) } : {}), ...(canIntervene ? { canIntervene: true, jumpSteps } : {}), ...(f.v2.upgradedFromCollection && !['已完成', '已封存'].includes(c.status) && !f.v2.events.some(e => e.ev === 'collectionUpgradeAck') ? { upgradedFromCollection: true } : {}), /* 跳步選項照卡片鎖的那一版 */ revision: f.v2.lock.revision, lockedAt: f.v2.lock.at, lockedBy: f.v2.lock.set_by === 'system' ? null : nameOf(people, f.v2.lock.set_by), ...(f.v2.lock.from_step ? { fromStepId: f.v2.lock.from_step } : {}),
-        currentRevision: definition.revision, ...(f.v2.newer ? { newer: true, ...(f.v2.newer.gone ? { gone: true } : {}), ...(me && v2.leads.includes(me.id) ? { canSwitch: true } : {}) } : {}), ...(v2.versions.length ? { requirement: v2.versions.filter(x => !x.void).at(-1) || null, versions: v2.versions } : {}), size: { size: v2.size.size, touchesDb: v2.size.touchesDb, set: f.v2.size.set, ...(f.v2.size.by ? { by: nameOf(people, f.v2.size.by), at: f.v2.size.at } : {}) } } } : {}) };
+        currentRevision: definition.revision, ...(f.v2.newer ? { newer: true, ...(f.v2.newer.gone ? { gone: true } : {}), ...(me && v2.leads.includes(me.id) ? { canSwitch: true } : {}) } : {}), ...(v2.versions.length ? { requirement: v2.versions.filter(x => !x.void).at(-1) || null, versions: v2.versions } : {}), size: { size: v2.size.size, touchesDb: v2.size.touchesDb, set: f.v2.size.set, ...(f.v2.size.basis ? { basis: f.v2.size.basis } : {}), ...(f.v2.size.by ? { by: nameOf(people, f.v2.size.by), at: f.v2.size.at } : {}) } } } : {}) };
   }
 
   // 新版步驟的狀態（條件、階段、退回計次），覆寫到 steps 上；回 computeV2 的結果
@@ -833,12 +841,8 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
       st = manual.parent ? { column: status, kind: 'parentClosed', parent: manual.parent }
         : { ...st, column: status, kind: waiting ? 'manualWaiting' : 'manualStatus' };
     }
-    if (st?.kind === 'done' && !hand && !manual && c.status !== '已完成') {
-      const development = f.flow.steps.some(s => s.action === 'develop') && !f.flow.steps.some(s => ['pushMain', 'deploy'].includes(s.action));
-      if (development || f.flow.after) st.column = '待處理';
-      if (f.flow.after && !c.parent_seq && !f.v2.events.some(e => e.ev === 'parentPicked')) {
-        Object.assign(st, { pickParent: true, parentOptions: f.flow.after });
-      }
+    if (st?.kind === 'done' && !hand && !manual && f.flow.after && !c.parent_seq && !f.v2.events.some(e => e.ev === 'parentPicked') && c.status !== '已完成') {
+      Object.assign(st, { column: '待處理', pickParent: true, parentOptions: f.flow.after });
     }
     const up = st && !manual && !['done', 'stageWait', 'paused'].includes(st.kind) ? await v2hooks?.upstreamWait?.(c) : null; // 上游改版：暫停等人選
     if (up) {
@@ -859,18 +863,21 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
     }
     if (urgent) st.urgent = urgent;
     const json = JSON.stringify(st), to = st.column;
-    if (json !== lock.state || c.status !== to) {
+    const autoClose = st.kind === 'done' && to === '已完成' && !hand && !manual && !c.verified_at;
+    if (json !== lock.state || c.status !== to || autoClose) {
       const at = nowIso();
       // 存的值還是讀到的那個才寫，晚算完的舊結果不會蓋掉新的
       const w = await db.run("UPDATE card_flows SET state = ? WHERE card_seq = ? AND COALESCE(state, '') = ?", json, c.seq, lock.state || '');
       if (w.changes) {
         const was = c.status, end = to === '已完成', by = end ? hand?.by || st.doneBy || c.owner_id || 'system' : null;
-        const n = was === to ? await db.run('UPDATE cards SET updated_at = ?, version = version + 1 WHERE seq = ?', at, c.seq)
+        const n = autoClose
+          ? await db.run("UPDATE cards SET status = ?, status_id = NULL, done_by = ?, done_at = ?, verified_by = 'system', verified_at = ?, updated_at = ?, version = version + 1 WHERE seq = ? AND status = ? AND verified_at IS NULL", to, by, st.doneAt || c.done_at || at, at, at, c.seq, was)
+          : was === to ? await db.run('UPDATE cards SET updated_at = ?, version = version + 1 WHERE seq = ?', at, c.seq)
           : await db.run(`UPDATE cards SET status = ?, status_id = NULL, done_by = ?, done_at = ?, updated_at = ?, version = version + 1${end ? '' : ', verified_by = NULL, verified_at = NULL'} WHERE seq = ? AND status = ?`, to, by, end ? st.doneAt || at : null, at, c.seq, was);
-        if (n.changes && was !== to) {
-          await db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, at, 'system', '系統', `狀態 ${was} → ${to}（流程）`);
-          Object.assign(c, { status: to, done_by: by, done_at: end ? st.doneAt || at : null, ...(end ? {} : { verified_by: null, verified_at: null }) });
-          await v2hooks?.closed?.(ctx, me, c, was, to, hand?.childSelection);
+        if (n.changes && (was !== to || autoClose)) {
+          await db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, at, 'system', '系統', autoClose ? '流程走完自動結案' : `狀態 ${was} → ${to}（流程）`);
+          Object.assign(c, { status: to, done_by: by, done_at: end ? st.doneAt || c.done_at || at : null, ...(autoClose ? { verified_by: 'system', verified_at: at } : end ? {} : { verified_by: null, verified_at: null }) });
+          await v2hooks?.closed?.(ctx, me, c, was, to, autoClose ? { flowOnly: true } : hand?.childSelection);
           const back = end && c.created_by && c.created_by !== c.owner_id && f.people.get(c.created_by)?.status === 'active' && projectsOf(f.people.get(c.created_by)).includes(c.project) ? c.created_by : null; // 流程走完，負責人回到開卡的人
           if (back && (await db.run("UPDATE cards SET owner_id = ? WHERE seq = ? AND COALESCE(owner_id, '') = ?", back, c.seq, c.owner_id || '')).changes) {
             await db.run('INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', c.seq, at, 'system', '系統', `流程走完，負責人回到 ${f.people.get(back)?.name || '?'}`);

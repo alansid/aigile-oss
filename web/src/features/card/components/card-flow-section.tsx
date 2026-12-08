@@ -262,7 +262,21 @@ export function CardFlowSection({
             <>
               <span className="wf-tag sys" data-flow-size>
                 {w.flowV2.size.size === 'minor' ? L('小改', 'Small change') : L('大改', 'Big change')}
-                {w.flowV2.size.touchesDb ? L('・有動資料庫', ', changes DB') : ''}
+                {w.flowV2.size.basis
+                  ? L(
+                      `・有動資料庫（子卡 ${w.flowV2.size.basis}）`,
+                      `, changes DB (child ${w.flowV2.size.basis})`,
+                    )
+                  : !w.flowV2.size.set
+                    ? w.flowV2.size.touchesDb
+                      ? L('・資料庫不確定（照有動走）', ', DB unknown (treated as changed)')
+                      : L('・資料庫沒設定', ', DB not set')
+                    : w.flowV2.size.touchesDb
+                      ? L('・有動資料庫', ', changes DB')
+                      : L('・沒動資料庫', ', no DB changes')}
+                {w.flowV2.size.by && !w.flowV2.size.basis
+                  ? L(`・${w.flowV2.size.by.name} 設定`, `, set by ${w.flowV2.size.by.name}`)
+                  : ''}
               </span>
               {canEdit && (
                 <button
@@ -566,7 +580,6 @@ export function CardFlowSection({
           card={card}
           stepId={assignStep.id}
           stepName={assignStep.name}
-          participants={participants}
           onClose={() => setAssignStep(null)}
         />
       )}

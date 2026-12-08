@@ -186,6 +186,7 @@ export interface FlowCondition {
   held?: { by?: ParticipantRef; at?: string; reason?: string } | null;
   released?: { by?: ParticipantRef; at?: string; reason?: string };
   canJudge?: boolean;
+  canManagerJudge?: boolean;
   canEscalate?: boolean;
   canUnhold?: boolean;
   canWithdraw?: boolean;
@@ -299,7 +300,14 @@ export interface CardWorkflow {
     upgradedFromCollection?: boolean;
     paused?: { by?: ParticipantRef; at?: string; reason?: string } | null;
     closedByHand?: { result?: string; by?: ParticipantRef; at?: string; reason?: string } | null;
-    size?: { size: 'major' | 'minor'; touchesDb?: boolean; set?: boolean };
+    size?: {
+      size: 'major' | 'minor';
+      touchesDb?: boolean;
+      set?: boolean;
+      basis?: string;
+      by?: { name: string };
+      at?: string;
+    };
     jumpSteps?: Array<{
       id: string;
       name: string;

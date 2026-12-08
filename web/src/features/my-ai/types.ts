@@ -103,6 +103,9 @@ export interface Row {
   text: string;
   sub: string;
   btn: Action | null;
+  secondaryBtn?: Action | null;
+  extraBtn?: Action | null;
+  btnDisabled?: boolean;
   until?: string;
   since?: number;
 }
@@ -155,6 +158,8 @@ export interface LaunchJob {
   launcherId?: string;
   connected?: boolean;
   windowClosed?: boolean;
+  /** 視窗裡的啟動程式已領到接入設定（Token 已換新） */
+  setupClaimed?: boolean;
 }
 export interface LauncherInfo {
   ais: Record<string, AiLauncher & { runningSince?: string; window?: LauncherWindow }>;
@@ -168,6 +173,7 @@ export interface Computer {
   online?: boolean;
   /** 含 local-consent-v1 才能在網頁選新資料夾、新增綁定 */
   capabilities?: string[];
+  launcherVersion?: string | null;
   upgradeFailure?: { error?: string; current?: string; required?: string } | null;
   lastSeenAt?: string | null;
   ais?: {

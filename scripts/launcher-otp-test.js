@@ -80,19 +80,26 @@ try {
   await cli(work, kit.BASE, '--otp', again.otp);
   assert.equal((await call(owner.token, '/api/launcher')).launchers.length, 1);
 
-  // A：主人按啟動 → 啟動器開了視窗 → 已在執行；再按回 AI_ALREADY_ONLINE
+  // A：近期有心跳、或強制停止後仍在送心跳，按啟動都直接進入本機核准流程
   const target = { launcherId: cfg.launcherId, folder: work, tool: 'claude' };
-  const online = await kit.call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', target);
-  assert.equal(online.body.error.code, 'AI_ALREADY_ONLINE', '近期有心跳時不能另開視窗');
+  const launchPath = '/api/my-ais/' + ai.participantId + '/launch';
+  const ignoredAt = Date.now() - 120_000;
+  kit.sql('INSERT INTO app_settings (key, value) VALUES (?, ?)', 'forcestop:' + ai.participantId,
+    JSON.stringify({ on: true, at: ignoredAt, firstBeatAt: ignoredAt, beats: 3 }));
+  const launch = await call(owner.token, launchPath, 'POST', target);
+  assert.equal(launch.job.status, 'pending', '不需要另外確認');
+  kit.sql('DELETE FROM app_settings WHERE key = ?', 'forcestop:' + ai.participantId);
   kit.sql('UPDATE participants SET last_seen_at = 0 WHERE id = ?', ai.participantId);
-  const launch = await call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', target);
   await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/approval/claim', 'POST');
   await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/approval/accept', 'POST', {generation:state.launchers[0].folderUsage.find(f=>f.folder===work).generation});
   await call(cfg.token, '/api/launcher/jobs/' + launch.job.id + '/ack', 'POST', { status: 'opened' });
   kit.sql("UPDATE launcher_jobs SET setup_claimed_at = ?, stop_hash = 'fixture' WHERE id = ?", Date.now(), launch.job.id);
   state = await call(owner.token, '/api/launcher');
   assert.equal(state.ais[ai.participantId].running, true);
-  assert.equal((await kit.call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', { launcherId: cfg.launcherId, folder: work, tool: 'claude' })).body.error.code, 'AI_ALREADY_ONLINE');
+  // 視窗還開著再按啟動也照樣送出（隨即取消，不影響後面的檢查）
+  const openAgain = await call(owner.token, launchPath, 'POST', target);
+  assert.equal(openAgain.job.status, 'pending');
+  await call(owner.token, launchPath + '/' + openAgain.job.id, 'DELETE');
 
   // A：重開機、啟動器還沒連回來 → 不算在執行，按下去回「電腦離線」而不是「已在執行」
   kit.sql('UPDATE launchers SET last_seen_at = 1 WHERE id = ?', cfg.launcherId);
@@ -114,7 +121,7 @@ try {
   assert.equal(state.ais[ai.participantId].running, false);
   assert.equal(state.ais[ai.participantId].launcherOnline, true);
   const relaunch = await call(owner.token, '/api/my-ais/' + ai.participantId + '/launch', 'POST', {});
-  assert.equal(relaunch.job.status, 'pending');
+  assert.equal(openAgain.job.status, 'pending');
 
   // 開機後才寫的紀錄檔、程序還活著 → 不能被當成已關
   await call(cfg.token, '/api/launcher/jobs/' + relaunch.job.id + '/ack', 'POST', { status: 'opened' });

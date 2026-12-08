@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.5",
+      "at": "2026-12-08T10:00:00.000Z",
+      "title": "我的 AI 列尾改「自動啟動／手動接上」、按啟動直接開、Mac 網頁啟動修復、AI 配色、啟動器自動升級與版本顯示、專案負責人可在卡上放行 AI 判的檢查項目 · My AI row actions split into Auto start and Connect manually, direct launch, Mac web launch fix, AI color styles, launcher auto-upgrade and version display, project leads can decide AI check items on the card"
+    },
+    {
       "version": "2.0.4",
       "at": "2026-12-08T05:00:00.000Z",
       "title": "卡片檢查項目「通過／退回」修好、卡片時間補回階段明細、驗收列淡出、專案切換選單與專案設定版面修正、備份補上共用技能選用紀錄 · Card check-item pass/return fixed, card timing stage details restored, inbox verify fade, project switcher and project settings layout fixes, shared-skill picks in backups"

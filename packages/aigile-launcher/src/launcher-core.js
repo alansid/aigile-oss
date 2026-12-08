@@ -191,6 +191,9 @@ export function buildLaunchSpec(entry, base) {
   return { tool, agent: entry.agent, cwd: entry.folder, cmd: process.execPath, args: [], env: { AIGILE_AGENT: entry.agent } };
 }
 
+// line 是 AppleScript 保留字，不能當變數名
+export const DARWIN_SCRIPT = 'on run argv\nset shellLine to "cd " & quoted form of item 1 of argv & " && env " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv\nrepeat with arg in items 4 thru -1 of argv\nset shellLine to shellLine & " " & quoted form of (contents of arg)\nend repeat\nset shellLine to shellLine & "; [ $? -eq 75 ] && exit"\ntell application "Terminal" to do script shellLine\nend run';
+
 export function defaultSpawnTerminal(spec) {
   const env = { ...process.env, ...spec.env };
   const escPs = s => `'${String(s).replace(/'/g, "''")}'`;
@@ -209,13 +212,21 @@ export function defaultSpawnTerminal(spec) {
     return { pid: child.pid || 0 };
   }
   if (process.platform === 'darwin') {
-    const script = 'on run argv\nset line to "cd " & quoted form of item 1 of argv & " && env " & quoted form of item 2 of argv & " " & quoted form of item 3 of argv\nrepeat with arg in items 4 thru -1 of argv\nset line to line & " " & quoted form of (contents of arg)\nend repeat\nset line to line & "; [ $? -eq 75 ] && exit"\ntell application "Terminal" to do script line\nend run';
-    const child = spawn('osascript', ['-e', script, '--', spec.cwd, 'AIGILE_AGENT=' + spec.agent, 'AIGILE_LAUNCHER_HOME=' + env.AIGILE_LAUNCHER_HOME, spec.cmd, ...spec.args], {
-      detached: true,
-      stdio: 'ignore',
+    // 等 osascript 結束才知道視窗有沒有開成；逾時要早於平台的 30 秒
+    return new Promise((resolve, reject) => {
+      const child = spawn('osascript', ['-e', DARWIN_SCRIPT, '--', spec.cwd, 'AIGILE_AGENT=' + spec.agent, 'AIGILE_LAUNCHER_HOME=' + env.AIGILE_LAUNCHER_HOME, spec.cmd, ...spec.args], {
+        stdio: ['ignore', 'ignore', 'pipe'],
+        timeout: 20000,
+      });
+      let stderr = '';
+      child.stderr.on('data', chunk => { stderr += chunk; });
+      child.once('error', reject);
+      child.once('close', (code, signal) => {
+        if (code === 0) return resolve({ pid: child.pid || 0 });
+        console.error(`開終端機失敗（osascript ${signal || code}）：${stderr.trim()}`);
+        reject(new Error('osascript failed'));
+      });
     });
-    child.unref();
-    return { pid: child.pid || 0 };
   }
   const terminal = ['/usr/bin/x-terminal-emulator','/usr/bin/xterm'].find(file => fs.existsSync(file));
   if (!terminal || !(env.DISPLAY || env.WAYLAND_DISPLAY)) throw new Error('找不到圖形終端機');
@@ -264,15 +275,6 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
     await checkLauncherVersion(base, fetchFn);
     const spec = buildLaunchSpec(entry, base);
     if (!/^ljob_[a-z0-9_-]+$/i.test(job.id) || typeof entry.agent !== 'string' || !/^[A-Z0-9]+_[A-Z0-9]+$/.test(entry.agent)) return ack('refused', 'illegal_request');
-    if (entry.tool === 'codex' || entry.tool === 'antigravity') {
-      let pid = 0;
-      try { pid = Number(fs.readFileSync(path.join(entry.folder, '.aigile', entry.agent, 'foreground.lock'), 'utf8').trim()); } catch {}
-      if (Number.isSafeInteger(pid) && pid > 0) {
-        let alive = false;
-        try { process.kill(pid, 0); alive = true; } catch (error) { alive = error.code === 'EPERM'; }
-        if (alive) return ack('refused', 'window_still_open');
-      }
-    }
     const approvalUrl = `${base.replace(/\/+$/, '')}/api/launcher/jobs/${job.id}/approval/`;
     const approval = async step => {
       const response = await fetchFn(approvalUrl + step, {method:'POST',redirect:'error',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},body:JSON.stringify({generation:local.generation || 'legacy'})}).catch(() => null);
@@ -287,18 +289,9 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
       const reason = ({denied:'consent_denied',timeout:'confirmation_timeout',no_graphical_session:'dialog_unavailable',dialog_unavailable:'dialog_unavailable',request_expired:'request_expired',folder_changed:'folder_changed',folder_missing:'folder missing'})[grant.reason] || 'consent_denied';
       return ack('refused', reason);
     }
-    // A window or folder can change while a person is deciding.
+    // A folder can change while a person is deciding.
     try { if (!pathEqual(fs.realpathSync(entry.folder), local.folder) || !fs.statSync(entry.folder).isDirectory()) return ack('refused', 'folder_changed'); }
     catch { return ack('refused', 'folder_changed'); }
-    if (entry.tool === 'codex' || entry.tool === 'antigravity') {
-      let pid = 0;
-      try { pid = Number(fs.readFileSync(path.join(entry.folder, '.aigile', entry.agent, 'foreground.lock'), 'utf8').trim()); } catch {}
-      if (Number.isSafeInteger(pid) && pid > 0) {
-        let alive = false;
-        try { process.kill(pid, 0); alive = true; } catch (error) { alive = error.code === 'EPERM'; }
-        if (alive) return ack('refused', 'window_still_open');
-      }
-    }
     spec.args = [bundledStarter, '--agent', entry.agent, '--base', base, '--tool', entry.tool, '--launcher-job', job.id];
     if (job.transport === 'rest') spec.args.push('--no-mcp');
     spec.env.AIGILE_LAUNCHER_HOME = home;
@@ -344,7 +337,7 @@ export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTe
     }
   }
   const r = await fetchFn(`${cfg.base.replace(/\/+$/, '')}/api/launcher/poll`, {
-    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', ...scriptHeaders(home), 'X-Aigile-Local-Consent': '1', ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
+    headers: { Authorization: `Bearer ${cfg.token}`, 'X-Aigile-Source': 'launcher', 'X-Aigile-Launcher-Version': packageVersion, ...scriptHeaders(home), 'X-Aigile-Local-Consent': '1', ...(machineHash(cfg.base) ? { 'X-Aigile-Machine': machineHash(cfg.base) } : {}) },
     signal: AbortSignal.timeout(15_000),
   });
   if (r.status === 401) throw new Error('LAUNCHER_DISABLED: 啟動器已停用，請重新配對');

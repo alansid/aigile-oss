@@ -359,7 +359,7 @@ export function AuthGate() {
       void toDeviceLogin().then(ok => !ok && setSwapFailed(true));
       return;
     }
-    rememberStyle(data.prefs?.style || 'a');
+    rememberStyle(data.prefs?.style || 'a', data.prefs?.customStyles);
     if (switchCode) void askSwitchAccount(data, switchCode);
   }, [data, swapping]);
 

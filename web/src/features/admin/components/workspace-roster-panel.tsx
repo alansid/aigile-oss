@@ -94,9 +94,9 @@ export function WorkspaceRosterPanel({ meId, onOpenInvites }: { meId: string; on
   const members = rosterQ.data?.members ?? [];
 
   return (
-    <section className="settings-detail stack" data-workspace-roster-panel="">
-      <div className="row wrap">
-        <div className="grow">
+    <section className="ws-roster-panel" data-workspace-roster-panel="">
+      <div className="ws-roster-head">
+        <div className="ws-roster-title">
           <h3>{L('工作區成員與角色', 'Workspace members & roles')}</h3>
           <p className="muted small">
             {L(
@@ -105,7 +105,7 @@ export function WorkspaceRosterPanel({ meId, onOpenInvites }: { meId: string; on
             )}
           </p>
         </div>
-        <div className="row">
+        <div className="ws-roster-head-actions">
           <button
             type="button"
             className="btn primary small"
@@ -123,57 +123,59 @@ export function WorkspaceRosterPanel({ meId, onOpenInvites }: { meId: string; on
       {rosterQ.isLoading ? (
         <p className="muted">{t('載入中…')}</p>
       ) : (
-        <div className="stack">
+        <div className="ws-roster-list">
           {members
             .filter(m => m.memberType === 'human')
             .map(m => (
-              <div key={m.participantId} className="row wrap" data-ws-roster-person={m.participantId}>
-                <div className="grow">
-                  <b>{m.name}</b> {m.shortCode && <small className="muted">{m.shortCode}</small>}{' '}
+              <div key={m.participantId} className="ws-roster-row" data-ws-roster-person={m.participantId}>
+                <div className="ws-roster-who">
+                  <b>{m.name}</b> {m.shortCode && <small className="muted">{m.shortCode}</small>}
                   <small className="muted">
                     {m.status === 'active' ? L('已啟用', 'Active') : m.status || ''}
                     {typeof m.isOnline === 'boolean' &&
                       ` · ${m.isOnline ? L('在線', 'Online') : L('離線', 'Offline')}`}
                   </small>
                 </div>
-                {can?.assignWorkspaceAdmin && (
-                  <span data-rank="workspaceRole">
+                <div className="ws-roster-actions">
+                  {can?.assignWorkspaceAdmin && (
+                    <span data-rank="workspaceRole">
+                      <Select
+                        label={L('工作區角色', 'Workspace role')}
+                        value={m.workspaceRole || 'member'}
+                        options={[
+                          { value: 'member', label: L('成員', 'Member'), keep: true },
+                          { value: 'admin', label: L('管理員', 'Admin'), keep: true },
+                        ]}
+                        onChange={v => void setRank(m.participantId, 'workspace-role', v)}
+                      />
+                    </span>
+                  )}
+                  {can?.assignPlatformAdmin && (
                     <Select
-                      label={L('工作區角色', 'Workspace role')}
-                      value={m.workspaceRole || 'member'}
+                      label={L('平台角色', 'Platform role')}
+                      value={m.platformRole || 'none'}
                       options={[
-                        { value: 'member', label: L('成員', 'Member'), keep: true },
+                        { value: 'none', label: L('無', 'None'), keep: true },
                         { value: 'admin', label: L('管理員', 'Admin'), keep: true },
                       ]}
-                      onChange={v => void setRank(m.participantId, 'workspace-role', v)}
+                      onChange={v => void setRank(m.participantId, 'platform-role', v)}
                     />
-                  </span>
-                )}
-                {can?.assignPlatformAdmin && (
-                  <Select
-                    label={L('平台角色', 'Platform role')}
-                    value={m.platformRole || 'none'}
-                    options={[
-                      { value: 'none', label: L('無', 'None'), keep: true },
-                      { value: 'admin', label: L('管理員', 'Admin'), keep: true },
-                    ]}
-                    onChange={v => void setRank(m.participantId, 'platform-role', v)}
-                  />
-                )}
-                {can?.assignPlatformAdmin && (
-                  <button
-                    type="button"
-                    className="btn small"
-                    onClick={() => setLinkTarget({ id: m.participantId, name: m.name })}
-                  >
-                    {L('連結公司身分', 'Link company identity')}
-                  </button>
-                )}
-                {can?.removeMember && m.participantId !== meId && (
-                  <button type="button" className="btn small" onClick={() => void removeMember(m)}>
-                    {L('移出…', 'Remove…')}
-                  </button>
-                )}
+                  )}
+                  {can?.assignPlatformAdmin && (
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => setLinkTarget({ id: m.participantId, name: m.name })}
+                    >
+                      {L('連結公司身分', 'Link company identity')}
+                    </button>
+                  )}
+                  {can?.removeMember && m.participantId !== meId && (
+                    <button type="button" className="btn small" onClick={() => void removeMember(m)}>
+                      {L('移出…', 'Remove…')}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
         </div>

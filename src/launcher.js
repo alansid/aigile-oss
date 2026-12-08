@@ -21,7 +21,7 @@ const safeDetails = new Set(['illegal_request', 'illegal_action', 'illegal_paylo
   'folder missing', 'window_still_open', 'launcher_update_required', 'tool not allowed', 'spawn_failed', 'awaiting_local_confirmation', 'local_confirmed', 'local_consent_required', 'consent_denied', 'dialog_unavailable', 'confirmation_timeout', 'request_expired', 'folder_changed', '電腦沒回應', '電腦已停用', '電腦不在線']);
 const safeDetail = value => safeDetails.has(value) ? value : value ? 'launch_failed' : '';
 
-export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, writeDm = null, projectsOf = () => [], savedAt = async () => 0, live = null, notifyLauncher = null, flowRuns = null, aliveMs = 20 * 60_000, reissuedAt = async () => 0 }) {
+export function registerLauncher({ assertToolOn, launchTransport, localLauncherPackage = false, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, writeDm = null, projectsOf = () => [], savedAt = async () => 0, live = null, notifyLauncher = null, flowRuns = null }) {
   const isLauncherOnline = (row, now = Date.now()) => !!row && !row.revoked_at && (row.last_seen_at || 0) > 0 && now - row.last_seen_at < ONLINE_WINDOW_MS;
 
   async function expireOldJobs(ownerId = null, now = Date.now()) {
@@ -90,10 +90,14 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         FROM launcher_folders f JOIN launchers l ON l.id = f.launcher_id WHERE l.owner_id = ? AND l.revoked_at IS NULL ORDER BY f.folder`, me.id),
       db.all('SELECT id, ai_id, launcher_id, agent, folder, tool, status, detail, created_at, updated_at, finished_at, setup_claimed_at, stop_hash, stop_requested_at, window_closed_at, wrap_requested_at, wrap_until, wrap_done_at, wrap_saved FROM launcher_jobs WHERE owner_id = ? ORDER BY created_at DESC', me.id),
     ]);
-    const capabilityRows = await Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + c.id)));
+    const [capabilityRows, upgradeRows, versionRows] = await Promise.all([
+      Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + c.id))),
+      Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-upgrade:' + c.id))),
+      Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-version:' + c.id))),
+    ]);
     const capabilitiesById = new Map(allComputers.map((c, i) => [c.id, (capabilityRows[i]?.value || '').split(',').filter(Boolean)]));
-    const upgradeRows = await Promise.all(allComputers.map(c => db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-upgrade:' + c.id)));
     const upgradeById = new Map(allComputers.map((c, i) => { try { return [c.id, JSON.parse(upgradeRows[i]?.value || 'null')]; } catch { return [c.id, null]; } }));
+    const versionById = new Map(allComputers.map((c, i) => [c.id, versionRows[i]?.value || null]));
     const computers = allComputers.filter(c => c.revoked_at == null), compName = new Map(allComputers.map(c => [c.id, c.name])); // 紀錄上的電腦名稱，停用過的也要
     const waitingJob = j => j.status === 'pending' || (j.status === 'opened' && j.setup_claimed_at == null);
     const late = jobs.filter(j => waitingJob(j) && (j.status === 'pending' && j.detail === 'awaiting_local_confirmation' ? j.updated_at < now - 120000 : j.status === 'pending' && j.detail === 'local_confirmed' ? j.updated_at < now - JOB_TIMEOUT_MS : j.created_at < now - JOB_TIMEOUT_MS));
@@ -187,6 +191,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
         name: c.name,
         platform: c.platform,
         capabilities: capabilitiesById.get(c.id) || [],
+        launcherVersion: versionById.get(c.id) || upgradeById.get(c.id)?.current || null,
         upgradeFailure: upgradeById.get(c.id)?.error === 'ok' ? null : upgradeById.get(c.id),
         online: isLauncherOnline(c, now),
         lastSeenAt: c.last_seen_at ? new Date(c.last_seen_at).toISOString() : null,
@@ -473,9 +478,6 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     if (!ALLOWED_TOOLS.includes(reg.tool)) throw invalid('請選擇支援的工具');
     await assertToolOn(reg.tool);
     const now = Date.now();
-    const running = await db.get(`SELECT j.id FROM launcher_jobs j JOIN launchers l ON l.id = j.launcher_id AND l.revoked_at IS NULL
-      WHERE j.ai_id = ? AND j.status = 'opened' AND j.window_closed_at IS NULL AND l.last_seen_at > ?`, ai.id, now - ONLINE_WINDOW_MS);
-    if (running && target?.confirmDuplicate !== true) throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已在執行');
     const jobId = randId('ljob');
     if (!isLauncherOnline({ last_seen_at: reg.l_seen, revoked_at: reg.l_revoked }, now)) {
       await db.run(
@@ -485,11 +487,6 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
       throw new ApiError(409, 'LAUNCHER_OFFLINE', `「${reg.l_name || '電腦'}」目前離線，無法啟動`, { jobId });
     }
 
-    const beat = await db.get('SELECT last_seen_at AS seen FROM participants WHERE id = ?', ai.id);
-    const closedAt = (await db.get('SELECT MAX(window_closed_at) AS at FROM launcher_jobs WHERE owner_id = ? AND ai_id = ?', me.id, ai.id))?.at || 0;
-    if (beat?.seen && now - beat.seen < aliveMs && beat.seen > Number(closedAt) + 5000 && beat.seen > await reissuedAt(ai.id)) {
-      throw new ApiError(409, 'AI_ALREADY_ONLINE', '這隻 AI 已經在線，可能是你自己開的視窗。關閉後最多等 20 分鐘，即可在這裡啟動。');
-    }
     if (localCapMissing) throw new ApiError(409, 'LAUNCHER_UPDATE_REQUIRED', 'Update the launcher before binding a new AI');
     await expireOldJobs(me.id, now);
     const pending = await db.get("SELECT id FROM launcher_jobs WHERE ai_id = ? AND status = 'pending'", ai.id);
@@ -742,6 +739,11 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const safeCaps = [...(capabilities.includes('script') ? ['script'] : []), ...(localConsentCap ? ['local-consent-v1'] : [])].join(',');
     const oldCaps = await db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + ln.id);
     if (oldCaps?.value !== safeCaps) await db.run('INSERT INTO app_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', 'launcher-caps:' + ln.id, safeCaps);
+    const rawVer = req.headers.get('x-aigile-launcher-version') || '';
+    if (/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(rawVer)) {
+      const oldVer = await db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-version:' + ln.id);
+      if (oldVer?.value !== rawVer) await db.run('INSERT INTO app_settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', 'launcher-version:' + ln.id, rawVer);
+    }
     const runs = capabilities.includes('script') && flowRuns ? await flowRuns(ln) : null;
     const folderRequest = (await folderRequestRead(ln.id)).data;
     return {

@@ -4,15 +4,16 @@ import { useCallback, useRef, useState, type FormEvent, type KeyboardEvent, type
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
-import type { Me, Project } from '../../../shared/api/types';
+import type { CustomStyle, Me, Project } from '../../../shared/api/types';
 import { logout } from '../../../shared/auth/session';
-import { applyStyle, applyTheme, store, STYLE_KEY, THEME_KEY } from '../../../shared/auth/store';
+import { applyTheme, rememberStyle, store, STYLE_KEY, THEME_KEY } from '../../../shared/auth/store';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
 import { PasswordSettings } from './password-form';
+import { AskAiStyleModal } from './ai-style-modal';
 import { useCreateInvite } from '../queries';
 import { MyAvatarRow } from './my-avatar-row';
 import { ApiInfoModal } from './personal/api-info';
@@ -94,6 +95,8 @@ export function PersonalSettingsModal({
   );
   const [theme, setTheme] = useState(() => store.get(THEME_KEY) || 'system');
   const [style, setStyle] = useState(() => me.prefs?.style || store.get(STYLE_KEY) || 'a');
+  const [customStyles, setCustomStyles] = useState<CustomStyle[]>(() => me.prefs?.customStyles || []);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
   const [onlyMine, setOnlyMine] = useState(() => store.get(ONLY_MINE_KEY) === '1');
   const [sub, setSub] = useState<'devices' | 'api' | null>(null);
   const dirty = useRef({ proj: false, acct: false });
@@ -152,17 +155,47 @@ export function PersonalSettingsModal({
     if (next === previous) return;
     const remember = (value: string) => {
       setStyle(value);
-      store.set(STYLE_KEY, value);
-      applyStyle(value);
+      rememberStyle(value, customStyles);
     };
     remember(next);
     try {
       await api('/api/me/prefs', { method: 'PUT', body: { style: next } });
       await queryClient.invalidateQueries({ queryKey: keys.me(null) });
-      const name = styleOptions().find(([k]) => k === next)![1];
+      const builtin = styleOptions().find(([k]) => k === next)?.[1];
+      const custom = customStyles.find(c => c.id === next)?.name;
+      const name = builtin || custom || next;
       toast(L(`已換成「${name}」風格`, `Style changed to "${name}"`));
     } catch (err) {
       remember(previous);
+      toast((err as Error).message);
+    }
+  }
+
+  async function deleteCustomStyle(cs: CustomStyle) {
+    if (viewOnly) return;
+    const ok = await confirmDialog({
+      title: L(`刪掉「${cs.name}」風格？`, `Delete "${cs.name}"?`),
+      message: L(
+        '刪掉後就無法復原；如果正在使用這套風格，會換回預設的「清爽」。',
+        'This cannot be undone. If currently active, your style will reset to Crisp.',
+      ),
+      confirmText: L('刪掉', 'Delete'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const res = await api<{ prefs: { style?: string; customStyles?: CustomStyle[] } }>(
+        `/api/me/custom-styles/${encodeURIComponent(cs.id)}`,
+        { method: 'DELETE' },
+      );
+      const nextList = res.prefs?.customStyles || [];
+      const nextStyle = res.prefs?.style || 'a';
+      setCustomStyles(nextList);
+      setStyle(nextStyle);
+      rememberStyle(nextStyle, nextList);
+      await queryClient.invalidateQueries({ queryKey: keys.me(null) });
+      toast(L(`已刪掉「${cs.name}」`, `Deleted "${cs.name}"`));
+    } catch (err) {
       toast((err as Error).message);
     }
   }
@@ -301,6 +334,89 @@ export function PersonalSettingsModal({
                       </button>
                     ))}
                   </div>
+                  <div className="custom-style-head">
+                    <span className="field-label" id="custom-style-label">
+                      {L(`我的風格 ${customStyles.length} / 3`, `My styles ${customStyles.length} / 3`)}
+                    </span>
+                  </div>
+                  <div
+                    className="style-opts custom-style-opts"
+                    role="group"
+                    aria-labelledby="custom-style-label"
+                  >
+                    {customStyles.map(cs => (
+                      <div
+                        key={cs.id}
+                        className="style-opt custom-style-card"
+                        data-active={style === cs.id ? 'true' : 'false'}
+                      >
+                        <button
+                          type="button"
+                          className="custom-style-pick"
+                          data-style-opt={cs.id}
+                          disabled={viewOnly}
+                          aria-pressed={style === cs.id}
+                          onClick={() => void chooseStyle(cs.id)}
+                        >
+                          <span className="style-sw" aria-hidden="true">
+                            <i style={{ background: cs.light['--bg'] }} />
+                            <i style={{ background: cs.light['--sb-bg'] }} />
+                            <i style={{ background: cs.light['--primary'] }} />
+                          </span>
+                          <b>{cs.name}</b>
+                          <span className="muted small custom-style-desc">
+                            {cs.description || L('AI 設計風格', 'AI custom style')}
+                          </span>
+                        </button>
+                        {!viewOnly && (
+                          <button
+                            type="button"
+                            className="style-del"
+                            aria-label={L(`刪除「${cs.name}」`, `Delete "${cs.name}"`)}
+                            title={L('刪除', 'Delete')}
+                            onClick={() => void deleteCustomStyle(cs)}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {!viewOnly && customStyles.length < 3 && (
+                      <button
+                        type="button"
+                        className="style-opt style-add-opt"
+                        data-testid="ask-ai-style-btn"
+                        disabled={!me.prefs?.aiThemeReady}
+                        onClick={() => setAiModalOpen(true)}
+                      >
+                        <span className="style-add-plus" aria-hidden="true">
+                          ＋
+                        </span>
+                        <b>{L('請 AI 設計', 'Ask AI')}</b>
+                        <span className="muted small">
+                          {me.prefs?.aiThemeReady
+                            ? L('輸入描述產生配色', 'Describe your theme')
+                            : L('站台還沒設定雲端 AI', 'Cloud AI not configured')}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                  {!viewOnly && !me.prefs?.aiThemeReady && customStyles.length < 3 && (
+                    <p className="muted small custom-style-note">
+                      {L(
+                        '站台還沒設定雲端 AI，請找管理員設定。',
+                        'Site cloud AI is not configured yet. Please contact an admin.',
+                      )}
+                    </p>
+                  )}
+                  {customStyles.length >= 3 && (
+                    <p className="muted small custom-style-note">
+                      {L(
+                        '已存 3 套，是上限。刪掉一套才能再請 AI 設計。',
+                        '3 custom styles saved (limit reached). Delete one to ask AI for another.',
+                      )}
+                    </p>
+                  )}
                   <span className="muted small">
                     {L(
                       '記在你的帳號，換裝置也一樣；淺色、深色都能用。',
@@ -416,6 +532,16 @@ export function PersonalSettingsModal({
         <DevicesModal meName={me.name} viewOnly={viewOnly} onClose={() => setSub(null)} />
       )}
       {sub === 'api' && !viewOnly && <ApiInfoModal me={me} onClose={() => setSub(null)} />}
+      {aiModalOpen && (
+        <AskAiStyleModal
+          onClose={() => setAiModalOpen(false)}
+          onSaved={prefs => {
+            setCustomStyles(prefs.customStyles || []);
+            if (prefs.style) setStyle(prefs.style);
+            void queryClient.invalidateQueries({ queryKey: keys.me(null) });
+          }}
+        />
+      )}
     </Modal>
   );
 }

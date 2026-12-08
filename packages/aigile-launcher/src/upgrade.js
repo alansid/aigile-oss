@@ -16,8 +16,8 @@ export function spawnUpgrade(version, home, env = process.env) {
   if (!VERSION.test(version)) throw new Error('invalid_version');
   const args = ['-y', `aigile-cli@${version}`, 'run'];
   const child = process.platform === 'win32'
-    ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `npx -y aigile-cli@${version} run`], { env: { ...env, AIGILE_LAUNCHER_HOME: home, AIGILE_LAUNCHER_UPGRADE: '1' }, windowsHide: true, stdio: 'ignore' })
-    : spawn('npx', args, { env: { ...env, AIGILE_LAUNCHER_HOME: home, AIGILE_LAUNCHER_UPGRADE: '1' }, stdio: 'ignore' });
+    ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `npx -y aigile-cli@${version} run`], { env: { ...env, AIGILE_LAUNCHER_HOME: home, AIGILE_LAUNCHER_UPGRADE: '1' }, detached: true, windowsHide: true, stdio: 'ignore' })
+    : spawn('npx', args, { env: { ...env, AIGILE_LAUNCHER_HOME: home, AIGILE_LAUNCHER_UPGRADE: '1' }, detached: true, stdio: 'ignore' });
   return child;
 }
 

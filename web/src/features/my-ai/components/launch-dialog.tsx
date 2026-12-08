@@ -290,17 +290,39 @@ export function LaunchDialog({ ai, info, tool: chosenTool, off, context, onClose
               <p role="status" data-pick-note>
                 {pickNote || (canPick ? t('只列這台電腦已允許的資料夾；也可以在這台電腦選新資料夾。') : '')}
               </p>
-              {needsUpdate && (
-                <div data-launcher-update role="status">
-                  <p>
-                    {L(
-                      `啟動器 ${pc.upgradeFailure?.current || t('版本未知')}，需要 1.4.5 以上。`,
-                      `Launcher ${pc.upgradeFailure?.current || 'version unknown'}; version 1.4.5 or later is required.`,
-                    )}
-                  </p>
-                  <CommandLine command={`${LAUNCHER_CLI} start ${location.origin}`} />
-                </div>
-              )}
+              {needsUpdate &&
+                (() => {
+                  const currentVer = pc.launcherVersion || pc.upgradeFailure?.current;
+                  const failCode = pc.upgradeFailure?.error;
+                  const failReason =
+                    failCode === 'spawn_failed'
+                      ? L('自動升級失敗：無法啟動更新程序。', 'Auto-update failed: could not start updater.')
+                      : failCode === 'npm_failed'
+                        ? L('自動升級失敗：套件下載或執行失敗。', 'Auto-update failed: npm/npx failed.')
+                        : failCode === 'takeover_timeout'
+                          ? L(
+                              '自動升級逾時：新版未在時限內接手。',
+                              'Auto-update timed out waiting for new version.',
+                            )
+                          : '';
+                  return (
+                    <div data-launcher-update role="status">
+                      <p>
+                        {currentVer
+                          ? L(
+                              `啟動器目前為 ${currentVer}，需要 1.4.5 以上。`,
+                              `Launcher is ${currentVer}; version 1.4.5 or later is required.`,
+                            )
+                          : L(
+                              '啟動器版本過舊（未回報版本），需要 1.4.5 以上。',
+                              'Launcher is too old (version not reported); version 1.4.5 or later is required.',
+                            )}
+                        {failReason ? ` ${failReason}` : ''}
+                      </p>
+                      <CommandLine command={`${LAUNCHER_CLI} start ${location.origin}`} />
+                    </div>
+                  );
+                })()}
             </div>
           )}
           {!pc && (

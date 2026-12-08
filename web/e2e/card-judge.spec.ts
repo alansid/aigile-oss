@@ -3,7 +3,7 @@ import { expect } from '@playwright/test';
 import { react, test } from './server';
 import { ok, tokenLogin } from './settings-helpers';
 
-async function setupJudgeFixture(server: Parameters<typeof ok>[0]) {
+async function setupJudgeFixture(server: Parameters<typeof ok>[0], aiJudge = false) {
   const join = async (name: string, role: string) => {
     const j = (await ok(server, null, '/api/join', 'POST', { name, role })) as {
       token: string;
@@ -20,6 +20,19 @@ async function setupJudgeFixture(server: Parameters<typeof ok>[0]) {
   const P = encodeURIComponent(project.id);
   const wf = `/api/projects/${P}/workflow`;
   await ok(server, lead.token, `/api/projects/${P}/flow-v2`, 'PUT', { on: true });
+  const judge = aiJudge
+    ? ((await ok(server, lead.token, '/api/my-ais', 'POST', {
+        name: 'FixtureAI',
+        role: 'PG',
+        roleKey: 'PG',
+        projects: [project.id],
+        duties: 'check',
+        style: 'check',
+        autonomy: 'check',
+        mustConfirm: 'check',
+        handoff: 'check',
+      })) as { participantId: string; token: string })
+    : null;
 
   const base = {
     scope: 'card',
@@ -47,7 +60,9 @@ async function setupJudgeFixture(server: Parameters<typeof ok>[0]) {
           id: 'j1',
           type: 'judge',
           text: '確認畫面與操作正常',
-          judge: { mode: 'human', human: [{ kind: 'person', id: lead.id }] },
+          judge: judge
+            ? { mode: 'ai', ai: [{ kind: 'person', id: judge.participantId }] }
+            : { mode: 'human', human: [{ kind: 'person', id: lead.id }] },
           back: { to: 'prev', max: 2 },
         },
       ],
@@ -85,8 +100,39 @@ async function setupJudgeFixture(server: Parameters<typeof ok>[0]) {
     return cardId;
   };
 
-  return { lead, dev, slug: encodeURIComponent(project.slug || project.id), createReadyCard };
+  return { lead, dev, judge, slug: encodeURIComponent(project.slug || project.id), createReadyCard };
 }
+
+test('project lead can allow an AI check with a reason', async ({ page, server }) => {
+  test.skip(!react, 'React UI only');
+  const { lead, dev, judge, slug, createReadyCard } = await setupJudgeFixture(server, true);
+  const cardId = await createReadyCard('manager-allows-ai-check');
+  const endpoint = `/api/cards/${cardId}/steps/verify/judge`;
+  const vote = (token: string) =>
+    fetch(server.url + endpoint, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conditionId: 'j1', result: 'pass', reason: 'fixture', managerOverride: true }),
+    });
+  expect((await vote(dev.token)).status).toBe(403);
+  if (judge?.token) expect((await vote(judge.token)).status).toBe(403);
+  await page.setViewportSize({ width: 1280, height: 850 });
+  await tokenLogin(page, server, lead.token, `/p/${slug}/work#card/${cardId}`);
+  const step = page.locator('[data-flow-stepbox=verify]');
+  await expect(step.getByRole('button', { name: '放行', exact: true })).toBeVisible();
+  await expect(step.getByRole('button', { name: '退回', exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1280);
+  await step.getByRole('button', { name: '放行', exact: true }).click();
+  const form = page.locator('#flow-judge-form');
+  const submit = page.locator('button[type="submit"][form="flow-judge-form"]');
+  await expect(submit).toBeDisabled();
+  await form.locator('textarea').fill('已人工確認測試結果');
+  await submit.click();
+  await expect
+    .poll(async () => JSON.stringify(await ok(server, lead.token, `/api/cards/${cardId}`)))
+    .toContain('負責人放行：符合：已人工確認測試結果');
+  expect((await vote(lead.token)).status).toBe(409);
+});
 
 test('card judge: 人類按通過呼叫 /judge 並通過檢查項目', async ({ page, server }) => {
   test.skip(!react, 'React UI only');

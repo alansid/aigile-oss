@@ -48,7 +48,8 @@ import { mcpDispatch } from './mcp.js'; // 平台 MCP
 import { isBrief, slimMe, slimTeam } from './slim.js';
 import { hashPassword, verifyPassword, normUsername } from './password.js';
 import { API_HEADERS } from './security-headers.js';
-import { registerCloudAi, isOfficial as isOfficialModel } from './cloud-ai.js'; // 雲端 AI
+import { registerCloudAi, isOfficial as isOfficialModel, ModelError } from './cloud-ai.js'; // 雲端 AI
+import { registerThemeAi, sanitizeStoredCustomStyles } from './theme-ai.js';
 import { inspectFile, cleanFileName, formatBytes, FileRejected, MAX_FILE_BYTES, MAX_TOTAL_BYTES } from './files.js';
 
 const ACTIVE_WINDOW_MS = 90_000;           // 人類：前景網頁 60 秒寫一次在線時間（原 30 秒門檻配 20 秒寫入）
@@ -1829,7 +1830,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.6' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.7' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -1873,7 +1874,7 @@ ${ending}`;
       expiresAt: iso(me.token_expires_at),
       fileTtlHours: await fileTtlHours(workspaceOf(me)), // 訊息附件保存時間（小時），網頁與 AI 的說明照這個寫
       boardLimit: BOARD_LIMIT, // 看板一次最多載入幾張卡片（左邊未結案優先）
-      ...(me.kind === 'human' ? { authKind: me.authKind, loginProvider: me.loginProvider, deviceId: me.deviceId, prefs: await prefsOf(me), onboard: await onboardOf(me) } : {}), // 個人偏好（風格）、新手上路記在帳號
+      ...(me.kind === 'human' ? { authKind: me.authKind, loginProvider: me.loginProvider, deviceId: me.deviceId, prefs: await prefsOf(me, ctx), onboard: await onboardOf(me) } : {}), // 個人偏好（風格）、新手上路記在帳號
       ...(me.mustChangeCredentials ? { mustChangeCredentials: true } : {}), // 還在用預設帳密：網頁只顯示改帳密
       ...(me.kind === 'human' && adminOf.is(people, me) && (await db.get("SELECT value FROM app_settings WHERE key = 'setup_wizard'"))?.value === 'pending' ? { setupWizard: true } : {}), // 第一次設定引導還沒做完
       // 長期授權（到期＝空的）與所在專案的程式庫
@@ -2102,12 +2103,21 @@ ${ending}`;
   const STYLES = ['a', 'b', 'c'];
   // 新手上路清單的狀態也記在這裡（onboard：walkedAt 讀完說明第 2 章、dismissed 按了「不用了」、collapsed 收成一行、doneAt 三項都做完），換裝置一樣
   const rawPrefs = async me => { const p = await getJson('prefs:' + me.id).catch(() => null); return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; };
-  async function prefsOf(me) { const p = await rawPrefs(me); return { style: STYLES.includes(p.style) ? p.style : 'a' }; }
-  route('PUT', '/api/me/prefs', async ({ me, req }) => {
+  let themeAi = null;
+  async function prefsOf(me, ctx = null) {
+    const p = await rawPrefs(me);
+    const meta = themeAi && ctx ? await themeAi.themeMeta(ctx, me) : { customStyles: sanitizeStoredCustomStyles(p.customStyles), aiThemeReady: false };
+    const validCustom = new Set(meta.customStyles.map(s => s.id));
+    const style = STYLES.includes(p.style) || validCustom.has(p.style) ? p.style : 'a';
+    return { style, customStyles: meta.customStyles, ...(ctx ? { aiThemeReady: meta.aiThemeReady } : {}) };
+  }
+  route('PUT', '/api/me/prefs', async ({ ctx, me, req }) => {
     requireHuman(me);
     const body = await readJson(req);
+    const cur = await rawPrefs(me);
+    const savedCustomIds = new Set(sanitizeStoredCustomStyles(cur.customStyles).map(s => s.id));
     if (body.style === undefined && body.onboard === undefined) throw invalid('要帶 style 或 onboard');
-    if (body.style !== undefined && !STYLES.includes(body.style)) throw invalid('style 需為 a（清爽）、b（深色側欄）、c（溫暖柔和）');
+    if (body.style !== undefined && !STYLES.includes(body.style) && !savedCustomIds.has(body.style)) throw invalid('style 需為 a（清爽）、b（深色側欄）、c（溫暖柔和）或已儲存的自訂風格');
     const ob = body.onboard;
     if (ob !== undefined) {
       if (!ob || typeof ob !== 'object' || Array.isArray(ob)) throw invalid('onboard 需為物件，例如 { "walked": true }');
@@ -2116,11 +2126,11 @@ ${ending}`;
       for (const k of ['dismissed', 'collapsed']) if (ob[k] !== undefined && typeof ob[k] !== 'boolean') throw invalid(`onboard.${k} 需為 true 或 false`);
     }
     // 合併：改風格不洗掉 onboard，改 onboard 不洗掉風格
-    const cur = await rawPrefs(me), o = { ...(cur.onboard || {}) };
+    const o = { ...(cur.onboard || {}) };
     if (ob?.walked && !o.walkedAt) o.walkedAt = nowIso();
     for (const k of ['dismissed', 'collapsed']) if (ob?.[k] !== undefined) o[k] = ob[k];
     await setJson('prefs:' + me.id, { ...cur, ...(body.style !== undefined ? { style: body.style } : {}), ...(ob !== undefined ? { onboard: o } : {}) });
-    return { prefs: await prefsOf(me), onboard: await onboardOf(me) };
+    return { prefs: await prefsOf(me, ctx), onboard: await onboardOf(me) };
   });
   // 新手上路（總覽最上面）：所有人類都看得到；3 項照實際狀態打勾，全做完或按「不用了」就不出現
   // 按了「不用了」或已經全做完（doneAt）就不再查資料庫
@@ -5227,6 +5237,7 @@ ${ending}`;
   cloudApi = registerCloudAi({ db, route, ApiError, invalid, readJson, randId, nowIso, requireAdmin, requireHuman, peopleMap, adminOf, docStorage, config, background,
     getJson, setJson, invalidatePeople, createAi, projectsOf, newToken, leadersOf: async pj => (await loadLeaders())[pj] || [], projectIds: () => [...PROJECTS], nameOf, hosted: config.hosted === true || config.hosted === '1', inner: (req, base) => handleInner(req, base) });
   registerFlowAi({ route, db, getJson, setJson, projectsOf, isManager: kbManager, assertWritable, roIn, roleNamesIn, peopleMap, roleDefsMap, builtinRoles: ROLES.map(r => r.key), v2On: p => workflow.v2On(p), workflowRead: p => workflow.read(p), hosted: config.hosted === true || config.hosted === '1', cloud: () => cloudApi, writeDm, readJson, ApiError, invalid, randId, nowIso }); // 跟 AI 討論流程
+  themeAi = registerThemeAi({ db, route, readJson, cloud: () => cloudApi, projectsOf, isAdmin: async (ctx, me) => adminOf.is(await peopleMap(ctx), me), rawPrefs, setJson, prefsOf, onboardOf, ApiError, ModelError });
   handle.cloudDrain = opts => cloudApi.drain({ maxSteps: 100, ...opts }); // 測試用：把排好的雲端 AI 跑完
   const cardsApi = registerCards({ projectBoard, workspaceOf, flowWarning: p => workflow.warningText(p), route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), uploadsOf: (c, ctx) => reviewsApi.uploadsOf(c, ctx), workflowOf: (c, ctx, me) => approvalsApi.cardWorkflow(c, ctx, null, me), flowViews: approvalsApi.flowViews, flowSeqs: approvalsApi.flowSeqs, flowManaged: approvalsApi.flowManaged, syncFlow: approvalsApi.syncFlow, createFlowLock: flowV2Api.createFlowLock, manualFlowStatus: flowV2Api.manualFlowStatus, assertWritable, cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, archivedCountMs: config.archivedCountMs !== undefined && config.archivedCountMs !== '' ? Number(config.archivedCountMs) : 5 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
   // 審查者：設定能改的人跟知識庫一樣（管理員或這個專案的 leader）
@@ -5274,7 +5285,7 @@ ${ending}`;
   let flowExt = null;
   forceStopApi = registerForceStop({ route, db, ApiError, requireHuman, readJson, peopleMap, ring: ringDoorbell, realtime: !!live || !!(SB_URL && SB_KEY) });
   // 啟動前判斷「還在線」：Token 重發或強制停止之前的心跳不算
-  const launcherApi = registerLauncher({ aliveMs: AI_ACTIVE_WINDOW_MS, reissuedAt: async id => { const f = await forceStopApi.get(id); return Math.max(f?.ackAt || f?.at || 0, Number((await db.get('SELECT value FROM app_settings WHERE key = ?', 'reissued:' + id))?.value || 0)); }, assertToolOn, launchTransport, localLauncherPackage: config.localLauncherPackage === true, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, live, writeDm, projectsOf, flowRuns: ln => flowExt.runsFor(ln), savedAt: async id => Date.parse((await db.get('SELECT updated_at FROM ai_state WHERE participant_id = ?', id))?.updated_at || '') || 0 });
+  const launcherApi = registerLauncher({ assertToolOn, launchTransport, localLauncherPackage: config.localLauncherPackage === true, launcherSetupText, route, db, ApiError, invalid, readJson, randId, newToken, sha256, requireHuman, requireAdmin, peopleMap, agentDir, live, writeDm, projectsOf, flowRuns: ln => flowExt.runsFor(ln), savedAt: async id => Date.parse((await db.get('SELECT updated_at FROM ai_state WHERE participant_id = ?', id))?.updated_at || '') || 0 });
   flowExt = registerFlowExt({ route, db, v2after: (c, ctx, me) => flowV2Api.after(c, ctx, me), getJson, setJson, encrypt: v => cloudApi.encryptSecret(v), decrypt: v => cloudApi.decryptSecret(v), sign: v => cloudApi.signSecret(v), extFetch: config.flowFetch || ((...a) => fetch(...a)), guard: config.cloudGuard, net: config.flowNet || 'cloud', testOrigin: config.flowTestOrigin || '',
     background, createMessage, peopleMap, projectsOf, isManager: kbManager, isAdmin: async (ctx, me) => adminOf.is(await peopleMap(ctx), me), roIn, roleNamesIn, cardKey: c => cardKey(c) || `C-${c.seq + 100}`, requireLauncher: launcherApi.requireLauncher, sha256, randId, newToken, knownProject: p => PROJECTS.includes(p), ready: () => Promise.all([loadProjects(), memberReady()]), ApiError, invalid, readJson, nowIso });
   approvalsApi.setV2Hooks({ ext: flowExt });

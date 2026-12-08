@@ -66,15 +66,17 @@ export function registerFlowAssign({ route, db, approvals, cardSeqByKey, cardKey
     const want = new Set(rolesOf(s)), byId = new Map(f.flow.steps.map(x => [x.id, x]));
     return [...new Set(f.marks.filter(m => m.status === 'done' && m.step_id !== s.id && byId.has(m.step_id) && rolesOf(byId.get(m.step_id)).some(r => want.has(r))).sort((a, b) => String(b.at).localeCompare(String(a.at))).map(m => m.by_id))];
   }
-  // 預設那位：做過同角色的優先（在線或 24 小時內上線過），不然在線最閒，再不然 24 小時內上線過最閒；都沒有＝null
+  // 預設挑人資格：AI 必須在線（「24 小時內上線過」不算）；人類在線或 24 小時內上線過
+  const pickableNow = p => p.online || (p.memberType !== 'ai' && Date.now() - p.seen < DAY);
+  // 預設那位：做過同角色的優先，不然在線最閒，再不然 24 小時內上線過的人類最閒；都沒有＝null
   function best(list, did) {
-    const fresh = list.filter(p => p.online || Date.now() - p.seen < DAY), again = did.map(id => fresh.find(p => p.participantId === id)).find(Boolean);
-    return again || list.find(p => p.online) || fresh[0] || null;
+    const fresh = list.filter(pickableNow), again = did.map(id => fresh.find(p => p.participantId === id)).find(Boolean);
+    return again || fresh.find(p => p.online) || fresh[0] || null;
   }
-  // 平台要挑人時先挑認領人、再挑卡片負責人（在名單上＝叫得醒、不是唯讀，在線或 24 小時內上線過）；都不是＝null，照在線、最閒挑
+  // 平台要挑人時先挑認領人、再挑卡片負責人（在名單上＝叫得醒、不是唯讀，符合預設挑人資格）；都不是＝null，照在線、最閒挑
   async function mineOf(c, list) {
     const cl = (await claimsOf(db, [c.seq])).get(c.seq)?.by;
-    for (const [id, why] of [[cl, '認領人'], [c.owner_id, '卡片負責人']]) { const p = id && list.find(x => x.participantId === id && (x.online || Date.now() - x.seen < DAY)); if (p) return { p, why }; } // 超過 24 小時沒上線的不優先（同 best）
+    for (const [id, why] of [[cl, '認領人'], [c.owner_id, '卡片負責人']]) { const p = id && list.find(x => x.participantId === id && pickableNow(x)); if (p) return { p, why }; }
     return null;
   }
   const show = p => { const { seen, ...x } = p; return { ...x, lastSeenAt: seen ? new Date(seen).toISOString() : null }; };
@@ -136,6 +138,7 @@ export function registerFlowAssign({ route, db, approvals, cardSeqByKey, cardKey
   // ctx.system＝排程或自動步驟觸發，me 只是借名，不算他看過
   async function run(c, f, steps, ctx, me, leads, shaOf = () => null) {
     const actor = ctx?.system ? null : me, resets = resetsOf(f.v2.events), stopped = steps.some(s => s.stopped);
+    const meLead = !!me && (leads.includes(me.id) || await isManager(ctx, me, c.project));
     const old = ['已封存', '已完成'].includes(c.status) && !f.v2.lock.state; // 套流程之前就完成的卡不動
     const firstWakeSince = Math.min(FIRST_WAKE_DEPLOYED_AT, Date.now() - DAY);
     // 舊卡第一次被讀時也會自動鎖版，只有開卡、手動鎖版或實際重開才算新的輪次。
@@ -167,11 +170,11 @@ ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p =
           if (w.changes) await log(c, null, `流程「${s.name}」平台挑 ${b.name}${mine ? '（' + mine.why + '）' : ''}`);
           f.v2.events = await db.all('SELECT * FROM card_step_events WHERE card_seq = ? ORDER BY seq', c.seq);
           d = doerOf(c, f, s);
-        } else { d = null; if (leads.length) await once(c, f, s, resets.seq.get(s.id) || 0, 'nobody', leads, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${clean(rolesOf(s).join('、'))}，但沒有人可以挑（都超過 24 小時沒上線），請你打開卡片指定一位。${expiredText(c, f, s)}`); }
+        } else { d = null; if (leads.length) await once(c, f, s, resets.seq.get(s.id) || 0, 'nobody', leads, actor, () => `[通知] ${cardKey(c)}「${clean(s.name)}」輪到 ${clean(rolesOf(s).join('、'))}，但目前沒有人在線可自動指派，請你打開卡片指定一位。${expiredText(c, f, s)}`); }
       }
       if (d) cur.doer = { participantId: d.id, name: f.people.get(d.id)?.name || '?', how: d.how, ...(f.people.get(d.id) && !online(f.people.get(d.id)) ? { offline: true } : {}), ...(d.byId && d.byId !== 'system' ? { by: { participantId: d.byId, name: f.people.get(d.byId)?.name || '?' } } : {}), ...(d.at ? { at: d.at } : {}), ...(d.reason ? { reason: d.reason } : {}) };
-      const many = pickable(c, f, s), lead = !!me && leads.includes(me.id);
-      if (many && ['ready', 'pending'].includes(cur.status) && me && (d?.id === me.id || lead) && (d || open)) cur.canAssign = true;
+      const many = pickable(c, f, s);
+      if (many && ['ready', 'pending'].includes(cur.status) && me && (d?.id === me.id || meLead) && (d || open)) cur.canAssign = true;
       // 輪到了就叫（第一步也叫，不再靠接單）；已確定執行者時也轉移卡片負責人
       if (!open || cur.phase !== 'doing' || cur.noDoer) continue;
       // 手動改派及平台保護通過各是獨立的通知。
@@ -275,7 +278,7 @@ ${turnText({ cardId: cardKey(c), s: cur, events: f.v2.events, ai: list.every(p =
     if (!['ready', 'pending'].includes(cur.status)) throw new ApiError(409, 'STEP_CLOSED', '這一步已經標完成，不能改派；要重做先退回');
     if (!pickable(c, f, s)) throw invalid('這一步只有一位能做，或是直接指定了人；要換人請專案負責人改流程設定');
     if (!cur.doer && cur.status === 'pending') throw new ApiError(409, 'STEP_NOT_READY', '還沒輪到這一步，也還沒指定給誰；由前一步的人標完成時指定');
-    if (cur.doer?.participantId !== me.id && !await isManager(ctx, me, c.project)) throw new ApiError(403, 'FORBIDDEN', `只有現在做的人${cur.doer ? '（' + clean(cur.doer.name, 20) + '）' : ''}或專案負責人能改派`);
+    if (cur.doer?.participantId !== me.id && !await isManager(ctx, me, c.project)) throw new ApiError(403, 'FORBIDDEN', `只有現在做的人${cur.doer ? '（' + clean(cur.doer.name, 20) + '）' : ''}、專案負責人或管理員能改派`);
     const list = await candidates(c, f, s), p = list.find(x => x.participantId === b?.to);
     if (!p) throw invalid('to 要是這一步可以做的人：' + list.slice(0, SHOW).map(line).join('；'));
     if (p.participantId === cur.doer?.participantId) throw new ApiError(409, 'SAME_DOER', '現在就是這一位');

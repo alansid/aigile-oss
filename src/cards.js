@@ -126,7 +126,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     const p = id && people.get(id);
     return p ? { participantId: p.id, name: p.status === 'deleted' ? p.name + '（已刪除）' : p.name, memberType: p.kind, ...(p.status === 'deleted' ? { deleted: true } : {}) } : null;
   };
-  const mark = (people, by, at) => (by ? { by: ref(people, by), at } : null);
+  const mark = (people, by, at) => (by ? { by: by === 'system' ? { participantId: 'system', name: '系統', memberType: 'system' } : ref(people, by), at } : null);
   const parents = createCardParents({ db, nowIso, ApiError, invalid, load, pub, projectsOf, assertWritable, invalidatePeople, personRef: ref });
 
   const view = (c, people) => ({
@@ -1194,9 +1194,11 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
   }
   // 卡片結案／重開後：在等它的卡看板標記要變（動 updated_at）；結案時，被擋卡的最後一張前置卡完成就通知負責人一次（AI 會被叫醒）
   async function afterClosedChange(ctx, me, c, before, after, childSelection, cascade = true) {
-    if (CLOSED_ST.includes(before) === CLOSED_ST.includes(after)) return [];
-    const closed = cascade && after === '已完成' ? await parents.closeAttached(me, c, childSelection) : [];
+    const changed = CLOSED_ST.includes(before) !== CLOSED_ST.includes(after);
+    const closed = cascade && after === '已完成' && (changed || childSelection?.flowOnly)
+      ? await parents.closeAttached(me, c, childSelection) : [];
     for (const child of closed) await afterClosedChange(ctx, me, child, null, '已完成', undefined, false);
+    if (!changed) return closed.map(pub);
     if (c.parent_seq) await touchLinked([c.parent_seq], nowIso());
     const waiters = await db.all("SELECT w.* FROM card_links l JOIN cards w ON w.seq = l.from_seq WHERE l.kind = 'blocked_by' AND l.to_seq = ?", c.seq);
     if (!waiters.length) return closed.map(pub);

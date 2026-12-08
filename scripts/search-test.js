@@ -27,9 +27,9 @@ try {
   await call(boss.token, `/api/participants/${H}/projects`, 'PUT', { projects: ['第二專案'] });
 
   // 風格：預設 a；改 c 之後 /api/me 帶回；亂填擋下；AI 不能設
-  assert.deepEqual((await call(boss.token, '/api/me')).body.prefs, { style: 'a' }, '預設清爽');
+  assert.equal((await call(boss.token, '/api/me')).body.prefs.style, 'a', '預設清爽');
   assert.equal((await call(boss.token, '/api/me/prefs', 'PUT', { style: 'z' })).status, 400);
-  assert.deepEqual((await call(boss.token, '/api/me/prefs', 'PUT', { style: 'c' })).body.prefs, { style: 'c' });
+  assert.equal((await call(boss.token, '/api/me/prefs', 'PUT', { style: 'c' })).body.prefs.style, 'c');
   assert.equal((await call(boss.token, '/api/me')).body.prefs.style, 'c', '記在帳號');
   assert.equal((await call(huang.token, '/api/me')).body.prefs.style, 'a', '別人不受影響');
   const ai = (await call(boss.token, '/api/my-ais', 'POST', { projects: ['預設專案'], roleKey: 'PG', role: '程式開發', name: '小助手', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;

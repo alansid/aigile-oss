@@ -31,7 +31,7 @@ const brief = (a: MyAi) => {
 test('停用、過期、還沒接上、在線', () => {
   assert.deepEqual(brief(ai({ status: 'disabled' })), ['off', '已停用', 'enable']);
   assert.deepEqual(brief(ai({ expiresAt: ago(1) })), ['bad', 'Token 已過期，連不上', 'reissue']);
-  assert.deepEqual(brief(ai()), ['off', '還沒接上', 'conn']);
+  assert.deepEqual(brief(ai()), ['off', '還沒接上', 'local-launch']);
   assert.deepEqual(brief(ai({ lastSeenAt: ago(1) })), ['on', '在線', 'force-stop']);
 });
 

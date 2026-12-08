@@ -17,6 +17,13 @@ try {
   await call(device.token, '/api/launcher/upgrade-status', 'POST', { current:'1.4.4', required:'1.4.4', error:'ok' });
   state = await call(owner.token, '/api/launcher');
   assert.equal(state.launchers.find(x => x.id === device.launcherId).upgradeFailure, null);
+  assert.equal(state.launchers.find(x => x.id === device.launcherId).launcherVersion, '1.4.4');
+  const pollRes = await fetch(kit.BASE + '/api/launcher/poll', {
+    headers: { Authorization: 'Bearer ' + device.token, 'X-Aigile-Launcher-Version': '1.4.6' },
+  });
+  assert.equal(pollRes.status, 200);
+  state = await call(owner.token, '/api/launcher');
+  assert.equal(state.launchers.find(x => x.id === device.launcherId).launcherVersion, '1.4.6');
   console.log('launcher upgrade status tests passed');
 } finally { await kit.stop(); }
 

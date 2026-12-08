@@ -108,7 +108,7 @@ try {
     await ok(ai.token, '/api/dm', 'POST', { text: '[收尾完成] 好了', requestId: 'f' + w });
     assert.equal((await session(job)).body.stop, true); await session(job, true);
     await until(async () => /已停止.*進度已存/.test(await bar()), 12000, '停好');
-    assert.equal(await main(), '啟動', `7 ${w}`); await status('已停止', '0', `7 ${w} 停好不算在線`);
+    assert.equal(await main(), '自動啟動', `7 ${w}`); await status('已停止', '0', `7 ${w} 停好不算在線`);
     await fits(`7 ${w}`); await shot(`${w}-7停好了`);
     // 5 離線：按停止… → 黃條 → 連上就停止 → 可取消
     job = await open(); offline(); await go();

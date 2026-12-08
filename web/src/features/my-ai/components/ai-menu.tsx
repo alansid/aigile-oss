@@ -114,7 +114,7 @@ export function AiMenu({ ai, row, now, canRun, onAct }: Props) {
           <Group title={t('進階')} />
           {item('reissue', 'key', t('重發 Token'))}
           {!expired && item('token', 'copy', t('只複製 Token'))}
-          {item('conn', 'plug', t('手動接入'))}
+          {item('conn', 'plug', L('手動接上', 'Connect manually'))}
           {canRun && ai.launcher?.registered && item('local-remove', 'monitorX', t('從這台電腦移除'))}
         </>
       )}

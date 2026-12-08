@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 // 卡片流程步驟輔助彈窗：步驟提問（flowV2Ask）、回報必交項目（flowV2Report）、修改需求（flowReviseModal）、改派（flowAssign）
 import { useRef, useState, type FormEvent } from 'react';
-import type { Participant } from '../../../shared/api/types';
 import { L, t } from '../../../shared/i18n';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
@@ -239,37 +238,118 @@ export function FlowReviseModal({ card, onClose }: { card: CardDetail; onClose: 
   );
 }
 
+interface StepCandidate {
+  participantId: string;
+  name: string;
+  memberType: 'human' | 'ai';
+  online: boolean;
+  busy: number;
+  didSameRole?: boolean;
+}
+
+interface StepPeopleResponse {
+  stepId: string;
+  doer?: { participantId: string; name: string; offline?: boolean };
+  canAssign: boolean;
+  candidates: StepCandidate[];
+}
+
 export function FlowAssignModal({
   card,
   stepId,
   stepName,
-  participants,
   onClose,
 }: {
   card: CardDetail;
   stepId: string;
   stepName: string;
-  participants: Participant[];
   onClose: () => void;
 }) {
   const action = useCardAction();
-  const [assigneeId, setAssigneeId] = useState(participants[0]?.participantId ?? '');
+  const [assigneeId, setAssigneeId] = useState('');
+  const [reason, setReason] = useState('');
+  const [submitError, setSubmitError] = useState('');
+
+  const people = useQuery({
+    queryKey: ['flow-step-people', card.cardId, stepId],
+    queryFn: () =>
+      api<StepPeopleResponse>(
+        `/api/cards/${encodeURIComponent(card.cardId)}/steps/${encodeURIComponent(stepId)}/people`,
+      ),
+  });
+
+  const step = card.workflow?.steps.find(x => x.stepId === stepId);
+  const stepDoer = step?.doer && typeof step.doer === 'object' ? step.doer : undefined;
+  const currentDoer = people.data?.doer ?? (stepDoer?.participantId ? stepDoer : undefined);
+  const currentDoerId = currentDoer?.participantId;
+  const candidates = people.data?.candidates ?? [];
+  const selectable = candidates.filter(c => c.participantId !== currentDoerId);
+  const effectiveAssigneeId =
+    assigneeId && selectable.some(c => c.participantId === assigneeId)
+      ? assigneeId
+      : (selectable[0]?.participantId ?? '');
+  const canAssign = people.data ? people.data.canAssign : true;
+  const blockedMessage = people.error
+    ? people.error instanceof Error
+      ? people.error.message
+      : L('無法載入可改派名單', 'Could not load eligible assignees')
+    : people.data && !canAssign
+      ? L(
+          '只有現在做的人、專案負責人或管理員能改派這一步。',
+          'Only the current assignee, a project lead, or an admin can reassign this step.',
+        )
+      : people.data && selectable.length === 0
+        ? L('這一步沒有其他可改派的人選。', 'No other eligible candidates for this step.')
+        : '';
+  const options = candidates.map(c => {
+    const isCurrent = c.participantId === currentDoerId;
+    const meta = [
+      c.online ? L('在線', 'Online') : L('不在線', 'Offline'),
+      L(`手上 ${c.busy} 張`, `${c.busy} active`),
+    ];
+    if (c.didSameRole) meta.push(L('做過這張卡', 'worked on card'));
+    if (isCurrent) meta.push(L('目前負責', 'current'));
+    return {
+      value: c.participantId,
+      label: c.name,
+      desc: meta.join(' · '),
+      disabled: isCurrent,
+      keep: true,
+    };
+  });
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!assigneeId) return;
-    await action.mutateAsync({
-      cardId: card.cardId,
-      path: `steps/${encodeURIComponent(stepId)}/assign`,
-      body: { participantId: assigneeId },
-    });
+    const to = effectiveAssigneeId;
+    const trimmedReason = reason.trim();
+    if (!to) {
+      setSubmitError(L('請先選擇要改派的對象', 'Please choose an assignee'));
+      return;
+    }
+    if (!trimmedReason) {
+      setSubmitError(L('請填寫改派原因', 'Please enter a reason for reassignment'));
+      return;
+    }
+    setSubmitError('');
+    try {
+      await action.mutateAsync({
+        cardId: card.cardId,
+        path: `steps/${encodeURIComponent(stepId)}/assign`,
+        body: { to, reason: trimmedReason },
+      });
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : L('改派失敗，請稍後再試', 'Could not reassign this step'),
+      );
+      return;
+    }
     toast(L('已改派步驟負責人', 'Step assignee updated'));
     onClose();
   }
 
   return (
     <Modal
-      title={`${L('改派負責人', 'Reassign step')} · ${stepName}`}
+      title={`${currentDoer ? L('改派負責人', 'Reassign step') : L('指定負責人', 'Assign step')} · ${stepName}`}
       size="narrow"
       onClose={onClose}
       foot={
@@ -277,23 +357,66 @@ export function FlowAssignModal({
           <button type="button" className="btn" onClick={onClose}>
             {t('取消')}
           </button>
-          <button type="submit" form="flow-assign-form" className="btn primary" disabled={action.isPending}>
+          <button
+            type="submit"
+            form="flow-assign-form"
+            className="btn primary"
+            disabled={action.isPending || people.isLoading || !canAssign || !effectiveAssigneeId}
+          >
             {t('確定')}
           </button>
         </>
       }
     >
       <form id="flow-assign-form" className="stack" onSubmit={e => void handleSubmit(e)}>
-        <label>
-          {t('負責人')}
-          <Select
-            label={t('負責人')}
-            member
-            value={assigneeId}
-            options={participants.map(p => ({ value: p.participantId, label: p.name }))}
-            onChange={setAssigneeId}
-          />
-        </label>
+        {currentDoer?.name && (
+          <p className="muted">
+            {L('目前負責：', 'Current assignee: ')}
+            <b>{currentDoer.name}</b>
+            {'offline' in currentDoer && currentDoer.offline ? L('（不在線）', ' (offline)') : ''}
+          </p>
+        )}
+        {people.isLoading ? (
+          <p className="muted">{t('載入中…')}</p>
+        ) : (
+          <>
+            {options.length > 0 && (
+              <label>
+                {t('負責人')}
+                <Select
+                  label={t('負責人')}
+                  member
+                  disabled={!canAssign || selectable.length === 0}
+                  value={effectiveAssigneeId}
+                  options={options}
+                  onChange={v => {
+                    setAssigneeId(v);
+                    setSubmitError('');
+                  }}
+                />
+              </label>
+            )}
+            <label>
+              {L('改派原因', 'Reason')}
+              <input
+                required
+                maxLength={300}
+                disabled={!canAssign || selectable.length === 0}
+                placeholder={L('說明為什麼改派給這一位', 'Why reassign to this person')}
+                value={reason}
+                onChange={e => {
+                  setReason(e.target.value);
+                  setSubmitError('');
+                }}
+              />
+            </label>
+          </>
+        )}
+        {(blockedMessage || submitError) && (
+          <p role="alert" className="error">
+            {submitError || blockedMessage}
+          </p>
+        )}
       </form>
     </Modal>
   );

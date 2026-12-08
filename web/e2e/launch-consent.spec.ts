@@ -48,7 +48,7 @@ test('720 舊啟動器不可送出，顯示版本和可複製升級指令', asyn
   const dialog = page.locator('.ma-launch-dialog');
   await expect(dialog.locator('[data-launcher-update]')).toContainText('1.4.4');
   await expect(dialog.locator('[data-launcher-update]')).toContainText('1.4.5');
-  await expect(dialog.locator('[data-launcher-update] code')).toContainText('npx --yes aigile-cli@1.4.6');
+  await expect(dialog.locator('[data-launcher-update] code')).toContainText('npx --yes aigile-cli@1.4.7');
   await expect(dialog.locator('[data-launcher-update] button')).toBeVisible();
   await expect(page.getByTestId('launch-go')).toBeDisabled();
   await expect(page.getByTestId('launch-pick-folder')).toBeDisabled();

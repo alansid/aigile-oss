@@ -122,14 +122,10 @@ try {
   const localFetch = async url => url.endsWith('/api/health') ? Response.json({launcherVersions:{min:'1.0.0',max:'9.0.0'}}) : Response.json({});
   fs.writeFileSync(foreground, String(process.pid));
   const lockJob = { ...localJob, tool: 'codex' };
-  const liveLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,
-    spawnTerminal:()=>assert.fail('活著的前景不能重複啟動')});
-  assert.equal(liveLock.detail, 'window_still_open');
-  fs.writeFileSync(foreground, '2147483647');
-  let spawnedAfterStale = false;
-  const staleLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,localDialog:async()=>({ok:true}),
-    spawnTerminal:async()=>{ spawnedAfterStale = true; }});
-  assert.equal(staleLock.status, 'opened'); assert.equal(spawnedAfterStale, true);
+  let spawnedWithLock = false;
+  const liveLock = await executeLaunchJob(lockJob, {home:config,base:kit.BASE,token:device.token,fetchFn:localFetch,localDialog:async()=>({ok:true}),
+    spawnTerminal:async()=>{ spawnedWithLock = true; }});
+  assert.equal(liveLock.status, 'opened'); assert.equal(spawnedWithLock, true, '已有前景視窗也照樣開');
   fs.rmSync(foreground);
   fs.writeFileSync(path.join(agentRoot,'.token'),second.token);
   const legacyEnv = path.join(agentRoot,'watcher.env');
@@ -178,7 +174,7 @@ try {
   await until(()=>js('!!document.querySelector(".ma-launch-dialog [data-offline]")'));
   const offlineRow = '[data-ma="' + first.participantId + '"] .ma-row';
   assert.match(await js(`document.querySelector(${JSON.stringify(offlineRow)}).textContent`), /offline/i);
-  assert.equal(await js(`!!document.querySelector(${JSON.stringify(offlineRow + ' [data-act="local-launch"]')})`), false, 'An offline computer cannot start an AI');
+  assert.equal(await js(`!!document.querySelector(${JSON.stringify(offlineRow + ' [data-act="local-launch"]:not([disabled])')})`), false, 'An offline computer cannot start an AI');
   assert.ok(await js('document.querySelector(".ma-launch-dialog [type=submit]").disabled'));
   assert.equal(await js('document.querySelector(".ma-launch-dialog [data-offline] code").textContent'), cli + ' start ' + kit.BASE);
   await screenshot('offline');

@@ -163,7 +163,9 @@ export function createCardParents({ db, nowIso, ApiError, invalid, load, pub, pr
   async function closeAttached(me, row, selection = {}) {
     if (!(await db.get('SELECT seq FROM cards WHERE parent_seq = ? LIMIT 1', row.seq))) return [];
     const at = nowIso(), trigger = `隨母卡 ${pub(row)} 結案`;
+    const doneFlow = "EXISTS (SELECT 1 FROM card_flows f WHERE f.card_seq = cards.seq AND f.flow_id <> '' AND json_extract(f.state, '$.kind') = 'done')";
     const guard = `seq IN (SELECT seq FROM family) AND status NOT IN ${CLOSED}
+      ${selection.flowOnly ? 'AND ' + doneFlow : ''}
       AND EXISTS (SELECT 1 FROM cards WHERE seq = ? AND status = '已完成')`;
     const tree = descendantArgs(row);
     const chosen = selection.choice ? ' AND seq IN (SELECT value FROM json_each(?))' : '';
@@ -180,15 +182,23 @@ export function createCardParents({ db, nowIso, ApiError, invalid, load, pub, pr
       [`${DESCENDANTS} UPDATE cards SET version = version WHERE seq IN (SELECT seq FROM family)`, tree],
       [`${DESCENDANTS} ${LOG} SELECT seq, ?, ?, ?, ? FROM cards WHERE ${guard}${chosen}`,
         [...tree, at, me.id, '母卡結案', trigger, ...picked]],
-      [`${DESCENDANTS} INSERT INTO card_step_events (card_seq, step_id, ev, value, reason, by_id, at)
+      ...(!selection.flowOnly ? [[`${DESCENDANTS} INSERT INTO card_step_events (card_seq, step_id, ev, value, reason, by_id, at)
         SELECT seq, '__flow__', 'manualStatus', ?, ?, ?, ? FROM cards
         WHERE ${guard}${chosen} AND EXISTS (SELECT 1 FROM card_flows WHERE card_seq = cards.seq AND flow_id <> '')`,
-        [...tree, JSON.stringify({ status: '已完成', parent: pub(row) }), trigger, me.id, at, ...picked]],
+        [...tree, JSON.stringify({ status: '已完成', parent: pub(row) }), trigger, me.id, at, ...picked]]] : []),
       [`${DESCENDANTS} UPDATE cards SET status = '已完成', status_id = NULL, done_by = ?, done_at = ?, verified_by = ?, verified_at = ?,
         updated_at = ?, version = version + 1 WHERE ${guard}${chosen}`, [...tree, me.id, at, me.id, at, at, ...picked]],
       ...dropped,
     ]);
-    if (!changes[5]) return [];
+    if (selection.flowOnly) {
+      const pending = await db.all(`${DESCENDANTS} SELECT c.seq, c.project, c.proj_no FROM cards c
+        WHERE c.seq IN (SELECT seq FROM family) AND c.status NOT IN ${CLOSED} ORDER BY c.seq`, ...tree);
+      const keys = pending.map(pub);
+      for (let i = 0; i < keys.length; i += 20) {
+        await db.run(`${LOG} VALUES (?,?,?,?,?)`, row.seq, at, 'system', '系統', '流程自動結案時保留未結案子卡：' + keys.slice(i, i + 20).join('、'));
+      }
+    }
+    if (!changes[selection.flowOnly ? 4 : 5]) return [];
     return db.all(`SELECT c.* FROM cards c WHERE c.done_at = ? AND c.done_by = ? AND c.status = '已完成'
       AND EXISTS (SELECT 1 FROM card_log l WHERE l.card_seq = c.seq AND l.at = c.done_at AND l.via = '母卡結案' AND l.text = ?)
       ORDER BY c.seq`, at, me.id, trigger);

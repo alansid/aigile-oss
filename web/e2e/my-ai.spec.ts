@@ -13,50 +13,63 @@ const AI = {
   handoff: 'x',
 };
 
-test('open window requires confirmation before another launch', async ({ page, server }) => {
-  test.skip(!react, 'React launcher UI');
-  const token = await server.createAdmin();
-  const ai = await server.post('/api/my-ais', { ...AI, name: '小幫手' }, token);
-  const id = ai.participantId;
-  await page.route('**/api/launcher', route =>
-    route.fulfill({
-      json: {
-        ais: {
-          [id]: {
-            registered: true,
-            launcherOnline: true,
-            launcherName: 'PC',
-            running: true,
-            runningSince: new Date(Date.now() - 3600000).toISOString(),
-            window: { online: true, canStop: false, jobIds: ['ljob_old'] },
+for (const ignored of [false, true]) {
+  test(
+    ignored
+      ? 'ignored force stop still launches directly'
+      : 'open window launches again without confirmation',
+    async ({ page, server }) => {
+      test.skip(!react, 'React launcher UI');
+      const token = await server.createAdmin();
+      const ai = await server.post('/api/my-ais', { ...AI, name: '小幫手' }, token);
+      const id = ai.participantId;
+      if (ignored) {
+        const response = await fetch(`${server.url}/api/my-ais`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        expect(response.ok).toBe(true);
+        const data = await response.json();
+        const item = data.items.find((entry: { participantId: string }) => entry.participantId === id);
+        item.forceStop = { state: 'ignored', beats: 3 };
+        await page.route('**/api/my-ais', route => route.fulfill({ json: data }));
+      }
+      await page.route('**/api/launcher', route =>
+        route.fulfill({
+          json: {
+            ais: {
+              [id]: {
+                registered: true,
+                launcherOnline: true,
+                launcherName: 'PC',
+                running: true,
+                runningSince: new Date(Date.now() - 3600000).toISOString(),
+                ...(ignored ? {} : { window: { online: true, canStop: false, jobIds: ['ljob_old'] } }),
+              },
+            },
+            launchers: [],
+            logs: [],
           },
-        },
-        launchers: [],
-        logs: [],
-      },
-    }),
+        }),
+      );
+      let sends = 0;
+      await page.route(`**/api/my-ais/${id}/launch`, route => {
+        sends++;
+        expect(route.request().postDataJSON()).toEqual({});
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.addInitScript(() => localStorage.setItem('aigile-lang', 'zh'));
+      await page.goto(server.url);
+      await passwordLogin(page, admin.username, admin.password);
+      await expect(page.getByTestId('app')).toBeVisible();
+      await page.goto(server.url + '/my-ai');
+      const row = page.getByTestId('ai-row');
+      const start = row.getByRole('button', { name: '自動啟動', exact: true });
+      if (ignored) await expect(row.getByRole('button', { name: '怎麼停？', exact: true })).toBeVisible();
+      await start.click();
+      await expect.poll(() => sends).toBe(1);
+    },
   );
-  let sends = 0;
-  await page.route(`**/api/my-ais/${id}/launch`, route => {
-    sends++;
-    expect(route.request().postDataJSON()).toEqual({ confirmDuplicate: true });
-    return route.fulfill({ json: { ok: true } });
-  });
-  await page.goto(server.url);
-  await passwordLogin(page, admin.username, admin.password);
-  await expect(page.getByTestId('app')).toBeVisible();
-  await page.goto(server.url + '/my-ai');
-  const row = page.getByTestId('ai-row');
-  const start = row.getByRole('button', { name: '啟動', exact: true });
-  await start.click();
-  await expect(page.getByText('這隻 AI 看起來還開著視窗，再啟動會多開一個，確定嗎？')).toBeVisible();
-  expect(sends).toBe(0);
-  await page.getByTestId('confirm-cancel').click();
-  expect(sends).toBe(0);
-  await start.click();
-  await page.getByTestId('confirm-ok').click();
-  await expect.poll(() => sends).toBe(1);
-});
+}
 
 async function open(page: Page, server: Server, names: string[], lang = 'zh') {
   const token = await server.createAdmin();
@@ -482,6 +495,7 @@ test('雲端出錯：管理員看到「到模型設定」並開到那個專案',
 test('直接打開這頁：上方列的按鈕馬上就在', async ({ page, server }) => {
   const token = (await server.post('/api/join', { name: '林志明', role: 'PO' })).token;
   await server.post('/api/my-ais', { ...AI, name: '小幫手' }, token);
+  await page.addInitScript(() => localStorage.setItem('aigile-lang', 'zh'));
   await page.goto(server.url + '/login');
   await page.evaluate(x => localStorage.setItem('aigile-switch-token', x), token);
   await page.goto(server.url + '/my-ai');

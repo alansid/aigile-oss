@@ -8,6 +8,7 @@ import { notReadyText } from './flow-guide.js';
 import { delegationPrincipals } from './flow-delegation.js';
 const PROTECT_LABEL = { commit: 'commit', pushMain: 'push', deploy: '部署', migrate: '正式庫遷移' };
 import { backTarget, choicesOf, countReportImages, deadOf, descendants, evalDecisionRules, hasV2, isDecision, isReportImage, isV2, pathState, routeTo, runsFor, resetsOf, sheetOf, DEFAULT_BACK, MAX_REPORT_DOCS, REMIND_MAX } from './flow-v2.js';
+import { dbAncestors } from './card-db.js';
 import { skillUse, skillUseWrites } from './flow-skills.js';
 
 const SHA40 = /^[0-9a-f]{40}$/;
@@ -518,10 +519,10 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const cond = (cur.conditions || []).find(x => x.id === body?.conditionId);
     if (!cond || cond.type !== 'judge') throw invalid('conditionId 要是這一步的檢查項目（type: judge）');
     const reason = text(body.reason, 500);
-    const v = judgeVote(cond, me, body.result, reason, new Set(cond.doers));
+    const v = judgeVote(cond, me, body.result, reason, new Set(cond.doers), body.managerOverride === true);
     if (v.error) throw new ApiError(...v.error);
     const reset = resetsOf(loaded.v2.events).seq.get(step.id) || 0;
-    const sameTurn = v.stage === 'ai' || (v.stage === 'human' && cond.turn === 'lead') ? ['ai', 'human'] : [v.stage];
+    const sameTurn = v.stage === 'ai' || (v.stage === 'human' && (cond.turn === 'lead' || (v.managerOverride && !cond.ai))) ? ['ai', 'human'] : [v.stage];
     const [, saved] = await db.batch([
       ['UPDATE card_flows SET revision = revision WHERE card_seq = ?', [c.seq]],
       [`INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?
@@ -532,7 +533,8 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     ]);
     if (!saved) throw new ApiError(409, 'CONDITION_NOT_READY', '這一條已經有人先判過了');
     await closeJudgeCalls(c, step.id, cond, reset);
-    await log(c, me, `流程「${step.name}」檢查項目（${cond.id}）${{ ai: 'AI 判', human: '人勾', self: '自己確認' }[v.stage]}：${body.result === 'pass' ? '符合' : '不符合'}${v.overrode ? '（推翻 AI）' : ''}${reason ? '：' + reason : ''}`);
+    const decision = v.managerOverride ? (body.result === 'pass' ? '負責人放行' : '負責人退回') : ({ ai: 'AI 判', human: '人勾', self: '自己確認' }[v.stage]);
+    await log(c, me, `流程「${step.name}」檢查項目（${cond.id}）${decision}：${body.result === 'pass' ? '符合' : '不符合'}${v.overrode ? '（推翻 AI）' : ''}${reason ? '：' + reason : ''}`);
     if (v.final === 'fail') await rejectAndBack(ctx, me, c, loaded, step, cond, reason || cond.ai?.reason || '檢查項目不符合');
     return after(c, ctx, me);
   });
@@ -1034,7 +1036,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     return w;
   });
 
-  // 卡片大小：沒設＝大改、沒動資料庫。往大改、勾上有動資料庫誰都可以；往小改、取消有動資料庫只有專案負責人（要寫原因）
+  // 卡片大小：沒設＝大改、資料庫不確定（照有動走，誰都可以標沒動）。往大改、勾上有動資料庫誰都可以；往小改、取消有動資料庫只有專案負責人（要寫原因）
   route('PUT', '/api/cards/:id/size', async ({ ctx, me, params, req }) => {
     const body = await readJson(req);
     const c = await cardOf(params.id, me);
@@ -1048,10 +1050,13 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (down && (me.kind !== 'human' || roIn(me, c.project) || !await isManager(ctx, me, c.project))) throw new ApiError(403, 'MANAGER_ONLY', '改成小改、取消「有動資料庫」只有專案負責人能改');
     if (down && !reason) throw invalid('改成小改、取消「有動資料庫」要寫原因（reason）');
     const at = nowIso();
+    const up = body.touchesDb && !cur.touches_db ? await dbAncestors(db, c, cardKey(c), me.id, at) : { seqs: [], stmts: [] };
     await db.batch([
       ['INSERT INTO card_sizes (card_seq, size, touches_db, reason, by_id, at) VALUES (?,?,?,?,?,?)', [c.seq, body.size, body.touchesDb ? 1 : 0, reason || null, me.id, at]],
       logStmt(c, me, `卡片大小：${body.size === 'major' ? '大改' : '小改'}、${body.touchesDb ? '有動資料庫' : '沒動資料庫'}${reason ? '：' + reason : ''}`),
+      ...up.stmts,
     ]);
+    for (const seq of up.seqs) await approvals.syncFlow(seq, ctx);
     return after(c, ctx, me);
   });
 

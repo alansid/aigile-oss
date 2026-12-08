@@ -101,15 +101,49 @@ export function AiRow({ ai, now, query, tab, focus, tools, off, projects, onOpen
           {row.btn && (
             <button
               type="button"
-              className={row.btn[0] === 'force-stop' ? 'btn small danger-outline' : 'btn small'}
+              className={
+                row.btn[0] === 'local-launch'
+                  ? 'btn small primary'
+                  : row.btn[0] === 'force-stop'
+                    ? 'btn small danger-outline'
+                    : 'btn small'
+              }
               data-testid="ai-action"
               data-act={row.btn[0]}
               data-way={row.btn[0] === 'conn' ? (canRun ? 'run' : 'line') : undefined}
               data-tab={row.btn[0] === 'tab' ? 'cloud' : undefined}
               data-id={ai.participantId}
+              disabled={row.btn[0] === 'local-launch' && row.btnDisabled}
               onClick={() => act(row.btn![0])}
             >
               {row.btn[1]}
+            </button>
+          )}
+          {row.secondaryBtn && (
+            <button
+              type="button"
+              className={row.secondaryBtn[0] === 'local-launch' ? 'btn small primary' : 'btn small'}
+              data-testid="ai-action-secondary"
+              data-act={row.secondaryBtn[0]}
+              data-way={row.secondaryBtn[0] === 'conn-line' ? 'line' : undefined}
+              data-id={ai.participantId}
+              disabled={row.secondaryBtn[0] === 'local-launch' && row.btnDisabled}
+              onClick={() => act(row.secondaryBtn![0])}
+            >
+              {row.secondaryBtn[1]}
+            </button>
+          )}
+          {row.extraBtn && (
+            <button
+              type="button"
+              className="btn small"
+              data-testid="ai-action-manual"
+              data-act={row.extraBtn[0]}
+              data-way={row.extraBtn[0] === 'conn-line' ? 'line' : undefined}
+              data-id={ai.participantId}
+              onClick={() => act(row.extraBtn![0])}
+            >
+              {row.extraBtn[1]}
             </button>
           )}
           <AiMenu ai={ai} row={row} now={now} canRun={canRun} onAct={act} />

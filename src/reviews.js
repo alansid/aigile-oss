@@ -5,6 +5,7 @@
 export const REVIEW_DEFAULTS = { cards: 'off', who: 'any', roles: [], members: [], need: 1, needHuman: false, differ: 'any', notOwner: false, humanPass: 'separate', localFallback:false, diffUpload: true }; // 開源版預設可以上傳 diff（架在自己的伺服器，diff 不會離開公司；leader 可以關）
 export const DIFF_DECLARATION = '這是本專案自己的程式差異，不含密鑰與客戶個資';
 import { fetchReviewChanges, testGitHubRepo, localSnapshot } from './review-manifest.js';
+import { markDbFromFiles } from './card-db.js';
 const DIFF_MAX = 2 * 1048576;
 const CARDS = ['off', 'code', 'all'], WHO = ['any', 'ai', 'human', 'roles', 'members'], PASS = ['separate', 'combined'], DIFFER = ['any', 'model', 'vendor'];
 // 舊設定 diffTool（要／不要不同家）：true → 不同家、false → 不限
@@ -409,12 +410,13 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
       return {...repo,files:files.length,added:files.reduce((n,f)=>n+f.added,0),removed:files.reduce((n,f)=>n+f.removed,0)};
     }), files:subset.length, added:subset.reduce((n,f)=>n+f.added,0), removed:subset.reduce((n,f)=>n+f.removed,0) };
     stmts.push(["UPDATE card_reviews SET comment = ? WHERE card_seq = ? AND message_id = ? AND ev = 'request'", ['\u001e' + JSON.stringify(saved), c.seq, round.id]]);
-    try { await db.batch(stmts); }
+    const mark = await markDbFromFiles(db, c, cardKey(c) || `C-${c.seq + 100}`, subset, me.id, nowIso());
+    try { await db.batch([...stmts, ...mark.stmts]); }
     catch (error) {
       if (/constraint.*review_change_sets|review_change_sets.*constraint/i.test(String(error))) throw new ApiError(409,'ROUND_CHANGED','這一輪目前不能補傳');
       throw error;
     }
-    await syncFlow(c.seq, {});
+    for (const seq of [c.seq, ...mark.seqs]) await syncFlow(seq, {});
     return { source:'local', version:round.req.version };
   });
 
@@ -442,8 +444,9 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     const stmts = [];
     appendSnapshot(stmts, c, roundId, version, snapshot, at);
     stmts.push(['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, REVIEW_LOG, `${me.name} 上傳比較 ${short(version)}（${files.length} 檔 +${added}／−${removed}，只上傳、沒有送審）${note ? '：' + note : ''}`.slice(0, 1000)]]);
-    await db.batch(stmts);
-    await syncFlow(c.seq, ctx); // 上一步的比較補上了，後面可能不再缺件
+    const mark = await markDbFromFiles(db, c, key, files, me.id, at);
+    await db.batch([...stmts, ...mark.stmts]);
+    for (const seq of [c.seq, ...mark.seqs]) await syncFlow(seq, ctx); // 上一步的比較補上了，後面可能不再缺件
     return { __status: 201, cardId: key, version, roundId, mode, files: files.length, added, removed, ...(snapshot.manifest.byteLimit ? { warnings: ['差異超過 2 MB，部分檔案只附檔名與行數'] } : {}) };
   });
 
@@ -584,8 +587,9 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
     }
     stmts.push(['INSERT INTO card_log (card_seq, at, by_id, via, text) VALUES (?,?,?,?,?)', [c.seq, at, me.id, REVIEW_LOG, `${me.name} ${round.req ? '重新送審' : '送審'} ${short(version)}，審查者 ${names.join('、')}：${note}`.slice(0, 1000)]]);
     stmts.push(['INSERT OR IGNORE INTO card_msgs (card_seq, message_id) VALUES (?,?)', [c.seq, mid]]);
-    await db.batch(stmts);
-    await syncFlow(c.seq, ctx);
+    const mark = await markDbFromFiles(db, c, key, fetched?.manifest.files || [], me.id, at);
+    await db.batch([...stmts, ...mark.stmts]);
+    for (const seq of [c.seq, ...mark.seqs]) await syncFlow(seq, ctx);
     return { cardId: key, version, reviewers: reviewers.map(id => person(people, id, maps)), messageId: mid, sequence: msg.message.sequence, ...(fetchIssue ? { warnings: [fetchIssue] } : {}), ...(fallback ? { fallback } : {}), ...(fetched ? { changeSource:'從主機取得' } : {}) };
   });
 
