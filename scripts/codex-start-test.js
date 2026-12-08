@@ -139,21 +139,34 @@ try {
     const replied = () => calls().some(c => c.args.includes('sandbox_mode=workspace-write'));
     for (let i = 0; i < 100 && !replied(); i++) await new Promise(ok => setTimeout(ok, 100));
     assert.ok(replied(), '前景啟動後保留點名');
-    // Window still open but the watcher died: re-pasting the line restarts the watcher and exits cleanly, no second window
+    // Window still open but the watcher died: re-pasting the line restarts the watcher and opens another window that takes the lock
     const deadPid = readPid();
     if (alive(deadPid)) process.kill(deadPid);
     for (let i = 0; i < 50 && alive(deadPid); i++) await new Promise(ok => setTimeout(ok, 100));
     const fgLaunches = () => calls().filter(c => c.args[0] !== 'mcp' && c.args[0] !== 'exec').length;
     const launchesBefore = fgLaunches();
-    const again = await runNode(['-e', code], wd, { FAKE_LOCK_FILE: LOCK });
-    assert.equal(again.code, 0, again.out);
-    assert.match(again.out, /Codex 視窗已開著（程序 \d+），不重複開/);
-    assert.match(again.out, /✓ watcher 已在背景啟動/);
-    const revived = readPid();
-    testPids.add(revived);
-    assert.ok(revived !== deadPid && alive(revived), 're-paste restarts the dead watcher while the window stays open');
-    assert.equal(fgLaunches(), launchesBefore, 'no second foreground Codex');
-    assert.ok(fs.existsSync(LOCK), 'the open window keeps its lock');
+    const lockOwner = () => { try { return Number(fs.readFileSync(LOCK, 'utf8').trim()) || 0; } catch { return 0; } };
+    const firstOwner = lockOwner();
+    const release2 = path.join(wd, 'release-foreground-2');
+    const again = runNode(['-e', code], wd, { FAKE_LOCK_FILE: LOCK, FAKE_FG_RELEASE: release2 });
+    let secondOwner = 0;
+    try {
+      for (let i = 0; i < 100 && fgLaunches() === launchesBefore; i++) await new Promise(ok => setTimeout(ok, 100));
+      assert.equal(fgLaunches(), launchesBefore + 1, 'a second foreground Codex opens');
+      secondOwner = lockOwner();
+      assert.ok(secondOwner > 0 && secondOwner !== firstOwner, 'the new window takes the lock');
+      const revived = readPid();
+      testPids.add(revived);
+      assert.ok(revived !== deadPid && alive(revived), 're-paste restarts the dead watcher');
+      fs.writeFileSync(release, '');
+      await reconnect;
+      assert.equal(lockOwner(), secondOwner, 'closing the old window keeps the new lock');
+    } finally {
+      fs.writeFileSync(release2, '');
+    }
+    const second = await again;
+    assert.equal(second.code, 0, second.out);
+    assert.match(second.out, /已有 Codex 視窗開著（程序 \d+），照樣開新的/);
   } finally {
     fs.writeFileSync(release, '');
     r = await reconnect;

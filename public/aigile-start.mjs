@@ -182,7 +182,8 @@ try {
   const unlock = () => {
     try { if (fs.readFileSync(lock, 'utf8').trim() === String(process.pid)) { fs.rmSync(lock, { force: true }); fs.rmSync(fgStateFile, { force: true }); } } catch {}
   };
-  // 同代號的前景視窗已開著：不開第二個，但仍確認 watcher 在跑（重貼一行啟動是 watcher 停掉時的標準修法）
+  // 同代號的前景視窗已開著：Codex 照樣開新的，鎖交給新視窗（舊視窗的 unlock 只刪自己 pid 的鎖）；
+  // Antigravity CLI 不開第二個，但仍確認 watcher 在跑（重貼一行啟動是 watcher 停掉時的標準修法）
   let alreadyOpen = 0;
   const toolTitle = TOOL === 'antigravity' ? 'Antigravity CLI' : 'Codex';
   if ((TOOL === 'codex' || TOOL === 'antigravity') && !NO_LAUNCH) {
@@ -197,7 +198,14 @@ try {
         const before = fs.statSync(lock);
         const contents = fs.readFileSync(lock, 'utf8').trim();
         const prior = Number(contents);
-        if (alive(prior)) { alreadyOpen = prior; break; }
+        if (alive(prior)) {
+          if (TOOL !== 'codex') { alreadyOpen = prior; break; }
+          const stage = lock + '.' + process.pid;
+          fs.writeFileSync(stage, String(process.pid));
+          fs.renameSync(stage, lock);
+          out(`✓ 已有 Codex 視窗開著（程序 ${prior}），照樣開新的；之後的工作交給新視窗`);
+          break;
+        }
         // 舊啟動器可能在建檔後、寫入 PID 前中斷。給正在啟動的程序時間寫完，再回收同一份舊鎖。
         const age = Date.now() - before.mtimeMs;
         if (!contents && age >= 0 && age < 1000) {
