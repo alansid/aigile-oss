@@ -78,6 +78,13 @@ async function openMyAi(page: Page, server: Server) {
   await page.goto(server.url + '/my-ai');
 }
 
+/** 按下「換上新 Token 並啟動」，等伺服器建好工作：畫面先顯示送出中，這時啟動器可能還領不到 */
+async function clickLaunch(page: Page) {
+  const created = page.waitForResponse(r => r.url().endsWith('/launch') && r.request().method() === 'POST');
+  await page.getByTestId('token-launch').click();
+  return created;
+}
+
 async function reissue(page: Page, name: string) {
   const row = page.getByTestId('ai-row').filter({ hasText: name });
   await row.getByTestId('ai-more').click();
@@ -114,12 +121,13 @@ test('有啟動器在線：按一下換上新 Token 並啟動；Token 只給那�
   await expect(auto).toHaveAttribute('data-way', 'ready');
   await shot(page, 'c1-ready');
 
-  await page.getByTestId('token-launch').click();
+  const created = clickLaunch(page);
   await expect(auto).toHaveAttribute('data-way', 'sending');
   await expect(page.getByTestId('token-short')).toBeDisabled();
   await page.keyboard.press('Escape'); // 送出中關不掉
   await expect(auto).toBeVisible();
   await shot(page, 'c4-sending');
+  await created;
 
   const [job] = (await device.poll()).jobs;
   await device.open(job.id);
@@ -188,8 +196,9 @@ test('沒啟動器照舊給接入文字；舊版、離線、舊視窗開著、�
   await expect(auto).toHaveAttribute('data-way', 'ready', { timeout: 10000 });
 
   // 本人在電腦上拒絕
-  await page.getByTestId('token-launch').click();
+  const created = clickLaunch(page);
   await expect(auto).toHaveAttribute('data-way', 'sending');
+  await created;
   const [job] = (await device.poll()).jobs;
   await device.send(`/api/launcher/jobs/${job.id}/ack`, { status: 'refused', detail: 'consent_denied' });
   await expect(page.getByTestId('token-failed')).toContainText('拒絕', { timeout: 10000 });

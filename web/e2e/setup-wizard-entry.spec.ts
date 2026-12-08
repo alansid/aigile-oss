@@ -67,7 +67,7 @@ test('initial setup saves admission, copies AI onboarding and stays closed after
   await expect(wizard).toBeVisible();
   await wizard.locator('#sw-group').fill('設定測試群組');
   await wizard.locator('[data-sw=group]').click();
-  expect((await call(server, '', '/api/group')).name).toBe('設定測試群組');
+  await expect.poll(async () => (await call(server, '', '/api/group')).name).toBe('設定測試群組');
   const slug = wizard.locator('#sw-pj-slug');
   await slug.fill('Setup URL');
   await wizard.locator('[data-sw=project]').click();

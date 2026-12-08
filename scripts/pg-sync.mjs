@@ -1,5 +1,5 @@
 // 測試用：在子程序跑一句 SQL（Postgres），讓 browser-kit 的 get／sql 在 Postgres 模式也能同步呼叫。
-// 只給 scripts/browser-kit.js 用：stdin 收 JSON { dir, op: 'get'|'run', sql, args }，stdout 印結果的 JSON。
+// 只給 scripts/browser-kit.js 用：stdin 收 JSON { dir, op: 'get'|'all'|'run', sql, args }，stdout 印結果的 JSON。
 // 連線只用 AIGILE_TEST_PG_URL（assertTestPgUrl 檢查只准本機），schema 由 startServer 先建好，這裡只連單一 Client 免每次重跑 migratePg 與開 Pool。
 import pg from 'pg';
 import { assertTestPgUrl, testSchemaFor } from '../src/db-pg.js';
@@ -34,9 +34,9 @@ try {
   });
   const r = await c.query(t.text, values);
   let out;
-  if (op === 'get') {
-    out = r.rows[0] ?? null;
-    if (out && 'rowid' in out) delete out.rowid;
+  if (op === 'get' || op === 'all') {
+    for (const row of r.rows) delete row.rowid;
+    out = op === 'all' ? r.rows : r.rows[0] ?? null;
   } else {
     out = { changes: r.rowCount ?? 0 };
   }
