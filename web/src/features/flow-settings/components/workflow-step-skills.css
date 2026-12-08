@@ -1,0 +1,36 @@
+.workflow-form .fe-skills .fe-skill-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+}
+.fe-skill-row > b,
+.fe-skill-row > .ui-sel {
+  grid-column: 1 / -1;
+}
+.fe-skill-row > button {
+  grid-column: 3;
+}
+.workflow-form .fe-skills .fe-skill-option {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  padding: 6px 0;
+}
+.workflow-form .fe-skills .fe-skill-option input[type='checkbox'] {
+  flex: none;
+  width: auto;
+  margin-top: 4px;
+}
+.fe-skill-option small {
+  display: block;
+}
+.fe-skill-row b,
+.fe-skill-option span {
+  overflow-wrap: anywhere;
+}
+.fe-skill-warning,
+.fe-skill-update {
+  font-size: 0.85em;
+  color: var(--muted);
+}

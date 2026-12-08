@@ -52,30 +52,37 @@ async function checkSite(env, expectedRepo, testForm) {
         continue;
       }
       assert.equal(await js("document.querySelector('.help-feedback a').href"), `https://github.com/${expectedRepo}/discussions`);
-      const button = `[data-issue-feedback="${type}"]`;
-      assert.equal(await js(`document.querySelector('${button}').textContent`), lang === 'zh' ? '回報問題' : 'Request a feature');
-      await js(`window.open = (...args) => { window.testIssue = args; }; document.querySelector('${button}').click()`);
+      const buttonText = lang === 'zh' ? '回報問題' : 'Request a feature';
+      const button = `[...document.querySelectorAll('.help-feedback button')].find(button => button.textContent.trim() === ${JSON.stringify(buttonText)})`;
+      await until(() => js(`!!(${button})`), 10000, buttonText);
+      await js(`window.open = (...args) => { window.testIssue = args; }; (${button}).click()`);
       await until(() => js("!!document.querySelector('.issue-feedback')"), 10000, 'feedback form');
       assert.match(await js("document.querySelector('.issue-feedback-warning').textContent"), lang === 'zh' ? /可能公開/ : /may be public/);
-      assert.match(await js("document.querySelector('#issue-feedback-submit-hint').textContent"), lang === 'zh' ? /需要 GitHub 帳號/ : /requires a GitHub account/);
-      assert.match(await js("document.querySelector('#issue-feedback-submit').textContent"), /↗$/);
+      assert.match(await js("document.querySelector('.issue-feedback-actions p').textContent"), lang === 'zh' ? /需要 GitHub 帳號/ : /requires a GitHub account/);
+      assert.match(await js("document.querySelector('.issue-feedback button[type=submit]').textContent.trim()"), /↗$/);
       await js("Promise.all(document.querySelector('.issue-feedback').closest('.modal').getAnimations().map(animation => animation.finished)).then(() => true)");
-      assert.ok(await js("document.querySelector('#issue-feedback-submit').getBoundingClientRect().bottom <= innerHeight"), `${width}px action visible with the initial draft`);
+      assert.ok(await js("document.querySelector('.issue-feedback button[type=submit]').getBoundingClientRect().bottom <= innerHeight"), `${width}px action visible with the initial draft`);
       assert.equal(await js("document.querySelector('.issue-feedback').scrollWidth <= document.querySelector('.issue-feedback').clientWidth && document.querySelector('.modal').getBoundingClientRect().width <= innerWidth"), true, `${width}px without overflow`);
       assert.ok(await js("document.querySelector('.issue-env-toggle input').getBoundingClientRect().width < 24"), `${width}px checkbox uses its natural width`);
       assert.match(await js("document.querySelector('.issue-env-preview').textContent"), new RegExp(`${width} px`));
       await js(`(() => {
         const form = document.querySelector('.issue-feedback');
-        form.elements.title.value = 'Example & test';
-        for (const field of form.querySelectorAll('textarea')) field.value = 'Short text';
-        ${type === 'feature' ? "form.elements.includeEnv.click(); form.elements.idea.value = '繁體😀'.repeat(1500);" : ''}
+        const setValue = (field, value) => {
+          Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, value);
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        setValue(form.querySelector('input[required]'), 'Example & test');
+        const [first, second] = form.querySelectorAll('textarea');
+        setValue(first, 'Short text');
+        setValue(second, ${type === 'feature' ? "'繁體😀'.repeat(1500)" : "'Short text'"});
+        ${type === 'feature' ? "form.querySelector('input[type=checkbox]').click();" : ''}
         form.requestSubmit();
       })()`);
       if (type === 'feature') {
-        assert.equal(await js("document.querySelector('.issue-env-preview').hidden && !document.querySelector('.issue-feedback-notice').hidden && !window.testIssue"), true);
+        await until(() => js("!document.querySelector('.issue-env-preview') && !!document.querySelector('.issue-feedback-notice') && !window.testIssue"), 10000, 'truncation notice');
         await js("document.querySelector('.issue-feedback').requestSubmit()");
       }
-      const [href, target, features] = await js('window.testIssue');
+      const [href, target, features] = await until(() => js('window.testIssue'), 10000, 'GitHub draft opened');
       assert.equal(target, '_blank');
       assert.equal(features, 'noopener,noreferrer');
       const url = new URL(href);

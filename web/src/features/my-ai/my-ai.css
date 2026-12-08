@@ -5,4 +5,6 @@
 .myai-page [data-radix-popper-content-wrapper] > .ma-menu,
 [data-radix-popper-content-wrapper] > .ma-menu {
   position: static;
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
 }

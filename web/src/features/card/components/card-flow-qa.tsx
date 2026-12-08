@@ -25,7 +25,7 @@ export function CardFlowQa({ cardId, action }: { cardId: string; action: FlowAct
   async function send(what: 'confirm' | 'fix', body: Record<string, unknown>) {
     await api(`${url}/${what}`, { method: 'POST', body });
     toast(L('送出了，謝謝', 'Sent, thanks'));
-    await Promise.all([
+    void Promise.all([
       client.invalidateQueries({ queryKey: keys.cardDetail(cardId) }),
       client.invalidateQueries({ queryKey: [...keys.team(), 'flow-todo'] }),
     ]);

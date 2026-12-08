@@ -148,7 +148,7 @@ export function LeadSection({ joins, skills, meId, todo, writes, actions }: Prop
                 body: { reason },
               });
               toast(t(`已拒絕 ${rejecting.name}，原因會通知他`));
-              await writes.refresh();
+              void writes.refresh();
             },
           }}
         />

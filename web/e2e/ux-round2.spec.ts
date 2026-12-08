@@ -27,7 +27,7 @@ for (const language of ['zh', 'en'] as const) {
     await expect(page.locator('.pr-proj .pr-head b').filter({ hasText: project })).toBeVisible();
 
     await page.goto(server.url + '/p/main/settings/membership');
-    const member = page.locator('.settings-detail').filter({ hasText: 'UxFixture' });
+    const member = page.locator('.sm-row, .settings-detail').filter({ hasText: 'UxFixture' });
     await expect(member).toContainText(en ? 'User experience' : '使用體驗');
     await page.goto(server.url + '/p/main/settings/templates');
     const names = page.locator('.ctpl-row-main b');

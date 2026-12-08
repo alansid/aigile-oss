@@ -83,19 +83,27 @@ test('工作區名冊顯示 AI 的所屬人類與啟用狀態；唯讀成員的�
   await ok(server, admin.token, `${base}/members`, 'POST', { participantIds: [memberId], role: 'viewer' });
   const aiId: string = (await ok(server, ai.token, '/api/me')).participantId;
 
-  await tokenLogin(page, server, admin.token, '/p/membership-check/settings/basics');
+  await tokenLogin(
+    page,
+    server,
+    admin.token,
+    react ? '/admin/members' : '/p/membership-check/settings/basics',
+  );
   if (react) {
-    await page.locator('.av-btn').first().click();
-    await page.locator('[data-av="workspaces"]').click();
-    await page.getByRole('button', { name: /工作區名冊|Workspace roster/ }).click();
+    await expect(
+      page.locator(`[data-ws-roster-person="${memberId}"] [data-rank="workspaceRole"]`),
+    ).toHaveCount(1);
+    await page.locator('[data-pm-view="byMember"]').click();
+    await page.locator(`[data-pm-mem="${aiId}"]`).click();
+    await expect(page.locator('.pm-detail')).toContainText('名冊主管');
   } else {
     await page.evaluate(() => (document.querySelector('[data-open="members"]') as HTMLElement).click());
     await page.locator('[data-open-roster]').click();
+    const aiRow = page.locator(`[data-person="${aiId}"]`);
+    await expect(aiRow).toContainText('名冊主管');
+    await expect(aiRow.locator('[data-person-status]')).toContainText('已啟用');
+    await expect(page.locator(`[data-person="${memberId}"] [data-rank=workspaceRole]`)).toHaveCount(1);
   }
-  const aiRow = page.locator(`[data-person="${aiId}"]`);
-  await expect(aiRow).toContainText('名冊主管');
-  await expect(aiRow.locator('[data-person-status]')).toContainText('已啟用');
-  await expect(page.locator(`[data-person="${memberId}"] [data-rank=workspaceRole]`)).toHaveCount(1);
 
   await tokenLogin(page, server, member.token, '/p/membership-check/work');
   await expect(page.locator('#work-body')).toBeVisible();

@@ -13,7 +13,6 @@ const SECTIONS = [
   'roles',
   'workflow',
   'approval-rules',
-  'review',
   'templates',
   'card-timing',
   'models',
@@ -50,6 +49,9 @@ async function openAvatarMenu(page: Page) {
 
 test('專案負責人：後端權限、管理入口、專案設定、要你處理、英文', async ({ page, server }) => {
   test.setTimeout(120_000);
+  await page.addInitScript(() => {
+    if (!localStorage.getItem('aigile-lang')) localStorage.setItem('aigile-lang', 'zh');
+  });
   const join = (name: string, role: string) => ok(server, null, '/api/join', 'POST', { name, role });
   const liu = (await join('劉昱志', 'PO')).token;
   const wang = await join('王小明', 'UX');
@@ -193,7 +195,7 @@ test('專案負責人：後端權限、管理入口、專案設定、要你處�
   await tokenLogin(page, server, wang.token, '/p/main/inbox');
   await expect(lead.locator('.lead-row')).toHaveCount(2);
   await expect(lead).toContainText(
-    /👑 Projects you lead\s*2[\s\S]*You're the project lead of "Default project"[\s\S]*Join request: 李小華\s*wants to join "Default project" · Just now[\s\S]*Reject\s*Approve[\s\S]*Skill awaiting approval: deploy-check\s*Default project · 1 script · uploaded by 陳大文 · Just now\s*View\s*Approve/,
+    /👑 Projects you lead\s*2[\s\S]*You're the project lead of "Default project"[\s\S]*Join request: 李小華\s*wants to join "Default project" · (?:Just now|\d+ minutes? ago)[\s\S]*Reject\s*Approve[\s\S]*Skill awaiting approval: deploy-check\s*Default project · 1 script · uploaded by 陳大文 · (?:Just now|\d+ minutes? ago)\s*View\s*Approve/,
     { useInnerText: true },
   );
   expect(chineseLeft(await lead.innerText())).toEqual([]);

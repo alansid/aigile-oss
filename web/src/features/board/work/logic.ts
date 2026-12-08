@@ -171,6 +171,7 @@ export function boardColumns(configured: ColumnSetting[]): BoardColumn[] {
 
 export function columnOfCard(columns: BoardColumn[], card: Card) {
   const first = (category: string) => columns.find(c => c.category === category);
+  if (card.type === NOTE_TYPE) return first('待處理') ?? first('待整理');
   const category = card.status === '待整理' && first('待整理') ? '待整理' : cardColumn(card);
   return (
     columns.find(c => c.id != null && String(c.id) === String(card.statusId) && c.category === category) ||

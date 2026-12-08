@@ -104,14 +104,35 @@ try {
   // 退回改用共用附件格（📎／貼上、縮圖）；不用勾聲明
   assert.match(await js("document.querySelector('label[for=rj-input]').textContent.trim()"), /^Reason \(required/);
   assert.ok(await js("document.querySelector('.confirm-root [data-att-pick]').getBoundingClientRect().right <= innerWidth"), '手機 📎 留在畫面內');
-  const choose = (name, contents) => js("(() => { document.querySelector('.confirm-root [data-att-pick]').click(); const input = document.querySelector('#att-file'); const data = new DataTransfer(); data.items.add(new File([" +
-    JSON.stringify(contents) + "], " + JSON.stringify(name) + ")); input.files = data.files; input.dispatchEvent(new Event('change')); return true; })()");
+  const choose = (name, contents) => js(`(() => {
+    const originalClick = HTMLInputElement.prototype.click;
+    let selected = false;
+    HTMLInputElement.prototype.click = function () {
+      if (this.type !== 'file') return originalClick.call(this);
+      const data = new DataTransfer();
+      data.items.add(new File([${JSON.stringify(contents)}], ${JSON.stringify(name)}));
+      this.files = data.files;
+      this.dispatchEvent(new Event('change', { bubbles: true }));
+      selected = true;
+    };
+    try {
+      document.querySelector('.confirm-root [data-att-pick]').click();
+      return selected;
+    } finally {
+      HTMLInputElement.prototype.click = originalClick;
+    }
+  })()`).then(selected => assert.ok(selected, '附件按鈕開啟檔案選擇器'));
   await choose('broken.png', 'not a PNG');
-  await js("document.querySelector('#rj-input').value = '請參考附件'; true");
+  await js(`(() => {
+    const input = document.querySelector('#rj-input');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '請參考附件');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    return true;
+  })()`);
   assert.equal(await js("document.querySelector('[data-rj=\"1\"]').disabled"), false, '有附件不用勾聲明就能退回');
   assert.equal(await js("!!document.querySelector('.confirm-root [data-att-declare]')"), false);
   await js("document.querySelector('[data-rj=\"1\"]').click(); true");
-  await until(() => js("document.querySelector('#rj-err')?.textContent.includes('Could not return with attachment')"), 10000, '上傳失敗提示');
+  await until(() => js("document.querySelector('#rj-err')?.textContent.trim().startsWith('broken.png:')"), 10000, '上傳失敗提示包含檔名');
   assert.equal(await js("document.querySelector('#rj-input').value"), '請參考附件');
   await js("document.querySelector('.confirm-root .up-rm').click(); true");
   await choose('review.txt', 'Synthetic review attachment');

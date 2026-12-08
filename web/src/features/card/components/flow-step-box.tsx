@@ -1,8 +1,9 @@
 // 卡片流程單一步驟操作框：顯示輪到誰、版本 SHA（可複製）、看程式比較、檢查狀態與主次要操作鈕
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { L, t } from '../../../shared/i18n';
 import { copyText } from '../../../shared/ui/copy';
 import { Menu, MenuItem } from '../../../shared/ui/menu';
+import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 import {
   isShaDiffOnlyCheck,
@@ -138,6 +139,14 @@ export function FlowStepBox({
   const action = useCardAction();
   const [copiedSha, setCopiedSha] = useState(false);
   const [diffOpened, setDiffOpened] = useState(false);
+  const [judgeAsk, setJudgeAsk] = useState<{
+    condId: string;
+    result: 'pass' | 'fail';
+    title: string;
+    ok: string;
+    done: string;
+  } | null>(null);
+  const [judgeReason, setJudgeReason] = useState('');
 
   const meta = stepApprovalMeta(step);
   const turn = resolveStepTurn(step, meId, participants, meta);
@@ -394,33 +403,51 @@ export function FlowStepBox({
             <button
               type="button"
               className="btn small primary"
+              data-act="flow-judge-pass"
               disabled={action.isPending}
-              onClick={() =>
+              onClick={() => {
+                const needReason = cond.turn === 'lead' || (!!cond.ai && cond.ai.result !== 'pass');
+                if (needReason) {
+                  setJudgeReason('');
+                  setJudgeAsk({
+                    condId: cond.id,
+                    result: 'pass',
+                    title: `${L('通過', 'Pass')}：${step.name}`,
+                    ok: L('通過', 'Pass'),
+                    done: t('已判定通過'),
+                  });
+                  return;
+                }
                 void onRunStep(
                   step.stepId,
-                  'decide',
+                  'judge',
                   { conditionId: cond.id, result: 'pass' },
                   t('已判定通過'),
-                )
-              }
+                );
+              }}
             >
               {L('通過', 'Pass')}
             </button>
-            <button
-              type="button"
-              className="btn small"
-              disabled={action.isPending}
-              onClick={() =>
-                void onRunStep(
-                  step.stepId,
-                  'decide',
-                  { conditionId: cond.id, result: 'fail', reason: t('退回修改') },
-                  t('已退回'),
-                )
-              }
-            >
-              {L('退回', 'Send back')}
-            </button>
+            {cond.turn !== 'self' && (
+              <button
+                type="button"
+                className="btn small"
+                data-act="flow-judge-fail"
+                disabled={action.isPending}
+                onClick={() => {
+                  setJudgeReason('');
+                  setJudgeAsk({
+                    condId: cond.id,
+                    result: 'fail',
+                    title: `${L('退回', 'Send back')}：${step.name}`,
+                    ok: L('退回', 'Send back'),
+                    done: t('已退回'),
+                  });
+                }}
+              >
+                {L('退回', 'Send back')}
+              </button>
+            )}
           </div>
         )}
         <FlowCondActions card={card} step={step} cond={cond} meId={meId} />
@@ -725,6 +752,57 @@ export function FlowStepBox({
             </button>
           </div>
         )}
+      {judgeAsk && (
+        <Modal
+          title={judgeAsk.title}
+          size="narrow"
+          onClose={() => setJudgeAsk(null)}
+          foot={
+            <>
+              <button type="button" className="btn" onClick={() => setJudgeAsk(null)}>
+                {t('取消')}
+              </button>
+              <button
+                type="submit"
+                form="flow-judge-form"
+                className="btn primary"
+                disabled={action.isPending || !judgeReason.trim()}
+              >
+                {judgeAsk.ok}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="flow-judge-form"
+            className="stack"
+            onSubmit={async (e: FormEvent) => {
+              e.preventDefault();
+              const trimmed = judgeReason.trim();
+              if (!trimmed) return;
+              await onRunStep(
+                step.stepId,
+                'judge',
+                { conditionId: judgeAsk.condId, result: judgeAsk.result, reason: trimmed },
+                judgeAsk.done,
+              );
+              setJudgeAsk(null);
+              setJudgeReason('');
+            }}
+          >
+            <label>
+              {L('原因（會留在卡片紀錄）', 'Reason (kept in the card log)')}
+              <textarea
+                rows={3}
+                required
+                maxLength={500}
+                value={judgeReason}
+                onChange={e => setJudgeReason(e.target.value)}
+              />
+            </label>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

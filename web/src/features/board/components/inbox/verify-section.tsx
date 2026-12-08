@@ -19,11 +19,26 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
   const selection = useSelection(cards.map(c => c.cardId));
   const [rejecting, setRejecting] = useState<VerifyCard | null>(null);
   const [busy, setBusy] = useState('');
+  const [accepting, setAccepting] = useState<{ card: VerifyCard; index: number; fading: boolean } | null>(
+    null,
+  );
   const title = (c: Card) => cardTitle(c, todo.projects.all);
+  const visibleCards = [...cards];
+  if (accepting && !cards.some(c => c.cardId === accepting.card.cardId)) {
+    visibleCards.splice(accepting.index, 0, accepting.card);
+  }
 
-  async function accept(card: Card) {
+  async function accept(card: VerifyCard, index: number) {
     setBusy(card.cardId);
-    if (await writes.patchCard(card, { status: '已完成' })) toast(t(`${card.cardId} 驗收通過`));
+    setAccepting({ card, index, fading: false });
+    if (await writes.patchCard(card, { status: '已完成' })) {
+      toast(t(`${card.cardId} 驗收通過`));
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setAccepting({ card, index, fading: true });
+        await new Promise<void>(resolve => window.setTimeout(resolve, 250));
+      }
+    }
+    setAccepting(null);
     await writes.refresh();
     setBusy('');
   }
@@ -62,10 +77,10 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
             next.notifyError
         : L('已退回給 ' + owner, 'Sent back to ' + owner),
     );
-    await writes.refresh();
+    void writes.refresh();
   }
 
-  if (!cards.length) return null;
+  if (!visibleCards.length) return null;
   return (
     <Section
       className="wverify"
@@ -87,14 +102,18 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
           type="button"
           className="btn small primary batch-go"
           data-ver-batch=""
-          disabled={!selection.selected.length}
+          disabled={!!busy || !selection.selected.length}
           onClick={() => void acceptSelected()}
         >
           {t('驗收通過')} {selection.selected.length}
         </button>
       </BatchBar>
-      {cards.map(c => (
-        <div key={c.cardId} className="sugg-row ver-row" data-ver-row={c.cardId}>
+      {visibleCards.map((c, index) => (
+        <div
+          key={c.cardId}
+          className={`sugg-row ver-row${accepting?.card.cardId === c.cardId && accepting.fading ? ' fading' : ''}`}
+          data-ver-row={c.cardId}
+        >
           <RowCheck
             attr="data-ver-check"
             value={c.cardId}
@@ -144,8 +163,8 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
               type="button"
               className="btn small"
               data-ver-ok={c.cardId}
-              disabled={busy === c.cardId}
-              onClick={() => void accept(c)}
+              disabled={!!busy}
+              onClick={() => void accept(c, index)}
             >
               {t('驗收通過')}
             </button>
@@ -153,6 +172,7 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
               type="button"
               className="btn small"
               data-ver-no={c.cardId}
+              disabled={busy === c.cardId}
               onClick={() => setRejecting(c)}
             >
               {t('退回…')}

@@ -1,6 +1,8 @@
 // 工作頁：工作總覽與看板
 import type { Suggestion } from '../../../shared/cards';
 import { useLayoutEffect, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { NOTE_TYPE } from '../../../shared/cards';
 import type { Me } from '../../../shared/api/types';
 import { BoardFlowWarning } from '../components/work/board-flow-warning';
 import { BoardView } from '../components/work/board-view';
@@ -9,7 +11,8 @@ import { AppliedChips } from '../components/work/filter-controls';
 import { FilterDrawer } from '../components/work/filter-drawer';
 import { WorkHead } from '../components/work/work-head';
 import { useWorkData, WorkContext } from '../work/context';
-import { enterProject } from '../work/store';
+import { EMPTY_FILTERS } from '../work/logic';
+import { enterProject, setWorkState } from '../work/store';
 
 interface Props {
   me: Me;
@@ -33,9 +36,23 @@ function useBoardLayout(on: boolean) {
 
 export function WorkPage({ me, project, openCard, newCard, goMessages, editSuggestion }: Props) {
   const work = useWorkData(me, project);
+  const [params, setParams] = useSearchParams();
+  const showNotes = params.get('notes') === '1';
   const board = work.state.view === 'B';
   const ref = useBoardLayout(board);
   useLayoutEffect(() => enterProject(project), [project]);
+  useLayoutEffect(() => {
+    if (!showNotes || me.memberType !== 'human') return;
+    setWorkState({ ...EMPTY_FILTERS, view: 'A', filter: NOTE_TYPE });
+    setParams(
+      previous => {
+        const next = new URLSearchParams(previous);
+        next.delete('notes');
+        return next;
+      },
+      { replace: true },
+    );
+  }, [showNotes, me.memberType, setParams]);
   const projectInfo = work.projects.find(item => item.id === project);
   const body = board ? (
     <BoardView key={project} onOpen={openCard} />

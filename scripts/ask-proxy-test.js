@@ -39,6 +39,12 @@ try {
   const box = id => J(`(() => { const b = document.querySelector('#msg-${id} .auth-box');
     return { opts: b?.querySelectorAll('.q-opt').length || 0, confirm: b?.querySelector('.auth-confirm')?.textContent.replace(/\\s+/g, ' ').trim() || '', answered: b?.querySelector('.answered')?.textContent.replace(/\\s+/g, ' ') || '', picks: b?.querySelectorAll('.ans-pick').length || 0 }; })()`);
   const click = sel => js(`document.querySelector(${JSON.stringify(sel)}).click(); true`);
+  const proxyAction = (id, label) => `[...document.querySelectorAll('#msg-${id} .auth-confirm button, #msg-${id} .inl-actions button')].find(button => button.textContent.trim() === ${JSON.stringify(label)})`;
+  const clickAction = async (id, label) => {
+    const button = proxyAction(id, label);
+    await until(() => js(`!!(${button})`), 5000, label);
+    await js(`(${button}).click(); true`);
+  };
 
   // Percy（不是被問的人）
   await login(percy.token, '/p/' + encodeURIComponent('預設專案') + '/messages');
@@ -50,14 +56,14 @@ try {
   assert.match((await box(a1.messageId)).confirm, /這題是問 王大明 的，確定要代答嗎？[\s\S]*代答（Percy）[\s\S]*確定代答[\s\S]*取消/, 'B：確認文字：' + (await box(a1.messageId)).confirm);
   await shot('335-confirm', `#msg-${a1.messageId} .auth-box`);
   assert.equal((await replies(a1.messageId)).length, 0, 'B：確認前沒送出');
-  await click(`#msg-${a1.messageId} [data-q-proxy-cancel]`);
+  await clickAction(a1.messageId, '取消');
   await until(async () => !(await box(a1.messageId)).confirm, 5000, '取消收起確認');
   await sleep(300);
   assert.equal((await replies(a1.messageId)).length, 0, 'B：取消不送出');
   // 再按一次、確定代答
   await click(`#msg-${a1.messageId} [data-q-send]`);
   await until(async () => (await box(a1.messageId)).confirm, 5000, '再跳確認');
-  await click(`#msg-${a1.messageId} [data-q-proxy-ok]`);
+  await clickAction(a1.messageId, '確定代答');
   await until(async () => (await box(a1.messageId)).answered, 8000, '代答送出後收起');
   const r1 = await replies(a1.messageId);
   assert.equal(r1.length, 1, 'C：送出一則');
@@ -68,10 +74,11 @@ try {
   const nt = (await kit.call(ux.token, '/api/notifications?status=pending&limit=50')).body.items.find(x => x.messageId === r1[0].messageId);
   assert.match(nt?.preview || '', /代答（Percy）/, 'C：AI 收到的通知預覽帶代答');
 
-  await click(`#msg-${a3.messageId} [data-q-hold]`);
+  await clickAction(a3.messageId, '暫緩處理');
+  await until(async () => (await box(a3.messageId)).confirm, 5000, '確認暫緩');
   assert.match((await box(a3.messageId)).confirm, /確定要幫忙暫緩嗎？[\s\S]*代為暫緩（Percy）[\s\S]*確定暫緩/);
-  assert.ok(await js(`document.querySelector('#msg-${a3.messageId} [data-q-hold]').disabled && document.querySelector('#msg-${a3.messageId} [data-q-send]').disabled`));
-  await click(`#msg-${a3.messageId} [data-q-proxy-ok]`);
+  assert.ok(await js(`(${proxyAction(a3.messageId, '暫緩處理')}).disabled && document.querySelector('#msg-${a3.messageId} [data-q-send]').disabled`));
+  await clickAction(a3.messageId, '確定暫緩');
   await until(async () => (await replies(a3.messageId)).length === 1, 5000, '代為暫緩送出');
   assert.equal((await replies(a3.messageId))[0].text, '[回覆] 代為暫緩（Percy）：暫緩處理');
   // 王大明（被問的人）：不確認、不標代答

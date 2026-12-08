@@ -150,9 +150,14 @@ try {
     await expect(row);
     await click(row + ' > summary');
     await click(row + ' [data-team-timing]');
-    await expect('#modal-root .ct-counts');
-    assert.equal(await ui.js(query('#modal-root select[name=project]') + '.value'), project.id);
-    assert.ok(await ui.js(query('#modal-root .ct-report') + '.innerText.includes("只看自己的變化")'));
+    const report = '[data-testid="member-timing-report"]';
+    await expect(report + ' .ct-counts');
+    const projectPicker = report + ' .ui-sel-btn[aria-label^="專案"]';
+    await click(projectPicker);
+    await expect('.ui-sel-menu [role="option"][aria-selected="true"]');
+    assert.equal(await ui.js(query('.ui-sel-menu [role="option"][aria-selected="true"]') + '.dataset.value'), project.id);
+    await click(projectPicker);
+    assert.ok(await ui.js(query(report) + '.innerText.includes("只看自己的變化")'));
     await shot('03-ai-timing');
 
     await ui.login(member.token, base + '/settings/card-timing');

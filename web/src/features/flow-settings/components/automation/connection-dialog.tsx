@@ -39,6 +39,7 @@ interface Props extends DialogRequest {
   flows: UsageFlow[];
   onClose: () => void;
   onSaved: (next: FlowAutomationResponse) => void;
+  forStep?: { name: string };
 }
 
 export function ConnectionDialog(props: Props) {
@@ -111,7 +112,9 @@ export function ConnectionDialog(props: Props) {
       toast(
         conn
           ? L('已儲存', 'Saved')
-          : L('已打開，流程走到勾的地方就會送', 'Turned on; it sends when the flow gets there'),
+          : props.forStep
+            ? L('已建立連線，請儲存流程以套用綁定', 'Connection created. Save the workflow to apply it.')
+            : L('已打開，流程走到勾的地方就會送', 'Turned on; it sends when the flow gets there'),
       );
       props.onSaved(next);
     } catch (error) {
@@ -212,9 +215,9 @@ export function ConnectionDialog(props: Props) {
         )}
         {step === 1 ? (
           <Choose
-            templates={data.templates ?? []}
+            templates={(data.templates ?? []).filter(t => !props.forStep || t.kind !== 'notify')}
             onPick={tpl => {
-              setForm(f => applyTemplate(f, tpl, conn));
+              setForm(f => applyTemplate(props.forStep ? { ...f, kind: 'act' } : f, tpl, conn));
               setKindName(tpl.name);
               setTested(null);
               setErrors({});
@@ -233,6 +236,10 @@ export function ConnectionDialog(props: Props) {
             patch={patch}
             onTest={() => void test()}
           />
+        ) : step === 3 && props.forStep ? (
+          <p>
+            {L('目前的步驟', 'Current step')} · <b>{props.forStep.name}</b>
+          </p>
         ) : step === 3 ? (
           <StepWhen
             form={form}

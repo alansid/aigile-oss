@@ -3,7 +3,9 @@ import { L, t } from '../../../shared/i18n';
 import { useParticipants } from '../../../shared/api/queries';
 import { Select } from '../../../shared/ui/select';
 import { ownerFromValue, ownerOptions, ownerValue } from '../owner-options';
-import type { FlowReviewConfig, WorkflowStepConfig } from '../types';
+import type { FlowReviewConfig, WorkflowSkill, WorkflowStepConfig } from '../types';
+import { WorkflowStepSkills } from './workflow-step-skills';
+import { WorkflowStepConnection } from './workflow-step-connection';
 
 const DEFAULT_REVIEW: FlowReviewConfig = {
   skipWhen: 'never',
@@ -17,11 +19,13 @@ export function WorkflowStepPanel({
   project,
   step,
   allSteps,
+  skillCatalog,
   onChange,
 }: {
   project: string;
   step: WorkflowStepConfig;
   allSteps: WorkflowStepConfig[];
+  skillCatalog?: WorkflowSkill[];
   onChange: (patch: Partial<WorkflowStepConfig>) => void;
 }) {
   const people = useParticipants().data ?? [];
@@ -254,10 +258,31 @@ export function WorkflowStepPanel({
         <span>{L('這一步要人同意', 'Needs human approval')}</span>
       </label>
 
-      {step.auto && (
-        <p className="muted small">
-          {t('自動步驟')}：{step.auto.type}
-        </p>
+      {!step.auto && step.kind !== 'decision' && skillCatalog && (
+        <WorkflowStepSkills
+          key={`skills-${step.id}`}
+          step={step}
+          catalog={skillCatalog}
+          onChange={onChange}
+        />
+      )}
+
+      {step.version === 2 &&
+      step.kind !== 'decision' &&
+      step.action === 'custom' &&
+      step.scope !== 'batch' ? (
+        <WorkflowStepConnection
+          key={`connection-${step.id}`}
+          project={project}
+          step={step}
+          onChange={onChange}
+        />
+      ) : (
+        step.auto && (
+          <p className="muted small">
+            {t('自動步驟')}：{step.auto.type}
+          </p>
+        )
       )}
     </div>
   );

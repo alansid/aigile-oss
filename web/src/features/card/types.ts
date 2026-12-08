@@ -151,6 +151,7 @@ export interface FlowCondition {
   state: string;
   text?: string;
   mode?: 'ai' | 'human';
+  turn?: 'ai' | 'human' | 'lead' | 'self' | null;
   items?: FlowConditionItem[];
   missing?: string[];
   reported?: Array<{

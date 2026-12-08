@@ -22,7 +22,10 @@ export function useSaveWorkflowConfig(project: string) {
         body,
       }),
     onSuccess: data => {
-      queryClient.setQueryData(['workflow-config', project], data);
+      queryClient.setQueryData<ProjectWorkflowConfig>(['workflow-config', project], previous => ({
+        ...previous,
+        ...data,
+      }));
       void queryClient.invalidateQueries({ queryKey: ['project-workflow', project] });
     },
     onError: (err: Error) => toast(err.message),

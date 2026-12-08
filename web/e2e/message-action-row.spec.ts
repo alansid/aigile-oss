@@ -72,6 +72,8 @@ test('PLAT-694：一般、交接、附件、需確認訊息底部按鈕列常駐
   await page.setViewportSize({ width: 1280, height: 800 });
   await openApp(page, server, `/p/${encodeURIComponent(PROJECT)}/messages`);
 
+  await expect(page.locator('.cg-reply')).toHaveCount(0);
+
   const ids = [plain.messageId, handover.messageId, attached.messageId, confirm.messageId];
   for (const id of ids) {
     const card = page.locator(`#msg-${id}`);

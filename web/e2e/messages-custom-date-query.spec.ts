@@ -1,8 +1,6 @@
 // 訊息頁自訂日期篩選：向伺服器直接依 since／until 取那段時間的訊息（含時分）、Esc 還原焦點、群組內隱藏單則回覆
-import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { expect } from '@playwright/test';
-import { react, test } from './server';
+import { openDb, react, test } from './server';
 import { noHScroll, ok, tokenLogin } from './settings-helpers';
 
 test.use({ timezoneId: 'Asia/Taipei' });
@@ -49,10 +47,13 @@ test('messages-custom-date-query: 選自訂時間向伺服器查詢、Esc 關抽
   }
 
   // 把兩則 12/06 的訊息寫回 2026-12-06 台灣時間（含 23:30 邊界），確保初始 30 則只載到最新批次
-  const db = new DatabaseSync(path.join(server.dataDir, 'switch.db'));
-  db.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run('2026-12-06T08:00:00.000Z', oldMid);
-  db.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run('2026-12-06T15:30:00.000Z', oldLate);
-  db.close();
+  const db = openDb(server);
+  try {
+    db.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run('2026-12-06T08:00:00.000Z', oldMid);
+    db.prepare('UPDATE messages SET created_at = ? WHERE id = ?').run('2026-12-06T15:30:00.000Z', oldLate);
+  } finally {
+    db.close();
+  }
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.addInitScript(() => localStorage.setItem('aigile-lang', 'zh'));
@@ -126,10 +127,20 @@ test('messages-custom-date-query: 選自訂時間向伺服器查詢、Esc 關抽
     text: `[進度] ${cardRes.cardId} 群組內第二則`,
   });
   await page.reload();
-  const cardGroup = page.locator('section:has(> .cg-reply)').first();
+  const cardGroup = page.locator('section.cgrp').first();
   await expect(cardGroup).toBeVisible({ timeout: 10_000 });
-  await expect(cardGroup.locator('.msg-foot .reply-btn:not(.newcard)')).toHaveCount(0);
-  await expect(cardGroup.getByRole('button', { name: '接著這張卡討論…' })).toBeVisible();
+  await expect(cardGroup.locator('.cg-reply')).toHaveCount(0);
+  await expect(cardGroup.locator('.msg-foot .reply-btn:not(.newcard)')).toHaveCount(2);
+
+  // 群組內按回覆：顯示「接在 <卡號> 的討論」，送出後掛在同一張卡的群組最後
+  await cardGroup.locator('.msg-foot .reply-btn:not(.newcard)').first().click();
+  await expect(page.locator(`[data-reply-card="${cardRes.cardId}"]`)).toContainText(
+    `接在 ${cardRes.cardId} 的討論`,
+  );
+  await expect(page.locator('#composer-hint')).toContainText(`掛在 ${cardRes.cardId}`);
+  await page.locator('[data-testid="msg-composer"] textarea').fill('群組內統一回覆測試');
+  await page.locator('#send').click();
+  await expect(cardGroup.locator('.msg').last()).toContainText('群組內統一回覆測試', { timeout: 10_000 });
 
   expect(await noHScroll(page)).toBe(true);
 });

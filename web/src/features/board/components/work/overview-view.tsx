@@ -103,7 +103,7 @@ function Chips({ cards, notes, onFilter }: ChipsProps) {
       inColumn(c),
     ]),
     ['已封存', statusName('已封存'), cache.archived.count],
-    [NOTE_TYPE, L('紀錄', 'Notes'), notes.length],
+    [NOTE_TYPE, L('備忘', 'Notes'), notes.length],
   ];
   return (
     <div className="wchips" role="group" aria-label={t('依狀態篩選')}>

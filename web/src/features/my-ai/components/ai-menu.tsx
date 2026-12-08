@@ -5,7 +5,7 @@ import { tokenLevel } from '../ai-state';
 import type { MyAiItem, Row } from '../types';
 import { MenuIcon, type MenuIconName } from './menu-icons';
 
-function Item({ act, icon, label, sub, onAct }: ItemProps) {
+function Item({ act, icon, label, sub, tag, onAct }: ItemProps) {
   return (
     <MenuItem asChild onSelect={() => onAct(act)}>
       <button
@@ -23,6 +23,7 @@ function Item({ act, icon, label, sub, onAct }: ItemProps) {
         ) : (
           <span className="ma-mi-l">{label}</span>
         )}
+        {tag && <span className="pill-tag yellow ma-mi-tag">{tag}</span>}
       </button>
     </MenuItem>
   );
@@ -32,6 +33,7 @@ interface ItemProps {
   icon: MenuIconName;
   label: string;
   sub?: string;
+  tag?: string;
   onAct: (act: string) => void;
 }
 const Group = ({ title }: { title: string }) => (
@@ -68,7 +70,17 @@ export function AiMenu({ ai, row, now, canRun, onAct }: Props) {
       <Group title={t('常用')} />
       {item('edit', 'edit', t('編輯名稱、角色、專案'))}
       {active && ai.cloud && item('cloud-limit', 'gauge', t('每輪上限'))}
-      {local && item('skills', 'skills', t('技能'))}
+      {local && (
+        <Item
+          act="skills"
+          icon="skills"
+          label={t('技能')}
+          tag={
+            ai.skillsWaiting ? L(`${ai.skillsWaiting} 等你允許`, `${ai.skillsWaiting} waiting`) : undefined
+          }
+          onAct={onAct}
+        />
+      )}
       {canRun && item('local-change', 'monitor', t('換電腦或資料夾…'))}
       {canRun &&
         w &&

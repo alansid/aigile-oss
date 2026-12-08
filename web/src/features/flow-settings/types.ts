@@ -23,9 +23,27 @@ export interface FlowStepDecisionConfig {
 
 export interface FlowStepAutoConfig {
   type: 'api' | 'script' | 'trigger';
-  connectionId?: string;
-  scriptId?: string;
+  conn?: string;
+  script?: string;
+  reply?: 'status' | 'callback';
+  retry?: number;
+  timeoutMin?: number;
   fail?: FlowOwnerRef;
+}
+
+export interface WorkflowSkillRef {
+  name: string;
+  version: number | null;
+}
+
+export interface WorkflowSkill extends Omit<WorkflowSkillRef, 'version'> {
+  id: string;
+  version: number;
+  versions: number[];
+  status: string;
+  description: string;
+  roles: string[];
+  hasScripts?: boolean;
 }
 
 export interface WorkflowStepConfig {
@@ -48,6 +66,7 @@ export interface WorkflowStepConfig {
   review?: FlowReviewConfig | null;
   decision?: FlowStepDecisionConfig | null;
   auto?: FlowStepAutoConfig | null;
+  skills?: WorkflowSkillRef[];
   text?: { v?: number; lines: FlowTextLine[] };
 }
 
@@ -88,6 +107,7 @@ export interface ProjectWorkflowConfig {
   flows: WorkflowFlowConfig[];
   repositories?: WorkflowRepoConfig[];
   canEditFlows?: string[];
+  textContext?: { skills?: WorkflowSkill[] };
 }
 
 export type {

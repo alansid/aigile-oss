@@ -62,7 +62,7 @@ function Answering({ url, data: d, onClose }: { url: string; data: FlowQa; onClo
   async function send(what: 'draft' | 'answer' | 'confirm' | 'fix', body: Record<string, unknown>) {
     await api(`${url}/${what}`, { method: what === 'draft' ? 'PUT' : 'POST', body });
     toast(what === 'draft' ? L('先存著了', 'Saved') : L('送出了，謝謝', 'Sent, thanks'));
-    await client.invalidateQueries({ queryKey: [...keys.team(), 'flow-todo'] });
+    void client.invalidateQueries({ queryKey: [...keys.team(), 'flow-todo'] });
     if (what !== 'draft') onClose();
   }
   async function act(what: 'draft' | 'answer' | 'confirm') {

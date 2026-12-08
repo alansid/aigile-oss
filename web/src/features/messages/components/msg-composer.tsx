@@ -51,7 +51,7 @@ export function MsgComposer({
   fileTtlHours?: number;
   project: string;
   meId: string;
-  replyTo: MsgItem | null;
+  replyTo: (MsgItem & { replyCardId?: string }) | null;
   onClearReply: () => void;
   loading?: boolean;
   onSent: (msg: MsgItem) => void;
@@ -152,6 +152,7 @@ export function MsgComposer({
           ...(fileIds?.length ? { fileIds } : {}),
           requestId: newRequestId(),
           ...(replyTo ? { replyToMessageId: replyTo.messageId } : {}),
+          ...(replyTo?.replyCardId ? { cardId: replyTo.replyCardId } : {}),
           ...to,
           project: targetProject,
         },
@@ -218,9 +219,15 @@ export function MsgComposer({
     >
       {replyTo && (
         <div className="reply-bar" role="status">
-          <span>
-            {L('回覆', 'Replying to')} <b>{replyTo.author?.name || '?'}</b>：
-            {(replyTo.text || '').slice(0, 60)}
+          <span className="reply-bar-main">
+            {L('回覆', 'Replying to')} <b>{replyTo.author?.name || '?'}</b>
+            {replyTo.replyCardId ? (
+              <span className="reply-card-pill" data-reply-card={replyTo.replyCardId}>
+                {L(`接在 ${replyTo.replyCardId} 的討論`, `in ${replyTo.replyCardId} thread`)}
+              </span>
+            ) : (
+              `：${(replyTo.text || '').slice(0, 60)}`
+            )}
           </span>
           <button
             type="button"
@@ -357,10 +364,17 @@ export function MsgComposer({
         </p>
       )}
       <p id="composer-hint" className="composer-hint">
-        {L(
-          `Enter 送出 · Shift+Enter 換行 · 輸入 @ 提及成員 · 上傳的文件於 ${ttlLabel(fileTtlHours)}後自動刪除`,
-          `Enter to send · Shift+Enter for new line · type @ to mention · uploaded files are deleted after ${ttlLabel(fileTtlHours)}`,
-        )}
+        {replyTo
+          ? replyTo.replyCardId
+            ? L(
+                `送出後：掛在 ${replyTo.replyCardId}，排在這個群組最後`,
+                `After sending: attached to ${replyTo.replyCardId}, at the end of this group`,
+              )
+            : L('送出後：一般回覆，不掛任何卡', 'After sending: a normal reply, not tied to any card')
+          : L(
+              `Enter 送出 · Shift+Enter 換行 · 輸入 @ 提及成員 · 上傳的文件於 ${ttlLabel(fileTtlHours)}後自動刪除`,
+              `Enter to send · Shift+Enter for new line · type @ to mention · uploaded files are deleted after ${ttlLabel(fileTtlHours)}`,
+            )}
       </p>
     </div>
   );

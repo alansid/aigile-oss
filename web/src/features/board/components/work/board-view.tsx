@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { useProjects } from '../../../../shared/api/queries';
 import { isAdminOf } from '../../../../shared/permissions/members';
 import { FlowStatusModal } from '../../../card/components/flow-status-modal';
-import { NOTE_TYPE, type Card } from '../../../../shared/cards';
+import { NOTE_TYPE, isClosedStatus, type Card } from '../../../../shared/cards';
 import { L, t } from '../../../../shared/i18n';
 import { statusName, useWork } from '../../work/context';
 import { boardColumns, columnOfCard, COLUMNS, hiddenIn, type BoardColumn } from '../../work/logic';
@@ -22,7 +22,9 @@ function useBoard() {
   const info = work.projects.find(p => p.id === work.project);
   const configured = useBoardColumns(work.project, !!info?.visibility);
   const columns = boardColumns(configured);
-  const cards = work.shown.filter(c => c.type !== NOTE_TYPE); // 紀錄卡只在工作總覽的「紀錄」分頁
+  const cards = work.shown.filter(
+    c => c.type !== NOTE_TYPE || (work.me.memberType === 'human' && !isClosedStatus(c.status)),
+  );
   const first = (category: string) => columns.find(c => c.category === category);
   const { mCol, showArchived } = work.state;
   const active = columns.find(c => c.key === mCol) || first(mCol) || columns[0]!;
@@ -56,6 +58,7 @@ export function BoardView({ onOpen }: { onOpen: (cardId: string) => void }) {
   const canDrag = (c: Card) =>
     board.wide &&
     !readOnly &&
+    c.type !== NOTE_TYPE &&
     (!c.flow ||
       (human &&
         (isAdminOf(projects, me.participantId) ||

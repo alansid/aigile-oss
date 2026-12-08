@@ -46,7 +46,7 @@ export function ReviewSection({ items, writes, actions }: Props) {
     if (result === 'changes') toast(t('已退回作者'));
     else if (out.approvedCommit) toast(t('已通過，同時同意 commit'));
     else toast(out.state === 'passed' ? t('已通過') : t('已通過，還要再 1 位'));
-    await writes.refresh();
+    void writes.refresh();
   }
   async function approveCommit(x: Done) {
     if (!x.messageId || !x.sequence) return;

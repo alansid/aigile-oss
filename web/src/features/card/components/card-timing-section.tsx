@@ -1,10 +1,74 @@
 // 卡片時間統計區塊（對照 public/card-timing-view.js）與專案時間統計報表
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import '../../../../../public/card-timing.js';
 import { api } from '../../../shared/api/api';
+import { useCardsCache } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
 import { Select } from '../../../shared/ui/select';
 import type { CardDetail } from '../types';
+
+interface TimingPhase {
+  id: string;
+  from: number | null;
+  to: number | null;
+  ms: number | null;
+  live: boolean;
+  spans: Array<{ from: number; to: number }>;
+}
+
+declare global {
+  var AigileCardTiming: {
+    cardTiming(
+      card: CardDetail,
+      now: number,
+    ): {
+      elapsed: TimingPhase;
+      phases: TimingPhase[];
+      returned: Array<{ at: string; reason: string }>;
+    };
+    closed: Set<string>;
+    time(value: unknown): number | null;
+  };
+}
+
+function phaseLabel(id: string) {
+  return L(...(STAGE_LABELS[id] ?? [id, id]));
+}
+
+function PhaseTrack({ elapsed, phases }: { elapsed: TimingPhase; phases: TimingPhase[] }) {
+  const { from, to, ms } = elapsed;
+  if (from === null || to === null || ms === null || ms <= 0) return null;
+  const spans = phases
+    .flatMap(phase =>
+      phase.spans.map(span => ({
+        id: phase.id,
+        from: Math.max(from, span.from),
+        to: Math.min(to, span.to),
+      })),
+    )
+    .filter(span => span.from < span.to);
+  const edges = [...new Set([from, to, ...spans.flatMap(span => [span.from, span.to])])].sort(
+    (a, b) => a - b,
+  );
+  return (
+    <div className="ct-track" aria-hidden="true">
+      {edges.slice(1).map((end, index) => {
+        const start = edges[index]!;
+        const active = spans.filter(span => span.from <= start && span.to >= end);
+        const id = active.find(span => span.id === 'approval')?.id ?? active.at(-1)?.id;
+        return (
+          <i
+            key={start}
+            className={`ct-segment ct-${id ?? 'gap'}`}
+            style={{ width: `${((end - start) / ms) * 100}%` }}
+            title={`${id ? phaseLabel(id) : formatDuration(null)} · ${formatDuration(end - start)}`}
+          />
+        );
+      })}
+    </div>
+  );
+}
 
 function formatDuration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined || ms < 0) return L('沒有紀錄', 'No record');
@@ -30,21 +94,32 @@ function formatStamp(iso: string | number | null | undefined): string {
 
 export function CardTimingSection({ card }: { card: CardDetail }) {
   const [now] = useState(() => Date.now());
+  const { data } = useCardsCache();
   if (!['工作', '阻塞', '決策'].includes(card.type)) return null;
 
-  const startMs = card.createdAt ? Date.parse(card.createdAt) : null;
-  const closedAt = card.verified?.at || card.done?.at || (card.status === '已封存' ? card.updatedAt : null);
-  const endMs = closedAt ? Date.parse(closedAt) : now;
-  const elapsedMs = startMs !== null ? Math.max(0, endMs - startMs) : null;
-  const live = !closedAt;
+  const { cardTiming, closed, time } = AigileCardTiming;
+  const { elapsed, phases, returned } = cardTiming(card, now);
+  const who = card.claim?.by?.participantId;
+  const overlap =
+    who && !closed.has(card.status)
+      ? Object.values(data?.byId ?? {}).filter(
+          other =>
+            other.cardId !== card.cardId &&
+            other.project === card.project &&
+            !closed.has(other.status) &&
+            other.claim?.by?.participantId === who &&
+            time(other.claim.at) !== null,
+        )
+      : [];
+  const detailPhase = phases.some(phase => phase.id === 'submit') ? 'submit' : 'claim';
 
   return (
     <details className="ct-card" data-testid="card-timing-section">
       <summary>
         <strong>◷ {L('時間', 'Timing')}</strong>
         <span>
-          {formatDuration(elapsedMs)}
-          {live ? ` · ${L('計時中', 'In progress')}` : ''}
+          {formatDuration(elapsed.ms)}
+          {elapsed.live ? ` · ${L('計時中', 'In progress')}` : ''}
         </span>
       </summary>
       <div className="ct-body">
@@ -54,6 +129,7 @@ export function CardTimingSection({ card }: { card: CardDetail }) {
             'This is elapsed time, not time the AI spent actively working.',
           )}
         </p>
+        <PhaseTrack elapsed={elapsed} phases={phases} />
         <div className="ct-table">
           <table>
             <thead>
@@ -62,18 +138,53 @@ export function CardTimingSection({ card }: { card: CardDetail }) {
                 <th scope="col">{L('開始', 'Start')}</th>
                 <th scope="col">{L('結束', 'End')}</th>
                 <th scope="col">{L('經過', 'Elapsed')}</th>
+                <th scope="col">{L('備註', 'Notes')}</th>
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <th scope="row">{L('整張卡', 'Overall')}</th>
-                <td>{formatStamp(card.createdAt)}</td>
-                <td>{live ? '—' : formatStamp(closedAt)}</td>
-                <td>
-                  {formatDuration(elapsedMs)}
-                  {live ? ` · ${L('計時中', 'In progress')}` : ''}
-                </td>
-              </tr>
+              {[elapsed, ...phases].map(phase => (
+                <tr key={phase.id}>
+                  <th scope="row">
+                    <i className={`ct-key ct-${phase.id}`} aria-hidden="true" />
+                    {phaseLabel(phase.id)}
+                  </th>
+                  <td>{formatStamp(phase.from)}</td>
+                  <td>{phase.live ? '—' : formatStamp(phase.to)}</td>
+                  <td>
+                    {formatDuration(phase.ms)}
+                    {phase.live ? ` · ${L('計時中', 'In progress')}` : ''}
+                  </td>
+                  <td className="ct-stage-note">
+                    {phase.id === 'approval' && L('含晚上和週末', 'Includes nights and weekends')}
+                    {phase.id === detailPhase && returned.length > 0 && (
+                      <details className="ct-returns">
+                        <summary>{L(`退回 ${returned.length} 次`, `Returns ${returned.length}`)}</summary>
+                        <ul>
+                          {returned.map((row, i) => (
+                            <li key={`${row.at}-${i}`}>
+                              <time dateTime={row.at}>{formatStamp(row.at)}</time> {row.reason}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                    {phase.id === detailPhase && overlap.length > 0 && (
+                      <details className="ct-overlap">
+                        <summary>
+                          {L(`同時接 ${overlap.length + 1} 張`, `${overlap.length + 1} concurrent cards`)}
+                        </summary>
+                        <ul>
+                          {overlap.map(other => (
+                            <li key={other.cardId}>
+                              {other.cardId} {other.title}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>

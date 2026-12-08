@@ -184,9 +184,11 @@ try {
     await until(() => js("!!document.querySelector('.change-modal [data-change-upload]')"), 8000, '程式變更視窗');
     assert.match(await js("document.querySelector('.change-modal [data-change-upload]').innerText"), /只上傳比較（沒有送審） · [0-9a-f]{7} · PG一號/);
     await until(() => js("document.querySelector('.change-modal').innerText.includes('a.js')"), 8000, '看得到檔案');
-    assert.equal(await js("document.querySelectorAll('.change-modal select option').length"), 3, '三次上傳都列在下拉');
-    const opts = JSON.parse(await js("JSON.stringify([...document.querySelectorAll('.change-modal select option')].map(o => o.textContent))"));
-    assert.ok(opts.every(t => /^只上傳比較 · [0-9a-f]{7} · \S/.test(t)), '下拉帶時間分得出來：' + opts.join('／'));
+    await js("document.querySelector('.change-modal .ui-sel-btn').click(); true");
+    await until(() => js("document.querySelectorAll('.ui-sel-menu [role=option]').length === 3"), 8000, '三次上傳都列在下拉');
+    const opts = await js("[...document.querySelectorAll('.ui-sel-menu [role=option] .ui-sel-opt-t')].map(o => o.textContent)");
+    await js("document.querySelector('.change-modal .ui-sel-btn').click(); true");
+    assert.deepEqual(opts.map(t => /^只上傳比較 #([1-3]) · [0-9a-f]{7} · \S/.exec(t)?.[1]), ['1', '2', '3'], '同分鐘的上傳可依序號區別：' + opts.join('／'));
     assert.equal(opts.filter(t => t.endsWith(' · 只有檔名')).length, 1, '只有檔名的那版標出來：' + opts.join('／'));
     const notes = await js("document.querySelector('.change-modal').innerText");
     assert.match(notes, /請在上傳的電腦查看內容/);
@@ -219,7 +221,7 @@ try {
         await b.js("document.querySelector('#card-drawer [data-change-uploads] .change-link').click(); true");
         await until(() => b.js("!!document.querySelector('.change-modal [data-change-upload]') && /\.js/.test(document.querySelector('.change-modal').innerText)"), 8000, '程式變更視窗');
         await until(() => b.js("(() => { const x = document.querySelector('.change-modal .ui-sel-hit, .change-modal .ui-sel-btn'); if (!x) return false; x.click(); return true; })()"), 8000, '下拉按鈕');
-        await until(() => b.js("!!document.querySelector('#ui-sel-menu:not([hidden])')"), 8000, '下拉展開');
+        await until(() => b.js("!!document.querySelector('.ui-sel-menu [role=option]')"), 8000, '下拉展開');
         await new Promise(ok => setTimeout(ok, 300));
       };
       let b = await open(1280, 900, cid); await snap(b.cdp, '1-抽屜-1280');

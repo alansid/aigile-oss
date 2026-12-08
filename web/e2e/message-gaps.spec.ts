@@ -45,7 +45,7 @@ test('內文卡號是膠囊、打 @ 選人送出會通知、時間篩選', async
   if (react) {
     await drawer.getByRole('button', { name: '時間' }).click();
     await page.getByRole('option', { name: '自訂日期' }).click();
-    await drawer.getByLabel('結束日期').fill('2020-01-01');
+    await drawer.getByLabel('結束時間').fill('2020-01-01T23:59');
   } else {
     await drawer.locator('[data-flt-time-btn]').click();
     await page.getByRole('menuitem', { name: '自訂日期…' }).click();
@@ -56,7 +56,7 @@ test('內文卡號是膠囊、打 @ 選人送出會通知、時間篩選', async
   await expect(page.locator('#messages')).not.toContainText('幫我看');
 
   if (react) {
-    await drawer.getByLabel('結束日期').fill('');
+    await drawer.getByLabel('結束時間').fill('');
   } else {
     await drawer.locator('[data-flt-time-btn]').click();
     await page.locator('[data-tm-val=""]').click();

@@ -13,7 +13,7 @@ export const BACKUP_FORMAT_VERSION = 1;
 // 匯出的資料表（順序＝匯入順序）。新增資料表時一定要放進 EXPORT_TABLES 或 SKIP_TABLES（backup-test 會檢查）
 export const EXPORT_TABLES = ['workspaces', 'projects', 'project_statuses', 'project_templates', 'project_identity_claims', 'project_descriptions', 'project_events', 'audit_log', 'app_settings', 'participants', 'workspace_members', 'project_creation_requests', 'project_preferences', 'ai_state', 'messages', 'message_recipients', 'notifications', 'dms',
   'decision_resolutions', 'cards', 'card_log', 'card_msgs', 'card_links', 'suggestions', 'avatars', 'avatar_proposals',
-  'skills', 'skill_allows', 'skill_installs', 'skill_syncs', 'join_requests', 'doc_folders', 'docs', 'card_attachments', 'files', 'file_audit', 'file_chunks',
+  'skills', 'skill_allows', 'skill_installs', 'skill_syncs', 'skill_uses', 'join_requests', 'doc_folders', 'docs', 'card_attachments', 'files', 'file_audit', 'file_chunks',
   'kb_chunks', 'kb_pages', 'human_intro_fields', 'human_intro_suggestions', 'human_intro_notices', 'human_intro_profile_notices', 'card_reviews', 'review_change_sets', 'ai_models', 'model_connections', 'cloud_agents', 'approvals', 'card_steps', 'batches', 'batch_versions', 'card_exceptions',
   'card_flows', 'card_step_events', 'card_sizes'];
 // 不匯出：登入用的（Token、密碼雜湊、裝置、登入碼、邀請、救援連結、登入通知、失敗次數）

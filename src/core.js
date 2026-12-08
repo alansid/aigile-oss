@@ -4846,24 +4846,30 @@ ${ending}`;
 
   // 團隊狀態用的最近 200 則訊息與 [需確認] 的回覆：保留在記憶體，之後只補讀新訊息
   let recentCache = { rows: null, maxSeq: 0, replies: new Map() }; // replies: [需確認] id → 回覆列
+  let recentPending = null;
   async function recentMessages(workspace) {
     const cols = 'SELECT id, seq, author_id, text, reply_to, reply_from, created_at, project FROM messages';
     const where = 'WHERE workspace_id = ? AND deleted_at IS NULL';
     if (workspace !== 'default') return db.all(`${cols} ${where} ORDER BY seq DESC LIMIT 200`, workspace);
-    if (!recentCache.rows) {
-      const rows = await db.all(`${cols} ${where} ORDER BY seq DESC LIMIT 200`, workspace);
-      recentCache = { rows, maxSeq: rows[0]?.seq || 0, replies: null };
-      return rows;
-    }
-    const fresh = await db.all(`${cols} ${where} AND seq > ? ORDER BY seq DESC LIMIT 200`, workspace, recentCache.maxSeq);
-    if (fresh.length) {
-      if (recentCache.replies) {
-        for (const m of fresh) recentCache.replies.get(m.reply_to)?.push(m);
+    if (recentPending) return recentPending;
+    recentPending = (async () => {
+      if (!recentCache.rows) {
+        const rows = await db.all(`${cols} ${where} ORDER BY seq DESC LIMIT 200`, workspace);
+        recentCache = { rows, maxSeq: rows[0]?.seq || 0, replies: null };
+        return rows;
       }
-      recentCache.rows = fresh.concat(recentCache.rows).slice(0, 200);
-      recentCache.maxSeq = fresh[0].seq;
-    }
-    return recentCache.rows;
+      const fresh = await db.all(`${cols} ${where} AND seq > ? ORDER BY seq DESC LIMIT 200`, workspace, recentCache.maxSeq);
+      const added = fresh.filter(m => m.seq > recentCache.maxSeq);
+      if (added.length) {
+        if (recentCache.replies) {
+          for (const m of added) recentCache.replies.get(m.reply_to)?.push(m);
+        }
+        recentCache.rows = added.concat(recentCache.rows).slice(0, 200);
+        recentCache.maxSeq = added[0].seq;
+      }
+      return recentCache.rows;
+    })().finally(() => { recentPending = null; });
+    return recentPending;
   }
   async function repliesTo(asks) {
     if (!asks.length) return [];
@@ -4872,9 +4878,17 @@ ${ending}`;
     if (missing.length) {
       const rows = await db.all('SELECT reply_to, author_id, text FROM messages WHERE reply_to IN (SELECT value FROM json_each(?))',
         JSON.stringify(missing.map(m => m.id)));
-      const map = cache || new Map();
-      for (const m of missing) map.set(m.id, []);
-      for (const r of rows) map.get(r.reply_to).push(r);
+      const map = recentCache.replies || new Map();
+      const addedIds = new Set();
+      for (const m of missing) {
+        if (!map.has(m.id)) {
+          map.set(m.id, []);
+          addedIds.add(m.id);
+        }
+      }
+      for (const r of rows) {
+        if (addedIds.has(r.reply_to)) map.get(r.reply_to).push(r);
+      }
       recentCache.replies = map;
     }
     const live = new Set(asks.map(m => m.id));

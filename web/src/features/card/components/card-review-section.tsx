@@ -516,9 +516,9 @@ export function ReviewChangesModal({
       approvedBeforeVoid: r.approvedBeforeVoid,
       tests: r.tests,
     })),
-    ...uploads.map(u => ({
+    ...[...uploads].reverse().map((u, index) => ({
       roundId: u.roundId,
-      label: `${L('只上傳比較', 'Comparison only')} · ${shortSha(u.version)}${u.at ? ` · ${shortTime(u.at)}` : ''}${u.summaryOnly ? L(' · 只有檔名', ' · names only') : ''}`,
+      label: `${L(`只上傳比較 #${index + 1}`, `Comparison only #${index + 1}`)} · ${shortSha(u.version)}${u.at ? ` · ${shortTime(u.at)}` : ''}${u.summaryOnly ? L(' · 只有檔名', ' · names only') : ''}`,
       version: u.version,
       note: u.note,
       at: u.at,

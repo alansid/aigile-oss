@@ -223,14 +223,16 @@ try {
     await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, '流程進度條');
     const bar = await js("document.querySelector('#card-drawer [data-flow]').innerText");
     assert.match(bar, /交付 v2/);
-    assert.match(bar, /現在：審查（設計）/, '負責角色換成擔任的人');
+    const activeReview = '#card-drawer [data-flow-stepbox="check"]';
+    await until(() => js(`!!document.querySelector('${activeReview}')`), 8000, '進行中的審查');
+    assert.match(await js(`document.querySelector('${activeReview}').innerText`), /審查[\s\S]*等 設計/, '負責角色換成擔任的人');
     assert.equal(await js("document.querySelectorAll('#card-drawer .flow-step.done').length"), 2);
     assert.equal(await js("document.querySelectorAll('#card-drawer .flow-step.skipped').length"), 1);
     // 英文介面：同意進度、按鈕、進度條都有英文；步驟名稱、人名照原文
     await js("localStorage.setItem('aigile-lang', 'en'); true");
     await login(owner.token, '/p/main/messages');
     await until(() => js(`!!document.querySelector('[data-approvals]')`), 15000, 'Approval progress');
-    assert.match(await js(`[...document.querySelectorAll('[data-approvals]')].map(x => x.innerText).join('|')`), /push Demo bbbbbbb: Approved 2／2 ✓/);
+    assert.match(await js(`[...document.querySelectorAll('[data-approvals]')].map(x => x.innerText).join('|')`), /push Demo bbbbbbb: Approved 2\/2 ✓/);
     await until(() => js(`[...document.querySelectorAll('button')].some(b => b.innerText.includes('Approve deploy Demo ccccccc'))`), 15000, 'Approve button with repository');
     await login(owner.token, '/p/main/work');
     await until(() => js(`!!document.querySelector('[data-card="${cid}"]')`), 15000, 'Work card');
@@ -238,7 +240,8 @@ try {
     await until(() => js("!!document.querySelector('#card-drawer [data-flow]')"), 8000, 'Workflow bar');
     const barEn = await js("document.querySelector('#card-drawer [data-flow]').innerText");
     assert.match(barEn, /Workflow\s+交付 v2/);
-    assert.match(barEn, /Now: 審查（設計）/);
+    await until(() => js(`!!document.querySelector('${activeReview}')`), 8000, 'Current review');
+    assert.match(await js(`document.querySelector('${activeReview}').innerText`), /審查[\s\S]*Waiting for 設計/);
     await js("localStorage.removeItem('aigile-lang'); true");
   }
   void ask4;

@@ -49,9 +49,17 @@ export function ProjectCard({ projects, route, counts }: Props) {
             </MenuItem>
           ))}
           {(projects.isAdmin || projects.leads.length > 0) && (
-            <MenuItem onSelect={() => route.goTo({ view: 'hub', page: 'perm', section: 'projects' })}>
-              {L('管理專案', 'Manage projects')}
-            </MenuItem>
+            <>
+              <li className="ps-sep" role="separator" aria-hidden="true" />
+              <MenuItem
+                asChild
+                onSelect={() => route.goTo({ view: 'hub', page: 'perm', section: 'projects' })}
+              >
+                <li className="ps-act" data-ps-manage="">
+                  {L('管理專案', 'Manage projects')}
+                </li>
+              </MenuItem>
+            </>
           )}
         </ul>
       </Menu>

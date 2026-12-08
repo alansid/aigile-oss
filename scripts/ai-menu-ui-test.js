@@ -42,11 +42,15 @@ try {
   })();` });
   const shot = async name => { if (!shotDir) return; fs.mkdirSync(shotDir, { recursive: true }); await sleep(250); const r = await cdp('Page.captureScreenshot', { format: 'png' }); fs.writeFileSync(path.join(shotDir, name + '.png'), Buffer.from(r.result.data, 'base64')); };
   const P = id => `#ai-list [data-ma="${id}"]`;
-  const M = '#ai-list .ma-menu';
+  const M = '.ma-menu[role="menu"]';
   const openMenu = async id => {
-    if (await js(`!!document.querySelector('${M}')`)) { await js(`document.body.dispatchEvent(new MouseEvent('click', { bubbles: true })); true`); await until(() => js(`!document.querySelector('${M}')`), 3000, '先關掉別的選單'); }
-    await js(`document.querySelector('${P(id)} [data-act="menu"]').click(); true`);
-    await until(() => js(`!!document.querySelector('${P(id)} .ma-menu')`), 5000, '「⋯」選單');
+    if (await js(`!!document.querySelector('${M}')`)) {
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape' });
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape' });
+      await until(() => js(`!document.querySelector('${M}')`), 3000, '先關掉別的選單');
+    }
+    await js(`document.querySelector('${P(id)} .ma-more').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); true`);
+    await until(() => js(`!!document.querySelector('${M}')`), 5000, '「⋯」選單');
   };
   // 選單結構：| 是分隔線、# 是分組標題、其他是項目文字（+ 右邊的黃色小標）
   const layout = () => js(`[...document.querySelector('${M}').children].map(e => e.tagName === 'HR' ? '|' : e.classList.contains('ma-grp') ? '#' + e.textContent : e.querySelector('.ma-mi-l').textContent + (e.querySelector('.ma-mi-tag') ? '+' + e.querySelector('.ma-mi-tag').textContent : ''))`);
@@ -75,7 +79,9 @@ try {
   assert.deepEqual(la.red, ['delete'], '只有刪除是紅色');
   assert.ok(la.redIcon && la.grayIcons, '刪除的圖示跟著紅、其他圖示灰色');
   assert.deepEqual(la.grp, Array(3).fill(['DIV', null, -1, true, 11.5]), '分組標題是灰色小字標題、不是按鈕、不能聚焦');
-  assert.equal(await js(`document.activeElement.dataset.act`), 'edit', '打開選單游標在第一項');
+  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown' });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown' });
+  await until(() => js("document.activeElement.dataset.act === 'edit'"), 3000, '滑鼠打開選單後可用鍵盤移到第一項');
   await shot('1-本機AI-1280');
 
   // 2. 其他工具＋Token 過期
@@ -104,7 +110,7 @@ try {
   await until(() => js(`document.querySelector('${P(A)} .ma-tabs [data-tab="conn"]')?.getAttribute('aria-selected') === 'true'`), 5000, '手動接入開接入分頁');
   assert.equal(await js(`!!document.querySelector('${M}')`), false, '點了選單就關');
   await openMenu(A);
-  await js(`document.querySelector('${M} [data-tab="skills"]').click(); true`);
+  await js(`document.querySelector('${M} [data-act="skills"]').click(); true`);
   await until(() => js(`document.querySelector('${P(A)} .ma-tabs [data-tab="skills"]')?.getAttribute('aria-selected') === 'true'`), 5000, '技能開技能分頁');
   await js(`document.querySelector('${P(A)} .ma-row').click(); true`); // 收起來
 

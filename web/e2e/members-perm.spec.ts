@@ -6,7 +6,7 @@ import { ok, tokenLogin } from './settings-helpers';
 // 只有 React 版有這些畫面；舊版沒有，跑下去會卡到逾時（CI 曾因此超過 40 分鐘）
 test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
 
-test.use({ actionTimeout: 20_000 });
+test.use({ actionTimeout: 20_000, locale: 'zh-TW' });
 
 interface Joined {
   token: string;
@@ -95,7 +95,7 @@ test('members-perm: 管理員灰字、分組、加入面板、依成員、唯讀
   );
 
   // 離開要攔下
-  await page.getByRole('button', { name: '‹ 群組' }).click();
+  await page.getByRole('button', { name: /‹ (群組|工作區)/ }).click();
   await expect(page.locator('.confirm-root')).toContainText('還沒儲存');
   await page.locator('.confirm-root').getByRole('button', { name: '取消', exact: true }).click();
   await expect(bar).toBeVisible();
@@ -156,7 +156,7 @@ test('members-perm: 管理員灰字、分組、加入面板、依成員、唯讀
     .locator('.c-cross button')
     .click();
   await expect(page.locator('.pm-bar')).toBeVisible();
-  await page.getByRole('button', { name: '‹ 群組' }).click();
+  await page.getByRole('button', { name: /‹ (群組|工作區)/ }).click();
   await expect(page.locator('.confirm-root')).toContainText('還沒儲存');
   await page.locator('.confirm-root').getByRole('button', { name: '取消', exact: true }).click();
   await page.locator('.pm-bar').getByRole('button', { name: '儲存' }).click();

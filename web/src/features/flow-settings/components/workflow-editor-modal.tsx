@@ -570,6 +570,7 @@ export function WorkflowEditorModal({
                           project={project}
                           step={selectedStep}
                           allSteps={activeFlow.steps}
+                          skillCatalog={initialConfig.textContext?.skills}
                           onChange={patch => updateStep(selectedStep.id, patch)}
                         />
                       </fieldset>

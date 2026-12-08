@@ -35,7 +35,9 @@ export function CardId({ card }: { card: Card }) {
 }
 
 export const TypeTag = ({ card }: { card: Card }) =>
-  card.type === '決策' ? (
+  card.type === NOTE_TYPE ? (
+    <span className="pill-tag grey">{L('備忘', 'Note')}</span>
+  ) : card.type === '決策' ? (
     <span className="ctype" data-ty="決策" /* i18n-ok：樣式用的卡片類型 */>
       {L('決策', 'Decision')}
     </span>

@@ -1,5 +1,6 @@
 // 新增卡片彈窗（建卡、開子卡、從訊息建卡、卡片範本帶入與未填提醒）
 import { useMemo, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import type { Participant, Project } from '../../../shared/api/types';
 import { NOTE_TYPE, type Card, type Suggestion } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
@@ -34,6 +35,7 @@ export function NewCardModal({
   onClose,
   onCreated,
 }: NewCardModalProps) {
+  const navigate = useNavigate();
   const createCard = useCreateCard();
   const applySuggestion = useApplySuggestion();
   const suggested = suggestion?.create;
@@ -151,7 +153,15 @@ export function NewCardModal({
       const created = suggestion
         ? await applySuggestion.apply(suggestion.suggestionId, suggestionBody(body))
         : await createCard.mutateAsync(body);
-      toast(t('已建立 {id}', { id: created.cardId }));
+      if (created.type === NOTE_TYPE) {
+        const slug = projects.find(item => item.id === created.project)?.slug || created.project;
+        toast(L('已存到總覽 › 備忘', 'Saved in Overview › Notes'), 6000, {
+          label: L('查看備忘', 'View notes'),
+          run: () => void navigate(`/p/${encodeURIComponent(slug)}/work?notes=1`),
+        });
+      } else {
+        toast(t('已建立 {id}', { id: created.cardId }));
+      }
       onCreated?.(created);
       onClose();
     } catch (err) {
@@ -189,7 +199,7 @@ export function NewCardModal({
               : warnedOnce
                 ? t('照樣建立')
                 : isNote
-                  ? t('建立人的紀錄')
+                  ? L('建立備忘', 'Create note')
                   : t('建立卡片')}
           </button>
         </>

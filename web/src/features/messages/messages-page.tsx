@@ -83,7 +83,7 @@ export function MessagesPage({
   const [member, setMember] = useState('');
   const [tag, setTag] = useState('');
   const [qText, setQText] = useState('');
-  const [replyTo, setReplyTo] = useState<MsgItem | null>(null);
+  const [replyTo, setReplyTo] = useState<(MsgItem & { replyCardId?: string }) | null>(null);
   const [newCardFromMsg, setNewCardFromMsg] = useState<MsgItem | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [viewMode, setViewMode] = useState<'slim' | 'full'>(() => {
@@ -443,7 +443,7 @@ export function MessagesPage({
             replies={allMsgs.filter(r => r.replyToMessageId === m.messageId && !r.deletedAt)}
             decisionCard={decisionCardOf(m.text)}
             cardIdInGroup={cardIdInGroup}
-            onReply={msg => setReplyTo(msg)}
+            onReply={msg => setReplyTo(cardIdInGroup ? { ...msg, replyCardId: cardIdInGroup } : msg)}
             onOpenCard={onOpenCard}
             onReviewChanges={onReviewChanges}
             onNewCard={msg => setNewCardFromMsg(msg)}
@@ -819,9 +819,6 @@ export function MessagesPage({
                         </button>
                       ) : null}
                       {shown.map(m => renderMsg(m, blk.cardId))}
-                      <button type="button" className="btn small cg-reply" onClick={() => setReplyTo(last)}>
-                        {L('接著這張卡討論…', 'Continue this card’s thread…')}
-                      </button>
                     </section>
                   </Fragment>
                 );

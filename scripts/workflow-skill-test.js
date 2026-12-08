@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { startKit } from './browser-kit.js';
+import { findBrowser, startKit, until } from './browser-kit.js';
 
 const kit = await startKit('workflow-skill');
 try {
@@ -26,12 +26,54 @@ try {
       approval: { required: false, count: 1, allowAuthor: false, eligibleIds: [] }, text: { v: 1, lines } }];
     return kit.call(owner.token, workflow, 'PUT', { mode: 'configured', baseRevision: revision, repositories: [], flows: [{ id: 'main', name: '測試交付流程', cardTypes: [], isDefault: true, emergency: false, steps }] });
   };
-  // React 步驟技能畫面另排 2.0.4，以下保留 API 驗證。
     error(await put('用技能 missing'), 'FLOW_TEXT');
     error(await put('Use skill screen-style@9'), 'FLOW_TEXT');
     const valid = 'Use skill review-checklist, screen-style@1';
     const saved = ok(await put(valid));
     assert.deepEqual(saved.flows[0].steps[0].skills, [{ name: 'review-checklist', version: null }, { name: 'screen-style', version: 1 }]);
+
+    if (findBrowser()) {
+      const { login, js, cdp } = await kit.browser(1280, 900);
+      const click = async selector => {
+        const query = `[...document.querySelectorAll(${JSON.stringify(selector)})].find(element => element.getClientRects().length)`;
+        await until(() => js(`!!${query}`), 8000, selector);
+        await js(`${query}.click(); true`);
+      };
+      const open = async () => {
+        await click('[data-settings-edit-workflow]');
+        await click('[data-testid=wf-view-list]');
+        await click('[data-step-id=dev]');
+        await until(() => js("!!document.querySelector('[data-skill-ref=screen-style]')"), 8000, 'locked skill');
+      };
+      await login(owner.token, '/p/main/settings/workflow');
+      await open();
+      assert.match(await js("document.querySelector('[data-skill-ref=screen-style]').innerText"), /第 1 版[\s\S]*有新版/);
+      await click('.fe-skills summary');
+      await until(() => js("!!document.querySelector('.fe-skills details[open] input[type=search]')"), 5000, 'skill picker opened');
+      await js(`(() => {
+        const field = [...document.querySelectorAll('.fe-skills details[open] input[type=search]')].find(input => input.getClientRects().length);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'screen-style');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      })()`);
+      await until(() => js("[...document.querySelectorAll('.fe-skills details[open]')].some(details => [...details.querySelectorAll('[data-skill-toggle]')].map(input => input.dataset.skillToggle).join() === 'screen-style')"), 5000, 'skill search');
+      await click('[data-skill-toggle=screen-style]:enabled');
+      await until(() => js("!document.querySelector('[data-skill-ref=screen-style]')"), 5000, 'skill removed');
+      await click('[data-skill-toggle=screen-style]:enabled');
+      await click('[data-skill-ref=screen-style] .ui-sel-btn');
+      await click('.ui-sel-menu [role=option][data-value="1"]');
+      assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true, '1280 no overflow');
+      if (process.env.WORKFLOW_SKILL_SHOT) {
+        const { writeFile } = await import('node:fs/promises');
+        await js("document.querySelector('.fe-skills').scrollIntoView({ block: 'center' }); true");
+        const image = await cdp('Page.captureScreenshot', { format: 'png' });
+        await writeFile(process.env.WORKFLOW_SKILL_SHOT, Buffer.from(image.result.data, 'base64'));
+      }
+      await click('[data-testid=workflow-editor-save]');
+      await until(() => js("!document.querySelector('[data-testid=workflow-editor-modal]')"), 8000, 'saved workflow');
+      await open();
+      assert.match(await js("document.querySelector('[data-skill-ref=screen-style]').innerText"), /第 1 版[\s\S]*有新版/);
+    }
 
     const card = ok(await kit.call(token, '/api/cards', 'POST', { project: project.id, title: '測試交件', requestId: 'workflow-skill-1', ownerId: ai.participantId, status: '進行中' }));
     const cardUrl = `/api/cards/${card.cardId}`;

@@ -445,14 +445,12 @@ export function MsgItemRow({
             )}
             {!(slimMode && authorPerson.memberType === 'human') && (
               <>
-                {!cardIdInGroup && (
-                  <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
-                    <span className="msg-act-ico" aria-hidden="true">
-                      ↩
-                    </span>
-                    {L('回覆', 'Reply')}
-                  </button>
-                )}
+                <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
+                  <span className="msg-act-ico" aria-hidden="true">
+                    ↩
+                  </span>
+                  {L('回覆', 'Reply')}
+                </button>
                 <button type="button" className="btn small reply-btn newcard" onClick={() => onNewCard(msg)}>
                   <span className="msg-act-ico" aria-hidden="true">
                     ⊞

@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.4",
+      "at": "2026-12-08T05:00:00.000Z",
+      "title": "卡片檢查項目「通過／退回」修好、卡片時間補回階段明細、驗收列淡出、專案切換選單與專案設定版面修正、備份補上共用技能選用紀錄 · Card check-item pass/return fixed, card timing stage details restored, inbox verify fade, project switcher and project settings layout fixes, shared-skill picks in backups"
+    },
+    {
       "version": "2.0.3",
       "at": "2026-12-08T03:00:00.000Z",
       "title": "訊息篩選可選時間、專案設定與流程頁重新設計、平台共用技能區、看板流程卡可拖曳、啟動器配對憑證不再放命令列、移除舊版畫面 · Message filter with time ranges, redesigned project settings and workflow page, platform shared skills, draggable workflow cards on the board, launcher pairing secrets off the command line, legacy UI removed"

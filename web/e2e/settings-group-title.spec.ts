@@ -87,7 +87,8 @@ test('設定分組標題：兩個設定頁同一套樣式，淺色深色、手�
       expect([x.size, x.weight]).toEqual([['13px'], ['700']]);
       expect(x.line).toEqual([0, ...Array(x.n - 1).fill(1)]);
       expect(x.pad.slice(1).every(v => v === 12)).toBe(true);
-      expect(x.above.every(v => v === 4)).toBe(true);
+      const expectedAbove = url.includes('/settings/') ? 12 : 4;
+      expect(x.above.every(v => v === expectedAbove)).toBe(true);
       expect(await noHScroll(page)).toBe(true);
     }
     expect(results[0]!.item[1]).toBe('38px');

@@ -162,14 +162,12 @@ test('live project requests preserve an in-flight next page and server totals', 
     requestId: 'history-request',
   });
   await tokenLogin(page, server, author.token, '/hub');
-  await page.locator('.topbar .av-btn:visible').first().click();
-  await page.locator('[data-av=workspaces]:visible').click();
+  await page.locator('[data-my-project-requests]').click();
   const dialog = page.getByRole('dialog');
-  await dialog.locator('[data-project-requests]').click();
   const entry = dialog.locator('[data-request-row]').filter({ hasText: 'History request' });
-  await expect(entry).toContainText(/pending|待審核/);
+  await expect(entry).toContainText(/pending|待審核/i);
   await call(server, owner, `${path}/${history.id}/reject`, 'POST', { reason: 'More details needed.' });
-  await expect(entry).toContainText(/rejected|已拒絕/, { timeout: 20000 });
+  await expect(entry).toContainText(/rejected|已拒絕/i, { timeout: 20000 });
   expect((await call<{ status: string }>(server, author.token, `${path}/${history.id}`)).status).toBe(
     'rejected',
   );
