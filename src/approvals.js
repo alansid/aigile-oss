@@ -792,7 +792,7 @@ export function registerApprovals({ releaseBatches, db, route, peopleMap, projec
         calls: p?.wake_day === today ? p.wake_count || 0 : 0, lastCalled: p?.wake_at || 0 };
     };
     const delegations = await activeDelegations(db, c.project, humans, nowMs, ctx);
-    const r = computeV2({ flow, marks: f.marks, events: f.v2.events, size: f.v2.size, review, reviewOnly, diffDone, diffVersions: sets, protect, protectionWaived: s => !!stepWaiver(f, s), eligible,
+    const r = computeV2({ flow, marks: f.marks, events: f.v2.events, size: f.v2.size, review, reviewOnly, diffDone, diffVersions: sets, protect, protectionWaived: s => !!stepWaiver(f, s), waiveExplicitApprove: s => !!stepWaiver(f, s) && !!f.v2.lock?.revision && !!f.definition?.revision && f.v2.lock.revision !== f.definition.revision, eligible,
       aiEligible, aiDown, judgePresence, delegations, isActiveHuman: id => humans.has(id), now: nowMs, ownerId: c.owner_id,
       nameOf: id => nameOf(people, id), me, oldClosed: id => ['done', 'skipped'].includes(steps.find(x => x.stepId === id)?.status),
       may: { own: owns, report: s => owns(s) || manager, escalate: escalator, manage: manager && me?.kind === 'human' } });

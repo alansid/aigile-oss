@@ -11,8 +11,6 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes } from 'node:crypto';
 
-// 舊畫面的測試固定打舊版（server.js 預設送 React 版 dist/）；全部轉完、舊測試刪掉後拿掉
-process.env.AIGILE_WEB_DIR ??= 'public';
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 // CI 的 macOS、Windows 機器比本機慢好幾倍：等畫面的限時一律乘 3（本機照原本的數字，測試不會變慢）
 export const WAIT_SCALE = process.env.CI ? 3 : 1;

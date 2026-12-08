@@ -2,13 +2,14 @@
 import { api } from '../../shared/api/api';
 import { t } from '../../shared/i18n';
 import { copyText } from '../../shared/ui/copy';
+import { currentStartShell } from './start-shell';
 
 export const hasStartLine = (tool: string) => ['claude', 'codex', 'antigravity', 'copilot'].includes(tool);
 
 export async function copyStartLine(id: string, tool: string) {
   const r = await api<{ startLine?: string }>(`/api/my-ais/${encodeURIComponent(id)}/onboarding-link`, {
     method: 'POST',
-    body: { autoStandby: true, start: true, tool },
+    body: { autoStandby: true, start: true, tool, shell: currentStartShell() },
   });
   if (!r.startLine) return t('這個工具沒有一行啟動，請用「複製接入文字」');
   return (await copyText(r.startLine))

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { buildProposal, flowBrief, resolveNext } from '../src/flow-ai.js';
 import '../public/flow-tree.js';
 import '../public/flow-rules.js';
-import '../public/flow-edit.js';
 
 const people = [{ id: 'u', name: '成員', kind: 'human' }, { id: 'bot', name: '小程', kind: 'ai' }];
 const ctx = { people, humans: new Set(['u']), roles: ['PG'], roleNamesIn: () => ['PG'], newId: () => crypto.randomUUID() };
@@ -22,12 +21,7 @@ const proposed = buildProposal({ steps: read }, { ...ctx, original: first.steps 
 assert.deepEqual(proposed.reselect, []);
 assert.deepEqual(proposed.steps[0], decision);
 assert.deepEqual(proposed.steps[1].text.lines.slice(0, 2), commit.text.lines.slice(0, 2));
-const editor = globalThis.AigileFlowEdit;
-const opts = { people, roles: [{ id: 'PG', name: 'PG', humans: 1, ais: 1 }] };
-const imported = editor.toServer(editor.fromServer(proposed.steps, opts), opts);
-assert.deepEqual(imported[0].decision, decision.decision);
-assert.deepEqual(imported[1].text.lines.find(l => l.id === commit.text.lines[1].id).judge, commit.text.lines[1].judge);
-assert.ok(imported[1].text.lines.some(l => l.text === '要交 測試報告'));
+// React 編輯器的提案匯入與儲存由 web/e2e/flow-editor-diagram-and-ai.spec.ts 覆蓋。
 assert.deepEqual(resolveNext(undefined, { next: { flow: '部署', how: 'join' } }), {});
 const stage = { flows: [{ id: 'release', name: '部署' }] };
 for (const how of ['pick', 'join']) {

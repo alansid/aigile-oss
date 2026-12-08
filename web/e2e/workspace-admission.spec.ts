@@ -16,9 +16,13 @@ test('workspace attachment retention can override and inherit the platform defau
   const config = () => call<{ fileTtl: { hours: number } }>(server, owner, '/api/platform/settings');
   expect((await config()).fileTtl.hours).toBe(6);
 
-  await page.goto(server.url + '/hub');
-  await page.locator('.topbar .av-btn:visible').first().click();
-  await page.locator('[data-av=workspaces]:visible').click();
+  if (react) {
+    await page.locator('[data-adm="audit"]').click();
+  } else {
+    await page.goto(server.url + '/hub');
+    await page.locator('.topbar .av-btn:visible').first().click();
+    await page.locator('[data-av=workspaces]:visible').click();
+  }
   const workspace = page.locator('[data-workspace-retention]');
   const loadTtl = async () => {
     const response = await fetch(server.url + '/api/file-ttl', {
@@ -86,11 +90,28 @@ test('secondary workspace invites admit new and existing accounts and roster rem
     await page.locator('[data-av=workspaces]:visible').click();
   };
   await settings();
-  await page.locator('[data-switch-workspace="' + workspace + '"]').click();
+  if (react) {
+    await page.getByRole('button', { name: /^目前工作區/ }).click();
+    await page.locator(`[role="option"][data-value="${workspace}"]`).click();
+    await page.locator('[data-switch-workspace="' + workspace + '"]').click();
+  } else {
+    await page.locator('[data-switch-workspace="' + workspace + '"]').click();
+  }
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('aigile-workspace'))).toBe(workspace);
+  if (react) {
+    await page.waitForURL('**/hub');
+    await expect(page.locator('.topbar .av-btn:visible').first()).toBeVisible();
+  }
   const invite = async (name: string, role: 'member' | 'admin') => {
-    await settings();
-    await page.getByRole('dialog').getByRole('button', { name: '邀請成員', exact: true }).click();
+    if (react) {
+      await settings();
+      await page.locator('[data-go-admin]').click();
+      await page.locator('[data-adm="invites"]').click();
+      await page.locator('[data-pm-invite]').click();
+    } else {
+      await settings();
+      await page.getByRole('dialog').getByRole('button', { name: '邀請成員', exact: true }).click();
+    }
     const form = page.locator('#inv-new');
     await form.locator('input[name=projects]').check();
     if (role === 'admin') {
@@ -160,13 +181,24 @@ test('secondary workspace invites admit new and existing accounts and roster rem
     await guest.close();
   }
 
-  await settings();
-  await page.getByRole('button', { name: '工作區名冊', exact: true }).click();
-  const row = page.locator('[data-person], .settings-detail').filter({ hasText: joinedName }).last();
-  await expect(row).not.toContainText('停用');
-  await row.getByRole('button', { name: /移出工作區/ }).click();
-  await page.locator('.confirm-root [data-ok]').click();
-  await expect(row).toHaveCount(0);
+  if (react) {
+    await settings();
+    await page.locator('[data-go-admin]').click();
+    await page.locator('[data-adm="members"]').click();
+    const row = page.locator('[data-ws-roster-person]').filter({ hasText: joinedName }).last();
+    await expect(row).not.toContainText('停用');
+    await row.getByRole('button', { name: /移出/ }).click();
+    await page.locator('.confirm-root [data-ok]').click();
+    await expect(row).toHaveCount(0);
+  } else {
+    await settings();
+    await page.getByRole('button', { name: '工作區名冊', exact: true }).click();
+    const row = page.locator('[data-person], .settings-detail').filter({ hasText: joinedName }).last();
+    await expect(row).not.toContainText('停用');
+    await row.getByRole('button', { name: /移出工作區/ }).click();
+    await page.locator('.confirm-root [data-ok]').click();
+    await expect(row).toHaveCount(0);
+  }
   expect((await scoped(existing.token, 'default', '/api/me')).participantId).toBe(
     existing.participant.participantId,
   );

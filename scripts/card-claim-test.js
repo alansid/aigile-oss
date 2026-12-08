@@ -103,8 +103,12 @@ try {
   // 8) 規格寫明；網頁顯示認領者與交接四欄
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
   assert.match(spec, /takeover/); assert.match(spec, /cardClaim/); assert.match(spec, /progress.*nextStep/);
-  const web = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(web, /正在做/, '網頁顯示誰正在做'); assert.match(web, /做到哪/); assert.match(web, /改了什麼/); assert.match(web, /h\.caution/); assert.match(web, /上一棒交接/);
+  const compose = fs.readFileSync(new URL('../web/src/features/card/components/card-compose.tsx', import.meta.url), 'utf8');
+  const timeline = fs.readFileSync(new URL('../web/src/features/card/components/card-timeline.tsx', import.meta.url), 'utf8');
+  const rows = fs.readFileSync(new URL('../web/src/features/board/components/work/card-rows.tsx', import.meta.url), 'utf8');
+  assert.match(rows, /正在做/, '網頁顯示誰正在做');
+  assert.match(compose, /做到哪/); assert.match(timeline, /改了什麼/); assert.match(timeline, /h\.caution/);
+  assert.match(timeline, /交接說明/);
   console.log('card-claim-test：全部通過');
 } catch (e) {
   console.error('card-claim-test 失敗：', e.message);

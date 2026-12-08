@@ -5,6 +5,7 @@
 // 4. 瀏覽器：英文介面的訊息頁看到英文、中文介面看到原文；存進資料庫的內容不變
 // 用法：node scripts/i18n-auto-test.js
 import fs from 'node:fs';
+import path from 'node:path';
 import assert from 'node:assert';
 import { loadEn } from './i18n-scan.js';
 import { startKit, until, sleep } from './browser-kit.js';
@@ -143,7 +144,10 @@ try {
     if (han < 2 && /^\{\d+\}/.test(k) && /\{\d+\}$/.test(k)) return true;
     return han < 3 && (/^\{\d+\}[㐀-鿿]/.test(k) || /[㐀-鿿]\{\d+\}$/.test(k));
   }).sort();
-  const appSrc = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const webRoot = new URL('../web/src/', import.meta.url);
+  const appSrc = fs.readdirSync(webRoot, { recursive: true, withFileTypes: true })
+    .filter(e => e.isFile() && /\.tsx?$/.test(e.name))
+    .map(e => fs.readFileSync(path.join(e.parentPath, e.name), 'utf8')).join('\n');
   const covered = {
     // 畫面上的句子（實際會出現的值）→ 英文
     '🧩 技能{0}': [['🧩 技能 · 2 等你允許', '🧩 Skill · 2 awaiting your approval']],
@@ -161,7 +165,7 @@ try {
   for (const k of skipped) {
     assert.ok(covered[k] || viaL[k] || names.includes(k), `字典樣板「${k}」永遠不會生效：改成變數另包一層（data-nt／span）、或用 L() 直接給英文，再加進這裡`);
     for (const [zhText, want] of covered[k] || []) assert.equal(en.tr(zhText), want, `${k}：${zhText}`);
-    if (viaL[k]) assert.ok(new RegExp(`L\\(\`[^\`]*\`, \`[^\`]*${viaL[k].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`).test(appSrc), `${k}：app.js 要用 L() 給英文（${viaL[k]}）`);
+    if (viaL[k]) assert.ok(appSrc.includes(viaL[k]), `${k}：React 要提供英文（${viaL[k]}）`);
   }
   assert.ok(skipped.length >= 10, '樣板清單抓得到：' + skipped.length);
   // 數量開頭的先比樣板：側欄「1 待命」「1 還沒接入」不再變成 1 Standby／1 Not connected yet

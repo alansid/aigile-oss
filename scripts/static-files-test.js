@@ -1,7 +1,7 @@
 // 靜態檔傳輸：gzip、ETag／304、Cache-Control
 // 1. 純函式：Accept-Encoding 判斷（q=0 不算）、If-None-Match（多個值、W/、*）、各類檔案的 Cache-Control
 // 2. 快取：檔案內容一改 ETag 就變（改版後瀏覽器不會拿到舊檔）；小檔、圖片不壓
-// 3. 真的伺服器：app.js 有送 gzip 才壓、解開後跟原檔一樣；帶 ETag 回 304 不傳內容；HTML 照舊 no-cache 也能壓；圖片快取 1 小時；HEAD 不傳內容
+// 3. 真的伺服器：style.css 有送 gzip 才壓、解開後跟原檔一樣；帶 ETag 回 304 不傳內容；HTML 照舊 no-cache 也能壓；圖片快取 1 小時；HEAD 不傳內容
 // 用法：node scripts/static-files-test.js
 import fs from 'node:fs';
 import os from 'node:os';
@@ -71,27 +71,27 @@ try {
 
   // 3. 真的伺服器
   const base = await startServer(kids, path.join(dataDir, 'data'));
-  const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url));
-  const plain = await get(base, '/app.js');
+  const styleCss = fs.readFileSync(new URL('../public/style.css', import.meta.url));
+  const plain = await get(base, '/style.css');
   assert.equal(plain.status, 200);
   assert.equal(plain.headers['content-encoding'], undefined, '沒送 Accept-Encoding 就不壓');
-  assert.ok(plain.body.equals(appJs), '內容跟原檔一樣');
+  assert.ok(plain.body.equals(styleCss), '內容跟原檔一樣');
   assert.equal(plain.headers['cache-control'], 'no-cache');
   assert.ok(plain.headers.etag, '有 ETag');
   assert.equal(plain.headers.vary, 'Accept-Encoding');
   assert.ok(plain.headers['content-security-policy'], '安全標頭照舊');
 
-  const gz = await get(base, '/app.js', { 'Accept-Encoding': 'gzip, deflate, br' });
+  const gz = await get(base, '/style.css', { 'Accept-Encoding': 'gzip, deflate, br' });
   assert.equal(gz.headers['content-encoding'], 'gzip');
-  assert.ok(gz.body.length < appJs.length / 3, `壓縮後明顯變小（${appJs.length} → ${gz.body.length}）`);
-  assert.ok(zlib.gunzipSync(gz.body).equals(appJs), '解開後跟原檔一樣');
+  assert.ok(gz.body.length < styleCss.length / 3, `壓縮後明顯變小（${styleCss.length} → ${gz.body.length}）`);
+  assert.ok(zlib.gunzipSync(gz.body).equals(styleCss), '解開後跟原檔一樣');
   assert.notEqual(gz.headers.etag, plain.headers.etag, '壓縮版的 ETag 不一樣');
 
-  const again = await get(base, '/app.js', { 'Accept-Encoding': 'gzip', 'If-None-Match': gz.headers.etag });
+  const again = await get(base, '/style.css', { 'Accept-Encoding': 'gzip', 'If-None-Match': gz.headers.etag });
   assert.equal(again.status, 304, '沒變回 304');
   assert.equal(again.body.length, 0, '304 不傳內容');
-  assert.equal((await get(base, '/app.js', { 'If-None-Match': plain.headers.etag })).status, 304);
-  assert.equal((await get(base, '/app.js', { 'If-None-Match': '"old"' })).status, 200, 'ETag 對不上就給新檔');
+  assert.equal((await get(base, '/style.css', { 'If-None-Match': plain.headers.etag })).status, 304);
+  assert.equal((await get(base, '/style.css', { 'If-None-Match': '"old"' })).status, 200, 'ETag 對不上就給新檔');
 
   const css = await get(base, '/style.css', { 'Accept-Encoding': 'gzip' });
   assert.equal(css.headers['content-encoding'], 'gzip'); assert.equal(css.headers['content-type'], 'text/css; charset=utf-8');
@@ -101,7 +101,7 @@ try {
   const page = await get(base, '/', { 'Accept-Encoding': 'gzip' });
   assert.equal(page.status, 200); assert.equal(page.headers['cache-control'], 'no-cache', 'HTML 照舊 no-cache');
   assert.equal(page.headers['content-encoding'], 'gzip');
-  assert.match(zlib.gunzipSync(page.body).toString('utf8'), /<script src="\/app\.js(\?v=[\w-]{4,64})?"/, 'HTML 內容正常');
+  assert.match(zlib.gunzipSync(page.body).toString('utf8'), /<script[^>]+src="\/assets\/index-[^"]+\.js"/, 'HTML 包含 React 入口');
   const deep = await get(base, '/p/main/messages');
   assert.equal(deep.status, 200); assert.match(deep.headers['content-type'], /text\/html/, '網頁路徑照舊回 index.html');
 
@@ -109,7 +109,7 @@ try {
   assert.equal(img.status, 200); assert.equal(img.headers['content-encoding'], undefined, '圖片不再壓');
   assert.equal(img.headers['cache-control'], 'public, max-age=3600');
 
-  const h = await get(base, '/app.js', { 'Accept-Encoding': 'gzip' }, 'HEAD');
+  const h = await get(base, '/style.css', { 'Accept-Encoding': 'gzip' }, 'HEAD');
   assert.equal(h.status, 200); assert.equal(h.body.length, 0, 'HEAD 不傳內容');
 
   assert.equal((await get(base, '/nope.js')).status, 404);

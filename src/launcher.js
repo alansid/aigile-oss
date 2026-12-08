@@ -28,8 +28,8 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const cutoff = now - JOB_TIMEOUT_MS;
     if (ownerId) {
       await db.run(
-        "UPDATE launcher_jobs SET status = 'timeout', detail = '電腦沒回應', updated_at = ?, finished_at = ? WHERE owner_id = ? AND ((status = 'pending' AND ((detail = 'awaiting_local_confirmation' AND updated_at < ? - 120000 + 30000) OR (detail = 'local_confirmed' AND updated_at < ?) OR (detail NOT IN ('awaiting_local_confirmation','local_confirmed') AND created_at < ?))) OR (status = 'opened' AND setup_claimed_at IS NULL AND created_at < ?))",
-        now, now, ownerId, cutoff, cutoff, cutoff, cutoff,
+        "UPDATE launcher_jobs SET status = 'timeout', detail = '電腦沒回應', updated_at = ?, finished_at = ? WHERE owner_id = ? AND ((status = 'pending' AND ((detail = 'awaiting_local_confirmation' AND updated_at < ?) OR (detail = 'local_confirmed' AND updated_at < ?) OR (detail NOT IN ('awaiting_local_confirmation','local_confirmed') AND created_at < ?))) OR (status = 'opened' AND setup_claimed_at IS NULL AND created_at < ?))",
+        now, now, ownerId, cutoff - 90_000, cutoff, cutoff, cutoff,
       );
     }
   }

@@ -180,136 +180,163 @@ export function SettingsRepositoriesSection({
         {items.map((item, i) => {
           const test = tests[item.id];
           return (
-            <div key={item.id} className="repo-row" data-row={i}>
-              <button
-                type="button"
-                className="btn icon repo-grip"
-                aria-label={L('\u79fb\u52d5\u7a0b\u5f0f\u5eab', 'Move repository')}
-                onKeyDown={event => {
-                  if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-                  event.preventDefault();
-                  moveRow(item.id, i + (event.key === 'ArrowUp' ? -1 : 1));
-                }}
-                onPointerDown={event => {
-                  if (event.button !== 0) return;
-                  dragId.current = item.id;
-                  event.currentTarget.setPointerCapture(event.pointerId);
-                }}
-                onPointerCancel={() => (dragId.current = null)}
-                onPointerUp={event => {
-                  const target = document
-                    .elementFromPoint(event.clientX, event.clientY)
-                    ?.closest<HTMLElement>('#repo-form [data-row]');
-                  if (target && dragId.current !== null) moveRow(dragId.current, Number(target.dataset.row));
-                  dragId.current = null;
-                }}
-              >
-                <span aria-hidden="true">{'☰'}</span>
-              </button>
-              <label className="field repo-name">
-                <span>{L('名稱', 'Name')}</span>
-                <input
-                  name="name"
-                  placeholder={L('名稱', 'Name')}
-                  required={items.length > 1}
-                  value={item.name || ''}
-                  onChange={e => updateItem(i, { name: e.target.value })}
-                />
-              </label>
-              <label className="field repo-url">
-                <span>{L('連結', 'URL')}</span>
-                <input
-                  name="url"
-                  type="url"
-                  required
-                  maxLength={300}
-                  placeholder="https://github.com/org/repo"
-                  value={item.url}
-                  onChange={e => updateItem(i, { url: e.target.value })}
-                />
-              </label>
-              <label className="field repo-branch">
-                <span>{L('分支', 'Branch')}</span>
-                <input
-                  name="branch"
-                  maxLength={100}
-                  placeholder="main"
-                  value={item.branch || ''}
-                  onChange={e => updateItem(i, { branch: e.target.value })}
-                />
-              </label>
-              <label className="repo-primary">
-                <input type="radio" name="primary" checked={!!item.primary} onChange={() => setPrimary(i)} />
-                <span>{L('主要', 'Primary')}</span>
-              </label>
-              <div className="repo-actions">
+            <div key={item.id} className="repo-row repo-card" data-row={i}>
+              <div className="repo-r1">
                 <button
                   type="button"
-                  className="btn small"
-                  disabled={test?.pending}
-                  data-repo-test
-                  onClick={() => void testRepo(item)}
+                  className="btn icon repo-grip"
+                  aria-label={L('\u79fb\u52d5\u7a0b\u5f0f\u5eab', 'Move repository')}
+                  onKeyDown={event => {
+                    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                    event.preventDefault();
+                    moveRow(item.id, i + (event.key === 'ArrowUp' ? -1 : 1));
+                  }}
+                  onPointerDown={event => {
+                    if (event.button !== 0) return;
+                    dragId.current = item.id;
+                    event.currentTarget.setPointerCapture(event.pointerId);
+                  }}
+                  onPointerCancel={() => (dragId.current = null)}
+                  onPointerUp={event => {
+                    const target = document
+                      .elementFromPoint(event.clientX, event.clientY)
+                      ?.closest<HTMLElement>('#repo-form [data-row]');
+                    if (target && dragId.current !== null)
+                      moveRow(dragId.current, Number(target.dataset.row));
+                    dragId.current = null;
+                  }}
                 >
-                  {L('測試連線', 'Test connection')}
+                  <span aria-hidden="true">{'☰'}</span>
                 </button>
-                <button
-                  type="button"
-                  className="btn icon repo-remove"
-                  data-remove
-                  title={L('\u79fb\u9664\u7a0b\u5f0f\u5eab', 'Remove repository')}
-                  aria-label={L('移除這個程式庫', 'Remove repository')}
-                  onClick={() =>
-                    setItems(prev => {
-                      const next = prev.filter((_, idx) => idx !== i);
-                      if (item.primary && next[0]) next[0] = { ...next[0], primary: true };
-                      return next;
-                    })
-                  }
-                >
-                  ✕
-                </button>
-              </div>
-              <label className="repo-key">
-                <span className="repo-key-label">{L('讀取金鑰', 'Read key')}</span>
-                <input
-                  name="readKey"
-                  type="password"
-                  autoComplete="new-password"
-                  spellCheck={false}
-                  maxLength={255}
-                  value={item.readKey || ''}
-                  placeholder={
-                    item.hasReadKey && !item.clearReadKey
-                      ? L('已設定讀取金鑰（留空＝不變）', 'Read key set (leave blank to keep)')
-                      : L('讀取金鑰（私有庫才需要，選填）', 'Read key (optional, for private repos)')
-                  }
-                  onChange={e => updateItem(i, { readKey: e.target.value })}
-                />
-              </label>
-              {item.hasReadKey && !item.readKey && (
-                <label className="repo-keyclear-chk small">
+                <label className="field repo-name">
+                  <span>{L('名稱', 'Name')}</span>
                   <input
-                    type="checkbox"
-                    checked={!!item.clearReadKey}
-                    onChange={e => updateItem(i, { clearReadKey: e.target.checked })}
+                    name="name"
+                    placeholder={L('名稱', 'Name')}
+                    required={items.length > 1}
+                    value={item.name || ''}
+                    onChange={e => updateItem(i, { name: e.target.value })}
                   />
-                  <span>{L('清除金鑰', 'Clear key')}</span>
                 </label>
-              )}
+                <label className="field repo-url">
+                  <span>{L('連結', 'URL')}</span>
+                  <textarea
+                    name="url"
+                    className="repo-url-input"
+                    required
+                    rows={Math.max(1, Math.min(4, Math.ceil((item.url || '').length / 26)))}
+                    maxLength={300}
+                    title={item.url}
+                    placeholder="https://github.com/org/repo"
+                    value={item.url}
+                    ref={el => {
+                      if (!el) return;
+                      el.style.height = 'auto';
+                      el.style.height = `${el.scrollHeight}px`;
+                    }}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') e.preventDefault();
+                    }}
+                    onChange={e => updateItem(i, { url: e.target.value.replace(/[\r\n]+/g, '') })}
+                  />
+                </label>
+                <label className="field repo-branch">
+                  <span>{L('分支', 'Branch')}</span>
+                  <input
+                    name="branch"
+                    maxLength={100}
+                    placeholder="main"
+                    value={item.branch || ''}
+                    onChange={e => updateItem(i, { branch: e.target.value })}
+                  />
+                </label>
+                <label className="repo-primary">
+                  <input
+                    type="radio"
+                    name="primary"
+                    checked={!!item.primary}
+                    onChange={() => setPrimary(i)}
+                  />
+                  <span>{L('主要', 'Primary')}</span>
+                </label>
+              </div>
+              <div className="repo-r2">
+                <label className="field repo-key">
+                  <span className="repo-key-label">{L('讀取金鑰', 'Read key')}</span>
+                  <input
+                    name="readKey"
+                    type="password"
+                    autoComplete="new-password"
+                    spellCheck={false}
+                    maxLength={255}
+                    disabled={!!(item.hasReadKey && item.clearReadKey)}
+                    value={item.readKey || ''}
+                    placeholder={
+                      item.hasReadKey && !item.clearReadKey
+                        ? L('已設定，留空＝不變', 'Set, leave blank to keep')
+                        : L('讀取金鑰（私有庫才需要，選填）', 'Read key (optional, for private repos)')
+                    }
+                    onChange={e => updateItem(i, { readKey: e.target.value })}
+                  />
+                </label>
+                {item.hasReadKey && !item.readKey && (
+                  <label className="repo-keyclear-chk small">
+                    <input
+                      type="checkbox"
+                      checked={!!item.clearReadKey}
+                      onChange={e => updateItem(i, { clearReadKey: e.target.checked })}
+                    />
+                    <span>{L('清除金鑰', 'Clear key')}</span>
+                  </label>
+                )}
+                <div className="repo-actions">
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={test?.pending}
+                    data-repo-test
+                    onClick={() => void testRepo(item)}
+                  >
+                    {L('測試連線', 'Test connection')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn icon repo-remove"
+                    data-remove
+                    title={L('\u79fb\u9664\u7a0b\u5f0f\u5eab', 'Remove repository')}
+                    aria-label={L('移除這個程式庫', 'Remove repository')}
+                    onClick={() =>
+                      setItems(prev => {
+                        const next = prev.filter((_, idx) => idx !== i);
+                        if (item.primary && next[0]) next[0] = { ...next[0], primary: true };
+                        return next;
+                      })
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
               {test?.message && (
-                <span
+                <div
                   className={`repo-test-result small${test.error ? ' error' : !test.pending ? ' connected' : ''}`}
                   role="status"
                   data-repo-result
                 >
                   {test.message}
-                </span>
+                </div>
               )}
             </div>
           );
         })}
       </div>
-      <div className="stack save-sticky">
+      <p className="muted small" data-repo-key-note>
+        {L(
+          '拖 ☰ 排順序；點「主要」設成卡片預設用的那個。最多 5 個。連結只放網址；私有庫請在「讀取金鑰」填唯讀 Token（只存不顯示，可換、可清）。',
+          'Drag ☰ to reorder; click Primary to set the default. Up to 5. Links only; for a private repository, put a read-only token in Read key (stored, never shown; you can replace or clear it).',
+        )}
+      </p>
+      <div className="repo-add-row">
         <button
           type="button"
           className="btn add repo-add"
@@ -320,6 +347,24 @@ export function SettingsRepositoriesSection({
           }}
         >
           {items.length >= 5 ? L('最多 5 個', 'Up to 5') : L('＋ 加一個程式庫', '+ Add repository')}
+        </button>
+        <span className="muted small">{items.length} / 5</span>
+      </div>
+      <div className="repo-save-bar save-sticky">
+        {dirty && (
+          <span className="settings-save-status dirty small">{L('有未儲存的變更', 'Unsaved changes')}</span>
+        )}
+        <span className="grow" />
+        <button
+          type="button"
+          className="btn"
+          disabled={saving || !dirty}
+          onClick={() => {
+            setItems(savedItems);
+            setError('');
+          }}
+        >
+          {t('取消')}
         </button>
         <button type="submit" className="btn primary" data-settings-save disabled={saving || !dirty}>
           {saving ? t('儲存中…') : t('儲存')}

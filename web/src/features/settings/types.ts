@@ -141,6 +141,10 @@ export interface SkillItem {
   hasScripts?: boolean;
   template?: { name: string; version: number; outdated?: boolean } | null;
   install?: { target: number; installed: number; waitingOwner: number } | null;
+  /** 平台共用：shared＝這個專案選用的引用；scope=platform＝共用區本身；usedBy＝幾個專案選用 */
+  shared?: boolean;
+  scope?: 'platform';
+  usedBy?: number;
 }
 
 export interface SkillTemplateItem {
@@ -172,6 +176,7 @@ export interface SkillSyncItem {
 
 export interface SkillsLibraryResponse {
   items: SkillItem[];
+  shared?: { items: SkillItem[]; canUpload?: boolean; canManage?: boolean };
   projects: Array<{
     id: string;
     name: string;

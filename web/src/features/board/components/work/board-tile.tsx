@@ -77,8 +77,10 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
   const selectable = useSelectable();
   const flow = card.flow;
   const flowHint = L(
-    '此卡由流程控制狀態；請在卡片內操作流程。',
-    'This card’s status is controlled by its workflow; use the workflow inside the card.',
+    draggable ? '拖曳後可選擇流程步驟並填寫原因。' : '唯讀或沒有流程管理權限，無法拖曳此卡。',
+    draggable
+      ? 'Drag to choose a workflow step and enter a reason.'
+      : 'Read-only users and non-managers cannot drag this workflow card.',
   );
   return (
     <div

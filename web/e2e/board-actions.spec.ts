@@ -2,7 +2,7 @@
 // 拖曳與缺原因的部分轉自 card-columns-ui-test、board-scroll-ui-test；寫入一律問伺服器核對
 import { expect, type Page } from '@playwright/test';
 import { call, openApp, requestId, setup, sql } from './board-helpers';
-import { test, type Server } from './server';
+import { admin, passwordLogin, test, type Server } from './server';
 
 const PROJECT = '預設專案';
 type Setup = Awaited<ReturnType<typeof setup>>;
@@ -94,6 +94,20 @@ async function createFlowCard(server: Server, s: Setup) {
             action: 'custom',
             assignee: { kind: 'person', id: s.aiId },
           },
+          {
+            id: 's2',
+            name: '測試',
+            scope: 'card',
+            completion: 'manual',
+            dependsOn: ['s1'],
+            skipWhen: 'never',
+            when: 'always',
+            conditions: { before: [], pass: [] },
+            approval: { required: false, count: 1, allowAuthor: false, eligibleIds: [] },
+            version: 2,
+            action: 'custom',
+            assignee: { kind: 'person', id: s.aiId },
+          },
         ],
       },
     ],
@@ -101,17 +115,30 @@ async function createFlowCard(server: Server, s: Setup) {
   return createCard(server, s, '流程控制卡');
 }
 
-test('流程卡不能跨狀態時明確提示，且不發出改狀態請求', async ({ page, server }, testInfo) => {
+test('流程卡拖曳可取消，再跳步並保留流程記錄', async ({ page, server }, testInfo) => {
   const s = await setup(server);
   const id = await createFlowCard(server, s);
   await showBoard(page, server);
   await page.setViewportSize({ width: 1280, height: 900 });
   const card = tile(page, id);
-  await expect(card).toHaveAttribute('draggable', 'false');
+  await expect(card).toHaveAttribute('draggable', 'true');
   await card.hover();
   await page.screenshot({ path: testInfo.outputPath('flow-card.png') });
-  await expect(card.locator('[role="tooltip"]')).toContainText('流程控制狀態');
+  await expect(card.locator('[role="tooltip"]')).toContainText('拖曳後可選擇');
   await expect(card.locator('[role="tooltip"]')).toBeVisible();
+  const before = await get(server, s, id);
+  await card.dragTo(column(page, '進行中'));
+  let dialog = page.getByRole('dialog', { name: '跳到某一步' });
+  await expect(dialog).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('flow-jump-dialog.png') });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  expect((await get(server, s, id)).status).toBe(before.status);
+  await card.dragTo(column(page, '進行中'));
+  dialog = page.getByRole('dialog', { name: '跳到某一步' });
+  await dialog.locator('textarea').fill('測試拖曳跳步');
+  await dialog.getByRole('button', { name: '確定' }).click();
+  await expect(dialog).toBeHidden();
+  expect(JSON.stringify(await get(server, s, id))).toContain('測試拖曳跳步');
 });
 
 test('流程卡英文提示', async ({ page, server }) => {
@@ -120,40 +147,67 @@ test('流程卡英文提示', async ({ page, server }) => {
   await showBoard(page, server, 'en');
   const card = tile(page, id);
   await card.hover();
-  await expect(card.locator('[role="tooltip"]')).toContainText('controlled by its workflow');
+  await expect(card.locator('[role="tooltip"]')).toContainText('Drag to choose');
 });
 
-test('流程卡可在同類別自訂欄移動，跨狀態放下時提示且不送寫入', async ({ page, server }) => {
+test('流程卡狀態選單使用同一個跳步視窗', async ({ page, server }) => {
   const s = await setup(server);
   const id = await createFlowCard(server, s);
-  const before = await get(server, s, id);
-  for (const [i, name] of ['流程欄甲', '流程欄乙'].entries())
-    sql(
-      server,
-      'INSERT INTO project_statuses (project, name, category, position, color) VALUES (?, ?, ?, ?, ?)',
-      PROJECT,
-      name,
-      before.status,
-      20 + i,
-      '#2563eb',
-    );
+  await showBoard(page, server);
+  await tile(page, id).click();
+  await page.locator('#card-drawer .st-menu summary').click();
+  await page.locator('#card-drawer [data-act="set-st"][data-st="進行中"]').click();
+  const dialog = page.getByRole('dialog', { name: '跳到某一步' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toBeHidden();
+});
+
+test('沒有流程管理權限及唯讀成員不能拖曳流程卡', async ({ page, server }) => {
+  const s = await setup(server);
+  const id = await createFlowCard(server, s);
+  const joined = await call(server, '', '/api/join', 'POST', {
+    name: '一般成員',
+    role: 'BA',
+    username: 'board.member',
+    password: admin.password,
+    passwordAgain: admin.password,
+  });
+  const member = joined.participant.participantId;
+  await call(server, s.token, `/api/participants/${member}/projects`, 'PUT', { projects: [PROJECT] });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(server.url);
+  await passwordLogin(page, 'board.member', admin.password);
+  await expect(page.getByTestId('app')).toBeVisible();
+  await page.goto(server.url + '/p/main/work');
+  await page.locator('[data-view="B"]:visible').click();
+  const card = tile(page, id);
+  await expect(card).toHaveAttribute('draggable', 'false');
+  await card.hover();
+  await expect(card.locator('[role="tooltip"]')).toContainText('沒有流程管理權限');
+  await call(server, s.token, '/api/members/matrix', 'PUT', {
+    changes: [{ id: member, readOnlyIn: [PROJECT] }],
+  });
+  await page.reload();
+  await page.locator('[data-view="B"]:visible').click();
+  await expect(card).toHaveAttribute('draggable', 'false');
+  await card.hover();
+  await expect(card.locator('[role="tooltip"]')).toContainText('唯讀');
+});
+
+test('流程卡拖到已完成可直接結案', async ({ page, server }) => {
+  const s = await setup(server);
+  const id = await createFlowCard(server, s);
   await showBoard(page, server);
   await page.setViewportSize({ width: 2200, height: 900 });
   const card = tile(page, id);
   await expect(card).toHaveAttribute('draggable', 'true');
-  let patches = 0;
-  page.on('request', req => {
-    if (req.method() === 'PATCH' && req.url().includes(`/api/cards/${id}`)) patches++;
-  });
-  const other = before.status === '進行中' ? '受阻' : '進行中';
-  await card.dragTo(column(page, other));
-  await expect(page.getByTestId('toast').or(page.locator('#toast'))).toContainText('流程控制狀態');
-  expect(patches).toBe(0);
-  expect((await get(server, s, id)).status).toBe(before.status);
-  const target = page.locator('.bcol[aria-label="流程欄乙"]');
-  await card.dragTo(target);
-  await expect(target.locator(`[data-card="${id}"]`)).toBeVisible();
-  expect((await get(server, s, id)).statusName).toBe('流程欄乙');
+  await card.dragTo(column(page, '已完成'));
+  const dialog = page.getByRole('dialog', { name: '直接結案' });
+  await dialog.locator('textarea').fill('測試直接結案');
+  await dialog.getByRole('button', { name: '確定' }).click();
+  await expect(dialog).toBeHidden();
+  expect((await get(server, s, id)).status).toBe('已完成');
 });
 
 test('「等確認」欄：驗收通過一張、勾選一起驗收；自己做完的要別人驗', async ({ page, server }) => {

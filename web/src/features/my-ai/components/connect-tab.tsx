@@ -10,6 +10,7 @@ import { aiRow } from '../row-state';
 import { AI_TOOLS, toolName } from '../tools';
 import type { Tools } from '../use-tools';
 import type { MyAiItem } from '../types';
+import { StartShellPicker } from './start-shell-picker';
 
 /** 從列上或選單指定要看哪一張接法；nonce 每按一次加一 */
 export interface ConnectFocus {
@@ -102,6 +103,7 @@ function LineCard({ tool, run, onAct }: { tool: string; run: boolean; onAct: Pro
           <li key={s}>{s}</li>
         ))}
       </ol>
+      {line && <StartShellPicker />}
       <span className="ma-btns">
         <button
           className={run ? 'btn' : 'btn primary'}

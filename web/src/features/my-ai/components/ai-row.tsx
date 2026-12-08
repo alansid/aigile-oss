@@ -1,5 +1,5 @@
 import type { KeyboardEvent, MouseEvent } from 'react';
-import { lang, t } from '../../../shared/i18n';
+import { L, lang, t } from '../../../shared/i18n';
 import type { MyProjects } from '../../../shared/permissions/projects';
 import { Avatar } from '../../../shared/ui/avatar';
 import { needsToken } from '../ai-state';
@@ -80,6 +80,20 @@ export function AiRow({ ai, now, query, tab, focus, tools, off, projects, onOpen
           </div>
           <div className="ma-meta">
             {ai.role && <span>{lang() === 'en' && ai.builtinRoleEn ? ai.builtinRoleEn : ai.role}</span>}
+            {ai.cloud && (
+              <>
+                {ai.role && ' · '}
+                <span className="ma-cloud" data-testid="ai-cloud-model">
+                  {ai.cloud.private
+                    ? L(
+                        `☁️ 雲端 · 🏠 私人模型「${ai.cloud.connectionName ?? ''}」`,
+                        `☁️ Cloud · 🏠 Private model "${ai.cloud.connectionName ?? ''}"`,
+                      )
+                    : `${L('☁️ 雲端', '☁️ Cloud')}${ai.cloud.kindLabel ? ` · ${ai.cloud.kindLabel}` : ''}`}
+                  {ai.cloud.model ? ` · ${ai.cloud.model}` : ''}
+                </span>
+              </>
+            )}
             <ProjectTags ids={ai.projects ?? []} projects={projects} />
           </div>
         </div>

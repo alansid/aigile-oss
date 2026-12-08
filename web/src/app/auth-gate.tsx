@@ -2,7 +2,7 @@ import { isAdminOf } from '../shared/permissions/members';
 import { useEffect, useMemo, useState } from 'react';
 import { insertMentionInComposer } from '../shared/mention-insert';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError, setApiHooks } from '../shared/api/api';
 import { ReauthHost } from '../shared/auth/reauth';
 import { keys } from '../shared/api/keys';
@@ -103,6 +103,14 @@ function AuthenticatedApp({ me }: { me: Me }) {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
+  // 全站搜尋、站內連結用 navigate()（pushState）換網址，不會觸發 hashchange；
+  // 路由換了（含同一個網址再點一次）就重讀 #card/，抽屜才會開
+  const routerKey = useLocation().key;
+  const [seenKey, setSeenKey] = useState(routerKey);
+  if (seenKey !== routerKey) {
+    setSeenKey(routerKey);
+    setHashCardId(readHashCardId());
+  }
 
   useEffect(() => {
     const onTour = (e: Event) => {

@@ -19,6 +19,7 @@ export interface InviteOut {
 }
 
 const invTtls = (): [string, string][] => [
+  ['15m', L('15 分鐘', '15 minutes')],
   ['1h', L('1 小時', '1 hour')],
   ['24h', L('24 小時（預設）', '24 hours (default)')],
   ['7d', L('7 天', '7 days')],

@@ -13,6 +13,7 @@ import type { SkillDetail, SkillLibrary, SkillTemplate } from './skill-types';
 const withoutFront = (text: string) => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').trim();
 
 function Head({ skill }: { skill: SkillDetail }) {
+  const platform = skill.scope === 'platform';
   const library = useQuery({
     queryKey: ['skill-library'] as const,
     queryFn: () => api<SkillLibrary>('/api/skills'),
@@ -32,7 +33,14 @@ function Head({ skill }: { skill: SkillDetail }) {
           <b className="sk-nm">{skill.name}</b>
         </Dialog.Title>
         <span className="muted small">
-          <span>{project?.name ?? skill.project}</span> · <span>{to}</span> · v{skill.version}
+          <span>{platform ? L('平台共用', 'Shared') : (project?.name ?? skill.project)}</span>
+          {!platform && (
+            <>
+              {' · '}
+              <span>{to}</span>
+            </>
+          )}{' '}
+          · v{skill.version}
         </span>
       </span>
       <span className={`pill-tag ${tone}`}>{t(label)}</span>
@@ -40,14 +48,26 @@ function Head({ skill }: { skill: SkillDetail }) {
   );
 }
 
-export function SkillViewer({ skillId, onClose }: { skillId: string; onClose: () => void }) {
+/** project：從專案技能頁打開共用技能時帶專案代號，詳情就照那個專案的選用來看 */
+export function SkillViewer({
+  skillId,
+  project,
+  onClose,
+}: {
+  skillId: string;
+  project?: string;
+  onClose: () => void;
+}) {
   const {
     data: skill,
     error,
     refetch,
   } = useQuery({
-    queryKey: ['skill', skillId] as const,
-    queryFn: () => api<SkillDetail>(`/api/skills/${encodeURIComponent(skillId)}`),
+    queryKey: ['skill', skillId, project ?? ''] as const,
+    queryFn: () =>
+      api<SkillDetail>(
+        `/api/skills/${encodeURIComponent(skillId)}${project ? `?project=${encodeURIComponent(project)}` : ''}`,
+      ),
     gcTime: 0,
   });
   const body = withoutFront(skill?.files.find(f => f.path === 'SKILL.md')?.text ?? '');

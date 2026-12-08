@@ -1,5 +1,6 @@
 import { expect, type Page } from '@playwright/test';
-import { test, type Server } from './server';
+import { readFile } from 'node:fs/promises';
+import { react, test, type Server } from './server';
 
 async function tokenLogin(page: Page, server: Server, token: string, path = '/') {
   await page.goto(`${server.url}/login`);
@@ -330,10 +331,26 @@ test('kb-no-curate-ui: 只抽字不整理、改成不整理確認框與加入知
   await expect(page.locator('#toast')).toContainText('已加入知識庫，只抽字、不整理。');
 });
 
-test('message-docs-ui: 訊息引用專案文件縮圖、燈箱與刪除提示', async ({ page, server }) => {
+test('message-docs-ui: 訊息引用專案文件縮圖、燈箱與刪除提示', async ({ page, server }, testInfo) => {
   const liu = await joinMember(server, '林志明', 'PO');
   const pngBuf = Buffer.from(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 360;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = '#e8efff';
+      ctx.fillRect(0, 0, 640, 360);
+      ctx.fillStyle = '#1948a5';
+      ctx.font = 'bold 42px sans-serif';
+      ctx.fillText('Sample design', 50, 100);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(50, 140, 540, 150);
+      ctx.fillStyle = '#1f2937';
+      ctx.font = '24px sans-serif';
+      ctx.fillText('Original image preview', 80, 220);
+      return canvas.toDataURL('image/png').split(',')[1]!;
+    }),
     'base64',
   );
   const id1 = await uploadDoc(server, liu.token, '搜尋頁-1280.png', pngBuf);
@@ -375,20 +392,36 @@ test('message-docs-ui: 訊息引用專案文件縮圖、燈箱與刪除提示', 
     )
     .toBe(true);
 
-  await page.locator(`#msg-${msgId1} [data-dg-open]`).first().click();
-  await expect(page.locator('.viewer .vw-img')).toBeVisible({ timeout: 5000 });
-  await expect
-    .poll(
-      () =>
-        page
-          .locator('.viewer .vw-img')
-          .evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth > 0),
-      { timeout: 10000 },
-    )
-    .toBe(true);
-  await expect(page.locator('.viewer .vw-title')).toContainText('搜尋頁-1280.png');
-  await page.keyboard.press('Escape');
-  await expect(page.locator('.viewer')).toHaveCount(0);
+  if (react) {
+    const link = page.locator(`#msg-${msgId1} .fgrid a`).first();
+    await expect(link).toHaveAttribute('rel', /noopener/);
+    const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await popup.waitForLoadState();
+    expect(popup.url()).toMatch(/^blob:/);
+    expect(await popup.evaluate(() => document.contentType)).toBe('image/png');
+    await popup.screenshot({ path: testInfo.outputPath('new-image-tab.png') });
+    await popup.close();
+    await page.goto(`${server.url}/p/main/files`);
+    await page.locator('[data-tb-files-tab="docs"]:visible, [data-files-tab="docs"]:visible').first().click();
+    const docLink = page.getByRole('link', { name: '搜尋頁-1280.png' });
+    await expect(docLink).toBeVisible();
+    const [docPopup] = await Promise.all([page.waitForEvent('popup'), docLink.click()]);
+    await docPopup.waitForLoadState();
+    expect(await docPopup.evaluate(() => document.contentType)).toBe('image/png');
+    await docPopup.close();
+    const checklist = page.locator('.doc-row').filter({ hasText: '驗收清單.md' });
+    const [docDownload] = await Promise.all([
+      page.waitForEvent('download'),
+      checklist.locator('a[download]').click(),
+    ]);
+    expect(await readFile((await docDownload.path())!, 'utf8')).toBe('# 驗收清單\n- 縮圖');
+    await page.goto(`${server.url}/p/main/messages`);
+  } else {
+    await page.locator(`#msg-${msgId1} [data-dg-open]`).first().click();
+    await expect(page.locator('.viewer .vw-img')).toBeVisible({ timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.viewer')).toHaveCount(0);
+  }
 
   // Delete id1 and verify deleted message notice
   await apiJson(server, liu.token, `/api/projects/${encodeURIComponent('預設專案')}/docs/${id1}`, 'DELETE');

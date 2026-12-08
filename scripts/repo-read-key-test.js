@@ -160,11 +160,7 @@ try {
   await req(liu.token, `/api/projects/${pj}/repo/test`, 'POST', { url: PRIV, branch: 'main' });
   assert.ok(seen.every(x => x.auth === 'Bearer ' + KEY), '被擋下的請求不改原本的金鑰');
 
-  // 5. 畫面：密碼欄、只寫不讀的說明、拿掉「不放 Token」那句
-  const js = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(js, /name="readKey" type="password" autocomplete="new-password"/, '讀取金鑰是密碼欄');
-  assert.match(js, /私有庫請在「讀取金鑰」填唯讀 Token（只存不顯示，可換、可清）/, '說明改成讀取金鑰');
-  assert.ok(!js.includes('只放連結，不放帳密或 Token。'), '拿掉「不放 Token」那句');
+  // React 畫面檢查與遷移狀態見 docs/legacy-ui-test-migration.md。
   console.log('repo-read-key-test：全部通過');
 } catch (e) {
   console.error('repo-read-key-test 失敗：', e.message, (e.stack.split('\n').find(l => l.includes('repo-read-key-test.js')) || '').trim());

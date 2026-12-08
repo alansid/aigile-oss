@@ -178,7 +178,7 @@ volumes:
 
 ## 本機啟動（不用 Docker）
 
-需要 Node.js 22.13 以上（建議 24）。剛 clone 下來的程式沒有建好的網頁（`dist/` 不在 git 裡）。`npm start` 會自動處理：沒有 `dist/`、或程式比 `dist/` 新時，先 `npm ci`（需要時）與建置 React 網頁，第一次約一分鐘；建置失敗就送舊版畫面並印警告。不想自動建置，設 `AIGILE_SKIP_BUILD=1`。Docker 映像已建好，不經過這步。
+需要 Node.js 22.13 以上（建議 24）。剛 clone 下來的程式沒有建好的網頁（`dist/` 不在 git 裡）。`npm start` 會自動處理：沒有 `dist/`、或程式比 `dist/` 新時，先 `npm ci`（需要時）與建置 React 網頁，第一次約一分鐘；建置失敗會顯示錯誤並停止啟動。已有建置產物時可設 `AIGILE_SKIP_BUILD=1` 跳過自動建置；沒有產物仍無法啟動。Docker 映像已建好，不經過這步。
 
 ```bash
 npm start            # http://localhost:3000，資料放 ./data

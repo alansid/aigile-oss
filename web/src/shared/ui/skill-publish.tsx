@@ -50,17 +50,27 @@ function usePublish(onClose: () => void) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState<Published | null>(null);
-  async function send(projectId: string, body: object) {
+  async function send(projectId: string, body: object, shared = false) {
     setBusy(true);
     setError('');
     try {
-      const result = await api<Published>(`/api/projects/${encodeURIComponent(projectId)}/skills`, {
-        method: 'POST',
-        body,
-      });
+      const result = await api<Published>(
+        shared ? '/api/skills/shared' : `/api/projects/${encodeURIComponent(projectId)}/skills`,
+        { method: 'POST', body },
+      );
       for (const key of ['skill-library', 'skills-library', 'ai-skills'])
         void client.invalidateQueries({ queryKey: [key] });
-      if (result.status === 'published') setDone(result);
+      if (shared) {
+        toast(
+          result.status === 'published'
+            ? L(`「${result.name}」已上架到平台共用區`, `"${result.name}" is live in the shared library`)
+            : L(
+                `「${result.name}」已送出，等平台管理員核准`,
+                `"${result.name}" was sent; a platform admin has to approve it`,
+              ),
+        );
+        onClose();
+      } else if (result.status === 'published') setDone(result);
       else {
         toast(
           L(
@@ -317,15 +327,25 @@ function ProjectSelect({
   );
 }
 
-export function SkillUpload({ initialProject, onClose }: { initialProject?: string; onClose: () => void }) {
-  const projects = (useSkillLibrary().data?.projects ?? []).filter(p => p.canUpload);
+export function SkillUpload({
+  initialProject,
+  shared = false,
+  onClose,
+}: {
+  initialProject?: string;
+  /** 上傳到平台共用區（不選專案、不選發給誰；管理員直接上架，其他人送核准） */
+  shared?: boolean;
+  onClose: () => void;
+}) {
+  const library = useSkillLibrary().data;
+  const projects = (library?.projects ?? []).filter(p => p.canUpload);
   const [chosen, setChosen] = useState(initialProject ?? '');
   const project = projects.find(p => p.id === chosen) ?? projects[0];
   const [files, setFiles] = useState<ReadFile[] | null>(null);
   const target = useSkillTarget(project);
   const publish = usePublish(onClose);
   const view = files ? previewSkill(files) : null;
-  const direct = !view?.scripts.length || !!project?.canManage;
+  const direct = shared ? !!library?.shared?.canManage : !view?.scripts.length || !!project?.canManage;
   const bad = !view || previewBad(view);
 
   if (publish.done && project)
@@ -345,16 +365,30 @@ export function SkillUpload({ initialProject, onClose }: { initialProject?: stri
     ? t('先選檔案')
     : bad
       ? t('檢查沒過，改好再重新選')
-      : !target.valid
+      : !shared && !target.valid
         ? t('先選要發給誰')
-        : !view.scripts.length
-          ? t('純文字，按下就上架')
-          : t(direct ? '含腳本，你能直接上架；每台電腦還要 AI 主人允許才裝' : '含腳本，要管理員核准');
+        : shared
+          ? L(
+              direct ? '平台管理員傳的，直接上架' : '送平台管理員核准後才能被選用',
+              direct
+                ? 'Admin uploads go live at once'
+                : 'A platform admin approves it before projects can use it',
+            )
+          : !view.scripts.length
+            ? t('純文字，按下就上架')
+            : t(direct ? '含腳本，你能直接上架；每台電腦還要 AI 主人允許才裝' : '含腳本，要管理員核准');
 
   return (
     <Modal
-      title={t('上傳技能')}
-      sub={t('上架後，選到的 AI 會收到。')}
+      title={shared ? L('上傳共用技能', 'Upload a shared skill') : t('上傳技能')}
+      sub={
+        shared
+          ? L(
+              '上架後，各專案可以在技能頁「從共用區選用」。',
+              'Once live, projects can pick it under Skills › Pick from shared.',
+            )
+          : t('上架後，選到的 AI 會收到。')
+      }
       size="sk-up"
       footClass="sk-up-foot"
       onClose={onClose}
@@ -374,8 +408,12 @@ export function SkillUpload({ initialProject, onClose }: { initialProject?: stri
               type="button"
               className="btn primary"
               data-sksend
-              disabled={publish.busy || bad || !target.valid || !project}
-              onClick={() => void publish.send(project!.id, { files: view!.files, ...target.body })}
+              disabled={publish.busy || bad || (!shared && (!target.valid || !project))}
+              onClick={() =>
+                void (shared
+                  ? publish.send('', { files: view!.files }, true)
+                  : publish.send(project!.id, { files: view!.files, ...target.body }))
+              }
             >
               {publish.busy
                 ? t(view && !direct ? '送出中…' : '上架中…')
@@ -385,14 +423,16 @@ export function SkillUpload({ initialProject, onClose }: { initialProject?: stri
         </>
       }
     >
-      <ProjectSelect
-        label={t('1. 上傳到')}
-        projects={projects}
-        value={project?.id ?? ''}
-        onChange={setChosen}
-      />
+      {!shared && (
+        <ProjectSelect
+          label={t('1. 上傳到')}
+          projects={projects}
+          value={project?.id ?? ''}
+          onChange={setChosen}
+        />
+      )}
       <div className="sk-up-sec">
-        <b className="sk-up-step">{t('2. 檔案')}</b>
+        <b className="sk-up-step">{shared ? t('檔案') : t('2. 檔案')}</b>
         {view ? (
           <PreviewCard view={view} onRepick={() => setFiles(null)} />
         ) : (
@@ -428,10 +468,12 @@ export function SkillUpload({ initialProject, onClose }: { initialProject?: stri
           )}
         </p>
       </div>
-      <div className="sk-up-sec">
-        <b className="sk-up-step">{t('3. 發給誰')}</b>
-        <SkillTargetPicker target={target} />
-      </div>
+      {!shared && (
+        <div className="sk-up-sec">
+          <b className="sk-up-step">{t('3. 發給誰')}</b>
+          <SkillTargetPicker target={target} />
+        </div>
+      )}
     </Modal>
   );
 }

@@ -4,6 +4,7 @@ import { t } from '../../shared/i18n';
 import { store } from '../../shared/auth/store';
 import { copyText } from '../../shared/ui/copy';
 import { toolName } from './tools';
+import { currentStartShell } from './start-shell';
 import type { MyAiItem } from './types';
 
 export interface ConnectOptions {
@@ -87,7 +88,13 @@ export async function requestStartLine(id: string, tool: string) {
   const { convo } = connectOptions(id);
   const { startLine } = await api<{ startLine?: string }>(link(id), {
     method: 'POST',
-    body: { autoStandby: autoWake(tool), start: true, ...(convo ? { convo } : {}), tool },
+    body: {
+      autoStandby: autoWake(tool),
+      start: true,
+      ...(convo ? { convo } : {}),
+      tool,
+      shell: currentStartShell(),
+    },
   });
   return startLine;
 }

@@ -1,7 +1,4 @@
 // 專案內側欄頂端：「‹ 總覽」＋專案名＋⇅ 切換
-import { useState } from 'react';
-import { NewProjectModal } from '../../features/admin/components/project-modals';
-import { useStartProject } from '../../shared/todo';
 import { L, t } from '../../shared/i18n';
 import type { MyProjects } from '../../shared/permissions/projects';
 import { Menu, MenuItem } from '../../shared/ui/menu';
@@ -14,8 +11,6 @@ interface Props {
   counts: Record<string, number>;
 }
 export function ProjectCard({ projects, route, counts }: Props) {
-  const [newProject, setNewProject] = useState(false);
-  const start = useStartProject();
   const v = route.view;
   const label = (id: string) => (id === 'cross' ? t('跨專案頻道') : projects.name(id));
   return (
@@ -53,11 +48,6 @@ export function ProjectCard({ projects, route, counts }: Props) {
               </li>
             </MenuItem>
           ))}
-          {start.may && (
-            <MenuItem onSelect={() => setNewProject(true)}>
-              {start.requestOnly ? L('申請建立專案', 'Request a project') : L('新增專案', 'New project')}
-            </MenuItem>
-          )}
           {(projects.isAdmin || projects.leads.length > 0) && (
             <MenuItem onSelect={() => route.goTo({ view: 'hub', page: 'perm', section: 'projects' })}>
               {L('管理專案', 'Manage projects')}
@@ -65,7 +55,6 @@ export function ProjectCard({ projects, route, counts }: Props) {
           )}
         </ul>
       </Menu>
-      {newProject && <NewProjectModal requestOnly={start.requestOnly} onClose={() => setNewProject(false)} />}
     </div>
   );
 }

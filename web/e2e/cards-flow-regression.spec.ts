@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { react, test, type Server } from './server';
 
 async function tokenLogin(page: Page, server: Server, token: string, path = '/') {
@@ -433,6 +434,7 @@ test('card-drawer-input-ui: 抽屜底部輸入區、附件重試、交接與退�
 });
 
 test('card-attachments-ui: 卡片附件與燈箱', async ({ page, server }) => {
+  test.setTimeout(90_000);
   const user = await joinMember(server, '林志明', 'PO');
   await tokenLogin(page, server, user.token);
   await page.evaluate(() => localStorage.setItem('aigile-lang', 'en'));
@@ -508,18 +510,27 @@ test('card-attachments-ui: 卡片附件與燈箱', async ({ page, server }) => {
     const noteFiles = await page.locator('.tl-note [data-note-file]').allTextContents();
     expect(noteFiles.map(s => s.trim())).toEqual(['sample.png', 'agenda.txt']);
 
-    await page.locator('[data-card-image]').first().click();
-    await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () => (document.querySelector('.card-file-large') as HTMLImageElement | null)?.naturalWidth ?? 0,
-          ),
-        { timeout: 5000 },
-      )
-      .toBeGreaterThan(0);
-    await expect(page.locator('#modal-root .btn.small[data-download]')).toBeVisible();
-    await expect(page.locator('#modal-root .btn.danger-outline[data-remove]')).toBeVisible();
+    if (react) {
+      const [download] = await Promise.all([
+        page.waitForEvent('download'),
+        page.locator('.card-file-row [data-card-download]').first().click(),
+      ]);
+      expect(download.suggestedFilename()).toBe('agenda.txt');
+      expect(await readFile((await download.path())!, 'utf8')).toBe('sample meeting agenda');
+      const link = page.locator('.card-image-grid a').first();
+      await expect(link).toHaveAttribute('rel', /noopener/);
+      const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+      await popup.waitForLoadState();
+      expect(popup.url()).toMatch(/^blob:/);
+      expect(await popup.evaluate(() => document.contentType)).toBe('image/png');
+      await popup.close();
+      await expect(page.locator('.card-image-grid [data-remove]')).toBeVisible();
+    } else {
+      await page.locator('[data-card-image]').first().click();
+      await expect(page.locator('.card-file-large')).toBeVisible();
+      await expect(page.locator('#modal-root .btn.small[data-download]')).toBeVisible();
+      await expect(page.locator('#modal-root .btn.danger-outline[data-remove]')).toBeVisible();
+    }
 
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`${server.url}/p/main/work`);

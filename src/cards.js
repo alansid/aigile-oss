@@ -15,7 +15,7 @@ const MERGED = /^已整理到 ((?:C|[A-Z]{2,5})-\d+)/; // 新紀錄寫專案卡�
 const BUILTIN_RESULTS = ['不同意', '要求補充']; // 決定時固定可用，不可當選項名稱
 // 用 IN 列出狀態才走得到 idx_cards_status（NOT IN、!= 會逐列濾）
 const UNFINISHED_SQL = "('待整理','待處理','進行中','待確認','受阻')";
-// 看板的欄：待整理併進待處理；做完還沒驗收放待確認（決策卡決定了就算完成）。跟 public/app.js 的 colOf 一樣
+// 看板的欄：待整理併進待處理；做完還沒驗收放待確認（決策卡決定了就算完成）。與 React 的 cardColumn 同步。
 const columnOf = c => (c.status === '待整理' ? '待處理' : c.status === '已完成' && !c.verified_at && !c.byFlow && c.type !== '決策' && c.type !== '人類紀錄' ? '待確認' : c.status); // byFlow：流程走完的卡不另外驗收
 const NOT_ARCHIVED_SQL = "('待整理','待處理','進行中','待確認','受阻','已完成')";
 export const CARD_LIMITS = { title: 100, reason: 500, next: 300, blocker: 300, criteria: 500, question: 200, recommendation: 500, impact: 200, afterNext: 300, note: 500, option: 40, handover: 300, record: 1000, progress: 300, changes: 300, nextStep: 300, caution: 300, takeover: 200 };

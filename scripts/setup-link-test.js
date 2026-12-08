@@ -38,11 +38,13 @@ try {
   assert.equal((await raw(lpg.url.replace('http://localhost', ''))).status, 410, '連結只能讀一次');
 
   // 網頁短版文字：存到自己的資料夾、一定要下載覆蓋、核對身分、接完刪掉
-  const js = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  // 短版文字搬到 shortOnboardingText；按鈕（列上、接入分頁、建立／重發後視窗）都經 copyShortOnboarding，帶所屬人類選的工具
-  assert.match(js.slice(js.indexOf("b.dataset.act === 'short'"), js.indexOf("b.dataset.act === 'token'")), /copyShortOnboarding\(ai\)/);
-  assert.match(js.slice(js.indexOf('async function copyShortOnboarding'), js.indexOf('const AI_TOOLS')), /shortOnboardingText\(ai, r, tool\)/);
-  const i0 = js.indexOf('function shortOnboardingText'), short = js.slice(i0, js.indexOf('\n  }\n', i0));
+  const js = fs.readFileSync(new URL('../web/src/features/my-ai/onboarding.ts', import.meta.url), 'utf8');
+  const actions = fs.readFileSync(new URL('../web/src/features/my-ai/use-ai-actions.ts', import.meta.url), 'utf8');
+  const dialog = fs.readFileSync(new URL('../web/src/features/my-ai/components/token-dialog.tsx', import.meta.url), 'utf8');
+  assert.match(actions, /copyShort\(ai, owner, tool\)/);
+  assert.match(dialog, /copyShort\(ai, owner, tool\)/);
+  assert.match(js, /shortText\(ai, owner, r, tool\)/);
+  const i0 = js.indexOf('function shortText'), short = js.slice(i0, js.indexOf('\n}\n', i0));
   assert.ok(!short.includes('.aigile/setup.md'), '不再用共用的 .aigile/setup.md');
   assert.match(short, /const dir = `\.aigile\/\$\{r\.agent \|\| 'AI'\}`/, '用伺服器給的代號資料夾');
   assert.match(short, /一定要執行，會覆蓋舊檔；「只能下載一次」說的是這個連結/, '寫清楚一定要下載、會覆蓋');

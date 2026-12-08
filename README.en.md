@@ -178,7 +178,7 @@ The knowledge base holds only the docs you put in it. People use "Docs › 📚 
 
 ## Run locally (without Docker)
 
-Requires Node.js 22.13+ (24 recommended). A fresh clone has no built web UI (`dist/` is not in git). `npm start` handles it: when `dist/` is missing or older than the source it runs `npm ci` (if needed) and builds the React UI first, about a minute the first time; if the build fails it serves the legacy UI and prints a warning. Set `AIGILE_SKIP_BUILD=1` to skip this. The Docker image is already built and does not run this step.
+Requires Node.js 22.13+ (24 recommended). A fresh clone has no built web UI (`dist/` is not in git). `npm start` handles it: when `dist/` is missing or older than the source it runs `npm ci` (if needed) and builds the React UI first, about a minute the first time; if the build fails it reports the error and stops. Set `AIGILE_SKIP_BUILD=1` to skip the build when a built UI already exists; the server still requires it. The Docker image is already built and does not run this step.
 
 ```bash
 npm start            # http://localhost:3000, data in ./data

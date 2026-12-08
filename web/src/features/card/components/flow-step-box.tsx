@@ -44,18 +44,20 @@ function turnBadge(turn: StepTurnInfo): {
       return { badge: L('等你選', 'Choose one'), badgeTone: 'mine' };
     case 'decision-other':
       return {
-        badge: turn.who
-          ? L(`等 ${turn.who} 選`, `Waiting for ${turn.who}`)
-          : L('等人選', 'Waiting for a choice'),
+        badge:
+          turn.canProxy || !turn.who
+            ? L('等人選', 'Waiting for a choice')
+            : L(`等 ${turn.who} 選`, `Waiting for ${turn.who}`),
         badgeTone: 'waiting',
       };
     case 'approve-mine':
       return { badge: L('等你同意', 'Waiting for you'), badgeTone: 'mine' };
     case 'approve-other':
       return {
-        badge: turn.who
-          ? L(`等 ${turn.who} 同意`, `Waiting for ${turn.who} to agree`)
-          : L('等人同意', 'Waiting for sign-off'),
+        badge:
+          turn.canProxy || !turn.who
+            ? L('等人同意', 'Waiting for sign-off')
+            : L(`等 ${turn.who} 同意`, `Waiting for ${turn.who} to agree`),
         badgeTone: 'waiting',
       };
     case 'action-confirm':
@@ -88,7 +90,10 @@ function turnBadge(turn: StepTurnInfo): {
       return { badge: L('審查中', 'In review'), badgeTone: 'waiting' };
     case 'active-other':
       return {
-        badge: turn.who ? L(`等 ${turn.who}`, `Waiting for ${turn.who}`) : L('等別人', 'Waiting for others'),
+        badge:
+          turn.canProxy || !turn.who
+            ? L('等人處理', 'Waiting for others')
+            : L(`等 ${turn.who}`, `Waiting for ${turn.who}`),
         badgeTone: 'waiting',
       };
   }
@@ -500,21 +505,12 @@ export function FlowStepBox({
         )}
       </div>
 
-      {step.status !== 'done' && (turn.mine || turn.canProxy || turn.who) && (
+      {step.status !== 'done' && (turn.canProxy || (turn.aiWorking && turn.who)) && (
         <div className="flow-stepbox-turn" data-flow-turn>
           {L('輪到：', 'Turn: ')}
-          {turn.mine ? (
-            <b>{L('你', 'You')}</b>
-          ) : (
-            <>
-              <b>{formatTurnNames(turn.who)}</b>
-              {turn.canProxy && (
-                <span className="muted">
-                  {' '}
-                  {L('（你是負責人，可代他操作）', '(you are the lead and may act for them)')}
-                </span>
-              )}
-            </>
+          <b>{formatTurnNames(turn.who)}</b>
+          {turn.canProxy && (
+            <span className="muted"> {L('（你也可以代為處理）', '(you can also handle this)')}</span>
           )}
         </div>
       )}

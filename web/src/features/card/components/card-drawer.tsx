@@ -13,6 +13,7 @@ import { cardDisplayStatus, isClosingSoon, shortTime } from '../logic';
 import { verifyingMe } from '../../../shared/todo';
 import { useCardAction, useCardDetail, usePatchCard, usePostMessage } from '../queries';
 import { CardLinkModal } from './card-action-modals';
+import { FlowStatusModal } from './flow-status-modal';
 import { CardCompose } from './card-compose';
 import { CardDecisionSection } from './card-decision-section';
 import { CardEditForm } from './card-edit-form';
@@ -30,6 +31,17 @@ export interface CardDrawerProps {
   readOnly?: boolean;
   onClose: () => void;
   onSelectCard?: (cardId: string) => void;
+}
+
+// 別的選單／視窗開著時，Esc 先留給它關。抽屜自己是 role="dialog"，「改狀態」選單收起時也在 DOM 裡，
+// 所以只算展開中、看得到、而且不是抽屜自己的層。
+function otherLayerOpen(): boolean {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="menu"], [role="dialog"], .overlay')).some(
+    el =>
+      !el.classList.contains('drawer') &&
+      !el.closest('details:not([open])') &&
+      el.getClientRects().length > 0,
+  );
 }
 
 export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard }: CardDrawerProps) {
@@ -53,6 +65,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   const [pickPromptOpen, setPickPromptOpen] = useState(false);
   const [changesRound, setChangesRound] = useState<string | null | undefined>(undefined);
   const [sideOpen, setSideOpen] = useState(false);
+  const [flowStatus, setFlowStatus] = useState<boolean | null>(null);
 
   useEffect(() => {
     if (!cardId) return;
@@ -60,7 +73,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
       if (
         e.key === 'Escape' &&
         !e.defaultPrevented &&
-        !document.querySelector('[role="menu"], [role="dialog"], .overlay') &&
+        !otherLayerOpen() &&
         !linkOpen &&
         !subCardOpen &&
         changesRound === undefined
@@ -114,6 +127,10 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
 
   async function handleStatusChange(nextStatus: string) {
     if (!card) return;
+    if (card.flow && nextStatus !== '已封存') {
+      setFlowStatus(nextStatus === '已完成');
+      return;
+    }
     if (nextStatus === '受阻') {
       setEditPreset({ status: '受阻', focus: 'blocker' });
       setEditingCardId(card.cardId);
@@ -612,6 +629,9 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
         </div>
       </aside>
 
+      {card && flowStatus !== null && (
+        <FlowStatusModal cardId={card.cardId} close={flowStatus} onClose={() => setFlowStatus(null)} />
+      )}
       {card && linkOpen && <CardLinkModal card={card} onClose={() => setLinkOpen(false)} />}
 
       {card && subCardOpen && (

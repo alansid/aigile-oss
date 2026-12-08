@@ -1,5 +1,8 @@
 // 看板（舊版 boardHtml）：寬版五欄並排、窄版一次一欄
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
+import { useProjects } from '../../../../shared/api/queries';
+import { isAdminOf } from '../../../../shared/permissions/members';
+import { FlowStatusModal } from '../../../card/components/flow-status-modal';
 import { NOTE_TYPE, type Card } from '../../../../shared/cards';
 import { L, t } from '../../../../shared/i18n';
 import { statusName, useWork } from '../../work/context';
@@ -44,12 +47,19 @@ export function BoardView({ onOpen }: { onOpen: (cardId: string) => void }) {
   const archived = useArchived();
   const ref = useRef<HTMLDivElement>(null);
   const edges = useBoardEdges(ref, board.wide);
-  const drag = useBoardDrag(board.columns, onOpen);
+  const [flowTarget, setFlowTarget] = useState<{ cardId: string; close: boolean } | null>(null);
+  const drag = useBoardDrag(board.columns, onOpen, (cardId, close) => setFlowTarget({ cardId, close }));
   const { me, readOnly } = useWork();
+  const projects = useProjects().data;
   const picked = board.cards.filter(c => state.batchSel.includes(c.cardId));
   const human = me.memberType === 'human';
   const canDrag = (c: Card) =>
-    board.wide && !readOnly && (!c.flow || board.configured.some(col => col.category === c.status));
+    board.wide &&
+    !readOnly &&
+    (!c.flow ||
+      (human &&
+        (isAdminOf(projects, me.participantId) ||
+          !!projects?.leaders?.[c.project]?.includes(me.participantId))));
 
   function loadArchivedOnce() {
     if (!cache.archived.fetched && !archived.loading) archived.load(false);
@@ -108,6 +118,13 @@ export function BoardView({ onOpen }: { onOpen: (cardId: string) => void }) {
           );
         })}
       </div>
+      {flowTarget && (
+        <FlowStatusModal
+          cardId={flowTarget.cardId}
+          close={flowTarget.close}
+          onClose={() => setFlowTarget(null)}
+        />
+      )}
     </>
   );
 }
@@ -137,7 +154,7 @@ function BoardTools(props: {
 }) {
   const { cards, edges, scrollTo, onToggleArchived } = props;
   const { cache, state } = useWork();
-  const dragHint = !(cards.length && cards.every(c => c.flow));
+  const dragHint = cards.length > 0;
   return (
     <div className="board-tools">
       <span className="muted small">{dragHint ? t('拖曳卡片到其他欄可以改狀態') : ''}</span>

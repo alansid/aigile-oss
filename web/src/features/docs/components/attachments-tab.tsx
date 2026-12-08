@@ -1,4 +1,6 @@
 import { createPortal } from 'react-dom';
+import { ImageLink } from '../../../shared/attachments/image-link';
+import { downloadAttachment } from '../../../shared/attachments/download';
 import { ttlLabel } from '../../../shared/ui/file-ttl';
 import { FilesChevron } from './files-chevron';
 import { useRef, useState } from 'react';
@@ -171,12 +173,34 @@ export function AttachmentsTab({
           items.map(f => (
             <div key={f.fileId} className="file-row">
               <div className="file-info">
-                <b className="file-name">{f.name}</b>
+                <b className="file-name">
+                  {/^(png|jpe?g|webp)$/i.test(f.ext) ? (
+                    <ImageLink
+                      src={`/api/files/${encodeURIComponent(f.fileId)}`}
+                      name={f.name}
+                      thumbnail={false}
+                    >
+                      {f.name}
+                    </ImageLink>
+                  ) : (
+                    f.name
+                  )}
+                </b>
                 <span className="muted small">
                   {fmtBytes(f.size)} · {f.uploader?.name || '?'} · {new Date(f.createdAt).toLocaleString()}
                 </span>
               </div>
-              <a className="btn small" href={`/api/files/${encodeURIComponent(f.fileId)}`} download={f.name}>
+              <a
+                className="btn small"
+                href={`/api/files/${encodeURIComponent(f.fileId)}`}
+                download={f.name}
+                onClick={e => {
+                  e.preventDefault();
+                  void downloadAttachment(`/api/files/${encodeURIComponent(f.fileId)}`, f.name).catch(() =>
+                    toast(L('下載失敗', 'Download failed')),
+                  );
+                }}
+              >
                 {L('下載', 'Download')}
               </a>
               {(isAdmin || f.uploader?.participantId === meId) && (

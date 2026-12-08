@@ -14,6 +14,7 @@
 // 6. 技能同步狀態認得 antigravity；中英文介面與文件已同步；全部用暫存資料夾與假的 agy（隔離 ~/.gemini 與 ~/.aigile）
 // 用法：node scripts/antigravity-cli-test.js
 import { stopServer } from './test-process.js';
+import { parseStartLine, runStartLine } from './start-line-test-kit.js';
 import './test-home.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -59,8 +60,7 @@ const fakeCalls = () => (fs.existsSync(FAKE_LOG) ? fs.readFileSync(FAKE_LOG, 'ut
 const ENV = { AIGILE_BASE: '', AIGILE_TOKEN: '', CLAUDECODE: '', AIGILE_AGENT: '', CLAUDE_PROJECT_DIR: '', AIGILE_ANTIGRAVITY_BIN: FAKE, FAKE_AGY_LOG: FAKE_LOG, AIGILE_CLAUDE_BIN: '' };
 const run = (file, args, cwd, extraEnv = {}) => new Promise(ok => execFile(process.execPath, [file, ...args], { cwd, timeout: 120_000, env: { ...process.env, ...ENV, ...extraEnv } },
   (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
-const runLine = (cwd, code) => new Promise(ok => execFile(process.execPath, ['-e', code], { cwd, timeout: 180_000, env: { ...process.env, ...ENV } },
-  (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
+const runLine = (cwd, line) => runStartLine(cwd, line, ENV);
 const len = s => [...s].length;
 const pidFiles = [];
 const killPid = pid => { try { if (pid > 0) process.kill(pid); } catch {} };
@@ -121,9 +121,9 @@ try {
   const ai2Tok = await testToken(db, ai2.participantId);
   const agent2 = (await call(ai2Tok, '/api/me/watcher-env')).body.agent;
   const link = await (await fetch(`${BASE}/api/my-ais/${ai2.participantId}/onboarding-link`, { method: 'POST', headers: { Authorization: `Bearer ${boss.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: 'antigravity', autoStandby: true, start: true }) })).json();
-  assert.ok(link.startLine?.startsWith('node -e "'), 'Antigravity CLI 有一行啟動');
+  assert.ok(link.startLine?.startsWith('AIGILE_SETUP_URL='), 'Antigravity CLI 有一行啟動');
   assert.ok(link.startLine.includes("'--tool','antigravity'"), '一行啟動帶 --tool antigravity');
-  const code = link.startLine.slice('node -e "'.length, -1);
+  const { code } = parseStartLine(link.startLine);
   assert.ok(!/["$%`]/.test(code), '一行裡沒有雙引號、$、%、反引號');
   console.log('✓ 2 一行啟動帶 --tool antigravity');
 
@@ -192,7 +192,7 @@ try {
   const S = fs.mkdtempSync(path.join(dataDir, 's-'));
   const D = path.join(S, '.aigile', agent2);
   pidFiles.push(path.join(D, 'watcher.pid'));
-  r = await runLine(S, code);
+  r = await runLine(S, link.startLine);
   assert.equal(r.code, 0, r.out.slice(-1200));
   assert.ok(fs.existsSync(path.join(D, '.token')), '存好 Token');
   assert.ok(fs.existsSync(path.join(D, 'state.json')), '一行啟動保存首次游標 state.json');
@@ -207,7 +207,7 @@ try {
   assert.match(calls[0].args[1], /一行啟動已完成首次簽到/);
   assert.ok(!calls[0].args.join(' ').includes(ai2Tok), '參數裡不含 Token');
   // 第二次貼同一行：重新接上
-  r = await runLine(S, code);
+  r = await runLine(S, link.startLine);
   assert.equal(r.code, 0, r.out.slice(-1200));
   calls = fakeCalls();
   assert.equal(calls.length, 2, '第二次開前景 agy');

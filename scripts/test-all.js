@@ -1,5 +1,4 @@
-// npm test：三種測試都跑——舊的全套（scripts/run-all.js）、React 的單元測試（Node Test Runner）、
-// 畫面測試（Playwright，舊版與 React 版各一輪）。其中一種沒過，後面照跑，最後一起列出。
+// npm test：先建置 React，再跑伺服器全套、單元測試及 React 畫面測試。
 //   npm test                 三種全部
 //   npm test -- c341 s4      只跑舊全套裡檔名含這些字的（--no-retry 也照舊傳給它）
 import { spawnSync } from 'node:child_process';
@@ -20,12 +19,11 @@ const args = process.argv.slice(2);
 const failed = [];
 const step = (label, argv, env) => { const ok = run(label, argv, env); if (!ok) failed.push(label); return ok; };
 
-step('舊全套', ['scripts/run-all.js', ...args]);
+const built = step('建置 React 版', [bin('vite', 'bin/vite.js'), 'build', '--config', 'web/vite.config.ts']);
+if (built) step('伺服器全套', ['scripts/run-all.js', ...args]);
 if (!args.some(a => !a.startsWith('-'))) {
   step('單元測試', ['--experimental-strip-types', '--test', 'web/src/**/*.test.ts']);
-  const built = step('建置 React 版', [bin('vite', 'bin/vite.js'), 'build', '--config', 'web/vite.config.ts']);
   const playwright = [bin('@playwright/test', 'cli.js'), 'test', '-c', 'web/playwright.config.ts'];
-  step('畫面測試（舊版）', playwright, { WEB: '' });
   if (built) step('畫面測試（React 版）', playwright, { WEB: 'react' });
 }
 if (failed.length) console.log(`\n沒過：${failed.join('、')}`);

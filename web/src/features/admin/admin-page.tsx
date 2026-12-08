@@ -129,7 +129,7 @@ export function AdminPage({
       );
     }
     if (activeSec === 'skills') {
-      return <SkillsView />;
+      return <SkillsView showHeader />;
     }
     if (activeSec === 'accounts') {
       return <AdminAccountsSection meId={me.participantId} onShowInviteLink={out => setInviteLink(out)} />;
@@ -179,7 +179,7 @@ export function AdminPage({
       aria-label={L('管理員設定的區塊', 'Admin sections')}
     >
       <button type="button" className="adm-exit" onClick={onGoHub}>
-        ‹ {L('群組', 'Workspace')}
+        ‹ {L('工作區', 'Workspace')}
       </button>
       <div className="adm-directory-title">{L('管理員設定', 'Admin settings')}</div>
       {ADM_GROUPS.map(g => {
@@ -233,10 +233,12 @@ export function AdminPage({
               ‹ {L('管理員設定', 'Admin settings')}
             </Link>
           )}
-          <header className="adm-section-head">
-            <h2 className="adm-h">{L(activeMeta.zh, activeMeta.en)}</h2>
-            <p className="muted small adm-desc">{L(activeMeta.descZh, activeMeta.descEn)}</p>
-          </header>
+          {activeSec !== 'skills' && (
+            <header className="adm-section-head">
+              <h2 className="adm-h">{L(activeMeta.zh, activeMeta.en)}</h2>
+              <p className="muted small adm-desc">{L(activeMeta.descZh, activeMeta.descEn)}</p>
+            </header>
+          )}
           {renderBody()}
         </section>
       )}

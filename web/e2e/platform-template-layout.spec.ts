@@ -3,6 +3,7 @@ import { admin, passwordLogin, test } from './server';
 
 for (const lang of ['zh', 'en'] as const) {
   test(`platform template groups and usage ${lang}`, async ({ page, server }, testInfo) => {
+    test.skip(process.env.WEB !== 'react', '舊版沒有這個畫面');
     test.setTimeout(120_000);
     await server.createAdmin();
     await page.addInitScript(value => {

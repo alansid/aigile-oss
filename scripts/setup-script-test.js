@@ -3,6 +3,7 @@
 //   setup.md 的等待指令沒帶 --env-file，照抄就 CONFIG_ERROR；舊 watcher.env 缺 BELL_FILE、PID_FILE，重接也沒人補
 // 用法：node scripts/setup-script-test.js
 import { stopServer } from './test-process.js';
+import { runStartLine } from './start-line-test-kit.js';
 import './test-home.mjs'; // 不寫到真的家目錄
 import fs from 'node:fs';
 import os from 'node:os';
@@ -106,14 +107,13 @@ try {
     body: JSON.stringify({ tool: 'copilot', autoStandby: true, start: true }),
   });
   const { startLine } = await linkResponse.json();
-  const lineCode = /^node -e "([^"]+)"$/.exec(startLine)[1];
   const lineDir = work(); putToken(lineDir);
   const cli = path.join(lineDir, 'fake-copilot.mjs');
   fs.writeFileSync(cli, "process.exit(process.argv.includes('--additional-mcp-config') || !process.argv.some(arg => arg.includes('Administrator selected REST')) ? 1 : 0)");
   const watcherDir = path.join(lineDir, '.aigile/watcher');
   fs.mkdirSync(watcherDir, { recursive: true });
   fs.writeFileSync(path.join(watcherDir, 'aigile-start.mjs'), 'process.exit(73)'); // cached pre-REST launcher
-  const started = await run(lineDir, '-e', [lineCode], { AIGILE_COPILOT_BIN: cli });
+  const started = await runStartLine(lineDir, startLine, { AIGILE_BASE: '', AIGILE_TOKEN: '', AIGILE_CLAUDE_BIN: fileURLToPath(new URL('./fake-claude.mjs', import.meta.url)), AIGILE_COPILOT_BIN: cli });
   assert.equal(started.code, 0, started.out);
   assert.equal(fs.readFileSync(path.join(lineDir, '.aigile', AG, 'transport.txt'), 'utf8'), 'rest');
   assert.equal((await call(boss.token, '/api/ai-tools/transport', 'PUT', { transport: 'mcp' })).body.transport, 'mcp');
@@ -222,7 +222,7 @@ try {
   assert.ok(spec344.includes('**Codex 要先開網路**') && spec344.includes("codex --sandbox workspace-write -c 'sandbox_workspace_write.network_access=true'") && spec344.includes('**不用開完全權限**'), '規格 3.12 有 Codex 開網路段');
   { const cx = (await call(boss.token, `/api/my-ais/${ai.participantId}/onboarding`, 'POST', { token: tok, tool: 'codex' })).body.text; // Codex 版第二節第 1 步提醒、第五節寫做法
     assert.ok(cx.includes('Codex 連不上先看第五節的開網路說明') && cx.includes('- 先確認網路已開') && cx.includes('不用完全權限'), '接入設定 Codex 版提醒先開網路'); }
-  { const app = fs.readFileSync(pub('app.js'), 'utf8'); // 改寫成第 0 步，內容不變
+  { const app = fs.readFileSync(new URL('../web/src/features/my-ai/onboarding.ts', import.meta.url), 'utf8'); // 改寫成第 0 步，內容不變
     assert.ok(app.includes('sandbox_mode = "workspace-write"') && app.includes('[sandbox_workspace_write] 底下 network_access = true') && app.includes("--sandbox workspace-write -c 'sandbox_workspace_write.network_access=true'") && app.includes('不用開完全權限'), '網頁短版接入寫明確設定'); }
 
   // 3b) Token 放在規則教的 AIGILE_TOKEN_<代號> 也讀得到（修正前只讀 AIGILE_TOKEN，說找不到 Token）

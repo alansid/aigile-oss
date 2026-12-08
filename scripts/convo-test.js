@@ -84,10 +84,12 @@ if (a[0] === 'run') {
   const spec = (fs.readFileSync(new URL('../docs/ai-integration.md', import.meta.url), 'utf8') + '\n' + fs.readFileSync(new URL('../docs/api-reference.md', import.meta.url), 'utf8'));
   assert.match(spec, /沒選＝太長才換新/); assert.match(spec, /\*\*太長才換新\*\*＝太長是指同一個對話叫醒滿 10 次/); assert.match(spec, /\*\*每次新對話\*\*/); assert.match(spec, /\*\*一直接續\*\*/);
   assert.match(spec, /WAKE_CMD=node \.aigile\/watcher\/aigile-opencode\.mjs --agent <代號> --mode/, '規格寫出 opencode 喚醒腳本');
-  const js = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(js, /const maOpt = ai => maOpts\.get\(ai\.participantId\) \|\| \{ convo: '', auto: true \}/, '網頁預設沒選（每個 AI 自己的選項）'); assert.match(js, /\['', '預設：太長才換新（建議）'\]/); assert.match(js, /太長＝同一個對話叫醒滿 10 次/, '提示寫明太長的意思');
-  assert.match(js, /Claude Code 選這個會在背景另開對話，你在畫面上看不到/, 'Claude Code 選每次新對話有提醒');
-  assert.match(js, /o\.convo \? \{ convo: o\.convo \} : \{\}/, '完整與短版接入：有選才帶');
+  const onboarding = fs.readFileSync(new URL('../web/src/features/my-ai/onboarding.ts', import.meta.url), 'utf8');
+  const labels = fs.readFileSync(new URL('../web/src/features/my-ai/connect-text.ts', import.meta.url), 'utf8');
+  assert.match(onboarding, /chosen\.get\(id\) \?\? \{ convo: '', auto: true \}/, '網頁預設沒選（每個 AI 自己的選項）');
+  assert.match(labels, /預設：太長才換新（建議）/); assert.match(labels, /太長＝同一個對話叫醒滿 10 次/, '提示寫明太長的意思');
+  assert.match(labels, /Claude Code 選這個會在背景另開對話，你在畫面上看不到/, 'Claude Code 選每次新對話有提醒');
+  assert.match(onboarding, /convo \? \{ convo \} : \{\}/, '完整與短版接入：有選才帶');
 
   console.log('convo-test：全部通過');
 } catch (e) {

@@ -12,3 +12,4 @@ export {
 } from './store';
 export { Viewer, type ViewerItem } from './viewer';
 export { inlineAttachments } from './inline-adapter';
+export { useFileDrop } from './use-file-drop';

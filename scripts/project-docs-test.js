@@ -187,7 +187,7 @@ try {
 
   // 規格與網頁
   assert.match(docText, /\/api\/projects\/:id\/docs/, '規格寫明專案文件區 API');
-  const web = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const web = fs.readFileSync(new URL('../web/src/features/docs/components/docs-tab.tsx', import.meta.url), 'utf8');
   assert.match(web, /\/docs`/, '網頁有文件區'); assert.match(web, /multiple/, '可多選上傳'); assert.match(web, /專案文件/);
   const wr = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   assert.match(wr, /binding = "DOCS"/, 'wrangler 有 R2 綁定設定（開通前註解）');

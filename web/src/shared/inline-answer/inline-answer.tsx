@@ -1,6 +1,6 @@
 // 行內回答共用元件：待你處理清單與卡片抽屜共用，類名照舊版 style.css
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { AttachmentHint, pasteInto, useAttachments } from '../attachments';
+import { addFiles, AttachmentHint, pasteInto, useAttachments, useFileDrop } from '../attachments';
 import { CardPicker } from '../card-pick';
 import { L, t } from '../i18n';
 import {
@@ -61,6 +61,7 @@ export function InlineAnswer({
   // 訂閱附件格：只貼圖沒打字，送出鈕也要跟著亮
   const hasAtt = useAttachments(itemKey).items.length > 0 && !!attachments;
   const busy = busyState !== null;
+  const attDrop = useFileDrop(files => addFiles(itemKey, files), { disabled: busy });
   const isBusy = (action: InlineAnswerAction, result?: string) =>
     busyState?.action === action && (result === undefined || busyState.result === result);
   const canNeed1 = isInlineFilled(draft, 1, hasAtt);
@@ -288,7 +289,7 @@ export function InlineAnswer({
 
   return (
     <div className="inl" data-inl-root={itemKey} data-testid={`inl-${itemKey}`}>
-      <div className="att-box">
+      <div className={`att-box ${attDrop.dropClass}`} {...attDrop.dropProps}>
         {attachments?.renderGrid?.(itemKey)}
         <div className="inl-field">
           <textarea

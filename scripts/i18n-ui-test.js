@@ -68,7 +68,7 @@ try {
   await until(() => js("!!document.querySelector('.msg-text')"), 15000, '訊息');
   // 協定標籤 [完成] 在畫面上是英文小標籤（只是顯示），內文照原文；存的內容還是 [完成]
   const en = window_en_done();
-  assert.ok(await js(`[...document.querySelectorAll('.msg-text')].some(e => e.querySelector('.lead')?.textContent === ${JSON.stringify(en)} && e.textContent.includes('測試訊息：登入頁改好了'))`), '小標籤顯示英文、內文照原文');
+  assert.ok(await js(`[...document.querySelectorAll('article.msg')].some(e => e.querySelector('.pill-tag')?.textContent === ${JSON.stringify(en)} && e.querySelector('.msg-text')?.textContent.includes('測試訊息：登入頁改好了'))`), '小標籤顯示英文、內文照原文');
   assert.ok((await kit.call(boss.token, '/api/messages?limit=50')).body.items.some(m => m.text.startsWith('[完成]') && m.text.includes('測試訊息：登入頁改好了')), '存的內容照原文');
 
   // 決策卡與 [需確認] 的選項、問題、建議是使用者寫的：剛好是字典裡的詞（上線＝Released）也照原文；按鈕上固定的字照樣英文
@@ -78,7 +78,7 @@ try {
   assert.ok((await kit.call(ai.token, '/api/messages', 'POST', { project: '預設專案', requestId: 'i18n-q', text: '[需確認] 這週要不要上線？\n選項：\nA. 上線\nB. 先不要', recipientIds: [bossId], replyFrom: [bossId] })).status < 300, '[需確認] 發送');
   await login(boss.token, '/p/main/work');
   await until(() => js(`!!document.querySelector('[data-dcard="${dc.cardId}"] [data-inl-act="decide"]')`), 15000, '英文工作頁的決策卡');
-  const dv = JSON.parse(await js(`JSON.stringify((() => { const c = document.querySelector('[data-dcard="${dc.cardId}"]'); return { btns: ['上線', '先不要'].map(o => c.querySelector('[data-inl-act="decide"][data-result="' + o + '"] [data-nt]')?.textContent), q: c.querySelector('h4').textContent, rec: c.querySelector('.dbox').textContent, dd: [...c.querySelectorAll('.dfields dd')].map(e => e.textContent).slice(2) }; })())`));
+  const dv = JSON.parse(await js(`JSON.stringify((() => { const c = document.querySelector('[data-dcard="${dc.cardId}"]'); return { btns: ['上線', '先不要'].map(o => c.querySelector('[data-inl-act="decide"][data-result="' + o + '"]')?.childNodes[0]?.textContent), q: c.querySelector('h4').textContent, rec: c.querySelector('.dbox').textContent, dd: [...c.querySelectorAll('.dfields dd')].map(e => e.textContent).slice(2) }; })())`));
   assert.deepEqual(dv.btns, ['Decide "上線"', 'Decide "先不要"'], '選項照原文、Decide 是英文：' + JSON.stringify(dv));
   assert.equal(dv.q, '上線', '問題照原文');
   assert.match(dv.rec, /上線$/, '建議照原文：' + dv.rec);
@@ -92,18 +92,20 @@ try {
   assert.equal(await js("document.querySelector('.ddecision .dresult b').textContent"), `${loadEn().dict['決定：{0}'].replace('{0}', '上線')}`, '決定結果照原文');
   await login(boss.token, '/p/main/messages');
   await until(() => js("[...document.querySelectorAll('.q-opt')].length >= 2"), 15000, '[需確認] 選項按鈕');
-  assert.deepEqual(JSON.parse(await js("JSON.stringify([...document.querySelectorAll('.q-opt span[data-nt]')].map(e => e.textContent))")), ['上線', '先不要'], '[需確認] 選項照原文');
+  assert.deepEqual(JSON.parse(await js("JSON.stringify([...document.querySelectorAll('.q-opt > span:first-of-type')].map(e => e.textContent))")), ['上線', '先不要'], '[需確認] 選項照原文');
   console.log('✓ 決策卡與 [需確認] 的選項、問題、建議照原文，固定的字是英文');
 
   // 頭像選單切回中文，重新整理後記住
-  await js("document.querySelector('.av-btn').click(); true");
+  const avatarRect = await js("(() => { const r = [...document.querySelectorAll('.av-btn')].find(e => e.getClientRects().length).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
+  await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', ...avatarRect, button: 'left', clickCount: 1 });
+  await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', ...avatarRect, button: 'left', clickCount: 1 });
   await until(() => js("!!document.querySelector('#av-menu [data-lang=\"zh\"]')"), 5000, '頭像選單有中文選項');
   await js("document.querySelector('#av-menu [data-lang=\"zh\"]').click(); true");
   await until(() => js("document.documentElement.lang === 'zh-Hant' && document.readyState === 'complete'"), 15000, '切回中文');
-  await until(() => js("document.querySelector('#app')?.hidden === false && document.querySelector('#boot')?.hidden === true && !!document.querySelector('.av-btn')?.innerHTML"), 15000, '中文主畫面');
+  await until(() => js("document.querySelector('#app')?.hidden === false && (!document.querySelector('#boot') || document.querySelector('#boot').hidden) && !!document.querySelector('.av-btn')?.innerHTML"), 15000, '中文主畫面');
   assert.equal(await js("localStorage.getItem('aigile-lang')"), 'zh');
   await js('window.__staleI18n = 1; location.reload(); true');
-  await until(() => js("!window.__staleI18n && document.readyState === 'complete' && document.querySelector('#app')?.hidden === false && document.querySelector('#boot')?.hidden === true && !!document.querySelector('.av-btn')?.innerHTML"), 15000, '重新整理');
+  await until(() => js("!window.__staleI18n && document.readyState === 'complete' && document.querySelector('#app')?.hidden === false && (!document.querySelector('#boot') || document.querySelector('#boot').hidden) && !!document.querySelector('.av-btn')?.innerHTML"), 15000, '重新整理');
   assert.equal(await js('document.documentElement.lang'), 'zh-Hant', '記住中文');
   console.log('i18n-ui-test：全部通過');
 } catch (e) {

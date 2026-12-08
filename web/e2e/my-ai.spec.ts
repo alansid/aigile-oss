@@ -88,6 +88,31 @@ test('一列一隻；展開看設定、選工具記得住', async ({ page, serve
   await expect(page.getByTestId('ai-row')).toContainText('Codex');
 });
 
+test('一行啟動記住終端機選擇並傳給伺服器', async ({ page, server }) => {
+  await open(page, server, ['小幫手']);
+  const row = page.getByTestId('ai-row');
+  await row.getByText('小幫手').first().click();
+  await row.getByTestId('ai-tool-codex').click();
+  const tabs = row.getByRole('tablist', { name: '終端機' });
+  const expected = /windows/i.test(await page.evaluate(() => navigator.userAgent)) ? 'PowerShell' : 'bash';
+  await expect(tabs.getByRole('tab', { name: expected })).toHaveAttribute('aria-selected', 'true');
+  await tabs.getByRole('tab', { name: expected }).focus();
+  await page.keyboard.press('End');
+  await expect(tabs.getByRole('tab', { name: 'bash' })).toBeFocused();
+  await expect(tabs.getByRole('tab', { name: 'bash' })).toHaveAttribute('aria-selected', 'true');
+  await tabs.getByRole('tab', { name: 'cmd', exact: true }).click();
+  await page.reload();
+  await row.getByText('小幫手').first().click();
+  await expect(tabs.getByRole('tab', { name: 'cmd', exact: true })).toHaveAttribute('aria-selected', 'true');
+  let chosen = '';
+  await page.route('**/onboarding-link', route => {
+    chosen = route.request().postDataJSON().shell;
+    return route.fulfill({ json: { startLine: 'fixture' } });
+  });
+  await (react ? row.getByTestId('ai-copy-start') : row.locator('[data-act="start"]')).click();
+  await expect.poll(() => chosen).toBe('cmd');
+});
+
 test('停用、重新啟用、打名字才能刪除', async ({ page, server }) => {
   await open(page, server, ['小幫手']);
   const row = page.getByTestId('ai-row');
@@ -152,7 +177,7 @@ test('在電腦上跑：沒有電腦就給配對指令', async ({ page, server }
   // 舊版「我的 AI」本身也是 dialog，用類名指定這一個
   const dialog = page.locator('.ma-launch-dialog');
   await expect(dialog).toContainText('在電腦上跑 · 小幫手');
-  await expect(dialog).toContainText(/--otp \S+/);
+  await expect(dialog).toContainText(/echo [A-HJKMNP-Z2-9]{8} \| .* --otp-stdin/);
   await expect(page.getByTestId('launch-go')).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
@@ -355,7 +380,7 @@ test('雲端分頁：每輪上限和再跑一輪送對內容', async ({ page, se
   };
   await page.route('**/api/my-ais', async route => {
     if (route.request().method() !== 'GET') return route.continue();
-    const data = await (await route.fetch()).json();
+    const data = await (await route.fetch({ maxRetries: 2 })).json();
     data.items = data.items.map((a: object) => ({ ...a, cloud }));
     return route.fulfill({ json: data });
   });
@@ -382,6 +407,43 @@ test('雲端分頁：每輪上限和再跑一輪送對內容', async ({ page, se
   await page.getByRole('button', { name: '儲存', exact: true }).click();
   await expect(page.getByText('已儲存每輪上限')).toBeVisible();
   expect(limit).toEqual({ maxTools: 30, maxTokens: 50000 });
+  // Finish intercepted refreshes before the per-test server is stopped.
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
+test('雲端 AI 選單顯示每輪上限，不顯示本機接入動作', async ({ page, server }) => {
+  await page.route('**/api/my-ais', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const data = await (await route.fetch()).json();
+    data.items = data.items.map((a: object) => ({
+      ...a,
+      cloud: { state: 'ok', model: 'demo', kindLabel: 'demo', maxTools: 20, maxTokens: 50000, runs: [] },
+    }));
+    return route.fulfill({ json: data });
+  });
+  await open(page, server, ['雲端助手']);
+  await page.getByTestId('ai-row').getByTestId('ai-more').click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByTestId('ai-menu-cloud-limit')).toBeVisible();
+  await expect(menu.getByTestId('ai-menu-disable')).toBeVisible();
+  await expect(menu.getByTestId('ai-menu-delete')).toBeVisible();
+  await expect(menu.getByTestId('ai-menu-skills')).toHaveCount(0);
+  await expect(menu.getByTestId('ai-menu-conn')).toHaveCount(0);
+});
+
+test('已過期 AI 選單保留手動接入但不提供複製 Token', async ({ page, server }) => {
+  await page.route('**/api/my-ais', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const data = await (await route.fetch()).json();
+    data.items = data.items.map((a: object) => ({ ...a, expiresAt: '2020-01-01T00:00:00.000Z' }));
+    return route.fulfill({ json: data });
+  });
+  await open(page, server, ['過期助手']);
+  await page.getByTestId('ai-row').getByTestId('ai-more').click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByTestId('ai-menu-conn')).toBeVisible();
+  await expect(menu.getByTestId('ai-menu-reissue')).toBeVisible();
+  await expect(menu.getByTestId('ai-menu-token')).toHaveCount(0);
 });
 
 test('雲端出錯：管理員看到「到模型設定」並開到那個專案', async ({ page, server }) => {

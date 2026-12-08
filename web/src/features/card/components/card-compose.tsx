@@ -1,5 +1,5 @@
 // 卡片抽屜底部輸入區（.dcompose）：收合鈕、回覆／紀錄／交接／退回分頁、附件拖放與失敗重試
-import { useRef, useState, type DragEvent } from 'react';
+import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
@@ -7,12 +7,14 @@ import { useProjects } from '../../../shared/api/queries';
 import type { Participant } from '../../../shared/api/types';
 import { store, TOKEN_KEY, workspaceHeaders } from '../../../shared/auth/store';
 import {
+  addFiles as addAttachmentFiles,
   AttachmentButton,
   AttachmentGrid,
   clearAttachments,
   inlineAttachments,
   pasteInto,
   uploadCardAttachments,
+  useFileDrop,
 } from '../../../shared/attachments';
 import { CardPicker } from '../../../shared/card-pick';
 import { NOTE_TYPE } from '../../../shared/cards';
@@ -97,10 +99,10 @@ export function CardCompose({
     if (added.length) setPendingFiles(prev => [...prev, ...added]);
   }
 
-  function handleDrop(e: DragEvent) {
-    e.preventDefault();
-    if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
-  }
+  const noteDrop = useFileDrop(files => addFiles(files), { disabled: busy });
+  const handoverDrop = useFileDrop(files => addAttachmentFiles(`h:${card.cardId}`, files), {
+    disabled: busy,
+  });
 
   async function uploadPendingFiles(noteId: string, list: PendingFile[]): Promise<PendingFile[]> {
     const token = store.get(TOKEN_KEY);
@@ -315,7 +317,7 @@ export function CardCompose({
       )}
 
       {effectiveMode === 'note' && (
-        <div className="att-box" onDragOver={e => e.preventDefault()} onDrop={handleDrop}>
+        <div className={`att-box ${noteDrop.dropClass}`} {...noteDrop.dropProps}>
           {pendingFiles.length > 0 && (
             <div className="att-grid">
               {pendingFiles.map(item => (
@@ -393,7 +395,7 @@ export function CardCompose({
               ))}
             </select>
           </label>
-          <div className="att-box">
+          <div className={`att-box ${handoverDrop.dropClass}`} {...handoverDrop.dropProps}>
             <AttachmentGrid itemKey={`h:${card.cardId}`} />
             <div className="inl-field">
               <textarea

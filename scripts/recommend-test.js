@@ -1,15 +1,12 @@
 // 建議的選項才是主按鈕：決策卡看「建議方案」、[需確認] 看「建議：A」或（我建議）
 // 規則：剛好只對到一個選項才標「建議」；對不到或對到多個就全部同一種樣式（不再是第一個選項當藍色主按鈕）
-// 用法：node scripts/recommend-test.js（找不到 Chrome／Edge 就只跑比對規則）
-import fs from 'node:fs';
+// 用法：node --experimental-strip-types scripts/recommend-test.js（找不到 Chrome／Edge 就只跑比對規則）
 import assert from 'node:assert';
 import { startKit, findBrowser, until } from './browser-kit.js';
+import { recommendedOptionIndex as recommendedIndex } from '../web/src/shared/inline-answer/logic.ts';
+import { questionRecs, parseQuestions } from '../web/src/shared/auth-reply/logic.ts';
 
-// 一、比對規則：從 app.js 抓出來跑
-const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const cut = (a, b) => { const s = src.indexOf(a), e = src.indexOf(b, s); assert.ok(s > 0 && e > s, '找不到 ' + a); return src.slice(s, e); };
-const { recommendedIndex, questionRecs, parseQuestions } = new Function(
-  cut('  const normRec = ', '  const REC_TAG = ') + cut('  const OPT_LETTER = ', '  function quickHtml(m) {') + '; return { recommendedIndex, questionRecs, parseQuestions };')();
+// 一、比對規則：使用 React 畫面的正式實作
 
 const opts = ['做模糊比對', '先不做'];
 assert.equal(recommendedIndex('先不做，等資料量大再說', opts), 1, '對到一個：先不做');

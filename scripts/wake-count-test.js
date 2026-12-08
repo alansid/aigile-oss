@@ -179,8 +179,8 @@ try {
   assert.ok(fs.readFileSync(path.join(ROOT, 'public/aigile-wait.mjs'), 'utf8').includes('/api/me/wake') && fs.readFileSync(path.join(ROOT, 'public/watcher.mjs'), 'utf8').includes('/api/me/wake'), '兩支腳本都會回報');
 
   // ---------- 9. 畫面：英文字典、偏多門檻 ----------
-  const app = fs.readFileSync(path.join(ROOT, 'public/app.js'), 'utf8'), en = fs.readFileSync(path.join(ROOT, 'public/i18n/en.js'), 'utf8');
-  assert.match(app, /const WAKE_HIGH = 15;/, '超過 15 次標「次數偏多」');
+  const app = fs.readFileSync(path.join(ROOT, 'web/src/features/settings/components/team-row.tsx'), 'utf8'), en = fs.readFileSync(path.join(ROOT, 'public/i18n/en.js'), 'utf8');
+  assert.match(app, /wakes > 15\s*\?/, '超過 15 次標「次數偏多」');
   for (const k of ['今天還沒叫醒', '今天叫醒 {0} 次', '最近一次 {0}', '⚠ 次數偏多']) assert.ok(en.includes(`"${k}":`), `英文字典有「${k}」`);
   console.log('wake-count-test：全部通過');
 } catch (e) {

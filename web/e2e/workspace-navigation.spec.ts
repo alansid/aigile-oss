@@ -108,6 +108,10 @@ test('switching workspaces replaces the project, board and message content', asy
   async function switchTo(workspace: string) {
     await page.locator('.topbar .av-btn:visible').first().click();
     await page.locator('[data-av="workspaces"]:visible').click();
+    if (react) {
+      await page.getByRole('button', { name: /^目前工作區/ }).click();
+      await page.locator(`[role="option"][data-value="${workspace}"]`).click();
+    }
     await page.locator(`[data-switch-workspace="${workspace}"]`).click();
     await expect
       .poll(() => page.evaluate(() => sessionStorage.getItem('aigile-workspace') || 'default'))

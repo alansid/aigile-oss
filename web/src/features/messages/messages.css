@@ -332,6 +332,12 @@
   color: inherit;
   font-weight: 500;
 }
+.msg-flt-drawer .msg-flt-dates {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
 .msg-flt-drawer .msg-flt-date {
   height: 32px;
   padding: 0 8px;

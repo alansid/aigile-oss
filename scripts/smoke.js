@@ -186,6 +186,21 @@ async function stopServer(server) {
       assert.ok(plain.nextCursor && plain.items.length === 1, '沒帶 span 時行為不變（AI 照舊用游標）');
       assert.equal((await call(boss.token, '/api/messages?limit=300&span=12')).status, 200, '依時間載入上限放寬到 300');
       assert.equal((await call(boss.token, '/api/messages?limit=300')).status, 400, '沒帶 span 時上限仍是 100');
+      // 依時間範圍直接取（since 含、until 不含），有分頁就用 beforeId 接著往前
+      const sinceIso = encodeURIComponent(new Date(Date.now() - 60 * 3600_000).toISOString());
+      const untilIso = encodeURIComponent(new Date(Date.now() - 36 * 3600_000).toISOString());
+      const rng = (await call(boss.token, `/api/messages?since=${sinceIso}&until=${untilIso}`)).body;
+      assert.deepEqual(rng.items.map(m => m.messageId), ids.slice(0, 8), 'since／until：只拿那段時間的訊息，不用一路往前按');
+      assert.equal(rng.hasMore, false, '範圍內沒有更多了');
+      const rng3 = (await call(boss.token, `/api/messages?since=${sinceIso}&until=${untilIso}&limit=3`)).body;
+      assert.deepEqual(rng3.items.map(m => m.messageId), ids.slice(5, 8), '範圍內分頁：先給最新的那幾則');
+      assert.ok(rng3.hasMore && rng3.olderCursor, '範圍內還有更早的');
+      const rngOlder = (await call(boss.token, `/api/messages?since=${sinceIso}&until=${untilIso}&limit=3&beforeId=${rng3.items[0].messageId}`)).body;
+      assert.deepEqual(rngOlder.items.map(m => m.messageId), ids.slice(2, 5), '範圍內往前一頁');
+      const rngNone = (await call(boss.token, `/api/messages?since=${encodeURIComponent(new Date(Date.now() - 200 * 3600_000).toISOString())}&until=${encodeURIComponent(new Date(Date.now() - 150 * 3600_000).toISOString())}`)).body;
+      assert.equal(rngNone.items.length, 0, '那段時間真的沒有訊息就回空');
+      assert.equal((await call(boss.token, '/api/messages?since=not-a-date')).status, 400, 'since 不是時間就 400');
+      assert.equal((await call(boss.token, `/api/messages?since=${untilIso}&until=${sinceIso}`)).status, 400, 'since 要早於 until');
     }
     // 文件與靜態檔
     const doc = await (await fetch(BASE + '/api/docs/ai-integration')).text();

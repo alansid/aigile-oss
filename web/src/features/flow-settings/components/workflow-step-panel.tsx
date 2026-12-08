@@ -1,6 +1,8 @@
 // 流程編輯器右側步驟屬性面板：前置依賴、決策點選項、審查規則、自動步驟綁定
 import { L, t } from '../../../shared/i18n';
+import { useParticipants } from '../../../shared/api/queries';
 import { Select } from '../../../shared/ui/select';
+import { ownerFromValue, ownerOptions, ownerValue } from '../owner-options';
 import type { FlowReviewConfig, WorkflowStepConfig } from '../types';
 
 const DEFAULT_REVIEW: FlowReviewConfig = {
@@ -12,14 +14,18 @@ const DEFAULT_REVIEW: FlowReviewConfig = {
 };
 
 export function WorkflowStepPanel({
+  project,
   step,
   allSteps,
   onChange,
 }: {
+  project: string;
   step: WorkflowStepConfig;
   allSteps: WorkflowStepConfig[];
   onChange: (patch: Partial<WorkflowStepConfig>) => void;
 }) {
+  const people = useParticipants().data ?? [];
+  const owners = step.assignees?.length ? step.assignees : [step.assignee];
   const otherSteps = allSteps.filter(s => s.id !== step.id);
   const review = step.review ?? null;
 
@@ -78,14 +84,24 @@ export function WorkflowStepPanel({
         />
       </label>
 
-      <label>
-        {L('負責角色', 'Owner role')}
-        <input
-          value={step.assignee.id ?? ''}
-          placeholder="PG / QA / UX / PO / REL"
-          onChange={e => onChange({ assignee: { kind: 'role', id: e.target.value.trim() } })}
+      <div className="field" data-testid="step-owner">
+        <span>{L('負責', 'Owner')}</span>
+        <Select
+          label={L('負責', 'Owner')}
+          member
+          value={ownerValue(owners[0] ?? step.assignee)}
+          options={ownerOptions(people, project, owners)}
+          onChange={v => onChange({ assignee: ownerFromValue(v), assignees: undefined })}
         />
-      </label>
+        {owners.length > 1 && (
+          <span className="muted small">
+            {L(
+              '這一步原本指定了多位；改選會換成這一位。',
+              'This step had several owners; picking one replaces them.',
+            )}
+          </span>
+        )}
+      </div>
 
       {otherSteps.length > 0 && (
         <fieldset className="stack">
@@ -175,6 +191,15 @@ export function WorkflowStepPanel({
             />
             <span>{L('這一步標完成後要審查', 'Require review after completion')}</span>
           </label>
+          {review && (
+            <p className="muted small" data-testid="review-fixed-rule">
+              🔒{' '}
+              {L(
+                '固定規則：審查者不能是作者，每個專案都一樣。',
+                'Fixed rule: the reviewer cannot be the author, in every project.',
+              )}
+            </p>
+          )}
 
           {review && (
             <div className="two-col">

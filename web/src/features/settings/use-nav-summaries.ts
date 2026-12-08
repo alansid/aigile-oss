@@ -7,7 +7,6 @@ import { memberIn } from '../../shared/permissions/members';
 
 type Project = { repo?: unknown; repositories?: unknown[] };
 type Workflow = { flowV2?: boolean; flows: { steps: unknown[] }[] };
-type Review = { flow?: { steps: unknown[] }; settings: { cards: string } };
 type Templates = { templates: { enabled?: boolean }[] };
 type Models = { connections: unknown[] };
 type Knowledge = { aiId?: string | null; candidates: { participantId: string; name: string }[] };
@@ -28,7 +27,6 @@ export function useNavSummaries(projectId: string, project: Project | undefined)
   const people = useParticipants().data ?? [];
   const adminId = useProjects().data?.adminId;
   const workflow = useSummary<Workflow>(projectId, '/workflow');
-  const review = useSummary<Review>(projectId, '/review-settings');
   const templates = useSummary<Templates>(projectId, '/card-templates');
   const models = useSummary<Models>(projectId, '/model-connections');
   const kb = useSummary<Knowledge>(projectId, '/kb/settings');
@@ -41,34 +39,22 @@ export function useNavSummaries(projectId: string, project: Project | undefined)
       p.memberType !== 'system' &&
       memberIn(p, projectId, adminId),
   ).length;
-  const out: Record<string, string> = {
-    repositories: count(project.repositories?.length ?? Number(!!project.repo), '個', 'repo'),
-    membership: L(`${members} 人`, `${members} ${members === 1 ? 'person' : 'people'}`),
-  };
-  if (workflow)
-    out.workflow = count(
-      workflow.flows.reduce((n, f) => n + f.steps.length, 0),
-      '步',
-      'step',
-    );
-  if (review) {
-    const n = review.flow?.steps.length;
-    out.review = review.flow
-      ? n
-        ? L(`在流程設 · ${n} 步要審`, `In the flow · ${n} to review`)
-        : L('在流程設 · 不審', 'In the flow · Off')
-      : ({ off: L('不審', 'Off'), code: L('程式卡', 'Code cards'), all: L('全部', 'All cards') }[
-          review.settings.cards
-        ] ?? '');
+  const repoCount = project.repositories?.length ?? Number(!!project.repo);
+  const out: Record<string, string> = {};
+  if (repoCount > 0) out.repositories = String(repoCount);
+  if (members > 0) out.membership = String(members);
+  if (workflow?.flows.length) {
+    out.workflow = L(`${workflow.flows.length} 套`, `${workflow.flows.length}`);
   }
-  if (templates)
-    out.templates = count(templates.templates.filter(x => x.enabled !== false).length, '個', 'template');
-  if (models) out.models = count(models.connections.length, '組模型', 'model set');
-  if (kb)
-    out.knowledge = kb.candidates.find(c => c.participantId === kb.aiId)?.name || L('不自動整理', 'Off');
-  if (ext) {
-    const n = ext.connections.length;
-    out.automation = L(`${n} 連線`, `${n} ${n === 1 ? 'connection' : 'connections'}`);
+  if (templates) {
+    const n = templates.templates.filter(x => x.enabled !== false).length;
+    if (n > 0) out.templates = String(n);
   }
+  if (models && models.connections.length > 0) {
+    out.models = String(models.connections.length);
+  }
+  void kb;
+  void ext;
+  void count;
   return out;
 }

@@ -1,4 +1,6 @@
 import { FilesChevron } from './files-chevron';
+import { ImageLink } from '../../../shared/attachments/image-link';
+import { downloadAttachment } from '../../../shared/attachments/download';
 import { createPortal } from 'react-dom';
 import { useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,6 +12,7 @@ import { toast } from '../../../shared/ui/toast';
 import { docFolderPath, fmtBytes, folderChildCount } from '../logic';
 import type { DocFolder, DocItem, DocsRes } from '../types';
 import { UploadDocsModal } from './upload-docs-modal';
+import { useFileDrop } from '../../../shared/ui/file-drop';
 
 /** 系統建的資料夾名跟著介面語言 */
 const folderLabel = (name: string) => (name === '卡片附件' ? L('卡片附件', 'Card attachments') : name);
@@ -35,6 +38,7 @@ export function DocsTab({
   const [addKbPrompt, setAddKbPrompt] = useState<{ docIds: string[]; curate: boolean } | null>(null);
   const [moving, setMoving] = useState<{ kind: 'doc' | 'folder'; item: DocItem | DocFolder } | null>(null);
   const [logOpen, setLogOpen] = useState(false);
+  const dropZone = useFileDrop();
 
   const q = useQuery({
     queryKey: ['files', 'docs', projectId],
@@ -197,8 +201,15 @@ export function DocsTab({
     </>
   );
 
+  const folderName = trail.length ? trail[trail.length - 1]!.name : projectName;
+  const drop = dropZone.bind(
+    files => setUploadFiles(files),
+    L(`放開就上傳到「${folderName}」`, `Drop to upload to "${folderLabel(folderName)}"`),
+    canUpload,
+  );
+
   return (
-    <div id="files-list" className="stack">
+    <div id="files-list" {...drop} className={`stack ${drop.className}`}>
       {topActions && createPortal(<div className="files-desktop-tools">{actions}</div>, topActions)}
       {!d.enabled && (
         <div className="warn-box">
@@ -337,7 +348,17 @@ export function DocsTab({
             )}
             <div className="file-info">
               <b className="file-name">
-                {x.name}
+                {/^(png|jpe?g|webp)$/i.test(x.ext) ? (
+                  <ImageLink
+                    src={x.downloadUrl || `${base}/docs/${encodeURIComponent(x.docId)}`}
+                    name={x.name}
+                    thumbnail={false}
+                  >
+                    {x.name}
+                  </ImageLink>
+                ) : (
+                  x.name
+                )}
                 {x.kb?.inKb && <span className="kb-tag">{L('知識庫', 'KB')}</span>}
               </b>
               <span className="muted small">
@@ -350,6 +371,13 @@ export function DocsTab({
                 className="btn small doc-dl"
                 href={x.downloadUrl || `${base}/docs/${encodeURIComponent(x.docId)}`}
                 download={x.name}
+                onClick={e => {
+                  e.preventDefault();
+                  void downloadAttachment(
+                    x.downloadUrl || `${base}/docs/${encodeURIComponent(x.docId)}`,
+                    x.name,
+                  ).catch(() => toast(L('下載失敗', 'Download failed')));
+                }}
               >
                 {L('下載', 'Download')}
               </a>

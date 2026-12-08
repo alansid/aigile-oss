@@ -315,7 +315,7 @@ export async function executeLaunchJob(job, { home = launcherHome(), base = '', 
 
 export async function pollOnce({ home = launcherHome(), fetchFn = fetch, spawnTerminal = defaultSpawnTerminal, localDialog = runLocalDialog } = {}) {
   const cfg = readConfig(home);
-  if (!cfg?.base || !cfg?.token) throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
+  if (!cfg?.base || !cfg?.token) throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製網頁提供的配對指令來執行');
   const receipts = path.join(home,'closed-sessions');
   if (fs.existsSync(receipts)) {
     for (const id of fs.readdirSync(receipts).filter(name=>/^ljob_[a-z0-9_-]+$/i.test(name))) {
@@ -398,7 +398,7 @@ function parseOpts(argv) {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       if (eq >= 0) opts[a.slice(2, eq)] = a.slice(eq + 1);
-      else if (i + 1 < argv.length && !argv[i + 1].startsWith('--') && !['no-daemon', 'json'].includes(a.slice(2))) opts[a.slice(2)] = argv[++i];
+      else if (i + 1 < argv.length && !argv[i + 1].startsWith('--') && !['no-daemon', 'json', 'otp-stdin'].includes(a.slice(2))) opts[a.slice(2)] = argv[++i];
       else opts[a.slice(2)] = true;
     } else pos.push(a);
   }
@@ -464,7 +464,7 @@ function siteProfiles(root) {
   return homes.map(home => ({ home, cfg: readConfig(home) })).filter(profile => profile.cfg?.base);
 }
 
-export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerminal = defaultSpawnTerminal, askOwner = null } = {}) {
+export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerminal = defaultSpawnTerminal, askOwner = null, stdin = process.stdin } = {}) {
   let home = launcherHome(env);
   if (argv[0] === 'script') return scriptMain(argv.slice(1), { profiles: siteProfiles(home), fetchFn, env, ...(askOwner ? { ask: askOwner } : {}) });
   const { pos, opts } = parseOpts(argv);
@@ -486,7 +486,17 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
     const folder = fs.realpathSync(process.cwd());
     const digest = createHash('sha256').update(normPath(folder)).digest('hex');
     const folderControl = folderControlVersion(folder, base, home);
-    const otp = typeof opts.otp === 'string' ? opts.otp.trim().toUpperCase() : '';
+    if (opts.otp && opts['otp-stdin']) throw new Error('請只選一種配對碼輸入方式');
+    if (opts.otp) console.warn('警告：--otp 會讓同機其他程序看到配對碼；請改用新版配對指令。');
+    let input = '';
+    if (opts['otp-stdin']) {
+      for await (const chunk of stdin) {
+        input += chunk;
+        if (input.length > 256) throw new Error('一次性碼格式不對');
+      }
+    }
+    const otp = (opts['otp-stdin'] ? input : typeof opts.otp === 'string' ? opts.otp : '').trim().toUpperCase();
+    if (opts['otp-stdin'] && !otp) throw new Error('一次性碼格式不對，請回網頁重新複製整行指令');
     let registration;
     if (otp) {
       if (!/^[A-HJKMNP-Z2-9]{8}$/.test(otp)) throw new Error('一次性碼格式不對，請回網頁重新複製整行指令');
@@ -510,7 +520,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
       if (r.status === 401) throw new Error('這台電腦的啟動器已停用，請到網頁「在電腦上跑」選「＋ 新電腦」重新配對');
       if (!r.ok) throw new Error('資料夾同步失敗，請再執行一次（HTTP ' + r.status + '）');
       registration = { ...(await r.json()), name: paired.name };
-    } else throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
+    } else throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製網頁提供的配對指令來執行');
     writePrivateJson(path.join(home, 'folders', digest + '.json'), { folder, generation: registration.generation || 'legacy' });
     if (!/^gen_/.test(registration.generation || '')) console.warn('目前是舊版登記。請關閉此資料夾的 AI 視窗與舊 watcher，用最新版啟動器重新啟動 AI，確認產生 launcher-binding.json 後再執行 add。若資料夾已搬走，請手動關閉該 AI 視窗，或重新開機。');
     installAutostart({ home, env });
@@ -522,7 +532,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
   if (cmd === 'add') {
     const profiles = siteProfiles(home);
     const selected = pos[1] ? profiles.find(p => p.cfg.base === new URL(pos[1]).origin) : profiles.length === 1 && profiles[0];
-    if (!selected) throw new Error(profiles.length ? '請指定已配對的站台網址' : '這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
+    if (!selected) throw new Error(profiles.length ? '請指定已配對的站台網址' : '這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製網頁提供的配對指令來執行');
     const folder = fs.realpathSync(process.cwd());
     const digest = createHash('sha256').update(normPath(folder)).digest('hex');
     const response = await fetchFn(selected.cfg.base + '/api/launcher/folders', {
@@ -645,7 +655,7 @@ export async function main(argv, { env = process.env, fetchFn = fetch, spawnTerm
 
   console.log(`Aigile-Switch AI 啟動器
 用法：
-  npx aigile-cli https://example.com --otp 網頁給的一次性碼
+  echo 網頁給的一次性碼 | npx --yes aigile-cli https://example.com --otp-stdin
   npx aigile-cli start | status | stop [站台網址]
   npx aigile-cli add [站台網址]
   npx aigile-cli script add | list | remove | log

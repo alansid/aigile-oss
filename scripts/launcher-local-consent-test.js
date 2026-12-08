@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,6 +18,17 @@ try {
  const pc=await call(null,'/api/launcher/pair','POST',{otp,name:'PC',platform:'win32',workspace:folder});
  writeConfig({base:kit.BASE,token:pc.token},home);
  await pollOnce({home,localDialog:async()=>assert.fail('unexpected prompt')});
+ // The confirmation timeout is 120 seconds on both SQLite and PostgreSQL.
+ const expiryAi=await call(owner.token,'/api/my-ais','POST',{projects:['預設專案'],roleKey:'PG',role:'PG',name:'Expiry',duties:'t',style:'t',autonomy:'t',mustConfirm:'t',handoff:'t'});
+ const expiryPath='/api/my-ais/'+expiryAi.participantId+'/launch';
+ const expiryTarget={launcherId:pc.launcherId,folder,tool:'codex'};
+ const expiry=await call(owner.token,expiryPath,'POST',expiryTarget);
+ kit.sql("UPDATE launcher_jobs SET detail='awaiting_local_confirmation', updated_at=? WHERE id=?",Date.now()-110_000,expiry.job.id);
+ assert.equal((await kit.call(owner.token,expiryPath,'POST',expiryTarget)).status,409,'confirmation remains pending before 120 seconds');
+ kit.sql("UPDATE launcher_jobs SET updated_at=? WHERE id=?",Date.now()-130_000,expiry.job.id);
+ const replacement=await call(owner.token,expiryPath,'POST',expiryTarget);
+ assert.notEqual(replacement.job.id,expiry.job.id,'expired confirmation permits a new request');
+ await call(owner.token,expiryPath+'/'+replacement.job.id,'DELETE');
  const key=createHash('sha256').update(process.platform==='win32'?folder.toLowerCase():folder).digest('hex');
  fs.mkdirSync(path.join(home,'folders'),{recursive:true});fs.writeFileSync(path.join(home,'folders',key+'.json'),JSON.stringify({folder,generation:pc.generation || 'legacy'}));
  const launch=()=>call(owner.token,'/api/my-ais/'+ai.participantId+'/launch','POST',{launcherId:pc.launcherId,folder,tool:'claude'});

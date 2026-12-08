@@ -200,13 +200,13 @@ test('flow-area-unified-layout: 步驟統一版面、問句不重複、選項鈕
   const flow = page.getByTestId('card-flow-section');
   await expect(flow).toBeVisible({ timeout: 10_000 });
 
-  // 1. 決策點等你選：題目不重複、10px 間距、明確「輪到：你」
+  // 1. 決策點等你選：題目不重複、10px 間距、只留一處「輪到誰」（徽章「等你選」，不另行重複「輪到：你」）
   const dMine = flow.locator('[data-flow-stepbox="decide-mine"]');
   await expect(dMine).toBeVisible();
   await expect(dMine).toHaveAttribute('data-turn', 'me');
   await expect(dMine).toHaveAttribute('data-strip', 'mine');
   await expect(dMine.locator('[data-flow-badge]')).toHaveText('等你選');
-  await expect(dMine.locator('[data-flow-turn]')).toContainText('輪到：你');
+  await expect(dMine.locator('[data-flow-turn]')).toHaveCount(0);
   await expect(dMine.locator('[data-flow-decision-note]')).toHaveText('選了就照那條路走。');
   await expect(dMine.getByText('決策點等你選')).toHaveCount(1);
 
@@ -217,12 +217,13 @@ test('flow-area-unified-layout: 步驟統一版面、問句不重複、選項鈕
   expect(r0 && r1 ? r1.x - (r0.x + r0.width) : 0).toBeGreaterThanOrEqual(9.5);
   await expect(dMine.getByRole('button', { name: '標完成' })).toHaveCount(0);
 
-  // 2. 負責人代人操作：灰左條 + 明確「輪到：@開發小陳（你是負責人，可代他操作）」+ 題目只出現一次
+  // 2. 負責人代人操作：灰左條 + 徽章不重複寫人名、只留「輪到：@開發小陳（你也可以代為處理）」+ 題目只出現一次
   const dProxy = flow.locator('[data-flow-stepbox="decide-proxy"]');
   await expect(dProxy).toHaveAttribute('data-turn', 'other');
   await expect(dProxy).toHaveAttribute('data-strip', 'others');
+  await expect(dProxy.locator('[data-flow-badge]')).toHaveText('等人選');
   await expect(dProxy.locator('[data-flow-turn]')).toContainText('輪到：@開發小陳');
-  await expect(dProxy.locator('[data-flow-turn]')).toContainText('你是負責人，可代他操作');
+  await expect(dProxy.locator('[data-flow-turn]')).toContainText('（你也可以代為處理）');
   await expect(dProxy.getByText('要走方案一還是方案二？')).toHaveCount(1);
 
   // 3. AI 處理中：藍左條 + 提示文字 + 不露出直接「標完成」
@@ -265,6 +266,18 @@ test('flow-area-unified-layout: 步驟統一版面、問句不重複、選項鈕
   await expect(page.locator('[data-act="flow-step-assign"]')).toBeVisible();
   await page.keyboard.press('Escape');
 
+  // PLAT-733：步驟提問要真的送得出去（發一則掛在卡上的訊息），送出後視窗關閉並有提示
+  await dMine.locator('[data-act="flow-step-more"]').click();
+  await page.locator('[data-act="flow-step-ask"]').click();
+  await page.locator('#flow-ask-form textarea').fill('要不要也畫成流程圖？');
+  const posted = page.waitForResponse(
+    r => r.url().endsWith('/api/messages') && r.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: '送出' }).click();
+  const res = await posted;
+  expect(res.ok(), await res.text()).toBe(true);
+  await expect(page.locator('#flow-ask-form')).toHaveCount(0);
+
   expect(await noHScroll(page)).toBe(true);
 
   // 二、英文深色（1280px）
@@ -275,8 +288,7 @@ test('flow-area-unified-layout: 步驟統一版面、問句不重複、選項鈕
   await page.reload();
   await expect(flow).toBeVisible({ timeout: 10_000 });
   await expect(dMine.locator('[data-flow-badge]')).toHaveText('Choose one');
-  await expect(dMine.locator('[data-flow-turn]')).toContainText('Turn: You');
-  await expect(dProxy.locator('[data-flow-turn]')).toContainText('you are the lead and may act for them');
+  await expect(dProxy.locator('[data-flow-turn]')).toContainText('(you can also handle this)');
   await expect(aiBox.locator('[data-flow-badge]')).toHaveText('AI working');
   await expect(shaBox.locator('[data-act="flow-report-sha"]')).toHaveText('Report version…');
   await expect(intakeBox.locator('[data-qa="confirm"]')).toHaveText('Confirm and lock');

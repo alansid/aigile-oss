@@ -41,6 +41,9 @@ export function registerWorkspaceProjects({ route, db, ApiError, invalid, readJs
     if (!isPlatformAdmin(me)) throw new ApiError(403, 'NOT_ADMIN', '只有平台管理員能建立工作區');
     const { name: raw } = await readJson(req), name = typeof raw === 'string' ? raw.trim() : '';
     if (!name || [...name].length > 60 || /[\r\n]/.test(name)) throw invalid('工作區名稱須為 1～60 字');
+    if (await db.get("SELECT 1 FROM workspaces WHERE LOWER(COALESCE(NULLIF(name, ''), '預設工作區')) = LOWER(?)", name)) {
+      throw new ApiError(409, 'DUPLICATE_WORKSPACE', '同名的工作區已經有了，請換一個名稱');
+    }
     await requireReauth(me);
     const id = randId('ws');
     await db.batch([
@@ -48,6 +51,16 @@ export function registerWorkspaceProjects({ route, db, ApiError, invalid, readJs
       ["INSERT INTO workspace_members (workspace_id, participant_id, role) VALUES (?,?,'admin')", [id, me.id]],
     ]);
     return { __status: 201, id, name, role: 'admin' };
+  });
+  route('GET', workspaceUrl + '/:id/member-candidates', async ({ ctx, me, params }) => {
+    if (workspaceOf(me) !== params.id || params.id === 'default') return { items: [] };
+    await mustAdmin(ctx, me, '查看可加入的工作區成員');
+    const items = await db.all(`SELECT p.id AS participantId, p.name, p.kind AS memberType, p.role
+      FROM participants p
+      WHERE p.status = 'active' AND p.kind = 'human'
+        AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = ? AND m.participant_id = p.id AND m.role <> 'removed')
+      ORDER BY p.name`, params.id);
+    return { items };
   });
   route('POST', workspaceUrl + '/:id/members', async ({ ctx, me, params, req }) => {
     if (workspaceOf(me) !== params.id || params.id === 'default') throw missing();

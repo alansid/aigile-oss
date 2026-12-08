@@ -1,6 +1,7 @@
 // 訊息帶附件：每個檔只出現一次，滑過出現的「回覆」不蓋到附件（PLAT-581；舊畫面的單一檔案卡片版面另算，這裡只測新版）
 import { expect } from '@playwright/test';
-import { openApp, setup } from './board-helpers';
+import { readFile } from 'node:fs/promises';
+import { call, openApp, requestId, setup } from './board-helpers';
 import { react, test } from './server';
 
 const PROJECT = encodeURIComponent('預設專案');
@@ -54,4 +55,51 @@ test('帶附件的訊息：附件不重複、回覆列不疊在附件上', async
       expect(overlap, `${text}：回覆列蓋到附件`).toBe(false);
     }
   }
+  const singleRow = page.locator('[data-testid="msg-item"]').filter({ hasText: '一個附件' }).first();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    singleRow.locator('a[download]').click(),
+  ]);
+  expect(download.suggestedFilename()).toBe('single-note.txt');
+  expect(await readFile((await download.path())!, 'utf8')).toBe('hello');
+});
+
+test('訊息圖片與附件清單在新分頁顯示原圖', async ({ page, server }) => {
+  test.skip(!react, 'React only');
+  const s = await setup(server);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/6XcAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const upload = await fetch(
+    `${server.url}/api/files?name=preview.png&declared=true&post=false&project=${PROJECT}`,
+    {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${s.token}` },
+      body: png,
+    },
+  );
+  expect(upload.status).toBe(201);
+  const { file } = (await upload.json()) as { file: { fileId: string } };
+  const message = await call(server, s.token, '/api/messages', 'POST', {
+    project: '預設專案',
+    text: '圖片附件',
+    fileIds: [file.fileId],
+    requestId: requestId(),
+  });
+  await openApp(page, server, '/p/main/messages');
+  const image = page.locator(`#msg-${message.messageId} a[aria-label="preview.png"]`);
+  await expect(image).toHaveAttribute('target', '_blank');
+  const [popup] = await Promise.all([page.waitForEvent('popup'), image.click()]);
+  await popup.waitForLoadState();
+  expect(await popup.evaluate(() => document.contentType)).toBe('image/png');
+  await popup.close();
+  await page.goto(`${server.url}/p/main/files`);
+  await page.locator('[data-tb-files-tab="att"]:visible, [data-files-tab="att"]:visible').first().click();
+  const fileLink = page.getByRole('link', { name: 'preview.png' });
+  await expect(fileLink).toBeVisible();
+  const [filePopup] = await Promise.all([page.waitForEvent('popup'), fileLink.click()]);
+  await filePopup.waitForLoadState();
+  expect(await filePopup.evaluate(() => document.contentType)).toBe('image/png');
+  await filePopup.close();
 });

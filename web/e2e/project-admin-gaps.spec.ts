@@ -37,6 +37,7 @@ test('project-admin-gaps: 描述、代號、封存還原、負責人選單、唯
 
   const errors: string[] = [];
   page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => localStorage.setItem('aigile-lang', 'zh'));
   await tokenLogin(page, server, boss, '/projects');
   const row = page.locator('.pm-prow', { hasText: 'testing' });
   const menu = async () => row.locator('.pm-more').click();
@@ -81,7 +82,7 @@ test('project-admin-gaps: 描述、代號、封存還原、負責人選單、唯
 
   // 邀請連結視窗有 QR（元件載不到時顯示替代說明）
   await page.goto(`${server.url}/members`);
-  await page.getByRole('button', { name: '邀請新的人 ›' }).click();
+  await page.locator('[data-workspace-roster-panel]').getByRole('button', { name: '邀請新的人 ›' }).click();
   await page.locator('[data-pm-invite]').click();
   await page.locator('#inv-new input[name=name]').fill('新朋友');
   await page.locator('#inv-new button[type=submit], button[form=inv-new][type=submit]').click();

@@ -1,12 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { version } from '../../../../package.json';
-import {
-  AdminInviteModal,
-  InviteLinkModal,
-  type InviteOut,
-} from '../../features/admin/components/invite-modals';
-import { NewProjectModal, WorkspacesModal } from '../../features/admin';
+import { WorkspacesModal } from '../../features/admin';
 import { PersonalSettingsModal } from '../../features/settings';
 import { api } from '../../shared/api/api';
 import { keys } from '../../shared/api/keys';
@@ -62,9 +57,6 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
   const [personal, setPersonal] = useState<'last' | 'me' | null>(null);
   const askAi = useAskAi(me, route, projects);
   const [showWorkspaces, setShowWorkspaces] = useState(false);
-  const [showInvite, setShowInvite] = useState(false);
-  const [inviteLink, setInviteLink] = useState<InviteOut | null>(null);
-  const [newProjReq, setNewProjReq] = useState<boolean | null>(null);
 
   const projectRole = projects.mine.includes(route.view)
     ? (me.projectRoles?.[route.view] ?? person.projectRoles?.[route.view])
@@ -161,30 +153,12 @@ export function AvatarMenu({ me, person, projects, route, myAiCount: given, mobi
       {askAi.dialogs}
       {showWorkspaces && (
         <WorkspacesModal
-          meId={me.participantId}
           onClose={() => setShowWorkspaces(false)}
-          onOpenInvite={() => {
+          onOpenAdmin={() => {
             setShowWorkspaces(false);
-            setShowInvite(true);
-          }}
-          onOpenNewProject={reqOnly => {
-            setShowWorkspaces(false);
-            setNewProjReq(reqOnly);
+            route.goTop('perm');
           }}
         />
-      )}
-      {showInvite && (
-        <AdminInviteModal
-          onClose={() => setShowInvite(false)}
-          onCreated={out => {
-            setShowInvite(false);
-            setInviteLink(out);
-          }}
-        />
-      )}
-      {inviteLink && <InviteLinkModal initial={inviteLink} onClose={() => setInviteLink(null)} />}
-      {newProjReq !== null && (
-        <NewProjectModal requestOnly={newProjReq} onClose={() => setNewProjReq(null)} />
       )}
     </>
   );

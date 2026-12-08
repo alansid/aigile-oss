@@ -99,7 +99,7 @@ export async function scriptMain(argv, { profiles, fetchFn = fetch, ask = askOwn
   }
   const program = rest.slice(i), name = pos[0] || '';
   if (!['add', 'list', 'remove', 'log'].includes(cmd)) { out(USAGE); return cmd ? 1 : 0; }
-  if (!profiles.length) throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製含 --otp 的整行指令來執行');
+  if (!profiles.length) throw new Error('這台電腦還沒配對。請到網頁「在電腦上跑」選「＋ 新電腦」，複製網頁提供的配對指令來執行');
   if (cmd === 'list') {
     for (const p of profiles) {
       out(`${p.cfg.base}（${p.cfg.name}）`);

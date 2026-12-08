@@ -1,5 +1,6 @@
 // 群組輸入框打 @：誰可以選、送出時換成什麼收件人（舊版 mentionCandidates、resolveRecipients）
 import type { Participant } from '../../shared/api/types';
+import { store } from '../../shared/auth/store';
 
 export const ALL_NAME = '所有人';
 const MINE_RE = /@(我的所有 AI|All my AIs)(?![A-Za-z])/;
@@ -119,4 +120,24 @@ export function mentionBody(
   if (roles.length) return { roles, ...(ids.length ? { recipientIds: ids } : {}) };
   if (!ids.length) return {};
   return ids.length > 1 ? { recipientIds: ids, replyFrom: asked } : { recipientIds: ids };
+}
+
+// 最近 @ 過的人記在這台裝置（最多 10 位，選單用前 5 位；舊版 aigile-recent-at）
+export const RECENT_AT = 'aigile-recent-at';
+export const RECENT_SHOWN = 5;
+
+export function recentAt(): string[] {
+  try {
+    const list: unknown = JSON.parse(store.get(RECENT_AT) || '[]');
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function noteRecentAt(participantId: string) {
+  store.set(
+    RECENT_AT,
+    JSON.stringify([participantId, ...recentAt().filter(x => x !== participantId)].slice(0, 10)),
+  );
 }

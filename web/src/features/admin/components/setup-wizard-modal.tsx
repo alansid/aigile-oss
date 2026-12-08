@@ -8,6 +8,7 @@ import { useProjects } from '../../../shared/api/queries';
 import type { Health } from '../../../shared/api/types';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { markCopied, requestShortOnboarding, requestStartLine } from '../../my-ai/onboarding';
+import { StartShellPicker } from '../../my-ai/components/start-shell-picker';
 import { AI_TOOLS } from '../../my-ai/tools';
 import type { MyAiItem, MyAiResponse } from '../../my-ai/types';
 import { useTools } from '../../my-ai/use-tools';
@@ -672,6 +673,14 @@ export function SetupWizardModal({ onClose }: { onClose: () => void }) {
                     'Use it within 15 minutes the first time. The link can be read once.',
                   )}
                 </p>
+                {launchTool !== 'other' && (
+                  <StartShellPicker
+                    onChange={() => {
+                      setCopied(false);
+                      setManualText('');
+                    }}
+                  />
+                )}
                 <p className="small sw-safety">
                   {L('⚠ 接入資訊請勿貼到群組。', '⚠ Keep onboarding information out of group chat.')}
                 </p>

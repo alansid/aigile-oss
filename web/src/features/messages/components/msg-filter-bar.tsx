@@ -113,24 +113,27 @@ export function MsgFilterDrawer({
         onChange={time => onRangeChange({ ...range, time })}
       />
       {range.time === 'custom' && (
-        <>
+        <span className="msg-flt-dates">
           <input
-            type="date"
+            type="datetime-local"
             className="msg-flt-date"
             data-flt-m-from
-            aria-label={L('開始日期', 'Start date')}
+            aria-label={L('開始時間', 'Start time')}
             value={range.dateFrom}
             onChange={e => onRangeChange({ ...range, dateFrom: e.target.value })}
           />
+          <span className="muted" aria-hidden="true">
+            –
+          </span>
           <input
-            type="date"
+            type="datetime-local"
             className="msg-flt-date"
             data-flt-m-to
-            aria-label={L('結束日期', 'End date')}
+            aria-label={L('結束時間', 'End time')}
             value={range.dateTo}
             onChange={e => onRangeChange({ ...range, dateTo: e.target.value })}
           />
-        </>
+        </span>
       )}
 
       <span className="flt-div" aria-hidden="true" />

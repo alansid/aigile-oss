@@ -6,6 +6,8 @@ import { L, t } from '../../../shared/i18n';
 import { Modal } from '../../../shared/ui/modal';
 import { SkillIntro } from '../../../shared/ui/skill-intro';
 import { SkillApply, SkillUpload } from '../../../shared/ui/skill-publish';
+import { SharedPicker } from './shared-picker';
+import { SharedLibrary, SharedTabs } from './shared-library';
 import { SkillViewer } from '../../../shared/ui/skill-viewer';
 import { filterSkills } from '../logic';
 import { useSkillTemplates, useSkillsLibrary } from '../queries';
@@ -19,6 +21,8 @@ import { SkillNewDialog } from './skill-new-dialog';
 type Dialog =
   | { kind: 'new'; project: string; all?: boolean }
   | { kind: 'upload'; project: string }
+  | { kind: 'shared-upload' }
+  | { kind: 'pick'; project: string }
   | { kind: 'apply'; project: string; template: SkillTemplateItem };
 
 /** 上次選的專案（舊版 skv.filter，重新整理前都記得）；null＝還沒選，'' 是自己選了「全部」 */
@@ -28,7 +32,15 @@ export function presetSkillProject(project: string | null) {
   remembered = project;
 }
 
-function Library({ data, start }: { data: SkillsLibraryResponse; start: string | null }) {
+function Library({
+  data,
+  start,
+  showHeader = false,
+}: {
+  data: SkillsLibraryResponse;
+  start: string | null;
+  showHeader?: boolean;
+}) {
   const queryClient = useQueryClient();
   const templates = useSkillTemplates().data ?? [];
   const recent = useProjects();
@@ -41,7 +53,10 @@ function Library({ data, start }: { data: SkillsLibraryResponse; start: string |
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [looking, setLooking] = useState('');
+  const [tab, setTab] = useState<'projects' | 'shared'>('projects');
   const { projects, items } = data;
+  const sharedItems = data.shared?.items ?? [];
+  const isPlatformAdmin = !!data.shared?.canManage;
   if (chosen === null && recent.isPending) return <p className="muted small sk-pad">{t('載入中…')}</p>;
 
   const known = chosen === '' || projects.some(p => p.id === chosen);
@@ -53,18 +68,50 @@ function Library({ data, start }: { data: SkillsLibraryResponse; start: string |
     ? []
     : inView.filter(p => p.canUpload && !items.some(s => s.project === p.id && s.status !== 'removed'));
   const close = () => setDialog(null);
+  const pickable = projects.find(p => p.id === filter && p.canManage);
+  const published = sharedItems.filter(s => s.status === 'published');
+
+  if (tab === 'shared' && isPlatformAdmin)
+    return (
+      <div className="sk-view" data-testid="skills-view">
+        <SkillIntro />
+        <SharedTabs tab={tab} count={sharedItems.length} projects={items.length} onTab={setTab} />
+        <SharedLibrary
+          items={sharedItems}
+          onOpen={setLooking}
+          onUpload={() => setDialog({ kind: 'shared-upload' })}
+        />
+        {dialog?.kind === 'shared-upload' && <SkillUpload shared onClose={close} />}
+        {looking && (
+          <SkillViewer
+            skillId={looking}
+            onClose={() => {
+              setLooking('');
+              void queryClient.invalidateQueries({ queryKey: ['skills-library'] });
+            }}
+          />
+        )}
+      </div>
+    );
 
   return (
     <div className="sk-view" data-testid="skills-view">
-      <SkillIntro />
+      {isPlatformAdmin && (
+        <SharedTabs tab={tab} count={sharedItems.length} projects={items.length} onTab={setTab} />
+      )}
       <SkillBar
         projects={projects}
         items={items}
         filter={filter}
         query={query}
+        showHeader={showHeader}
+        intro={<SkillIntro />}
         onFilter={choose}
         onQuery={setQuery}
         onNew={uploadable && (() => setDialog({ kind: 'new', project: uploadable.id }))}
+        onPick={
+          pickable && published.length ? () => setDialog({ kind: 'pick', project: pickable.id }) : undefined
+        }
       />
       <MultiProjectNote projects={inView} />
       <ReviewAlert
@@ -107,6 +154,16 @@ function Library({ data, start }: { data: SkillsLibraryResponse; start: string |
           all={dialog.all}
           onApply={(template, project) => setDialog({ kind: 'apply', project, template })}
           onUpload={project => setDialog({ kind: 'upload', project })}
+          onShared={() => setDialog({ kind: 'shared-upload' })}
+          onClose={close}
+        />
+      )}
+      {dialog?.kind === 'shared-upload' && <SkillUpload shared onClose={close} />}
+      {dialog?.kind === 'pick' && (
+        <SharedPicker
+          project={projects.find(p => p.id === dialog.project)!}
+          shared={published}
+          items={items}
           onClose={close}
         />
       )}
@@ -117,6 +174,7 @@ function Library({ data, start }: { data: SkillsLibraryResponse; start: string |
       {looking && (
         <SkillViewer
           skillId={looking}
+          project={items.find(s => s.skillId === looking && s.shared)?.project}
           onClose={() => {
             setLooking('');
             void queryClient.invalidateQueries({ queryKey: ['skills-library'] });
@@ -128,12 +186,18 @@ function Library({ data, start }: { data: SkillsLibraryResponse; start: string |
 }
 
 /** initialProject：彈窗指定的專案（'' 是沒指定）；管理頁不傳，沿用上次選的 */
-export function SkillsView({ initialProject }: { initialProject?: string }) {
+export function SkillsView({
+  initialProject,
+  showHeader = false,
+}: {
+  initialProject?: string;
+  showHeader?: boolean;
+}) {
   const { data, error } = useSkillsLibrary();
   if (error) return <p className="error">{(error as Error).message}</p>;
   if (!data) return <p className="muted small sk-pad">{t('載入中…')}</p>;
   const start = initialProject === undefined ? remembered : initialProject || null;
-  return <Library data={data} start={start} />;
+  return <Library data={data} start={start} showHeader={showHeader} />;
 }
 
 export function SkillsModal({

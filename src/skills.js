@@ -13,6 +13,7 @@ const SEG_RE = /^[A-Za-z0-9._-]+$/;
 const SCRIPT_EXT = /\.(sh|bash|zsh|ps1|psm1|bat|cmd|py|js|mjs|cjs|ts|rb|pl|php|lua|go|exe|dll|so)$/i;
 // 常見金鑰樣式（平台成員 Token 另由 assertNoSecret 擋）
 export const KEYISH = /-----BEGIN [A-Z ]*PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b|\bsk-[A-Za-z0-9_-]{20,}|\bghp_[A-Za-z0-9]{30,}|\bxox[abp]-[A-Za-z0-9-]{10,}/;
+export const SHARED = '__shared__'; // 平台共用技能放在 skills 表，project 固定這個值；各專案用 skill_uses 選用（引用）
 export const SKILL_ROLES = ['PO', 'PG', 'UX', 'QA', 'BA', 'SM', 'PM', 'BU']; // 舊版固定 8 種（BU 留著讓舊資料能存回）
 
 // 發給誰：skills.roles 欄兩種寫法——陣列＝指定角色（空＝所有 AI，舊資料都是這種）；{"ais":[…]}＝指定 AI
@@ -64,6 +65,14 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     return t.ais.length ? t.ais.includes(ai.id) : !t.roles.length || t.roles.includes(ai.role_key);
   };
   const targetAis = (r, people) => [...people.values()].filter(a => targets(r, a));
+  // 各專案選用的共用技能（引用）：取共用區上架中的最新版，當成「這個專案的技能」——project、發給誰換成選用時設的，其餘不變，shared 標起來
+  const USED_COLS = `s.id, s.name, s.version, s.description, s.sha256, s.size, s.has_scripts, CASE WHEN substr(s.files, 1, 1) = '{' THEN s.files END AS pack_meta, s.status, s.uploaded_by, s.uploaded_at, s.reviewed_by, s.reviewed_at, s.review_note, u.project AS use_project, u.roles AS use_roles, u.at AS use_at, u.by_id AS use_by`;
+  async function usedRows(pjs, name = null) {
+    if (!pjs.length) return [];
+    const rows = await db.all(`SELECT ${USED_COLS} FROM skill_uses u JOIN skills s ON s.project = ? AND s.name = u.name AND s.status = 'published'
+      WHERE u.project IN (SELECT value FROM json_each(?))${name ? ' AND u.name = ?' : ''}`, ...[SHARED, JSON.stringify(pjs), ...(name ? [name] : [])]);
+    return rows.map(({ use_project, use_roles, ...r }) => ({ ...r, project: use_project, roles: use_roles, shared: 1 }));
+  }
   // 可選的角色：平台角色＋這個專案啟用中的自訂角色（label 是畫面上的字）
   async function roleOptions(pj) {
     const defs = ((await roleDefsMap())[pj] || []).filter(d => d.status !== 'disabled' && d.key);
@@ -143,8 +152,12 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
 
   // AI 的技能資料夾以 name 命名，同一個 AI 收到兩個專案的同名技能只能放一份 → 上傳時就擋
   // 撞名＝別的專案有上架或待核准的同名技能，而且有 AI 同時在兩個專案、兩邊的角色都會發給它
-  async function assertNoClash(ctx, me, pj, name, target) {
-    const others = await db.all("SELECT project, roles FROM skills WHERE name = ? AND project != ? AND status IN ('published', 'pending')", name, pj);
+  async function assertNoClash(ctx, me, pj, name, target, shared = false) {
+    // 專案技能：撞別的專案的同名技能，也撞任何專案選用的同名共用技能；選用共用技能（shared）：撞任何專案（含自己）的同名專案技能，同一個共用技能被幾個專案選用不算撞
+    const others = shared
+      ? await db.all("SELECT project, roles FROM skills WHERE name = ? AND project != ? AND status IN ('published', 'pending')", name, SHARED)
+      : [...await db.all("SELECT project, roles FROM skills WHERE name = ? AND project != ? AND project != ? AND status IN ('published', 'pending')", name, pj, SHARED),
+        ...await db.all('SELECT project, roles FROM skill_uses WHERE name = ?', name)];
     if (!others.length) return;
     const people = await peopleMap(ctx);
     const ais = targetAis({ project: pj, roles: encTarget(target) }, people);
@@ -188,6 +201,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     ...(r.reviewed_by ? { reviewedBy: { participantId: r.reviewed_by, name: people?.get(r.reviewed_by)?.name || '?' }, reviewedAt: r.reviewed_at, reviewNote: r.review_note || '' } : {}),
     ...(withFiles ? { files: r.__files } : {}), // 先用 filesOf 讀好放 __files（技能包在分塊儲存）
     ...tplView(r),
+    ...(r.project === SHARED ? { scope: 'platform' } : {}), ...(r.shared ? { shared: true, usedAt: r.use_at || null } : {}),
   });
 
   // 平台私訊主人（發送者記 system，網頁顯示「平台通知」；放在主人與他在這個專案第一個 AI 的私訊串；每位主人一則）
@@ -211,7 +225,10 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
       ["UPDATE skills SET status = 'superseded' WHERE project = ? AND name = ? AND status = 'published' AND id != ?", [r.project, r.name, r.id]],
       ["UPDATE skills SET status = 'published', reviewed_by = COALESCE(?, reviewed_by), reviewed_at = COALESCE(?, reviewed_at) WHERE id = ?", [by, by ? at : null, r.id]],
     ]);
-    await tellOwners(ctx, r, n => `🧩 技能有新版：${nameOf(r.project)} 的「${r.name}」第 ${r.version} 版${r.has_scripts ? `（含腳本 ${r.has_scripts} 個，要你允許才會安裝）` : ''}，你有 ${n} 隻 AI 會用到。前往同步（按「全部同步」一次處理）：${syncLink(base)}`, r.id);
+    const text = label => n => `🧩 技能有新版：${label} 的「${r.name}」第 ${r.version} 版${r.has_scripts ? `（含腳本 ${r.has_scripts} 個，要你允許才會安裝）` : ''}，你有 ${n} 隻 AI 會用到。前往同步（按「全部同步」一次處理）：${syncLink(base)}`;
+    if (r.project !== SHARED) return tellOwners(ctx, r, text(nameOf(r.project)), r.id);
+    // 共用技能新版：每個選用的專案各通知一次（用那個專案選的發給誰）
+    for (const u of await db.all('SELECT project, roles FROM skill_uses WHERE name = ?', r.name)) await tellOwners(ctx, { ...r, project: u.project, roles: u.roles }, text('平台共用'), r.id + '_' + u.project);
   }
 
   // 每個技能的安裝狀況：目標 AI（專案＋角色）裡，裝了這一版幾台、含腳本的有幾台等主人允許
@@ -237,17 +254,27 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     return { lang, categories: TEMPLATE_CATEGORIES, items: SKILL_TEMPLATES.map(t => templateIn(t, lang)) };
   });
 
+  // ---------- 平台共用技能 ----------
+  const LIST_COLS = `id, project, name, version, description, sha256, size, has_scripts, roles, CASE WHEN substr(files, 1, 1) = '{' THEN files END AS pack_meta, ${TPL_HINT}, status, uploaded_by, uploaded_at, reviewed_by, reviewed_at, review_note`;
+  // 共用區清單：上架中的大家看得到；待核准／退回的只有管理員與上傳的人看得到。usedBy＝幾個專案選用
+  async function sharedView(me, people, admin) {
+    const rows = (await db.all(`SELECT ${LIST_COLS} FROM skills WHERE project = ? AND status NOT IN ('superseded', 'removed') ORDER BY name, version DESC`, SHARED))
+      .filter(r => admin || r.status === 'published' || r.uploaded_by === me.id);
+    const uses = new Map((await db.all('SELECT name, COUNT(*) AS n FROM skill_uses GROUP BY name')).map(x => [x.name, Number(x.n)]));
+    return { items: rows.map(r => ({ ...view(r, people), usedBy: uses.get(r.name) || 0, canReview: r.status === 'pending' && admin && r.uploaded_by !== me.id })), canUpload: me.kind === 'human', canManage: admin };
+  }
   // ---------- 技能分頁：一次拿全部 ----------
   route('GET', '/api/skills', async ({ ctx, me }) => {
     const people = await peopleMap(ctx);
     const admin = isAdmin(me, people);
     const leaders = await loadLeaders();
     const pjs = PROJECTS.filter(pj => canDiscover(me, pj) && (admin || inProject(me, pj)));
-    if (!pjs.length) return { items: [], projects: [], roles: ROLES.map(r => r.key) };
+    if (!pjs.length) return { items: [], projects: [], roles: ROLES.map(r => r.key), shared: await sharedView(me, people, admin) };
     const ro = await loadReadOnly();
     const manageOf = pj => me.kind === 'human' && !roIn(me, pj, ro) && (admin || (leaders[pj] || []).includes(me.id));
     const rows = (await db.all(`SELECT id, project, name, version, description, sha256, size, has_scripts, roles, CASE WHEN substr(files, 1, 1) = '{' THEN files END AS pack_meta, ${TPL_HINT}, status, uploaded_by, uploaded_at, reviewed_by, reviewed_at, review_note FROM skills WHERE status != 'superseded' AND project IN (SELECT value FROM json_each(?)) ORDER BY uploaded_at DESC`, JSON.stringify(pjs)))
       .filter(r => manageOf(r.project) || r.status === 'published' || r.uploaded_by === me.id);
+    rows.push(...await usedRows(pjs)); // 各專案選用的共用技能（引用）
     const stats = await installStats(null, rows.filter(r => r.status === 'published'));
     const ais = [...people.values()].filter(p => p.kind === 'ai' && p.status === 'active');
     const opts = new Map(await Promise.all(pjs.map(async pj => [pj, await roleOptions(pj)])));
@@ -258,6 +285,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
         roles: opts.get(pj), // 可選的角色（平台角色＋專案自訂角色）
         ais: ais.filter(a => projectsOf(a).includes(pj)).map(a => ({ participantId: a.id, name: a.name, roleKey: a.role_key || '', owner: people.get(a.owner_id)?.name || '', projectCount: projectsOf(a).length })) })),
       roles: ROLES.map(r => r.key),
+      shared: await sharedView(me, people, admin),
     };
   });
 
@@ -269,9 +297,13 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     const rows = await db.all(`SELECT id, project, name, version, description, sha256, size, has_scripts, roles, CASE WHEN substr(files, 1, 1) = '{' THEN files END AS pack_meta, ${TPL_HINT}, status, uploaded_by, uploaded_at, reviewed_by, reviewed_at, review_note FROM skills WHERE project = ? ORDER BY name, version DESC`, pj);
     const people = await peopleMap(ctx);
     // 一般成員：已上架的＋自己上傳的；leader／管理員：除了舊版都看得到
-    const shown = rows.filter(r => r.status !== 'superseded' && (manage || r.status === 'published' || r.uploaded_by === me.id));
+    const used = await usedRows([pj]);
+    const shown = [...rows.filter(r => r.status !== 'superseded' && (manage || r.status === 'published' || r.uploaded_by === me.id)), ...used];
     const stats = await installStats(pj, shown.filter(r => r.status === 'published'));
-    return { items: shown.map(r => ({ ...view(r, people), ...(stats.get(r.id) ? { install: stats.get(r.id) } : {}) })), canManage: manage, canUpload: me.kind === 'human' && inProject(me, pj) && !roIn(me, pj, await loadReadOnly()), roles: await roleOptions(pj) };
+    // 共用區上架中的（「從共用區選用」用）：used＝這個專案已選用
+    const usedNames = new Set(used.map(r => r.name));
+    const available = (await db.all(`SELECT ${LIST_COLS} FROM skills WHERE project = ? AND status = 'published' ORDER BY name`, SHARED)).map(r => ({ ...view(r, people), used: usedNames.has(r.name) }));
+    return { items: shown.map(r => ({ ...view(r, people), ...(stats.get(r.id) ? { install: stats.get(r.id) } : {}) })), canManage: manage, canUpload: me.kind === 'human' && inProject(me, pj) && !roIn(me, pj, await loadReadOnly()), roles: await roleOptions(pj), sharedAvailable: available };
   });
   route('POST', '/api/projects/:id/skills', async ({ ctx, me, params, req, base }) => {
     const pj = params.id; requireProject(pj);
@@ -307,13 +339,130 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     if (direct) await publish(ctx, r, null, base);
     return { __status: 201, ...view({ ...r, status: direct ? 'published' : 'pending' }, await peopleMap(ctx)) };
   });
+  // 上傳到平台共用區：任何人類成員都能送；管理員傳的直接上架，其他人送平台管理員核准（含純文字的）。發給誰由各專案選用時再設
+  route('POST', '/api/skills/shared', async ({ ctx, me, req, base }) => {
+    if (me.kind !== 'human') throw new ApiError(403, 'FORBIDDEN', 'AI 不能上傳技能，請所屬人類上傳');
+    const body = await readJson(req, 7 * 1024 * 1024);
+    const v = await validate(body.files);
+    const sha = await sha256(canonical(v.files));
+    const last = await db.get('SELECT version, sha256 FROM skills WHERE project = ? AND name = ? ORDER BY version DESC LIMIT 1', SHARED, v.name);
+    if (last?.sha256 === sha) throw new ApiError(409, 'SAME_CONTENT', `「${v.name}」內容跟共用區第 ${last.version} 版一樣，不用重傳`);
+    const admin = isAdmin(me, await peopleMap(ctx));
+    const id = randId('sk'), at = nowIso();
+    if (v.pack && !storage) throw new ApiError(503, 'NO_STORAGE', '這個環境沒有檔案儲存，不能上傳技能包');
+    if (v.pack) await storage.put(PACK_KEY(id), new TextEncoder().encode(JSON.stringify(v.files)), { mime: 'application/json', name: v.name });
+    const files = v.pack ? JSON.stringify({ pack: { key: PACK_KEY(id), ...v.pack } }) : JSON.stringify(v.files);
+    const r = { id, project: SHARED, name: v.name, description: v.description, files, sha256: sha, size: v.size, has_scripts: v.scripts, roles: '[]', uploaded_by: me.id, uploaded_at: at };
+    try {
+      await db.run('INSERT INTO skills (id, project, name, version, description, files, sha256, size, has_scripts, roles, status, uploaded_by, uploaded_at) SELECT ?,?,?, COALESCE(MAX(version), 0) + 1, ?,?,?,?,?,?,?,?,? FROM skills WHERE project = ? AND name = ?',
+        r.id, r.project, r.name, r.description, r.files, r.sha256, r.size, r.has_scripts, r.roles, 'pending', r.uploaded_by, r.uploaded_at, SHARED, v.name);
+    } catch (e) {
+      if (v.pack) await storage.delete(PACK_KEY(id)).catch(() => {});
+      if (/UNIQUE/i.test(String(e?.message))) throw new ApiError(409, 'BUSY', `剛好有人同時上傳「${v.name}」，請再按一次送出`);
+      throw e;
+    }
+    r.version = (await db.get('SELECT version FROM skills WHERE id = ?', r.id)).version;
+    await db.run("UPDATE skills SET status = 'superseded' WHERE project = ? AND name = ? AND status = 'pending' AND id != ?", SHARED, v.name, r.id);
+    if (admin) await publish(ctx, r, null, base);
+    return { __status: 201, ...view({ ...r, status: admin ? 'published' : 'pending' }, await peopleMap(ctx)) };
+  });
+  // 下架共用技能（管理員）：各專案的選用記著，但沒有上架版就不發給任何 AI
+  route('POST', '/api/skills/shared/:name/remove', async ({ ctx, me, params, base }) => {
+    if (!isAdmin(me, await peopleMap(ctx))) throw new ApiError(403, 'NOT_ADMIN', '只有平台管理員能下架共用技能');
+    const cur = await db.get("SELECT * FROM skills WHERE project = ? AND name = ? AND status = 'published'", SHARED, params.name);
+    const r = await db.run("UPDATE skills SET status = 'removed' WHERE project = ? AND name = ? AND status IN ('published', 'pending')", SHARED, params.name);
+    if (!r.changes) throw new ApiError(404, 'NOT_FOUND', '共用區沒有上架中的這個技能');
+    if (cur) for (const u of await db.all('SELECT project, roles FROM skill_uses WHERE name = ?', params.name)) await tellOwners(ctx, { ...cur, project: u.project, roles: u.roles }, n => `🧩 技能庫下架：平台共用的「${params.name}」，你有 ${n} 隻 AI 裝過。同步後會從 AI 的技能資料夾移除（按「全部同步」一次處理）：${syncLink(base)}`, 'rm_shared_' + params.name + '_' + u.project + '_' + Date.now());
+    return { removed: r.changes };
+  });
+  // 專案選用共用技能（引用）：專案負責人或管理員；選好後照一般方式設發給誰
+  async function sharedUseGuard(ctx, me, params) {
+    const pj = params.id; requireProject(pj);
+    if (!(await canManage(ctx, me, pj))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的負責人或群組管理員能選用共用技能');
+    await assertWritable(me, pj);
+    const sk = await db.get("SELECT * FROM skills WHERE project = ? AND name = ? AND status = 'published'", SHARED, params.name);
+    return { pj, sk };
+  }
+  const useView = async (ctx, pj, name) => {
+    const [r] = await usedRows([pj], name);
+    return r ? view(r, await peopleMap(ctx)) : null;
+  };
+  route('POST', '/api/projects/:id/skills/shared/:name/use', async ({ ctx, me, params, req, base }) => {
+    const { pj, sk } = await sharedUseGuard(ctx, me, params);
+    if (!sk) throw new ApiError(404, 'NOT_FOUND', '共用區沒有上架中的這個技能');
+    const target = await readTarget(ctx, pj, await readJson(req));
+    if (await db.get('SELECT 1 AS x FROM skill_uses WHERE project = ? AND name = ?', pj, params.name)) throw new ApiError(409, 'ALREADY_USED', '這個專案已經選用了，要改發給誰請用「改發給誰」');
+    await assertNoClash(ctx, me, pj, params.name, target, true);
+    const enc = encTarget(target);
+    try { await db.run('INSERT INTO skill_uses (project, name, roles, by_id, at) VALUES (?,?,?,?,?)', pj, params.name, enc, me.id, nowIso()); }
+    catch (e) { if (/UNIQUE|duplicate|PRIMARY/i.test(String(e?.message))) throw new ApiError(409, 'ALREADY_USED', '這個專案已經選用了'); throw e; }
+    await tellOwners(ctx, { ...sk, project: pj, roles: enc }, n => `🧩 技能有新版：平台共用的「${sk.name}」第 ${sk.version} 版（${nameOf(pj)} 選用）${sk.has_scripts ? `，含腳本 ${sk.has_scripts} 個，要你允許才會安裝` : ''}，你有 ${n} 隻 AI 會用到。前往同步（按「全部同步」一次處理）：${syncLink(base)}`, `use_${sk.id}_${pj}_${Date.now()}`);
+    return { __status: 201, ...(await useView(ctx, pj, params.name)) };
+  });
+  route('PUT', '/api/projects/:id/skills/shared/:name/target', async ({ ctx, me, params, req, base }) => {
+    const { pj, sk } = await sharedUseGuard(ctx, me, params);
+    const use = await db.get('SELECT roles FROM skill_uses WHERE project = ? AND name = ?', pj, params.name);
+    if (!use) throw new ApiError(404, 'NOT_FOUND', '這個專案沒有選用這個共用技能');
+    const target = await readTarget(ctx, pj, await readJson(req), targetOf(use).roles);
+    await assertNoClash(ctx, me, pj, params.name, target, true);
+    const enc = encTarget(target), people = await peopleMap(ctx);
+    await db.run('UPDATE skill_uses SET roles = ? WHERE project = ? AND name = ?', enc, pj, params.name);
+    if (sk) {
+      const before = targetAis({ ...sk, project: pj, roles: use.roles }, people), after = targetAis({ ...sk, project: pj, roles: enc }, people);
+      const had = new Set(before.map(a => a.id)), has = new Set(after.map(a => a.id)), stamp = Date.now();
+      const added = after.filter(a => !had.has(a.id)), dropped = before.filter(a => !has.has(a.id));
+      if (added.length) await tellOwners(ctx, { ...sk, project: pj, roles: enc }, n => `🧩 技能改發給誰：平台共用的「${sk.name}」第 ${sk.version} 版（${nameOf(pj)}）現在也發給你的 ${n} 隻 AI。前往同步（按「全部同步」一次處理）：${syncLink(base)}`, `to_${sk.id}_${pj}_${stamp}`, added);
+      if (dropped.length) await tellOwners(ctx, { ...sk, project: pj, roles: enc }, n => `🧩 技能改發給誰：平台共用的「${sk.name}」（${nameOf(pj)}）不再發給你的 ${n} 隻 AI，同步後會從 AI 的技能資料夾移除（按「全部同步」一次處理）：${syncLink(base)}`, `tox_${sk.id}_${pj}_${stamp}`, dropped);
+    }
+    return await useView(ctx, pj, params.name) || { name: params.name, project: pj };
+  });
+  route('POST', '/api/projects/:id/skills/shared/:name/unuse', async ({ ctx, me, params, base }) => {
+    const { pj, sk } = await sharedUseGuard(ctx, me, params);
+    const use = await db.get('SELECT roles FROM skill_uses WHERE project = ? AND name = ?', pj, params.name);
+    const r = await db.run('DELETE FROM skill_uses WHERE project = ? AND name = ?', pj, params.name);
+    if (!r.changes) throw new ApiError(404, 'NOT_FOUND', '這個專案沒有選用這個共用技能');
+    if (sk) await tellOwners(ctx, { ...sk, project: pj, roles: use.roles }, n => `🧩 技能庫下架：${nameOf(pj)} 不再選用平台共用的「${sk.name}」，你有 ${n} 隻 AI 裝過。同步後會從 AI 的技能資料夾移除（按「全部同步」一次處理）：${syncLink(base)}`, `unuse_${sk.id}_${pj}_${Date.now()}`);
+    return { removed: r.changes };
+  });
+  // 複製成專案技能：把共用區現在上架的版本複製成這個專案自己的（之後不再跟共用區更新），選用關係拿掉；發給誰沿用
+  route('POST', '/api/projects/:id/skills/shared/:name/copy', async ({ ctx, me, params, base }) => {
+    const { pj, sk } = await sharedUseGuard(ctx, me, params);
+    const use = await db.get('SELECT roles FROM skill_uses WHERE project = ? AND name = ?', pj, params.name);
+    if (!use) throw new ApiError(404, 'NOT_FOUND', '這個專案沒有選用這個共用技能');
+    if (!sk) throw new ApiError(409, 'NOT_PUBLISHED', '共用區已經沒有上架中的這個技能，不能複製');
+    await db.run('DELETE FROM skill_uses WHERE project = ? AND name = ?', pj, params.name);
+    const restore = () => db.run('INSERT INTO skill_uses (project, name, roles, by_id, at) VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING', pj, params.name, use.roles, me.id, nowIso());
+    const id = randId('sk'), at = nowIso();
+    try {
+      await assertNoClash(ctx, me, pj, params.name, targetOf(use));
+      const m = packMeta(sk);
+      let files = sk.files;
+      if (m) {
+        if (!storage) throw new ApiError(503, 'NO_STORAGE', '這個環境沒有檔案儲存，不能複製技能包');
+        await storage.put(PACK_KEY(id), new TextEncoder().encode(JSON.stringify(await filesOf(sk))), { mime: 'application/json', name: sk.name });
+        files = JSON.stringify({ pack: { ...m, key: PACK_KEY(id) } });
+      }
+      await db.run('INSERT INTO skills (id, project, name, version, description, files, sha256, size, has_scripts, roles, status, uploaded_by, uploaded_at, reviewed_by, reviewed_at) SELECT ?,?,?, COALESCE(MAX(version), 0) + 1, ?,?,?,?,?,?,?,?,?,?,? FROM skills WHERE project = ? AND name = ?',
+        id, pj, sk.name, sk.description, files, sk.sha256, sk.size, sk.has_scripts, use.roles, 'pending', me.id, at, me.id, at, pj, sk.name);
+    } catch (e) { await restore(); throw e; }
+    const r = { ...(await db.get('SELECT * FROM skills WHERE id = ?', id)) };
+    await publish(ctx, r, me.id, base);
+    return { __status: 201, ...view(await db.get('SELECT * FROM skills WHERE id = ?', id), await peopleMap(ctx)) };
+  });
   // 單一版本：全文；附上目前上架版（或上一版）的檔案，網頁算差異
-  route('GET', '/api/skills/:id', async ({ ctx, me, params }) => {
+  route('GET', '/api/skills/:id', async ({ ctx, me, params, url }) => {
     const r = await db.get('SELECT * FROM skills WHERE id = ?', params.id);
-    if (!r || !(await canSee(ctx, me, r.project))) throw new ApiError(404, 'NOT_FOUND', '找不到這個技能');
-    const manage = await canManage(ctx, me, r.project) && !roIn(me, r.project, await loadReadOnly());
+    const shared = r?.project === SHARED;
+    if (!r || !(shared ? me.kind === 'human' : await canSee(ctx, me, r.project))) throw new ApiError(404, 'NOT_FOUND', '找不到這個技能');
+    let manage = shared ? isAdmin(me, await peopleMap(ctx)) : await canManage(ctx, me, r.project) && !roIn(me, r.project, await loadReadOnly());
+    // 從專案技能頁打開共用技能（?project=）：當成那個專案選用的引用來看——發給誰、能不能管理都照那個專案
+    const asPj = shared ? url.searchParams.get('project') : null;
+    if (asPj && PROJECTS.includes(asPj) && await canSee(ctx, me, asPj)) {
+      const [eff] = await usedRows([asPj], r.name);
+      if (eff && eff.id === r.id) { Object.assign(r, { project: asPj, roles: eff.roles, shared: 1, use_at: eff.use_at }); manage = await canManage(ctx, me, asPj) && !roIn(me, asPj, await loadReadOnly()); }
+    }
     if (r.status !== 'published' && !manage && r.uploaded_by !== me.id) throw new ApiError(404, 'NOT_FOUND', '找不到這個技能');
-    const prev = await db.get("SELECT * FROM skills WHERE project = ? AND name = ? AND status IN ('published', 'superseded') AND version < ? ORDER BY version DESC LIMIT 1", r.project, r.name, r.version);
+    const prev = await db.get("SELECT * FROM skills WHERE project = ? AND name = ? AND status IN ('published', 'superseded') AND version < ? ORDER BY version DESC LIMIT 1", r.shared ? SHARED : r.project, r.name, r.version);
     const people = await peopleMap(ctx);
     let installs = [];
     if (r.status === 'published') {
@@ -330,9 +479,10 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   // 核准／退回：成員上傳的含腳本技能，由 leader 或管理員看過全文與差異才按（上傳者不能核准自己的）
   route('POST', '/api/skills/:id/review', async ({ ctx, me, params, req, base }) => {
     const r = await db.get('SELECT * FROM skills WHERE id = ?', params.id);
-    if (!r || !(await canSee(ctx, me, r.project))) throw new ApiError(404, 'NOT_FOUND', '找不到這個技能');
-    if (!(await canManage(ctx, me, r.project))) throw new ApiError(403, 'NOT_LEADER', '只有這個專案的負責人或群組管理員能核准');
-    await assertWritable(me, r.project);
+    const shared = r?.project === SHARED;
+    if (!r || !(shared ? me.kind === 'human' : await canSee(ctx, me, r.project))) throw new ApiError(404, 'NOT_FOUND', '找不到這個技能');
+    if (!(shared ? isAdmin(me, await peopleMap(ctx)) : await canManage(ctx, me, r.project))) throw new ApiError(403, 'NOT_LEADER', shared ? '只有平台管理員能核准共用技能' : '只有這個專案的負責人或群組管理員能核准');
+    if (!shared) await assertWritable(me, r.project);
     if (r.uploaded_by === me.id) throw new ApiError(403, 'SELF_REVIEW', '不能核准自己上傳的技能');
     if (r.status !== 'pending') throw new ApiError(409, 'NOT_PENDING', '這個版本已經處理過了');
     const body = await readJson(req);
@@ -403,17 +553,21 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     const candidates = await db.all(`SELECT id, project, name, version, status, description, sha256, size, has_scripts, roles,
       CASE WHEN substr(files, 1, 1) = '{' THEN files END AS pack_meta FROM skills
       WHERE (status = 'published' OR (status = 'superseded' AND ? = 1)) AND project IN (SELECT value FROM json_each(?)) ORDER BY name, version DESC`, required.size > 0 ? 1 : 0, JSON.stringify(pjs));
+    candidates.push(...await usedRows(pjs));
     const published = new Set(candidates.filter(r => r.status === 'published').map(r => key(r.project, r.name)));
+    const seen = new Set();
     const rows = candidates.filter(r => {
       const k = key(r.project, r.name), version = required.get(k);
-      if (version === undefined) return r.status === 'published' && targets(r, ai);
-      return published.has(k) && (version === null ? r.status === 'published' : r.version === version);
+      const hit = version === undefined ? r.status === 'published' && targets(r, ai) : published.has(k) && (version === null ? r.status === 'published' : r.version === version);
+      if (!hit || seen.has(r.id)) return false;
+      seen.add(r.id); // 兩個專案選用同一個共用技能：同一隻 AI 只收一份
+      return true;
     });
     const allowed = new Set((await db.all('SELECT skill_id FROM skill_allows WHERE ai_id = ?', ai.id)).map(x => x.skill_id));
     const inst = new Set((await db.all('SELECT skill_id FROM skill_installs WHERE ai_id = ?', ai.id)).map(x => x.skill_id));
     // 249：有指定（角色或 AI）的裝到 AI 自己的代號資料夾（own）；所有 AI 的照 --tool 裝共用區
     // to：發給誰（all／roles／ais），我的 AI 顯示用；指定 AI 時不列別隻的 id
-    return rows.map(r => { const t = targetOf(r); return { skillId: r.id, project: r.project, name: r.name, version: r.version, description: r.description, kind: packMeta(r) ? 'pack' : 'skill', roles: t.roles, own: required.has(key(r.project, r.name)) || isTargeted(t) || !!packMeta(r), to: t.ais.length ? 'ais' : t.roles.length ? 'roles' : 'all', sha256: r.sha256, size: r.size,
+    return rows.map(r => { const t = targetOf(r); return { skillId: r.id, project: r.project, ...(r.shared ? { shared: true } : {}), name: r.name, version: r.version, description: r.description, kind: packMeta(r) ? 'pack' : 'skill', roles: t.roles, own: required.has(key(r.project, r.name)) || isTargeted(t) || !!packMeta(r), to: t.ais.length ? 'ais' : t.roles.length ? 'roles' : 'all', sha256: r.sha256, size: r.size,
       hasScripts: !!r.has_scripts, scripts: r.has_scripts || 0, allowed: !r.has_scripts || allowed.has(r.id), install: !r.has_scripts || allowed.has(r.id), installed: inst.has(r.id) }; });
   }
   route('GET', '/api/me/skills', async ({ me }) => {
@@ -463,15 +617,16 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
       const s = syncs.get(ai.id) || null, mine = inst.filter(i => i.ai_id === ai.id);
       const old = !!setupSha && (mine.length > 0 || !!s?.finished_at) && s?.setup_sha !== setupSha; // 同步過、但工具不是平台這一版（舊腳本不回報＝太舊）
       const items = (await skillsFor(ai)).map(it => {
-        const cur = mine.find(i => i.skill_id === it.skillId), prev = mine.find(i => i.project === it.project && i.name === it.name && i.skill_id !== it.skillId);
+        const same = (it, i) => i.name === it.name && (i.project === it.project || (it.shared && i.project === SHARED));
+        const cur = mine.find(i => i.skill_id === it.skillId), prev = mine.find(i => same(it, i) && i.skill_id !== it.skillId);
         if (!cur) return { ...it, state: 'new', installedVersion: prev?.version || null, why: !it.install ? '含腳本，等你允許' : prev ? `已裝第 ${prev.version} 版，有第 ${it.version} 版` : '還沒裝' };
         if (it.own && cur.place === 'shared') return { ...it, state: 'fix', why: '指定發給的技能裝在共用區（同資料夾別的 AI 也會載入），按同步會修好' };
         if (old) return { ...it, state: 'fix', why: '同步工具太舊，按同步會先更新' };
         return { ...it, state: 'latest', why: '' };
       });
-      const gone = mine.filter(i => !items.some(it => it.project === i.project && it.name === i.name));
+      const gone = mine.filter(i => !items.some(it => i.name === it.name && (it.project === i.project || (it.shared && i.project === SHARED))));
       const removed = [...new Set(gone.map(i => i.name))];
-      const removedItems = [...new Map(gone.map(i => [i.project + '|' + i.name, { project: i.project, name: i.name }])).values()]; // 同步清單按專案分段用
+      const removedItems = [...new Map(gone.map(i => [i.project + '|' + i.name, { project: i.project === SHARED ? (projectsOf(ai).find(x => PROJECTS.includes(x)) || i.project) : i.project, name: i.name }])).values()]; // 同步清單按專案分段用
       const standby = !!ai.standby_at && now - ai.standby_at <= STANDBY_MS;
       const tokenExpired = !!ai.token_expires_at && ai.token_expires_at <= now; // Token 過期的叫不醒，網頁另外標「重發後才會同步」
       out.push({ aiId: ai.id, name: ai.name, roleKey: ai.role_key || '', projects: projectsOf(ai).filter(x => PROJECTS.includes(x)), removedItems, standby, tokenExpired, tool: s?.tool || null, toolOld: old,
@@ -588,7 +743,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     // 同資料夾共用區有別的專案裝的技能（同步工具找到的名稱）→ 存成這次同步的提醒；成功時 last_line 就是提醒
     const others = Array.isArray(b.sharedOthers) ? [...new Set(b.sharedOthers.filter(x => typeof x === 'string' && x.length <= 64 && NAME_RE.test(x)))].slice(0, 20) : [];
     const warn = others.length ? SHARED_WARN(others) : null, stale = await staleScope(me, b);
-    await db.batch([scope ? ['DELETE FROM skill_installs WHERE ai_id = ? AND skill_id IN (SELECT id FROM skills WHERE project = ?)', [me.id, scope]] : ['DELETE FROM skill_installs WHERE ai_id = ?', [me.id]],
+    await db.batch([scope ? [`DELETE FROM skill_installs WHERE ai_id = ? AND skill_id IN (SELECT id FROM skills WHERE project = ? OR (project = '${SHARED}' AND name IN (SELECT name FROM skill_uses WHERE project = ?)))`, [me.id, scope, scope]] : ['DELETE FROM skill_installs WHERE ai_id = ?', [me.id]],
       ...ids.filter(x => ok.has(x)).map(x => ['INSERT OR IGNORE INTO skill_installs (ai_id, skill_id, at, place) VALUES (?,?,?,?)', [me.id, x, at, ['own', 'shared'].includes(places[x]) ? places[x] : null]]),
       // 舊腳本不帶 setupSha → 記成 NULL（狀態顯示「同步工具太舊」）；晚到的別範圍回報不改進度
       ...(stale ? [] : [['INSERT INTO skill_syncs (ai_id, finished_at, ok, last_line, tool, setup_sha) VALUES (?,?,1,?,?,?) ON CONFLICT(ai_id) DO UPDATE SET finished_at = excluded.finished_at, ok = 1, last_line = excluded.last_line, tool = COALESCE(excluded.tool, skill_syncs.tool), setup_sha = excluded.setup_sha', [me.id, at, warn, toolOf(b), shaOf(b)]]])]);
@@ -624,10 +779,11 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
   async function waitingAllow(ais) {
     const out = new Map(ais.map(a => [a.id, 0]));
     if (!ais.length) return out;
-    const rows = await db.all("SELECT id, project, roles FROM skills WHERE status = 'published' AND has_scripts > 0");
+    const rows = [...await db.all("SELECT id, project, roles FROM skills WHERE status = 'published' AND has_scripts > 0 AND project != ?", SHARED),
+      ...(await usedRows([...new Set(ais.flatMap(a => projectsOf(a)))])).filter(r => r.has_scripts > 0)];
     if (!rows.length) return out;
     const allow = new Set((await db.all('SELECT ai_id, skill_id FROM skill_allows WHERE ai_id IN (SELECT value FROM json_each(?))', JSON.stringify(ais.map(a => a.id)))).map(x => x.ai_id + '|' + x.skill_id));
-    for (const a of ais) out.set(a.id, rows.filter(r => targets(r, a) && !allow.has(a.id + '|' + r.id)).length);
+    for (const a of ais) out.set(a.id, new Set(rows.filter(r => targets(r, a) && !allow.has(a.id + '|' + r.id)).map(r => r.id)).size);
     return out;
   }
   // 知識庫整理 AI 設定用：這幾隻 AI 有沒有某個範本來的技能（installed 已裝／sent 發給它、還沒同步／none 沒發給它）

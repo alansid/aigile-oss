@@ -8,9 +8,11 @@ import { confirmDialog } from '../../../shared/ui/confirm';
 import { toast } from '../../../shared/ui/toast';
 import { SYSTEM_ACTIONS, groupParallelSteps, stepScopeOf } from '../logic';
 import { useWorkflowConfig } from '../queries';
-import type { ProjectWorkflowConfig, WorkflowFlowConfig, WorkflowStepConfig } from '../types';
+import { ownerLabel } from '../owner-options';
+import type { FlowOwnerRef, ProjectWorkflowConfig, WorkflowFlowConfig, WorkflowStepConfig } from '../types';
 import { RepoEditorModal } from './repo-editor-modal';
 import { WorkflowEditorModal } from './workflow-editor-modal';
+import { ReviewSharedFold } from '../../settings/components/review-shared';
 
 const DONE_LABEL: Record<string, [string, string]> = {
   manual: ['手動標完成', 'Marked done'],
@@ -150,71 +152,74 @@ export function WorkflowSettingsTab({
   const [editorOpen, setEditorOpen] = useState(false);
   const [repoOpen, setRepoOpen] = useState(false);
   const [openNotes, setOpenNotes] = useState<Record<string, boolean>>({});
+  const [expandedFlows, setExpandedFlows] = useState<Record<string, boolean>>({});
 
   if (isLoading) return <p className="muted">{t('載入中…')}</p>;
   if (error) return <p className="error">{(error as Error).message}</p>;
   if (!workflow) return null;
 
   const editable = canEdit || (workflow.canEditFlows?.length ?? 0) > 0;
+  const totalSteps = workflow.flows.reduce((sum, f) => sum + f.steps.length, 0);
 
-  const ownerName = (o: { kind: string; id?: string }) =>
-    o.kind === 'role'
-      ? `${L('角色 ', 'role ')}${o.id ?? ''}`
-      : (participants.find(p => p.participantId === o.id)?.name ?? o.id ?? '');
+  const ownerName = (o: FlowOwnerRef) => ownerLabel(o, participants);
 
   const ownersText = (step: WorkflowStepConfig) => {
     const list = step.assignees?.length ? step.assignees : [step.assignee];
-    return `${L('負責：', 'Owner: ')}${list.map(ownerName).join(L('、', ' or '))}`;
+    return list.map(ownerName).join(L('、', ' / '));
   };
+
+  const isFlowOpen = (flow: WorkflowFlowConfig, index: number) =>
+    flow.id in expandedFlows
+      ? !!expandedFlows[flow.id]
+      : !!(flow.isDefault || (workflow.flows.length === 1 && index === 0));
 
   return (
     <div className="settings-workflow stack" data-workflow-summary data-testid="workflow-settings-tab">
       {canEdit && !workflow.flowV2 && workflow.flows.length > 0 && (
         <LegacyFlowHint project={project} workflow={workflow} />
       )}
-      <div className="row">
-        {editable && (
-          <button
-            type="button"
-            className="btn primary"
-            data-settings-edit-workflow=""
-            data-testid="workflow-edit-btn"
-            onClick={() => setEditorOpen(true)}
-          >
-            {L('編輯流程', 'Edit workflow')}
-          </button>
-        )}
-        {editable && (
-          <button
-            type="button"
-            className="btn"
-            data-testid="workflow-repos-btn"
-            onClick={() => setRepoOpen(true)}
-          >
-            {L('程式庫設定', 'Repositories')}
-          </button>
-        )}
+      <div className="wf-summary-bar">
+        <div className="wf-summary-meta">
+          <b>
+            {L(
+              `${workflow.flows.length} 套流程 · 共 ${totalSteps} 步`,
+              `${workflow.flows.length} flows · ${totalSteps} steps`,
+            )}
+          </b>
+          <span className="muted small" data-testid="workflow-advanced">
+            {L('模式：', 'Mode: ')}
+            {workflow.mode === 'configured'
+              ? L('照設定的流程', 'Configured')
+              : L('AI 自己判斷', 'AI decides')}
+            {workflow.revision !== undefined ? ` · ${L('版本', 'Rev')} v${workflow.revision}` : ''}
+          </span>
+        </div>
+        <div className="row">
+          {editable && (
+            <button
+              type="button"
+              className="btn primary"
+              data-settings-edit-workflow=""
+              data-testid="workflow-edit-btn"
+              onClick={() => setEditorOpen(true)}
+            >
+              {L('編輯流程', 'Edit workflow')}
+            </button>
+          )}
+          {editable && (
+            <button
+              type="button"
+              className="btn"
+              data-testid="workflow-repos-btn"
+              onClick={() => setRepoOpen(true)}
+            >
+              {L('程式庫設定', 'Repositories')}
+            </button>
+          )}
+        </div>
       </div>
 
-      <details className="np-adv" data-testid="workflow-advanced">
-        <summary>{L('進階', 'Advanced')}</summary>
-        <dl className="dfields compact">
-          <dt>{L('模式', 'Mode')}</dt>
-          <dd>
-            {workflow.mode === 'configured'
-              ? L('照下面設定的流程', 'Follow the flow below')
-              : L('AI 自己判斷', 'Let AI decide')}
-          </dd>
-          {workflow.revision !== undefined && (
-            <>
-              <dt>{L('版本', 'Revision')}</dt>
-              <dd>v{workflow.revision}</dd>
-            </>
-          )}
-        </dl>
-      </details>
-
-      <h3>{L('流程與步驟', 'Flows and steps')}</h3>
+      <ReviewSharedFold projectId={project} editable={editable} />
       {workflow.flows.length === 0 ? (
         <div className="empty-state" data-testid="workflow-empty">
           <p>
@@ -230,91 +235,174 @@ export function WorkflowSettingsTab({
           )}
         </div>
       ) : (
-        workflow.flows.map(flow => {
+        workflow.flows.map((flow, flowIdx) => {
+          const open = isFlowOpen(flow, flowIdx);
+          const cardCount = flow.steps.filter(s => stepScopeOf(s) === 'card').length;
+          const batchCount = flow.steps.filter(s => stepScopeOf(s) === 'batch').length;
           let seq = 0;
           return (
-            <section key={flow.id} className="wf-flow-card">
-              <h4>
-                {flow.name} {flow.isDefault && <span className="pill-tag blue">{L('預設', 'Default')}</span>}
-              </h4>
-              {(['card', 'batch'] as const).map(scope => {
-                const scoped = flow.steps.filter(s => stepScopeOf(s) === scope);
-                if (!scoped.length) return null;
-                const groups = groupParallelSteps(scoped);
-                return (
-                  <div key={scope}>
-                    <h5 className="wf-sum-scope">
-                      {scope === 'card' ? L('每張卡', 'Per card') : L('一批一起上線', 'Released together')}
-                    </h5>
-                    <ol className="settings-workflow-steps">
-                      {groups.flatMap(peers =>
-                        peers.map((step, idx) => {
-                          seq += 1;
-                          const isPar = peers.length > 1;
-                          const done = step.completion && DONE_LABEL[step.completion];
-                          const noteOpen = !!openNotes[step.id];
-                          return (
-                            <li
-                              key={step.id}
-                              className={isPar ? `par${idx === 0 ? ' par-first' : ''}` : ''}
-                              data-wf-sum-step={step.id}
-                            >
-                              {isPar && idx === 0 && (
-                                <span className="wf-par-label">{L('同時進行', 'In parallel')}</span>
-                              )}
-                              <div className="wf-sum-name">
-                                <b>
-                                  {seq} · {step.name}
-                                </b>
-                                {step.notes && (
-                                  <button
-                                    type="button"
-                                    className="wf-tag notes"
-                                    aria-expanded={noteOpen}
-                                    onClick={() =>
-                                      setOpenNotes(prev => ({ ...prev, [step.id]: !prev[step.id] }))
-                                    }
-                                  >
-                                    📝 {L('看說明', 'Show notes')}
-                                  </button>
-                                )}
-                              </div>
-                              <div className="wf-sum-line">
-                                <span>
-                                  {step.completion === 'written'
-                                    ? `「${step.completionText ?? ''}」`
-                                    : done
-                                      ? L(done[0], done[1])
-                                      : (step.completion ?? '')}
-                                </span>
-                                {SYSTEM_ACTIONS.has(step.action) && (
-                                  <span className="wf-tag sys">{L('系統步驟', 'System step')}</span>
-                                )}
-                                {step.approval?.required && (
-                                  <span className="wf-tag approval">{L('要人同意', 'Needs approval')}</span>
-                                )}
-                              </div>
-                              <div className="wf-sum-line muted">{ownersText(step)}</div>
-                              {step.notes && noteOpen && (
-                                <div className="wf-sum-notes">
-                                  <div className="muted small">
-                                    {L('步驟說明 · 人寫的說明，只當參考', 'Step notes · for reference only')}
-                                  </div>
-                                  <div>{step.notes}</div>
-                                </div>
-                              )}
-                            </li>
-                          );
-                        }),
-                      )}
-                    </ol>
+            <section key={flow.id} className="wf-flow-card" data-wf-flow={flow.id}>
+              <div className="wf-flow-head">
+                <button
+                  type="button"
+                  className="wf-flow-toggle"
+                  aria-expanded={open}
+                  onClick={() => setExpandedFlows(prev => ({ ...prev, [flow.id]: !open }))}
+                >
+                  <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+                  <b>{flow.name}</b>
+                  {flow.isDefault && <span className="pill-tag blue">{L('預設', 'Default')}</span>}
+                  <span className="muted small">
+                    {open && cardCount && batchCount
+                      ? L(
+                          `每張卡 ${cardCount} 步 · 一批一起 ${batchCount} 步`,
+                          `${cardCount} per card · ${batchCount} batch`,
+                        )
+                      : L(`${flow.steps.length} 步`, `${flow.steps.length} steps`)}
+                  </span>
+                </button>
+                {editable && (
+                  <button type="button" className="btn small" onClick={() => setEditorOpen(true)}>
+                    {L('編輯', 'Edit')}
+                  </button>
+                )}
+              </div>
+
+              {!open ? (
+                <div className="wf-flow-chain small muted">
+                  {flow.steps.map((s, idx) => (
+                    <span key={s.id}>
+                      {idx > 0 && ' → '}
+                      {idx + 1} {s.name}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="wf-step-table">
+                  <div className="wf-step-head small muted">
+                    <span>{L('步驟', 'Step')}</span>
+                    <span>{L('誰負責', 'Owner')}</span>
+                    <span>{L('怎麼算完成', 'Done when')}</span>
+                    <span>{L('檢查與同意', 'Checks & approval')}</span>
                   </div>
-                );
-              })}
+                  {(['card', 'batch'] as const).map(scope => {
+                    const scoped = flow.steps.filter(s => stepScopeOf(s) === scope);
+                    if (!scoped.length) return null;
+                    const groups = groupParallelSteps(scoped);
+                    return (
+                      <div key={scope} className="wf-scope-group">
+                        <div className="wf-sum-scope">
+                          {scope === 'card'
+                            ? L('每張卡', 'Per card')
+                            : L('一批一起上線', 'Released together')}
+                        </div>
+                        <ul className="settings-workflow-steps wf-steps-list">
+                          {groups.flatMap(peers =>
+                            peers.map((step, idx) => {
+                              seq += 1;
+                              const isPar = peers.length > 1;
+                              const done = step.completion && DONE_LABEL[step.completion];
+                              const noteOpen = !!openNotes[step.id];
+                              const isDecision = step.kind === 'decision' || !!step.decision;
+                              const isAiCheck =
+                                !!step.review ||
+                                ['reviewPassed', 'acceptancePassed'].includes(step.completion ?? '');
+                              return (
+                                <li
+                                  key={step.id}
+                                  className={`wf-step-row${isPar ? ` par${idx === 0 ? ' par-first' : ''}` : ''}`}
+                                  data-wf-sum-step={step.id}
+                                >
+                                  {isPar && idx === 0 && (
+                                    <span className="wf-par-label">{L('同時進行', 'In parallel')}</span>
+                                  )}
+                                  <div className="wf-step-grid">
+                                    <div className="wf-col-step">
+                                      <span className="wf-step-num">{seq}</span>
+                                      <div className="wf-step-title">
+                                        <b>{step.name}</b>
+                                        {step.notes && (
+                                          <button
+                                            type="button"
+                                            className="wf-tag notes"
+                                            aria-expanded={noteOpen}
+                                            onClick={() =>
+                                              setOpenNotes(prev => ({
+                                                ...prev,
+                                                [step.id]: !prev[step.id],
+                                              }))
+                                            }
+                                          >
+                                            {L('看說明', 'Notes')}
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="wf-col-owner small">{ownersText(step)}</div>
+                                    <div className="wf-col-done small">
+                                      {isDecision
+                                        ? L('選一個答案', 'Pick an option')
+                                        : step.completion === 'written'
+                                          ? `「${step.completionText ?? ''}」`
+                                          : done
+                                            ? L(done[0], done[1])
+                                            : (step.completion ?? '')}
+                                    </div>
+                                    <div className="wf-col-tags">
+                                      {step.approval?.required && (
+                                        <span className="wf-tag approval">
+                                          {L('要人同意', 'Needs approval')}
+                                        </span>
+                                      )}
+                                      {isAiCheck && (
+                                        <span className="wf-tag ai">{L('AI 檢查', 'AI check')}</span>
+                                      )}
+                                      {isDecision && (
+                                        <span className="wf-tag decision">{L('決策點', 'Decision')}</span>
+                                      )}
+                                      {SYSTEM_ACTIONS.has(step.action) && (
+                                        <span className="wf-tag sys">{L('系統步驟', 'System step')}</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {step.notes && noteOpen && (
+                                    <div className="wf-sum-notes">
+                                      <div className="muted small">
+                                        {L(
+                                          '步驟說明 · 人寫的說明，只當參考',
+                                          'Step notes · for reference only',
+                                        )}
+                                      </div>
+                                      <div>{step.notes}</div>
+                                    </div>
+                                  )}
+                                </li>
+                              );
+                            }),
+                          )}
+                        </ul>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           );
         })
       )}
+
+      <details className="wf-review-placeholder" data-wf-review-shared="">
+        <summary className="wf-review-summary">
+          <b>{L('審查共用設定', 'Shared review settings')}</b>
+          <span className="pill-tag">{L('預留位置', 'Reserved')}</span>
+          <span className="muted small">
+            {L(
+              '預設收合，保留給審查共用設定整併使用。',
+              'Collapsed by default; reserved for shared review settings.',
+            )}
+          </span>
+        </summary>
+      </details>
 
       {editorOpen && (
         <WorkflowEditorModal

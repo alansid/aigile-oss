@@ -567,6 +567,7 @@ export function WorkflowEditorModal({
                       <fieldset className="stack">
                         <legend>{selectedStep.name}</legend>
                         <WorkflowStepPanel
+                          project={project}
                           step={selectedStep}
                           allSteps={activeFlow.steps}
                           onChange={patch => updateStep(selectedStep.id, patch)}

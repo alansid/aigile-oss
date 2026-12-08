@@ -7,6 +7,7 @@ import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 import type { DocItem, DocsRes, KbPageDetail, KbPageSummary, KbPagesRes, KbSearchRes } from '../types';
 import { UploadDocsModal } from './upload-docs-modal';
+import { useFileDrop } from '../../../shared/ui/file-drop';
 
 function isKbOut(p: { status?: string; staleNote?: string }): boolean {
   return p.status === 'stale' && /^來源已移出知識庫：/.test(p.staleNote || '');
@@ -64,6 +65,7 @@ export function KbTab({
   const [readTarget, setReadTarget] = useState<{ docId: string; idx: number; from?: string } | null>(null);
   const [uploadFiles, setUploadFiles] = useState<File[] | null>(null);
   const [moreDocId, setMoreDocId] = useState<string | null>(null);
+  const dropZone = useFileDrop();
 
   const q = useQuery({
     queryKey: ['files', 'kb', projectId],
@@ -120,6 +122,7 @@ export function KbTab({
   const kdocs = kd.items.filter(x => x.kb?.inKb);
   const mgr = !!(kd.canManageKb && kd.canWrite);
   const empty = !kdocs.length && !idx.items.length;
+  const drop = dropZone.bind(files => setUploadFiles(files), t('放開就上傳到知識庫'), mgr && kd.enabled);
 
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -205,7 +208,7 @@ export function KbTab({
   const srcs = idx.items.filter(p => p.kind !== 'topic');
 
   return (
-    <div id="files-list" className="stack">
+    <div id="files-list" {...drop} className={`stack ${drop.className}`}>
       <div className="warn-box">
         {t('⚠ 請勿上傳客戶個資。上傳的文件會抽出文字，專案成員和 AI 都搜得到。')}
       </div>

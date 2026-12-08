@@ -72,7 +72,7 @@ try {
     await click("document.querySelector('#ma-sum')", '點選單外關閉');
     await until(() => js("!document.querySelector('.ma-menu')"), 5000, '選單已收起');
     await click(q('.ma-row [data-act="stop"]'), '停止');
-    await until(() => js(`!!document.querySelector('.ma-stop-dialog[open]')`), 5000, '小框');
+    await until(() => js(`!!document.querySelector('.ma-stop-dialog[role="dialog"]')`), 5000, '小框');
     const d = await js(`document.querySelector('.ma-stop-dialog').textContent`);
     for (const k of ['停止這個視窗？', '最多等 2 分鐘', '重開機不會自己起來', '立刻關（不等收尾）', '取消']) assert.ok(d.includes(k), `2 ${w} ${k}`);
     await shot(`${w}-2小框`);
@@ -83,7 +83,7 @@ try {
     await click(byText('.ma-stop-dialog button', '停止'), '停止');
     await until(async () => /^收尾中/.test(await bar()), 8000, '停止中');
     await session(job);
-    const remaining = () => js(`${q('[data-stop-until]')}?.textContent`);
+    const remaining = async () => (await bar()).match(/\b[012]:\d\d\b/)?.[0];
     await until(async () => /^[012]:\d\d$/.test(await remaining()), 12000, '倒數');
     await status('收尾中', '1', `3 ${w}`);
     const t1 = await remaining(); await sleep(2100); assert.notEqual(await remaining(), t1, `3 ${w} 倒數在動`);
@@ -125,12 +125,13 @@ try {
     sql('DELETE FROM launcher_jobs'); await online(); await open(null); await go();
     assert.equal(await main(), '怎麼停？', `6 ${w}`);
     await click(q('.ma-row [data-act="how-stop"]'), '怎麼停');
-    assert.match(await js("document.querySelector('#modal-root').textContent"), /從這裡關不了/);
+    await until(() => js("[...document.querySelectorAll('[role=dialog]')].some(dialog => dialog.textContent.includes('從這裡關不了'))"), 5000, '舊版停止說明');
     await fits(`6 ${w}`); await shot(`${w}-6舊版`);
     // 接入分頁也有停止
     sql('DELETE FROM launcher_jobs'); await open(); await go();
     await click(q('.ma-row .ma-nm b'), '展開'); await click(q('.ma-tabs [data-tab="conn"]'), '接入');
-    assert.equal(await js(`${q('.ma-now [data-act="stop"]')}.textContent`), '停止'); await fits(`接入 ${w}`); await shot(`${w}-接入分頁`);
+    await until(() => js(`!!${byText('.ma-now button', '停止')}`), 5000, '接入分頁可停止');
+    await fits(`接入 ${w}`); await shot(`${w}-接入分頁`);
   }
   console.log('launcher-stop-ui-test：全部通過');
 } catch (e) {

@@ -82,11 +82,16 @@ test('基本資料拆為五區、儲存列雙態、群聊復原與危險操作�
   await confirm.getByTestId('confirm-expect').fill('排版驗證專案');
   await page.getByTestId('confirm-ok').click();
   const reauth = page.locator('#device-reauth');
-  if (await reauth.isVisible({ timeout: 1500 }).catch(() => false)) {
+  if (
+    await reauth
+      .waitFor({ state: 'visible', timeout: 2000 })
+      .then(() => true)
+      .catch(() => false)
+  ) {
     await reauth.locator('input[type="password"]').fill(adminCred.password);
     await page.locator('button[form="device-reauth"][type="submit"]').click();
   }
-  await expect(page.locator('#toast')).toContainText('已清空群聊');
+  await expect(page.locator('#toast')).toContainText('已清空群聊', { timeout: 10_000 });
   await expect(dangerCard.locator('[data-settings-archive]')).toHaveText('封存這個專案…');
 
   // ④ 點「復原已清空的群聊」能打開復原視窗

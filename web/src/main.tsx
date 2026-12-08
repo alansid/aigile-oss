@@ -8,7 +8,9 @@ import { applyStyle, applyTheme, store, STYLE_KEY, THEME_KEY } from './shared/au
 import { i18nReady } from './shared/i18n';
 import { ConfirmHost } from './shared/ui/confirm';
 import { ToastHost } from './shared/ui/toast';
+import { blockFileNavigation } from './shared/ui/file-drop';
 
+blockFileNavigation();
 applyTheme(store.get(THEME_KEY));
 applyStyle(store.get(STYLE_KEY));
 

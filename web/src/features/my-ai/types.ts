@@ -63,6 +63,10 @@ export interface MyAi {
   reissuedAt?: string;
   working?: string;
   cloud?: {
+    kindLabel?: string;
+    model?: string;
+    private?: boolean;
+    connectionName?: string;
     state?: string;
     stateNote?: string;
     today?: { runs?: number; tokens?: number };

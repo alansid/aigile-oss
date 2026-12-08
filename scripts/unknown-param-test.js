@@ -51,7 +51,11 @@ try {
   };
 
   // 1) 從呼叫端原始碼抽出實際帶的參數組合，逐一照常
-  const sources = ['public/app.js', 'public/watcher.mjs', 'public/aigile-wait.mjs', 'public/poll.mjs', 'public/aigile-opencode.mjs', 'public/aigile-antigravity.mjs', 'public/aigile-setup.mjs',
+  const webSources = dir => fs.readdirSync(new URL('../' + dir, import.meta.url), { withFileTypes: true }).flatMap(entry => {
+    const file = `${dir}/${entry.name}`;
+    return entry.isDirectory() ? webSources(file) : /\.[jt]sx?$/.test(entry.name) ? [file] : [];
+  });
+  const sources = [...webSources('web/src'), 'public/watcher.mjs', 'public/aigile-wait.mjs', 'public/poll.mjs', 'public/aigile-opencode.mjs', 'public/aigile-antigravity.mjs', 'public/aigile-setup.mjs',
     'docs/ai-integration.md', 'docs/connect-your-ai.md', 'docs/connect-your-ai.en.md', 'README.md', 'README.en.md'];
   let combos = 0;
   for (const f of sources) {

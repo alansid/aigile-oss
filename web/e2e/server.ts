@@ -1,4 +1,4 @@
-// 每支測試自己起伺服器與暫存資料夾。WEB=react 送建置好的 React 版（dist/），沒設送舊版（public/）
+// 每支測試自己起伺服器與暫存資料夾，使用已建置的 React 版。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,7 +8,7 @@ import { removeBrowserFixture, stopChild } from '../../scripts/test-process.js';
 
 /** 直接開這支測試的暫存庫（SQLite 或 Postgres 都行；用完 close） */
 export const openDb = (server: { dataDir: string }) => openStageDb(server.dataDir);
-export const react = process.env.WEB === 'react';
+export const react = true;
 export const admin = { name: '王小明', role: 'PO', username: 'amy.wang', password: 'password-123' };
 
 async function call(url: string, body: unknown, token?: string) {
@@ -39,7 +39,6 @@ async function serve(env: Record<string, string>, use: (server: Server) => Promi
       AIGILE_HOME: path.join(dir, 'home'), // 不寫到真的家目錄
       HOME: path.join(dir, 'home'),
       USERPROFILE: path.join(dir, 'home'),
-      AIGILE_WEB_DIR: react ? 'dist' : 'public',
       ...env,
     });
     const post = (p: string, body: unknown, token?: string) => call(url + p, body, token);

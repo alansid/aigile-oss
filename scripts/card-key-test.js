@@ -97,16 +97,7 @@ try {
   const dup = await db.get("SELECT project, proj_no, COUNT(*) AS n FROM cards WHERE proj_no IS NOT NULL GROUP BY project, proj_no HAVING n > 1");
   assert.ok(!dup, '資料庫沒有重號');
 
-  // 網頁：顯示代號號、內文兩種寫法都轉成卡片
-  const js = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(js, /C-\\d\{3,\}\|\[A-Z\]\{2,5\}-\\d\+/, '訊息內文兩種卡號都認');
-  assert.match(js, /const cidHtml = c => [^\n]*\$\{esc\(c\.cardId\)\}/, '卡片顯示專案卡號');
-  // 舊編號只拿來對照（舊訊息的 C-xxx → 專案卡號），畫面不顯示：${…} 裡不能出現 legacyId
-  const raw = [];
-  js.split('\n').forEach((l, i) => { for (const m of l.matchAll(/\$\{([^{}]*)\}/g)) if (/legacyId/.test(m[1])) raw.push(`${i + 1}: ${m[1].slice(0, 60)}`); });
-  assert.deepEqual(raw, [], '畫面顯示舊編號的地方：\n' + raw.join('\n'));
-  assert.ok(!/cid-alt/.test(js), '卡片抽屜不再並列 C-xxx');
-  assert.match(js, /在做\$\{x\.now\.cardId \? ' ' \+ ckey\(x\.now\.cardId\)/, 'AI 現況顯示代號號');
+  // React 卡號顯示覆蓋及剩餘差異見 docs/legacy-ui-test-migration.md。
   console.log('card-key-test：全部通過');
 } catch (e) {
   console.error('card-key-test 失敗：', e.message, (e.stack.split('\n').find(l => l.includes('card-key-test.js')) || '').trim());

@@ -197,7 +197,7 @@ export function MemberDetail(props: DetailProps) {
           <p className="pm-acc-line small">
             {L('跨專案角色、重設登入', 'Cross-project role and sign-in reset')}{' '}
             <button type="button" className="link small" data-adm="accounts" onClick={props.onOpenAccounts}>
-              {L('在管理員設定 › 帳號與救援 ›', 'in Admin settings › Accounts & recovery ›')}
+              {L('在管理員設定 › 帳號與權限 ›', 'in Admin settings › Accounts & permissions ›')}
             </button>
             {reset && (
               <>
@@ -259,7 +259,7 @@ function ProjectRow(props: DetailProps & { project: string }) {
       <td className="c-act">
         <ActCell
           {...cell}
-          crossWhere={L('到「管理員設定 › 帳號與救援」', 'in Admin settings › Accounts & recovery ')}
+          crossWhere={L('到「管理員設定 › 帳號與權限」', 'in Admin settings › Accounts & permissions ')}
           onRemove={() => update(next => next.remove(p, x))}
         />
       </td>

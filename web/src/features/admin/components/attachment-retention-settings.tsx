@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../../shared/api/api';
+import { api, ApiError } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
 import { getToken } from '../../../shared/auth/session';
 import { L, t } from '../../../shared/i18n';
@@ -28,9 +28,7 @@ export function AttachmentRetentionSettings({ platform = false }: { platform?: b
   const [status, setStatus] = useState('');
   const cfg = query.data;
   const value = choice ?? String(platform ? (cfg?.hours ?? '') : (cfg?.workspaceHours ?? ''));
-  const label = platform
-    ? L('平台預設附件保存時間', 'Default attachment retention')
-    : L('工作區附件保存時間', 'Workspace attachment retention');
+  const label = platform ? L('平台預設', 'Platform default') : L('這個工作區', 'This workspace');
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -58,7 +56,10 @@ export function AttachmentRetentionSettings({ platform = false }: { platform?: b
     }
   }
 
-  if (query.isError) return <p className="error">{query.error.message}</p>;
+  if (query.isError) {
+    if (platform && query.error instanceof ApiError && query.error.status === 403) return null;
+    return <p className="error">{query.error.message}</p>;
+  }
   if (!cfg) return <p className="muted">{t('載入中…')}</p>;
 
   return (
@@ -81,7 +82,12 @@ export function AttachmentRetentionSettings({ platform = false }: { platform?: b
         >
           {!platform && (
             <option value="">
-              {L('跟平台預設', 'Use platform default')} ? {ttlLabel(cfg.defaultHours)}
+              {Number.isFinite(cfg.defaultHours)
+                ? L(
+                    `跟平台預設（${ttlLabel(cfg.defaultHours)}）`,
+                    `Use platform default (${ttlLabel(cfg.defaultHours)})`,
+                  )
+                : L('讀取失敗', 'Load failed')}
             </option>
           )}
           {cfg.choices.map(hours => (

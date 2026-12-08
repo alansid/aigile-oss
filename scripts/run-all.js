@@ -46,7 +46,7 @@ const run = f => new Promise(resolve => {
   const started = Date.now();
   const h = homesFor();
   let out = '', timedOut = false;
-  const p = spawn(process.execPath, [f], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, AIGILE_WEB_DIR: process.env.AIGILE_WEB_DIR || 'public', TEMP: RUN_TMP, TMP: RUN_TMP, TMPDIR: RUN_TMP, FORCE_COLOR: '0', AIGILE_HOME: process.env.AIGILE_HOME || h.home, AIGILE_TEST_CODEX_HOME: h.codex, CODEX_HOME: h.codex, COPILOT_HOME: h.copilot, AIGILE_TEST_COPILOT_HOME: h.copilot, AIGILE_TEST_GEMINI_HOME: h.gemini, AIGILE_GEMINI_HOME: h.gemini, AIGILE_CODEX_BIN: fileURLToPath(new URL('./fake-codex.mjs', import.meta.url)), AIGILE_ANTIGRAVITY_BIN: fileURLToPath(new URL('./fake-antigravity.mjs', import.meta.url)) } });
+  const p = spawn(process.execPath, [...(f === 'scripts/recommend-test.js' ? ['--experimental-strip-types'] : []), f], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, TEMP: RUN_TMP, TMP: RUN_TMP, TMPDIR: RUN_TMP, FORCE_COLOR: '0', AIGILE_HOME: process.env.AIGILE_HOME || h.home, AIGILE_TEST_CODEX_HOME: h.codex, CODEX_HOME: h.codex, COPILOT_HOME: h.copilot, AIGILE_TEST_COPILOT_HOME: h.copilot, AIGILE_TEST_GEMINI_HOME: h.gemini, AIGILE_GEMINI_HOME: h.gemini, AIGILE_CODEX_BIN: fileURLToPath(new URL('./fake-codex.mjs', import.meta.url)), AIGILE_ANTIGRAVITY_BIN: fileURLToPath(new URL('./fake-antigravity.mjs', import.meta.url)) } });
   const root = { at: started, f: f.replace(/^scripts\//, '') };
   if (p.pid) roots.set(p.pid, [...(roots.get(p.pid) || []), root]);
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });

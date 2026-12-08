@@ -54,16 +54,16 @@ try {
 
     if (ui) {
       await ui.open(one);
-      assert.match(await ui.text('#card-drawer [data-flow-newer]'), /原本的流程已刪除[\s\S]*換流程/);
-      await ui.edit();
-      const opts = await ui.js(`[...document.querySelectorAll('#card-edit select[name="flowStepId"] option')].map(o => o.textContent)`);
-      assert.equal(opts.length, 5, JSON.stringify(opts)); assert.match(opts.at(-1), /^結案/);
-      await ui.shot('改後-1-流程走到可選-1280');
-      await ui.open(one); await ui.click('#card-drawer [data-act="flow-switch"]'); await until(() => ui.has('#flow-switch-form'), 8000, '換流程框');
-      await ui.js(`(() => { const s = document.querySelector('#flow-switch-form select[name=from]'); s.value = 'b2'; s.dispatchEvent(new Event('change')); })()`);
-      assert.match(await ui.text('[data-switch-ok]'), /完整流程[\s\S]*開發/);
+      await ui.js(`document.querySelector('#card-drawer [data-act="flow-head-more"]').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' })); true`);
+      await until(() => ui.has('[data-act="flow-switch-open"]'), 8000, '換流程選單');
+      await ui.click('[data-act="flow-switch-open"]');
+      const picker = 'button[aria-label^="從哪一步開始"], button[aria-label^="Start from"]';
+      await until(() => ui.has(picker), 8000, '換流程框');
+      await ui.click(picker);
+      await until(() => ui.has('[role="option"][data-value="b2"]'), 8000, '開發步驟');
+      await ui.click('[role="option"][data-value="b2"]');
       await ui.shot('改後-2-換流程-1280');
-      await ui.click('[data-switch-ok]');
+      await ui.js(`document.querySelector('#flow-intervene-form').requestSubmit(); true`);
       await until(async () => (await get(one)).workflow.flowId === 'full', 8000, '換好');
     } else ok(await kit.call(lead.token, `/api/cards/${one}/flow-version`, 'POST', { revision: ok(await kit.call(lead.token, wf)).revision, flowId: 'full', fromStepId: 'b2' }));
 

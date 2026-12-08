@@ -217,9 +217,12 @@ test('flow-report-document: 同名角色與指定人獨立儲存、步驟回報�
     .toBeGreaterThan(0);
 
   if (react) {
-    await page.locator('#card-drawer .flow-prev-docs button').first().click();
-    await expect(page.locator('[role="dialog"] img[alt="design.png"]').first()).toBeVisible({
-      timeout: 8000,
-    });
+    const link = page.locator('#card-drawer .flow-prev-docs a').first();
+    await expect(link).toHaveAttribute('rel', /noopener/);
+    const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+    await popup.waitForLoadState();
+    expect(popup.url()).toMatch(/^blob:/);
+    expect(await popup.evaluate(() => document.contentType)).toBe('image/png');
+    await popup.close();
   }
 });

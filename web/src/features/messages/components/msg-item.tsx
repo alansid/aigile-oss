@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import { ImageLink } from '../../../shared/attachments/image-link';
+import { downloadAttachment } from '../../../shared/attachments/download';
 import { CardText } from './card-text';
 import { api } from '../../../shared/api/api';
 import type { Participant } from '../../../shared/api/types';
@@ -32,41 +34,6 @@ function authFetch(url: string) {
   return fetch(url, {
     headers: { ...workspaceHeaders(), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
   });
-}
-
-function DocImage({ src, name, className }: { src?: string; name: string; className?: string }) {
-  const [state, setState] = useState<{ src?: string; url: string; failed: boolean }>({
-    src,
-    url: '',
-    failed: !src,
-  });
-  if (state.src !== src) setState({ src, url: '', failed: !src });
-  useEffect(() => {
-    if (!src) return;
-    let active = true;
-    let created = '';
-    authFetch(src)
-      .then(res => (res.ok ? res.blob() : null))
-      .then(blob => {
-        if (!active) return;
-        if (!blob) {
-          setState(s => ({ ...s, failed: true }));
-          return;
-        }
-        created = URL.createObjectURL(blob);
-        setState(s => ({ ...s, url: created }));
-      })
-      .catch(() => {
-        if (active) setState(s => ({ ...s, failed: true }));
-      });
-    return () => {
-      active = false;
-      if (created) URL.revokeObjectURL(created);
-    };
-  }, [src]);
-  if (state.failed) return <span className="doc-img-name">{name}</span>;
-  if (!state.url) return <span className="doc-img-loading" aria-hidden="true" />;
-  return <img className={className} alt={name} src={state.url} />;
 }
 
 async function downloadDoc(url: string | undefined, name: string) {
@@ -146,7 +113,6 @@ export function MsgItemRow({
   const live = useLive();
   const knownCards = useCardsCache().data?.byId;
   const projectList = useProjects().data?.items;
-  const [viewerIdx, setViewerIdx] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [textExpanded, setTextExpanded] = useState(false);
 
@@ -177,26 +143,12 @@ export function MsgItemRow({
 
   const allDocs = msg.docs ?? [];
   const docImgs = allDocs.filter(
-    d => d.available && ['png', 'jpg', 'jpeg'].includes((d.ext || '').toLowerCase()),
+    d => d.available && ['png', 'jpg', 'jpeg', 'webp'].includes((d.ext || '').toLowerCase()),
   );
   const docOthers = allDocs.filter(
-    d => d.available && !['png', 'jpg', 'jpeg'].includes((d.ext || '').toLowerCase()),
+    d => d.available && !['png', 'jpg', 'jpeg', 'webp'].includes((d.ext || '').toLowerCase()),
   );
   const docGone = allDocs.length - docImgs.length - docOthers.length;
-
-  useEffect(() => {
-    if (viewerIdx === null) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setViewerIdx(null);
-      else if (e.key === 'ArrowRight' && docImgs.length > 1) {
-        setViewerIdx(i => (i === null ? null : (i + 1) % docImgs.length));
-      } else if (e.key === 'ArrowLeft' && docImgs.length > 1) {
-        setViewerIdx(i => (i === null ? null : (i - 1 + docImgs.length) % docImgs.length));
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [viewerIdx, docImgs.length]);
 
   if (msg.deletedAt) {
     return (
@@ -388,16 +340,31 @@ export function MsgItemRow({
 
       {allFiles.length > 0 && (
         <div className="row wrap">
-          {allFiles.map(f => (
-            <a
-              key={f.fileId}
-              className="btn small"
-              href={`/api/files/${encodeURIComponent(f.fileId)}`}
-              download={f.name}
-            >
-              📎 {f.name}
-            </a>
-          ))}
+          {allFiles.map(f =>
+            /^(png|jpe?g|webp)$/i.test(f.ext || '') ? (
+              <ImageLink
+                key={f.fileId}
+                src={`/api/files/${encodeURIComponent(f.fileId)}`}
+                name={f.name}
+                className="fg-cell msg-file-image"
+              />
+            ) : (
+              <a
+                key={f.fileId}
+                className="btn small"
+                href={`/api/files/${encodeURIComponent(f.fileId)}`}
+                download={f.name}
+                onClick={e => {
+                  e.preventDefault();
+                  void downloadAttachment(`/api/files/${encodeURIComponent(f.fileId)}`, f.name).catch(() =>
+                    toast(L('下載失敗', 'Download failed')),
+                  );
+                }}
+              >
+                📎 {f.name}
+              </a>
+            ),
+          )}
         </div>
       )}
 
@@ -411,21 +378,12 @@ export function MsgItemRow({
             {docImgs.length > 0 && (
               <div className={`fgrid fg-${docImgs.length} dgrid`}>
                 {docImgs.map((d, i) => (
-                  <button
+                  <ImageLink
                     key={d.docId || `${d.name}-${i}`}
-                    type="button"
+                    src={d.downloadUrl}
+                    name={d.name}
                     className="fg-cell"
-                    data-dg-open={msg.messageId}
-                    data-i={i}
-                    aria-label={
-                      docImgs.length > 1
-                        ? L(`第 ${i + 1} 張，共 ${docImgs.length} 張：${d.name}，點開放大`, `${d.name}`)
-                        : L(`${d.name}，點開放大`, d.name)
-                    }
-                    onClick={() => setViewerIdx(i)}
-                  >
-                    <DocImage src={d.downloadUrl} name={d.name} />
-                  </button>
+                  />
                 ))}
               </div>
             )}
@@ -487,12 +445,14 @@ export function MsgItemRow({
             )}
             {!(slimMode && authorPerson.memberType === 'human') && (
               <>
-                <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
-                  <span className="msg-act-ico" aria-hidden="true">
-                    ↩
-                  </span>
-                  {L('回覆', 'Reply')}
-                </button>
+                {!cardIdInGroup && (
+                  <button type="button" className="btn small reply-btn" onClick={() => onReply(msg)}>
+                    <span className="msg-act-ico" aria-hidden="true">
+                      ↩
+                    </span>
+                    {L('回覆', 'Reply')}
+                  </button>
+                )}
                 <button type="button" className="btn small reply-btn newcard" onClick={() => onNewCard(msg)}>
                   <span className="msg-act-ico" aria-hidden="true">
                     ⊞
@@ -513,34 +473,6 @@ export function MsgItemRow({
               />
             </div>
           )}
-        </div>
-      )}
-
-      {viewerIdx !== null && docImgs[viewerIdx] && (
-        <div className="viewer" role="dialog" aria-modal="true" onClick={() => setViewerIdx(null)}>
-          <div className="vw-bar" onClick={e => e.stopPropagation()}>
-            <span className="vw-title">
-              {viewerIdx + 1} / {docImgs.length} · {docImgs[viewerIdx]!.name} · {authorPerson.name}
-            </span>
-            <button
-              type="button"
-              className="btn small"
-              data-vw="dl"
-              onClick={() => void downloadDoc(docImgs[viewerIdx]!.downloadUrl, docImgs[viewerIdx]!.name)}
-            >
-              ⬇ {L('下載', 'Download')}
-            </button>
-            <button type="button" className="btn small" onClick={() => setViewerIdx(null)}>
-              ✕
-            </button>
-          </div>
-          <div className="vw-stage" onClick={e => e.stopPropagation()}>
-            <DocImage
-              className="vw-img"
-              src={docImgs[viewerIdx]!.downloadUrl}
-              name={docImgs[viewerIdx]!.name}
-            />
-          </div>
         </div>
       )}
     </article>

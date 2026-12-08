@@ -110,8 +110,8 @@ export function BackupExportCard() {
         <strong>{L('下載備份', 'Download backup')}</strong>
         <span className="muted small">
           {L(
-            '整個群組的資料（成員、專案、訊息、卡片、決策、技能、設定）存成一個檔。不含 Token、密碼與登入連結：匯入後其他人要你在「成員」按「重設登入」，AI 要主人重發 Token。',
-            'Saves the whole group (members, projects, messages, cards, decisions, skills, settings) to one file. Tokens, passwords and sign-in links are left out: after importing, reset sign-in for others under Members, and AI owners reissue tokens.',
+            '整個工作區的資料（成員、專案、訊息、卡片、決策、技能、設定）存成一個檔。不含 Token、密碼與登入連結：匯入後其他人要你在「成員」按「重設登入」，AI 要主人重發 Token。',
+            'Saves the whole workspace (members, projects, messages, cards, decisions, skills, settings) to one file. Tokens, passwords and sign-in links are left out: after importing, reset sign-in for others under Members, and AI owners reissue tokens.',
           )}
         </span>
       </div>

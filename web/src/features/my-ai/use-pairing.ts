@@ -55,7 +55,7 @@ export function usePairing(active: boolean, onPaired: (p: Paired) => void) {
   }, [active, otp]);
 
   return {
-    command: otp ? `${LAUNCHER_CLI} ${location.origin} --otp ${otp}` : '',
+    command: otp ? `echo ${otp} | ${LAUNCHER_CLI} ${location.origin} --otp-stdin` : '',
     error,
     expired,
     renew: () => {

@@ -2,7 +2,17 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Participant } from '../../../shared/api/types';
 import { L, t } from '../../../shared/i18n';
-import { ALL_NAME, mentionPeople, mentionText, myAisIn, rolesIn, type MentionScope } from '../mention';
+import {
+  ALL_NAME,
+  mentionPeople,
+  mentionText,
+  myAisIn,
+  noteRecentAt,
+  recentAt,
+  RECENT_SHOWN,
+  rolesIn,
+  type MentionScope,
+} from '../mention';
 
 interface Item {
   key: string;
@@ -11,6 +21,8 @@ interface Item {
   insert: string;
   online?: boolean;
   group?: string;
+  /** 選到的是人（不是「所有人」「角色」）時的 participantId，記進最近 @ */
+  person?: string;
 }
 interface Menu {
   start: number;
@@ -55,18 +67,32 @@ function candidates(query: string, people: Participant[], scope: MentionScope, p
     );
 
   const order = q ? ['ai', 'human'] : ['human', 'ai'];
-  const found = [...list].sort((a, b) => order.indexOf(a.memberType) - order.indexOf(b.memberType));
-  for (const p of found)
+  // 沒打字：最近 @ 過的排最前（最多 5 位），其餘照人類、AI
+  const recent = q
+    ? []
+    : recentAt()
+        .flatMap(id => list.find(p => p.participantId === id) ?? [])
+        .slice(0, RECENT_SHOWN);
+  const recentIds = new Set(recent.map(p => p.participantId));
+  const rest = [...list]
+    .filter(p => !recentIds.has(p.participantId))
+    .sort((a, b) => order.indexOf(a.memberType) - order.indexOf(b.memberType));
+  for (const p of [...recent, ...rest])
     add(
       {
         key: p.participantId,
         label: p.name,
         meta: [p.shortCode ? '#' + p.shortCode : '', p.memberType === 'ai' ? 'AI' : '', p.role]
           .filter(Boolean)
-          .join(' ? '),
+          .join(' · '),
         insert: mentionText(p, list),
         online: p.isOnline,
-        group: p.memberType === 'ai' ? 'AI' : L('人類', 'People'),
+        person: p.participantId,
+        group: recentIds.has(p.participantId)
+          ? L('最近 @ 過', 'Recently mentioned')
+          : p.memberType === 'ai'
+            ? 'AI'
+            : L('人類', 'People'),
       },
       p.name,
       p.shortCode,
@@ -129,6 +155,7 @@ export function MentionPicker({
       const textarea = field();
       const item = current?.items[index];
       if (!textarea || !current || !item) return;
+      if (item.person) noteRecentAt(item.person);
       const value = textarea.value.slice(0, current.start) + item.insert + textarea.value.slice(current.end);
       const caret = current.start + item.insert.length;
       show(null);

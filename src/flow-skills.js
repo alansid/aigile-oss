@@ -1,4 +1,4 @@
-import { targetOf } from './skills.js';
+import { SHARED, targetOf } from './skills.js';
 
 // Only a currently published skill can be assigned. A fixed version can use
 // an older published revision of that same skill.
@@ -7,6 +7,9 @@ export async function flowSkillCatalog(db, project, { pendingBy = null, manage =
     FROM skills WHERE project = ? AND (status IN ('published', 'superseded')
       OR (status = 'pending' AND (? = 1 OR uploaded_by = ?)))
     ORDER BY name, version DESC`, project, manage ? 1 : 0, pendingBy);
+  // 這個專案選用的共用技能（上架中的最新版）也能指定給流程步驟
+  rows.push(...await db.all(`SELECT s.id, s.name, s.version, s.status, u.roles, s.has_scripts, s.description
+    FROM skill_uses u JOIN skills s ON s.project = ? AND s.name = u.name AND s.status = 'published' WHERE u.project = ?`, SHARED, project));
   const versions = new Map();
   for (const row of rows) {
     if (row.status === 'pending') continue;
@@ -35,7 +38,7 @@ export function resolveFlowSkills(refs, catalog) {
 export async function withSkillInstallation(db, project, refs, participantId) {
   if (!refs?.length || !participantId) return refs || [];
   const rows = await db.all(`SELECT s.name, s.version FROM skill_installs i JOIN skills s ON s.id = i.skill_id
-    WHERE i.ai_id = ? AND s.project = ? ORDER BY i.at DESC, s.version DESC`, participantId, project);
+    WHERE i.ai_id = ? AND (s.project = ? OR (s.project = ? AND s.name IN (SELECT name FROM skill_uses WHERE project = ?))) ORDER BY i.at DESC, s.version DESC`, participantId, project, SHARED, project);
   return refs.map(ref => {
     const installed = rows.filter(row => row.name === ref.name);
     return { ...ref, installed: installed.some(row => row.version === ref.version), installedVersion: installed[0]?.version ?? null };

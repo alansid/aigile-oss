@@ -10,6 +10,7 @@ import {
   grantLine,
   parseGitAuth,
   parseMessageTag,
+  rangeBounds,
   resolveMentionTargets,
 } from './logic.ts';
 import { splitMentions } from './mention-segments.ts';
@@ -104,5 +105,26 @@ describe('splitMentions', () => {
       { mention: '@所有人' },
     ]);
     assert.deepEqual(splitMentions('不要誤切 @小華·XYZ9', ppl), ['不要誤切 @小華·XYZ9']);
+  });
+});
+
+describe('rangeBounds', () => {
+  it('計算 today／custom 整天與時分的 since／until（since 含、until 不含）', () => {
+    const now = new Date(2026, 11, 7, 15, 30, 0, 0);
+    assert.equal(rangeBounds({ time: '' }, now), null);
+    assert.equal(rangeBounds({ time: 'today' }, now)?.since, new Date(2026, 11, 7, 0, 0, 0, 0).toISOString());
+
+    const customDay = rangeBounds({ time: 'custom', dateFrom: '2026-12-06', dateTo: '2026-12-06' }, now);
+    assert.equal(customDay?.since, new Date(2026, 11, 6, 0, 0, 0, 0).toISOString());
+    assert.equal(customDay?.until, new Date(2026, 11, 7, 0, 0, 0, 0).toISOString());
+
+    const customHm = rangeBounds(
+      { time: 'custom', dateFrom: '2026-12-06T09:15', dateTo: '2026-12-06T17:30' },
+      now,
+    );
+    assert.equal(customHm?.since, new Date(2026, 11, 6, 9, 15, 0, 0).toISOString());
+    assert.equal(customHm?.until, new Date(2026, 11, 6, 17, 31, 0, 0).toISOString());
+
+    assert.equal(rangeBounds({ time: 'custom', dateFrom: '2026-12-07', dateTo: '2026-12-06' }, now), null);
   });
 });

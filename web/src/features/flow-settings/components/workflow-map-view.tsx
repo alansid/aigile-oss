@@ -1,5 +1,6 @@
 // 流程編輯器「地圖」分頁：n8n 式流程圖（節點、決策點分支、平行群組、SVG 實線與退回虛線、拖曳設同時進行、AI 草稿預覽）
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useParticipants } from '../../../shared/api/queries';
 import { L, lang } from '../../../shared/i18n';
 import {
   buildDiagramLayout,
@@ -9,6 +10,7 @@ import {
   type DiagramEdge,
   type DiagramItem,
 } from '../flow-diagram';
+import { ownerLabel, ownerTitle } from '../owner-options';
 import type { WorkflowStepConfig } from '../types';
 
 interface RectBox {
@@ -56,6 +58,7 @@ export function WorkflowMapView({
   onOpenAi?: () => void;
 }) {
   const en = lang() === 'en';
+  const people = useParticipants().data ?? [];
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [fitAll, setFitAll] = useState(false);
@@ -279,8 +282,9 @@ export function WorkflowMapView({
       : step.assignee.kind === 'lead'
         ? L('@專案負責人', '@Project lead')
         : step.assignee.id
-          ? `@${step.assignee.id}`
+          ? `@${step.assignee.kind === 'person' ? ownerLabel(step.assignee, people) : step.assignee.id}`
           : L('未指定', 'Unassigned');
+    const ownerTip = step.assignee.kind === 'person' ? ownerTitle(step.assignee, people) : undefined;
     const summary = stepBriefSummary(step, en);
     const hasLock = stepHasApprovalLock(step);
 
@@ -323,7 +327,7 @@ export function WorkflowMapView({
         >
           <span className="wf-node-title">{`${num} · ${step.name}`}</span>
           <span className="wf-node-sub">
-            <span>{owner}</span>
+            <span title={ownerTip}>{owner}</span>
             {summary.length > 0 && <span>· {summary.join(' · ')}</span>}
             {isDecision && <span>· {L('決策點', 'Decision')}</span>}
           </span>

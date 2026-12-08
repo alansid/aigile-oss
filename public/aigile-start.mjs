@@ -2,7 +2,7 @@
 // Aigile-Switch 一行啟動：所屬人類在網頁「我的 AI」複製一行貼到工作資料夾的終端機；重開機貼同一行就接回。零依賴，Node 22+。
 //
 // 做的事（每步印一行；不印 Token）：
-//   1. Token：.aigile/<代號>/.token 沒有才用 --setup 的一次性接入連結拿（拿到的接入設定去掉 Token 存成 onboarding.md）
+//   1. Token：.aigile/<代號>/.token 沒有才用 AIGILE_SETUP_URL 的一次性接入連結拿（拿到的接入設定去掉 Token 存成 onboarding.md）
 //   2. 接入檢查：下載並核對 aigile-setup.mjs（雜湊用 Token 向平台拿），執行它——下載核對 watcher 等腳本、watcher.env、技能、
 //      通用 MCP（aigile，整台電腦裝一次）、Claude Code hook（/clear 自動接回、回合結束檢查等待腳本）
 //   3. watcher：watcher.pid 的程序不在才在背景啟動
@@ -11,7 +11,7 @@
 //      watcher 合併點名，送進前景對話；視窗關閉才開背景回合
 //      Antigravity CLI：在前景開 agy -i 帶入接入提示，開著時寫 foreground.lock 與 foreground-state.json；watcher 收到門鈴於前景空閒時背景跑 agy -p
 //      Copilot CLI：目前只接入、不自動叫醒：不開 watcher；開 copilot 互動模式帶入接入提示（MCP 用這隻 AI 的代號）
-// 用法：node aigile-start.mjs --agent PG_XXXX --base https://平台網址 [--setup 一次性接入連結] [--tool claude|codex|antigravity|copilot] [--no-launch]
+// 用法：一行啟動以環境變數傳 AIGILE_SETUP_URL；舊版 --setup 暫時相容但會警告。
 // 結束碼：0 完成（或 claude 的結束碼）；1 某一步失敗（最後一行寫卡在哪、怎麼辦）
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,7 +25,10 @@ const opt = name => { const i = args.findIndex(a => a === `--${name}` || a.start
 const AGENT = opt('agent');
 const BASE = (opt('base') || '').replace(/\/+$/, '');
 const launcherJob = opt('launcher-job');
-const SETUP_URL = launcherJob ? BASE + '/api/launcher/jobs/' + encodeURIComponent(launcherJob) + '/setup' : opt('setup');
+const legacySetup = opt('setup');
+if (legacySetup) console.warn('警告：--setup 會讓同機其他程序看到接入連結；請改用新版一行啟動。');
+const SETUP_URL = launcherJob ? BASE + '/api/launcher/jobs/' + encodeURIComponent(launcherJob) + '/setup' : (process.env.AIGILE_SETUP_URL || legacySetup);
+delete process.env.AIGILE_SETUP_URL;
 const TOOL = opt('tool') || 'claude';
 const NO_LAUNCH = args.includes('--no-launch');
 const RESUME = args.includes('--resume');

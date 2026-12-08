@@ -2838,6 +2838,15 @@ html, body { overflow-x: clip; }
 .sk-chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: #fff; }
 .sk-chip .sk-n { font-size: 12px; opacity: .75; }
 .sk-chip .pill-tag { font-size: 11px; }
+/* PLAT-754 平台共用技能：後台分頁、選用清單、放到哪裡 */
+.sk-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
+.sk-tabs button { font: inherit; font-size: 14px; padding: 8px 14px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; }
+.sk-tabs button[aria-selected="true"] { color: var(--text); font-weight: 600; border-bottom-color: var(--primary); }
+.sk-tabs .sk-n { font-size: 12px; opacity: .75; margin-left: 4px; }
+.sk-pick { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; }
+.sk-pick .sk-tt { display: flex; flex-direction: column; gap: 2px; }
+.sk-tabs + div .sk-grid { margin-top: 14px; }
+.sk-where { border: 0; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
 .sk-more { width: auto; min-height: 36px; border-radius: 999px; padding: 0 12px; }
 .sk-q { width: 200px; max-width: 100%; min-height: 36px; }
 /* 技能頁上方簡短說明（成員管理 › 技能、我的 AI › 技能） */
@@ -3435,7 +3444,7 @@ button.ask-pv:focus-visible { outline: 2px solid var(--primary); outline-offset:
 /* 接入分頁的工具三格（每格至少 44px）、沒選過工具的提示 */
 .ma-tool { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--surface-2); border-radius: 10px; padding: 4px; }
 .ma-tool button { font: inherit; font-size: 14px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.ma-tool button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--primary), 0 1px 3px rgba(15, 23, 42, .15); } /* 選中的邊框加深 */
+.ma-tool button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 2px var(--primary), 0 1px 3px rgba(15, 23, 42, .15); } /* 選中的邊框加深 */
 .ma-tool button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .ma-tool-ask { margin: 0; padding: 8px 12px; border-radius: 8px; background: #fef3c7; color: #92400e; font-weight: 600; font-size: 14px; }
 .tok-tool { display: grid; gap: 8px; margin-top: 12px; }
@@ -3660,7 +3669,7 @@ button.ob-toggle:focus-visible { outline: 2px solid var(--primary); }
 /* 接入分頁的工具三格（每格至少 44px）、沒選過工具的提示；建立／重發後視窗沒選工具時複製鈕停用（灰） */
 .ma-tool { display: inline-flex; flex-wrap: wrap; gap: 4px; background: var(--surface-2); border-radius: 10px; padding: 4px; }
 .ma-tool button { font: inherit; font-size: 14px; min-height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
-.ma-tool button[aria-pressed="true"] { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, .15); }
+.ma-tool button:is([aria-pressed="true"], [aria-selected="true"]) { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px rgba(15, 23, 42, .15); }
 .ma-tool button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .ma-tool-ask, .sw-safety { margin: 0; padding: 8px 12px; border-radius: 8px; background: #fef3c7; color: #92400e; font-weight: 600; font-size: 14px; }
 .tok-tool { display: grid; gap: 8px; margin-top: 12px; }
@@ -3861,6 +3870,7 @@ button.ob-toggle:focus-visible { outline: 2px solid var(--primary); }
 .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; max-width: 420px; margin-top: 6px; border-radius: 10px; overflow: hidden; }
 .fg-cell { all: unset; box-sizing: border-box; cursor: zoom-in; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; aspect-ratio: 4 / 3; min-width: 0; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
 .fg-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.msg-file-image { width: 160px; max-width: 100%; }
 .fg-cell img:not([src]) { visibility: hidden; }
 .fg-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 .fg-cell.gone { cursor: default; padding: 6px; text-align: center; }

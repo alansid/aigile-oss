@@ -9,6 +9,7 @@
 // 全部用暫存資料夾、假的 claude（不動真的 Claude Code 設定、不寫真的家目錄）；測試開的 watcher 用 pid 停
 // 用法：node scripts/one-line-start-test.js
 import { stopServer } from './test-process.js';
+import { parseStartLine, runStartLine } from './start-line-test-kit.js';
 import './test-home.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,7 +75,7 @@ function bridge(cwd, env = {}) {
   return { rpc, notes, close: () => p.stdin.end(), err: () => err };
 }
 // 一行啟動：照網頁給的那一行，用 node -e 跑（stdout、stderr 一起收）
-const runLine = (cwd, env) => new Promise(ok => execFile(process.execPath, ['-e', globalThis.__line], { cwd, timeout: 180_000, env: { ...process.env, ...env } }, (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
+const runLine = (cwd, env) => runStartLine(cwd, globalThis.__line, env);
 const toolText = r => r.result?.content?.[0]?.text || '';
 const mkWork = (agents, base = BASE) => {
   const wd = fs.mkdtempSync(path.join(dataDir, 'w-'));
@@ -324,9 +325,9 @@ try {
   // 經過測試伺服器拿（網址才是 BASE）
   const link = await (await fetch(`${BASE}/api/my-ais/${qa.id}/onboarding-link`, { method: 'POST', headers: { Authorization: `Bearer ${liu.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: 'claude', autoStandby: true, start: true }) })).json(); // 跟網頁「複製一行啟動」一樣帶 start
   const line = link.startLine;
-  assert.ok(line && line.startsWith('node -e "') && line.endsWith('"'), '有一行啟動：' + line);
-  const code = line.slice('node -e "'.length, -1);
-  globalThis.__line = code;
+  assert.ok(line && line.startsWith('AIGILE_SETUP_URL=') && line.endsWith('"'), '有一行啟動');
+  const { code } = parseStartLine(line);
+  globalThis.__line = line;
   assert.ok(!/["$%`]/.test(code), '裡面沒有雙引號、$、%、反引號（PowerShell、cmd、bash 都能貼）');
   assert.ok(!/!(?!=)/.test(code), '驚嘆號只有 !=（bash 不會展開）');
   assert.ok(code.includes(scriptHashes()['aigile-start.mjs']), '寫了 aigile-start.mjs 的 SHA-256');
@@ -381,9 +382,9 @@ try {
   // PO 實測退回：Token 重發後，本機舊的 .token 401；新複製的一行帶著有效連結 → 用連結換新 Token、舊檔備份、照常接回
   assert.equal((await call(liu.token, `/api/my-ais/${qa.id}/reissue`, 'POST')).status, 200, '重發 Token');
   const link2 = await (await fetch(`${BASE}/api/my-ais/${qa.id}/onboarding-link`, { method: 'POST', headers: { Authorization: `Bearer ${liu.token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: 'claude', autoStandby: true, start: true }) })).json();
-  const code2 = link2.startLine.slice('node -e "'.length, -1);
+  const line2 = link2.startLine;
   fs.rmSync(FAKE_LOG, { force: true });
-  r = await new Promise(ok => execFile(process.execPath, ['-e', code2], { cwd: sd, timeout: 180_000, env: { ...process.env, AIGILE_BASE: '', AIGILE_TOKEN: '', CLAUDECODE: '', AIGILE_AGENT: '', AIGILE_CLAUDE_BIN: FAKE } }, (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
+  r = await runStartLine(sd, line2, { AIGILE_BASE: '', AIGILE_TOKEN: '', CLAUDECODE: '', AIGILE_AGENT: '', AIGILE_CLAUDE_BIN: FAKE });
   testPids.push(readPid());
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /! 本機的 Token 平台不認得了（401.*改用這一行的一次性連結拿新的；舊檔備份成/, r.out);
@@ -396,13 +397,13 @@ try {
   assert.ok(!r.out.includes(qaTok2) && !r.out.includes(qa.tok), '不印 Token');
   // 連結也過期（410）→ 才請人回網頁重新複製
   fs.writeFileSync(path.join(QD, '.token'), 'stale-token-xxxxxxxxxxxx');
-  r = await new Promise(ok => execFile(process.execPath, ['-e', code2], { cwd: sd, timeout: 60_000, env: { ...process.env, AIGILE_CLAUDE_BIN: FAKE } }, (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
+  r = await runStartLine(sd, line2, { AIGILE_CLAUDE_BIN: FAKE }, 60_000);
   assert.notEqual(r.code, 0);
   assert.match(r.out, /接入連結：已失效.*重新複製一行啟動/s, '本機 401、連結也用過：請重新複製');
   fs.writeFileSync(path.join(QD, '.token'), qaTok2);
   console.log('✓ PO 實測退回：重發 Token 後貼新的一行就接回');
   // 換成別人的資料夾、連結已用過、沒有 Token → 說清楚
-  r = await new Promise(ok => execFile(process.execPath, ['-e', code], { cwd: fs.mkdtempSync(path.join(dataDir, 'n-')), timeout: 60_000, env: { ...process.env, AIGILE_CLAUDE_BIN: FAKE } }, (e, out) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) })));
+  r = await runStartLine(fs.mkdtempSync(path.join(dataDir, 'n-')), line, { AIGILE_CLAUDE_BIN: FAKE }, 60_000);
   assert.notEqual(r.code, 0);
   assert.match(r.out, /接入連結：已失效.*重新複製一行啟動/s, '連結過期又沒有 Token：請重新複製');
   console.log('✓ 6 一行啟動：初次接入、重開機同一行接回');

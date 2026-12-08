@@ -105,7 +105,7 @@ try {
     assert.match(page.headers.get('content-security-policy') || '', /frame-ancestors 'none'/, '網頁有 CSP');
     assert.match(page.headers.get('content-security-policy') || '', /base-uri 'none'/);
     assert.equal(page.headers.get('x-frame-options'), 'DENY');
-    assert.equal((await fetch(kit.BASE + '/app.js')).headers.get('x-content-type-options'), 'nosniff', '靜態檔 nosniff');
+    assert.equal((await fetch(kit.BASE + '/early.js')).headers.get('x-content-type-options'), 'nosniff', '靜態檔 nosniff');
     // APP_URL：邀請連結用設定的網址，不看 Host
     const boss = (await kit.call(null, '/api/join', 'POST', { name: '林志明', role: 'PO' })).body;
     const inv = await fetch(kit.BASE + '/api/invites', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + boss.token, 'X-Forwarded-Host': 'evil.example', 'X-Forwarded-Proto': 'http' }, body: JSON.stringify({ name: '王小明', projects: [] }) }).then(r => r.json());

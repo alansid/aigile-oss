@@ -11,10 +11,11 @@ import { openTestDb } from './test-db.js';
 import { dbStorage } from '../src/storage-db.js';
 let db;
 
-// 網頁那份：從 app.js 抓出來跑，要跟伺服器一致
-const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-const s = src.indexOf('  const OPT_LETTER = '), e = src.indexOf('  function quickHtml(m) {');
-const webParse = new Function(`${src.slice(s, e)}; return parseQuestions;`)();
+// React 與伺服器共用解析器，確認網頁仍直接引用這一份。
+const src = fs.readFileSync(new URL('../web/src/shared/auth-reply/logic.ts', import.meta.url), 'utf8');
+assert.match(src, /import \{ parseQuestions, type Question \} from ['"]\.\.\/\.\.\/\.\.\/\.\.\/src\/questions\.js['"]/);
+assert.match(src, /export \{ parseQuestions, type Question \}/);
+const webParse = serverParse;
 const shape = qs => qs.map(q => `${q.named ? '問題' + q.no : '單題'}:${q.opts.map(o => o.key).join('')}`).join(' | ');
 
 const CASES = [

@@ -26,6 +26,9 @@ export interface SkillDetail {
   pack?: { skills: number; agents?: number } | null;
   scripts?: number;
   template?: { name: string; version: number; latest?: number; outdated?: boolean } | null;
+  /** 這個專案選用的平台共用技能（引用）；scope=platform＝共用區本身 */
+  shared?: boolean;
+  scope?: 'platform';
 }
 export interface SkillProject {
   canUpload?: boolean;
@@ -37,6 +40,7 @@ export interface SkillProject {
 }
 export interface SkillLibrary {
   projects: SkillProject[];
+  shared?: { canUpload?: boolean; canManage?: boolean };
   items: { skillId: string; project: string; name: string; status: string }[];
 }
 export interface SkillTemplate {

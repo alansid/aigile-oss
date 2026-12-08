@@ -125,14 +125,14 @@ try {
   assert.equal((await call(admin.token, `/api/my-ais/${ai.participantId}/onboarding?tool=claude`)).status, 200, '壞 JSON 當都開');
 
   // 網頁（靜態檢查）
-  const js = fs.readFileSync(fileURLToPath(new URL('../public/app.js', import.meta.url)), 'utf8');
-  assert.match(js, /maToolsOn\(\)\.map\(\(\[v, l\]\) => `<button type="button" data-act="tool"/, '接入分頁的工具選項只列開著的');
-  assert.match(js, /maToolsOn\(\)\.map\(\(\[v, l\]\) => `<button type="button" data-tok-tool=/, '重發視窗的工具選項只列開著的');
-  assert.ok(!/AI_TOOLS\.map\(\(\[v, l\]\) => `<button/.test(js), '沒有地方還列出全部工具');
-  assert.match(js, /已被管理員關閉，重新接入請改用其他工具/, '主人看得到提示');
-  assert.match(js, /items = d\.items; maToolsOff = new Set\(d\.toolsOff/, '從 /api/my-ais 讀關掉的工具');
-  assert.match(js, /\$\{groupToolsHtml\(\)\}/, '設定卡放在群組分頁（只有管理員有這個分頁）');
-  assert.match(js, /至少要留一個工具開著/, '網頁也先擋全關');
+  const web = f => fs.readFileSync(fileURLToPath(new URL(`../web/src/features/${f}`, import.meta.url)), 'utf8');
+  const connect = web('my-ai/components/connect-tab.tsx'), dialog = web('my-ai/components/token-dialog.tsx');
+  for (const [name, source] of [['接入分頁', connect], ['重發視窗', dialog]])
+    assert.match(source, /AI_TOOLS\.filter\(\(\[v\]\) => !off\.has\(v\)\)\.map/, `${name}只列開著的工具`);
+  assert.match(connect, /已被管理員關閉，重新接入請改用其他工具/, '主人看得到提示');
+  assert.match(web('my-ai/queries.ts'), /new Set\(list\.data\?\.toolsOff \?\? \[\]\)/, '從 /api/my-ais 讀關掉的工具');
+  assert.match(web('admin/admin-page.tsx'), /<AdminToolsSection\s*\//, '管理設定頁顯示工具設定');
+  assert.match(web('admin/components/admin-group-tools.tsx'), /至少要留一個工具開著/, '網頁也先擋全關');
   const en = fs.readFileSync(fileURLToPath(new URL('../public/i18n/en.js', import.meta.url)), 'utf8');
   for (const k of ['可以用的 AI 工具', '這個工具（{0}）已被管理員關閉，重新接入請改用其他工具。已經接好的照常運作，不用動。', '{0} 已被管理員關閉，請改用其他工具接入。', '至少要留一個工具開著，不然新的 AI 都接不進來。']) assert.ok(en.includes(JSON.stringify(k)), `英文字典有「${k}」`);
   console.log('ai-tools-off-test 通過');

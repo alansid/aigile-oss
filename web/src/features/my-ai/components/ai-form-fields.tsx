@@ -55,7 +55,10 @@ export function ProjectField({ projects, checked, onChange, cloud, cross, error 
         {cloud
           ? t('雲端 AI 只屬於一個專案（用那個專案的金鑰），不能改。要在別的專案用，請在那個專案另建一隻。')
           : cross
-            ? t('這隻 AI 是跨專案角色，固定在所有專案（由管理員在「管理員設定 › 帳號與救援」設定）。')
+            ? L(
+                '這隻 AI 是跨專案角色，固定在所有專案（由管理員在「管理員設定 › 帳號與權限」設定）。',
+                'This AI has a cross-project role across all projects (set by an admin under Admin settings › Accounts & permissions).',
+              )
             : t('改了專案，這隻 AI 在被移出的專案負責的卡會退回待處理，儲存前會先列出。')}
       </span>
       <FieldError text={error} />

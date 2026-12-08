@@ -76,8 +76,9 @@ try {
     const r = await fetch(kit.BASE + p);
     assert.equal(r.status, 200, p);
     const html = (await r.text()).replace(/<!--[\s\S]*?-->/g, '');
-    const scripts = [...html.matchAll(/<script src="\/(tour|app)\.js(?:\?v=[\w-]{4,64})?"><\/script>/g)];
-    assert.deepEqual(scripts.map(match => match[1]), ['tour', 'app'], `${p} 回網頁（先載 tour.js 再載 app.js）`);
+    const tour = html.search(/<script src="\/tour\.js(?:\?v=[\w-]{4,64})?"/);
+    const react = html.search(/<script[^>]+src="\/assets\/index-[^"]+\.js"/);
+    assert.ok(tour >= 0 && react > tour, `${p} 回網頁（先載 tour.js 再載 React 入口）`);
   }
   const j = await fetch(kit.BASE + '/help.json');
   assert.equal(j.status, 200); assert.match(j.headers.get('content-type'), /application\/json/, 'help.json 是 JSON');

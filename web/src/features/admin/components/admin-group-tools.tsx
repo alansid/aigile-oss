@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
+import { keys } from '../../../shared/api/keys';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { groupName } from '../../../shared/ui/group-name';
@@ -49,6 +50,11 @@ export function AdminGroupSection() {
     queryKey: ['admin', 'group-settings', 'events'],
     queryFn: () => api<{ items: GroupEvent[] }>('/api/group/events?limit=30'),
   });
+  const wsPolicyQ = useQuery({
+    queryKey: keys.projectCreationPolicy(),
+    queryFn: () => api<{ createProjects: string; canManage?: boolean }>('/api/workspace/settings'),
+  });
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const fromEnv = (key: 'openJoin' | 'roomCode') =>
     gsQ.data?.source?.[key] === 'env' && (
       <span className="pm-sub">
@@ -71,7 +77,7 @@ export function AdminGroupSection() {
       await api('/api/group/settings', { method: 'PUT', body: { roomCode: code } });
       setRoomCodeInput('');
       await qc.invalidateQueries({ queryKey: ['admin', 'group-settings'] });
-      toast(L('已設定群組密碼', 'Group passcode set'));
+      toast(L('已設定工作區密碼', 'Workspace passcode set'));
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -81,7 +87,7 @@ export function AdminGroupSection() {
 
   async function clearRoomCode() {
     const ok = await confirmDialog({
-      title: L('清除群組密碼？', 'Clear group passcode?'),
+      title: L('清除工作區密碼？', 'Clear workspace passcode?'),
       confirmText: L('清除密碼', 'Clear'),
       danger: true,
     });
@@ -90,7 +96,7 @@ export function AdminGroupSection() {
     try {
       await api('/api/group/settings', { method: 'PUT', body: { roomCode: '' } });
       await qc.invalidateQueries({ queryKey: ['admin', 'group-settings'] });
-      toast(L('已清除群組密碼', 'Group passcode cleared'));
+      toast(L('已清除工作區密碼', 'Workspace passcode cleared'));
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -103,7 +109,7 @@ export function AdminGroupSection() {
     setSavingName(true);
     try {
       await api('/api/group', { method: 'PUT', body: { name: gName.trim() } });
-      toast(L('已儲存群組名稱', 'Group name saved'));
+      toast(L('已儲存工作區名稱', 'Workspace name saved'));
     } catch (err) {
       toast((err as Error).message);
     } finally {
@@ -125,10 +131,28 @@ export function AdminGroupSection() {
     }
   }
 
+  async function changeProjectPolicy(createProjects: string) {
+    if (savingPolicy) return;
+    setSavingPolicy(true);
+    try {
+      await api('/api/workspace/settings', { method: 'PUT', body: { createProjects } });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.projectCreationPolicy() }),
+        qc.invalidateQueries({ queryKey: ['workspaces', 'modal'] }),
+        qc.invalidateQueries({ queryKey: keys.projectRequests() }),
+      ]);
+      toast(L('已儲存建案政策', 'Project creation policy saved'));
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      setSavingPolicy(false);
+    }
+  }
+
   return (
     <div className="pm-projs stack">
       <div className="pm-card pm-setrow pm-group-name">
-        <label htmlFor="pm-group-name">{L('群組名稱', 'Group name')}</label>
+        <label htmlFor="pm-group-name">{L('工作區名稱', 'Workspace name')}</label>
         <input id="pm-group-name" maxLength={30} value={gName} onChange={e => setGName(e.target.value)} />
         <button
           type="button"
@@ -173,7 +197,7 @@ export function AdminGroupSection() {
           <div className="pm-setrow">
             <div>
               <label htmlFor="pm-room-code">
-                <b>{L('群組密碼', 'Group passcode')}</b>
+                <b>{L('工作區密碼', 'Workspace passcode')}</b>
               </label>
               <span className="muted small" style={{ marginLeft: 8 }}>
                 {gsQ.data.roomCodeSet ? L('已設定', 'Set') : L('未設定', 'Not set')}
@@ -212,7 +236,7 @@ export function AdminGroupSection() {
             </div>
           </div>
           <details className="ui-fold audit pm-gs-log">
-            <summary>{L('群組異動紀錄', 'Group change log')}</summary>
+            <summary>{L('工作區異動紀錄', 'Workspace change log')}</summary>
             <ul className="pa-log">
               {eventsQ.data?.items.map(e => (
                 <li key={`${e.at}${e.text}`}>
@@ -226,6 +250,46 @@ export function AdminGroupSection() {
           </details>
         </div>
       ) : null}
+      {wsPolicyQ.data && (
+        <div className="pm-card stack" data-workspace-policy="">
+          <b>{L('誰可以建立專案', 'Who can create projects')}</b>
+          {[
+            {
+              value: 'members',
+              label: L('成員可建立', 'Members can create'),
+              desc: L('所有成員都能建專案', 'Any member can create a project'),
+            },
+            {
+              value: 'approval',
+              label: L('成員需申請', 'Approval required'),
+              desc: L('成員送出申請，管理員核准後才建立', 'Members submit a request for admin approval'),
+            },
+            {
+              value: 'admins',
+              label: L('僅管理員', 'Admins only'),
+              desc: L('只有管理員能建專案', 'Only admins can create projects'),
+            },
+          ].map(opt => (
+            <label
+              key={opt.value}
+              style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}
+            >
+              <input
+                type="radio"
+                name="create-projects-policy"
+                value={opt.value}
+                style={{ width: 'auto', margin: 0 }}
+                checked={(wsPolicyQ.data?.createProjects ?? 'admins') === opt.value}
+                disabled={savingPolicy || wsPolicyQ.data?.canManage === false}
+                onChange={() => void changeProjectPolicy(opt.value)}
+              />
+              <span>
+                <b>{opt.label}</b> <span className="muted small">· {opt.desc}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       <PlatformConnectionTemplates />
     </div>
   );

@@ -20,6 +20,18 @@ function Recipients({ skill: s, project }: { skill: SkillItem; project?: Project
   ));
 }
 
+function FromShared({ skill: s }: { skill: SkillItem }) {
+  if (!s.shared) return null;
+  return (
+    <>
+      {' '}
+      <span className="pill-tag blue" data-testid="skill-from-shared">
+        {L(`🔗 來自平台共用 v${s.version}`, `🔗 From shared v${s.version}`)}
+      </span>
+    </>
+  );
+}
+
 function Kind({ skill: s }: { skill: SkillItem }) {
   return (
     <>
@@ -54,10 +66,17 @@ function FromTemplate({ skill: s, project }: { skill: SkillItem; project?: Proje
 
 function Foot({ skill: s }: { skill: SkillItem }) {
   const look = <span className="sk-go">{t('看內容 ›')}</span>;
+  if (s.scope === 'platform' && s.status === 'published')
+    return (
+      <>
+        {L(`被 ${s.usedBy ?? 0} 個專案選用`, `Used by ${s.usedBy ?? 0} projects`)}
+        {look}
+      </>
+    );
   if (s.status === 'pending')
     return (
       <>
-        {t('上架後才會發給 AI')}
+        {s.scope === 'platform' ? L('上架後才能被選用', 'Can be picked once live') : t('上架後才會發給 AI')}
         {s.canReview ? <span className="sk-go">{t('看腳本並核准 ›')}</span> : look}
       </>
     );
@@ -116,8 +135,16 @@ export function SkillCard({ skill: s, project, onOpen }: Props) {
       </span>
       <span className="sk-ds">{s.description}</span>
       <span className="sk-tags">
-        <span className="pill-tag grey">{project?.name ?? s.project}</span>{' '}
-        <Recipients skill={s} project={project} /> <Kind skill={s} />
+        {s.scope === 'platform' ? (
+          <span className="pill-tag blue">{L('共用', 'Shared')}</span>
+        ) : (
+          <>
+            <span className="pill-tag grey">{project?.name ?? s.project}</span>{' '}
+            <Recipients skill={s} project={project} />
+          </>
+        )}{' '}
+        <Kind skill={s} />
+        <FromShared skill={s} />
         <FromTemplate skill={s} project={project} />
       </span>
       <span className="sk-meter" aria-hidden="true">

@@ -29,11 +29,12 @@ try {
   console.error(`啟動參數不對：${e.message}\n\n${SERVER_USAGE}`);
   process.exit(2);
 }
-// 預設送 React 版 dist/（npm run web:build 產生）；還沒建置就先送舊版 public/ 並提醒。
-// AIGILE_WEB_DIR=public 指定送舊版（舊畫面的測試用，全部轉完後拿掉）
-const built = fs.existsSync(path.join(ROOT, 'dist', 'index.html'));
-const PUBLIC_DIR = path.resolve(ROOT, process.env.AIGILE_WEB_DIR || (built ? 'dist' : 'public'));
-if (!process.env.AIGILE_WEB_DIR && !built) console.warn('找不到 dist/，目前送的是舊版畫面。要用 React 新版，請先在專案資料夾執行：npm ci，再 npm run web:build，然後重新啟動 npm start');
+// 唯一的網頁入口是建置後的 React；沒有產物時在開啟資料庫前停止。
+const PUBLIC_DIR = path.join(ROOT, 'dist');
+if (!fs.existsSync(path.join(PUBLIC_DIR, 'index.html'))) {
+  console.error('找不到已建置的網頁 dist/。請先執行 npm ci 和 npm run web:build，再重新啟動。');
+  process.exit(1);
+}
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 
 // 資料庫：沒設 DATABASE_URL＝SQLite（DATA_DIR/switch.db，照舊）；設了 postgres://…＝Postgres（要先 npm install）
@@ -158,7 +159,7 @@ const sendStatic = (res, r) => { res.writeHead(r.status, r.headers); res.end(r.b
 
 // 長快取（跟正式站一樣）：網頁裡的 app.js、tour.js、style.css、early.js、i18n.js 網址帶內容版本（靜態檔快取算好的 ETag，檔案改了就變）；
 // ?v= 等於目前版本的請求快取一年，沒帶或舊版本的照舊每次問（沒變回 304）
-const ASSET_FILES = ['/app.js', '/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
+const ASSET_FILES = ['/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
 const assetVersions = () => Object.fromEntries(ASSET_FILES.map(f => { try { return [f, loadStatic(path.join(PUBLIC_DIR, f)).etag.replace(/[^\w-]/g, '').slice(0, 20)]; } catch { return [f, '']; } }));
 const LONG_CACHE = { 'Cache-Control': LONG_CACHE_VALUE };
 

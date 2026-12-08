@@ -117,8 +117,9 @@ try {
   assert.ok(!h.has(cdone.cardId), '已完成的卡不算');
 
   // ① 團隊狀態：網頁 5 分鐘輪詢、伺服器快取 180 秒
-  const js = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.match(js, /Date\.now\(\) - lastTeamPoll > 300_000/, '網頁團隊狀態 5 分鐘輪詢一次');
+  const js = fs.readFileSync(new URL('../web/src/shared/live/logic.ts', import.meta.url), 'utf8');
+  assert.match(js, /TEAM_POLL_MS = 300_000/, '網頁團隊狀態 5 分鐘輪詢一次');
+  assert.match(js, /params\.now - params\.lastTeamPoll > TEAM_POLL_MS/, '輪詢判斷使用團隊狀態間隔');
   assert.match(src, /TEAM_CACHE_MS_DEFAULT = 180_000/, '伺服器快取 180 秒');
   console.log('read-cost-test：全部通過');
 } catch (e) {

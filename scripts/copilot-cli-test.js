@@ -7,6 +7,7 @@
 // 全部用暫存資料夾與假的 copilot（COPILOT_HOME 隔離，不碰真的 ~/.copilot、~/.aigile）
 // 用法：node scripts/copilot-cli-test.js
 import { stopServer } from './test-process.js';
+import { parseStartLine, runStartLine } from './start-line-test-kit.js';
 import './test-home.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -55,8 +56,7 @@ const fakeCalls = () => (fs.existsSync(FAKE_LOG) ? fs.readFileSync(FAKE_LOG, 'ut
 const ENV = { AIGILE_BASE: '', AIGILE_TOKEN: '', CLAUDECODE: '', AIGILE_AGENT: '', CLAUDE_PROJECT_DIR: '', AIGILE_COPILOT_BIN: FAKE, AIGILE_CLAUDE_BIN: '' };
 const run = (file, args, cwd) => new Promise(ok => execFile(process.execPath, [file, ...args], { cwd, timeout: 120_000, env: { ...process.env, ...ENV } },
   (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
-const runLine = (cwd, code) => new Promise(ok => execFile(process.execPath, ['-e', code], { cwd, timeout: 180_000, env: { ...process.env, ...ENV } },
-  (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
+const runLine = (cwd, line) => runStartLine(cwd, line, ENV);
 const len = s => [...s].length;
 const killPid = pid => { try { if (pid > 0) process.kill(pid); } catch {} };
 const pidFiles = [];
@@ -102,9 +102,9 @@ try {
   const ai2 = await mkAi('副駕二號');
   const agent2 = (await api(await testToken(db, ai2.participantId), '/api/me/watcher-env')).body.agent;
   const link = (await api(boss.token, `/api/my-ais/${ai2.participantId}/onboarding-link`, 'POST', { tool: 'copilot', autoStandby: true, start: true })).body;
-  assert.ok(link.startLine?.startsWith('node -e "'), 'Copilot CLI 有一行啟動');
+  assert.ok(link.startLine?.startsWith('AIGILE_SETUP_URL='), 'Copilot CLI 有一行啟動');
   assert.ok(link.startLine.includes("'--tool','copilot'"), '一行啟動帶 --tool copilot');
-  const code = link.startLine.slice('node -e "'.length, -1);
+  const { code } = parseStartLine(link.startLine);
   assert.ok(!/["$%`]/.test(code), '一行裡沒有雙引號、$、%、反引號');
   console.log('✓ 2 一行啟動帶 --tool copilot');
 
@@ -159,7 +159,7 @@ try {
   const S = fs.mkdtempSync(path.join(dataDir, 's-'));
   const D = path.join(S, '.aigile', agent2);
   pidFiles.push(path.join(D, 'watcher.pid'));
-  r = await runLine(S, code);
+  r = await runLine(S, link.startLine);
   assert.equal(r.code, 0, r.out.slice(-1200));
   assert.ok(fs.existsSync(path.join(D, '.token')), '存好 Token');
   const tok4 = fs.readFileSync(path.join(D, '.token'), 'utf8').trim();
@@ -182,7 +182,7 @@ try {
   assert.ok(!c.args.join(' ').includes(tok4), '參數裡沒有 Token');
   assert.match(fs.readFileSync(path.join(D, 'onboarding.md'), 'utf8'), /## 五、待命：手動（Copilot CLI/, 'onboarding.md 是 Copilot CLI 版');
   // 第二次貼同一行：重新接上
-  r = await runLine(S, code);
+  r = await runLine(S, link.startLine);
   assert.equal(r.code, 0, r.out.slice(-1200));
   calls = fakeCalls(); c = calls[1];
   assert.match(c.args[c.args.indexOf('-i') + 1], /重新接上/, '第二次是重新接上');
@@ -193,10 +193,12 @@ try {
   // 5. 技能同步狀態認得 copilot；網頁
   const st = await db.get('SELECT tool FROM skill_syncs WHERE ai_id = ?', ai.participantId);
   assert.equal(st?.tool, 'copilot', '接入檢查回報的同步狀態記成 copilot（主人的同步清單看得到）');
-  const appJs = fs.readFileSync(pub('app.js'), 'utf8');
-  assert.match(appJs, /\['copilot', 'Copilot CLI'\]/, '「我的 AI › 接入」工具有 Copilot CLI');
-  assert.match(appJs, /const maHasLine = tool => [^\n]*'copilot'/, 'Copilot CLI 有「複製一行啟動」');
-  assert.ok(appJs.includes('目前要人開視窗叫它做事，自動叫醒之後支援') && appJs.includes('免費版每月只有 50 次'), '畫面寫明不自動叫醒與每月 50 次');
+  const tools = fs.readFileSync(new URL('../web/src/features/my-ai/tools.ts', import.meta.url), 'utf8');
+  const onboarding = fs.readFileSync(new URL('../web/src/features/my-ai/onboarding.ts', import.meta.url), 'utf8');
+  const text = fs.readFileSync(new URL('../web/src/features/my-ai/connect-text.ts', import.meta.url), 'utf8');
+  assert.match(tools, /\['copilot', 'Copilot CLI'\]/, '「我的 AI › 接入」工具有 Copilot CLI');
+  assert.match(onboarding, /const hasLine = [^\n]*'copilot'/, 'Copilot CLI 有「複製一行啟動」');
+  assert.ok(text.includes('目前要人開視窗叫它做事，自動叫醒之後支援') && text.includes('免費版每月只有 50 次'), '畫面寫明不自動叫醒與每月 50 次');
   console.log('✓ 5 同步狀態記 copilot；網頁有 Copilot CLI');
   console.log('copilot-cli-test：全部通過');
 } finally {

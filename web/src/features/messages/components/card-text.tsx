@@ -37,6 +37,9 @@ export function CardText({
   const cards = useCardsCache().data?.byId;
   const projects = useProjects().data?.items;
   const codes = new Set((projects ?? []).map(p => p.code).filter(Boolean));
+  // 舊卡號（C-101）對到現行卡號（MAIN-1）：訊息照原樣，顯示與開卡都用現行卡號（舊版 capsuleHtml）
+  const byLegacy = new Map<string, string>();
+  if (cards) for (const c of Object.values(cards)) if (c.legacyId) byLegacy.set(c.legacyId, c.cardId);
   const out: React.ReactNode[] = [];
   const segments = splitMentions(text, people).flatMap<string | { mention: string } | { ask: string }>(seg =>
     typeof seg === 'string' ? splitAsk(seg) : [seg],
@@ -73,9 +76,10 @@ export function CardText({
     }
     let last = 0;
     for (const found of seg.matchAll(CARD_REF)) {
-      const id = found[0];
+      const raw = found[0];
+      const id = cards?.[raw] ? raw : (byLegacy.get(raw) ?? raw);
       const card = cards?.[id];
-      if (!card && !/^C-/.test(id) && !codes.has(id.split('-')[0])) continue;
+      if (!card && !/^C-/.test(raw) && !codes.has(raw.split('-')[0])) continue;
       out.push(<Fragment key={`t${si}-${last}`}>{seg.slice(last, found.index)}</Fragment>);
       if (plain) {
         out.push(
@@ -93,7 +97,7 @@ export function CardText({
             {id}
           </button>,
         );
-        last = found.index + id.length;
+        last = found.index + raw.length;
         continue;
       }
       out.push(
@@ -115,7 +119,7 @@ export function CardText({
           )}
         </button>,
       );
-      last = found.index + id.length;
+      last = found.index + raw.length;
     }
     out.push(<Fragment key={`e${si}`}>{seg.slice(last)}</Fragment>);
   });

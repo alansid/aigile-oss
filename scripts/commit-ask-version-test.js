@@ -32,6 +32,12 @@ for (const [name, text, version, rs, want, bad] of cases) {
   assert.deepEqual(got, want, `${name}：要比的碼`);
   assert.equal(got.length ? askMismatch(got, version, rs) : null, bad, `${name}：對不上的碼`);
 }
-const app = (await import('node:fs')).readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-assert.ok(!/askVersions|askMismatch|ASK_LABEL_RE/.test(app), '網頁不再自己比版本（只留伺服器一份）');
+const fs = await import('node:fs');
+const path = await import('node:path');
+const webRoot = new URL('../web/src/', import.meta.url);
+for (const entry of fs.readdirSync(webRoot, { recursive: true, withFileTypes: true })) {
+  if (!entry.isFile() || !/\.tsx?$/.test(entry.name) || entry.name.endsWith('.test.ts')) continue;
+  const source = fs.readFileSync(path.join(entry.parentPath, entry.name), 'utf8');
+  assert.ok(!/askVersions|askMismatch|ASK_LABEL_RE/.test(source), `${entry.name} 不應重做伺服器版本比對`);
+}
 console.log(`commit-ask-version-test：全部通過（${cases.length} 種請示：只比標明的版本、回報真正對不上的碼、指紋縮寫認得；網頁不再自己比）`);

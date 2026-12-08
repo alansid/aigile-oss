@@ -405,7 +405,7 @@ export function protectSha(flow, step, events, resetSeq) {
   return flow.steps.filter(s => s.action === 'pushMain' && up.has(s.id)).map(s => of(s.id)).find(Boolean) || null;
 }
 
-export function computeV2({ flow, marks, events, size, review, reviewOnly = null, diffDone, diffVersions = [], protect, protectionWaived = () => false, eligible,
+export function computeV2({ flow, marks, events, size, review, reviewOnly = null, diffDone, diffVersions = [], protect, protectionWaived = () => false, waiveExplicitApprove = () => false, eligible,
   aiEligible = () => [], aiDown = () => null, judgePresence, delegations = {}, isActiveHuman = () => true,
   now = Date.now(), ownerId = null, nameOf, me, may, oldClosed = () => false }) {
   const sz = { size: size?.size === 'minor' ? 'minor' : 'major', touchesDb: !!size?.touchesDb };
@@ -514,8 +514,9 @@ export function computeV2({ flow, marks, events, size, review, reviewOnly = null
     // 比的是人，不是寫法：「@小王 做」「@專案負責人 同意」是同一個人也算
     const owners = (s.assignees?.length ? s.assignees : [s.assignee]).filter(Boolean), approvers = new Set(s.conditions.pass.filter(c => c.type === 'approve').flatMap(c => eligible(c.who))), doerIds = eligible(owners);
     const own = doerIds.length > 0 && !aiEligible(owners).length && doerIds.every(id => approvers.has(id));
-    // 平台保護（提交、推、部署、遷移）：提交還沒輪到時，先問的、先同意的都不算
-    const hasProtection = PROTECT_ACTIONS.has(s.action) && !protectionWaived(s);
+    // 平台保護（提交、推、部署、遷移）：提交還沒輪到時，先問的、先同意的都不算；專案設定不用問時，舊流程同一步上的人類同意條件一併視為不用問
+    const waived = PROTECT_ACTIONS.has(s.action) && !!protectionWaived(s);
+    const hasProtection = PROTECT_ACTIONS.has(s.action) && !waived;
     const rawP = hasProtection ? protect(s) : null, pv = rawP && s.action === 'commit' && !depsOk ? { ...rawP, have: 0, done: false, by: [], asked: false, messageId: null, missing: (rawP.eligible || []).slice(0, 10).map(who) } : rawP;
     const gateOnly = !hasCheck && (!s.text || own) && s.conditions.pass.some(c => c.type === 'approve') && !s.conditions.pass.some(c => c.type === 'review') && !rawP;
     for (const c of s.conditions.pass) {
@@ -563,6 +564,10 @@ export function computeV2({ flow, marks, events, size, review, reviewOnly = null
         const r = review(s, mark, resetAt.get(s.id) || null);
         const state = esc?.ev === 'release' ? 'released' : escalated ? 'escalated' : !gateOpen && r !== 'passed' ? 'waiting' : r;
         pass.push({ ...base, state, note: '審查照舊送審（aigile_review_request），審查者回覆；AI 可以審查', canDecide: false, canEscalate: escalated && may.escalate(back) });
+        continue;
+      }
+      if (waived && waiveExplicitApprove(s)) {
+        pass.push({ ...base, state: 'passed', who: c.who, mode: c.mode, ...(c.count ? { count: c.count } : {}), need: 1, have: 0, by: [], eligible: [], choices: [], pending: [], open: false, canDecide: false, canEscalate: false, waived: true, note: '依專案設定不用先問' });
         continue;
       }
       const basePool = eligible(c.who);

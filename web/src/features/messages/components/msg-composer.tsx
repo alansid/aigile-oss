@@ -5,7 +5,8 @@ import { useRef, useState, type KeyboardEvent } from 'react';
 import { api, type ApiError } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
-import { mentionBody, mentionPeople } from '../mention';
+import type { Participant } from '../../../shared/api/types';
+import { mentionBody, mentionPeople, noteRecentAt, recentAt, RECENT_SHOWN } from '../mention';
 import { ComposerHints, SendTo } from './composer-hints';
 import { AmbiguousMention, replaceAmbiguous, type Ambiguity } from './ambiguous-mention';
 import { MentionPicker } from './mention-picker';
@@ -19,6 +20,7 @@ import {
   setBusy as setAttBusy,
   uploadAttachments,
   useAttachments,
+  useFileDrop,
 } from '../../../shared/attachments';
 import { CardPicker } from '../../../shared/card-pick';
 import { L, t } from '../../../shared/i18n';
@@ -31,7 +33,7 @@ import { toast } from '../../../shared/ui/toast';
 import { MSG_TAGS } from '../logic';
 import type { MsgItem } from '../types';
 
-const COMPOSER_ATT = 'composer';
+export const COMPOSER_ATT = 'composer';
 
 function newRequestId() {
   return `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
@@ -67,6 +69,7 @@ export function MsgComposer({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
+  const composerDrop = useFileDrop(files => addFiles(COMPOSER_ATT, files), { disabled: sending });
 
   const people = (partQ.data ?? []).filter(p => p.participantId !== meId && p.memberType !== 'system');
   const targetProject = replyTo?.project || (project === 'hub' || project === 'cross' ? 'all' : project);
@@ -78,7 +81,7 @@ export function MsgComposer({
     adminIds: adminIdsOf(meta),
     readOnly: meta?.readOnly,
   };
-  const mentionOptions = mentionOpen ? mentionPeople(people, mentionScope) : [];
+  const mentionOptions = mentionOpen ? withRecentFirst(mentionPeople(people, mentionScope)) : [];
 
   function openMention() {
     const start = input.current?.selectionStart ?? text.length;
@@ -93,7 +96,8 @@ export function MsgComposer({
   const [ambiguity, setAmbiguity] = useState<Ambiguity | null>(null);
   const [ask, setAsk] = useState<ReadonlyMap<string, boolean>>(() => new Map());
 
-  function insertMention(name: string) {
+  function insertMention(name: string, participantId?: string) {
+    if (participantId) noteRecentAt(participantId);
     const at = mentionAt.current;
     setText(prev =>
       at !== null && prev[at] === '@'
@@ -208,15 +212,9 @@ export function MsgComposer({
 
   return (
     <div
-      className="composer"
+      className={`composer ${composerDrop.dropClass}`}
       data-testid="msg-composer"
-      onDragOver={e => e.preventDefault()}
-      onDrop={e => {
-        e.preventDefault();
-        if (!sending && e.dataTransfer?.files?.length) {
-          addFiles(COMPOSER_ATT, [...e.dataTransfer.files]);
-        }
-      }}
+      {...composerDrop.dropProps}
     >
       {replyTo && (
         <div className="reply-bar" role="status">
@@ -244,7 +242,7 @@ export function MsgComposer({
               key={p.participantId}
               type="button"
               className="btn small"
-              onClick={() => insertMention(p.name)}
+              onClick={() => insertMention(p.name, p.participantId)}
             >
               @{p.name}
             </button>
@@ -366,4 +364,12 @@ export function MsgComposer({
       </p>
     </div>
   );
+}
+
+/** 最近 @ 過的人排在前面（最多 5 位），其餘維持原順序 */
+function withRecentFirst(list: Participant[]) {
+  const recent = recentAt()
+    .flatMap(id => list.find(p => p.participantId === id) ?? [])
+    .slice(0, RECENT_SHOWN);
+  return [...recent, ...list.filter(p => !recent.includes(p))];
 }

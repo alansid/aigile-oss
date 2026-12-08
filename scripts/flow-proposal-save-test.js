@@ -27,8 +27,8 @@ try {
   const click = sel => js(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('沒有 ' + ${JSON.stringify(sel)}); el.click(); return true; })()`);
   const text = sel => js(`document.querySelector(${JSON.stringify(sel)})?.innerText || ''`);
   const has = sel => js(`!!document.querySelector(${JSON.stringify(sel)})`);
-  const open = async () => { await login(owner.token, '/p/'+encodeURIComponent((await call(owner,'/api/projects')).items[0].slug)+'/settings/workflow'); await until(() => has('[data-settings-edit-workflow]'), 15000, '看流程'); await click('[data-settings-edit-workflow]'); await until(() => has('.fb-inline [data-ai]'), 15000, '流程設定'); await click('.fb-inline [data-ai]'); await until(() => has('.fai-none, .fai-in'), 5000, '討論抽屜'); };
-  const say = v => js(`(() => { const f = document.querySelector('.fai-in'); f.querySelector('textarea').value = ${JSON.stringify(v)}; f.requestSubmit(); return true; })()`);
+  const open = async () => { await login(owner.token, '/p/'+encodeURIComponent((await call(owner,'/api/projects')).items[0].slug)+'/settings/workflow'); await until(() => has('[data-settings-edit-workflow]'), 15000, '看流程'); await click('[data-settings-edit-workflow]'); await until(() => has('[data-testid="flow-ai-open"]'), 15000, '流程設定'); await click('[data-testid="flow-ai-open"]'); await until(() => has('.fai-none, .fai-in'), 5000, '討論抽屜'); };
+  const say = v => js(`(() => { const f = document.querySelector('.fai-in'); const input=f.querySelector("textarea"); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set.call(input, ${JSON.stringify(v)}); input.dispatchEvent(new Event("input",{bubbles:true})); return true; })()`);
 
   const ai = await call(owner, '/api/my-ais', 'POST', {name:'小程', projects:[pj], roleKey:'PG',role:'PG',duties:'d',style:'s',autonomy:'a',mustConfirm:'m',handoff:'h'},201);
   const {buildProposal,flowBrief}=await import('../src/flow-ai.js');
@@ -47,10 +47,11 @@ try {
   await open();
   script.push(tool('propose_flow',{why:'只改提交交件',steps:proposed}));
   await say('只將提交的交件改為測試報告，保留其他設定');
-  await until(()=>has('[data-put=replace]'),12000,'proposal');
-  await click('[data-put=replace]');
-  await until(async()=>!(await has('.fe-prop')),5000,'import');
-  await click('.fb-inline [data-workflow-save]');
+  await click('.fai-in button[type="submit"]');
+  await until(()=>has('[data-testid="flow-ai-put-replace"]'),12000,'proposal');
+  await click('[data-testid="flow-ai-put-replace"]');
+  await until(async()=>!(await has('[data-testid="flow-ai-preview-bar"]')),5000,'import');
+  await click('[data-testid="workflow-editor-save"]');
   await until(async()=>(await get()).steps[1].text.lines.some(l=>l.text==='要交 測試報告'),10000,'save').catch(async e=>{console.log('SAVE UI', (await text('.fb-inline')).slice(-2200),await text('.toast'), await text('.confirm-root'),JSON.stringify((await get()).steps));throw e});
   await open();
   const actual=await get();

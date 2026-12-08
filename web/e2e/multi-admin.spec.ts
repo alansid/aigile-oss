@@ -1,6 +1,9 @@
 import { expect } from '@playwright/test';
 import { openApp, setup } from './board-helpers';
-import { admin, test } from './server';
+import { admin, react, test } from './server';
+
+// 多位管理員只做在 React；舊版畫面（WEB 空）還有「交接管理員」，不跑
+test.skip(!react, 'React only');
 
 // PLAT-736：管理員可以增加管理員（取代「交接管理員」）
 test('an admin can make and remove other admins; the last one cannot be removed', async ({

@@ -1,13 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 // 卡片流程步驟輔助彈窗：步驟提問（flowV2Ask）、回報必交項目（flowV2Report）、修改需求（flowReviseModal）、改派（flowAssign）
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import type { Participant } from '../../../shared/api/types';
 import { L, t } from '../../../shared/i18n';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
-import { useCardAction } from '../queries';
+import { useCardAction, usePostMessage } from '../queries';
 import type { CardDetail, FlowReportDocument } from '../types';
 
 export function FlowStepAskModal({
@@ -21,17 +21,33 @@ export function FlowStepAskModal({
   stepName: string;
   onClose: () => void;
 }) {
-  const action = useCardAction();
+  const post = usePostMessage();
   const [question, setQuestion] = useState('');
+  const requestId = useRef(crypto.randomUUID()); // 同一個視窗重按送出不會發兩則
+
+  // 步驟提問＝發一則掛在這張卡上的 [需確認] 訊息給這一步的負責人（沒有負責人就給卡片負責人）；
+  // 以前打了不存在的 steps/:id/ask，失敗又沒訊息，按送出看起來毫無反應（PLAT-733）。
+  const step = card.workflow?.steps.find(x => x.stepId === stepId);
+  const idOf = (v: unknown) =>
+    v && typeof v === 'object' ? (v as { participantId?: string }).participantId : undefined;
+  const target = idOf(step?.doer) ?? idOf(step?.assignee) ?? card.owner?.participantId;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!question.trim()) return;
-    await action.mutateAsync({
-      cardId: card.cardId,
-      path: `steps/${encodeURIComponent(stepId)}/ask`,
-      body: { question: question.trim() },
-    });
+    const q = question.trim();
+    if (!q || post.isPending) return;
+    try {
+      await post.mutateAsync({
+        requestId: requestId.current,
+        text: `[需確認] ${card.cardId} ${stepName}｜${q}`,
+        cardId: card.cardId,
+        project: card.project,
+        ...(target ? { recipientIds: [target], replyFrom: [target] } : {}),
+      });
+    } catch (err) {
+      toast(err instanceof Error ? err.message : L('提問送出失敗', 'Could not send the question'));
+      return;
+    }
     toast(L('已送出步驟提問', 'Step question sent'));
     onClose();
   }
@@ -46,7 +62,7 @@ export function FlowStepAskModal({
           <button type="button" className="btn" onClick={onClose}>
             {t('取消')}
           </button>
-          <button type="submit" form="flow-ask-form" className="btn primary" disabled={action.isPending}>
+          <button type="submit" form="flow-ask-form" className="btn primary" disabled={post.isPending}>
             {t('送出')}
           </button>
         </>

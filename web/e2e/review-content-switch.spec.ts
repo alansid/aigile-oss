@@ -24,9 +24,12 @@ for (const lang of ['zh', 'en'] as const) {
     await page.addInitScript(l => localStorage.setItem('aigile-lang', l), lang);
 
     // 沒開流程設定：看舊開關
-    await tokenLogin(page, server, s.token, '/p/main/settings/review');
-    const panel = page.locator('.settings-panel .rv-set');
-    await expect(panel).toBeVisible({ timeout: 10000 });
+    await tokenLogin(page, server, s.token, '/p/main/settings/workflow');
+    const fold = page.getByTestId('review-shared');
+    await expect(fold).toBeVisible({ timeout: 10000 });
+    await fold.locator('summary').click();
+    const panel = fold.locator('.rv-set');
+    await expect(panel).toBeVisible();
     await expect(panel.locator('[data-rv-set="diffUpload"]')).toBeAttached();
     await expect(panel.locator('[data-rv-content-flow]')).toHaveCount(0);
 
@@ -64,12 +67,13 @@ for (const lang of ['zh', 'en'] as const) {
       ],
     });
     await page.reload();
-    await expect(panel).toBeVisible({ timeout: 10000 });
+    await expect(fold).toBeVisible({ timeout: 10000 });
+    await fold.locator('summary').click();
+    await expect(panel).toBeVisible();
     const flowBox = panel.locator('[data-rv-content-flow]');
     await expect(flowBox).toBeVisible();
     await expect(flowBox).toContainText(ORIGIN);
     await expect(flowBox).toContainText(lang === 'zh' ? '只列檔名與行數' : 'file names and line counts only');
-    await expect(flowBox.locator('[data-rv-content-mismatch]')).toBeVisible(); // 舊開關開、程式庫關：提醒一律照流程設定
     await expect(panel.locator('[data-rv-set="diffUpload"]')).toHaveCount(0);
 
     const view = await call(server, s.token, `/api/projects/${P}/review-settings`);

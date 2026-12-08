@@ -31,7 +31,12 @@ export function SkillManage({ skillId, skill: s, reload, onClose, onPublish }: P
   const [note, setNote] = useState('');
   const library = useSkillLibrary();
   const project = library.data?.projects.find(p => p.id === s.project);
-  const route = `/api/projects/${encodeURIComponent(s.project)}/skills/${encodeURIComponent(s.name)}`;
+  const platform = s.scope === 'platform';
+  const base = `/api/projects/${encodeURIComponent(s.project)}/skills`;
+  // 引用的共用技能走 shared 路徑（發給誰、取消選用、複製）；共用區本身的下架走 /api/skills/shared
+  const route = s.shared
+    ? `${base}/shared/${encodeURIComponent(s.name)}`
+    : `${base}/${encodeURIComponent(s.name)}`;
   const live = ['published', 'pending'].includes(s.status);
   const templates = useQuery({
     queryKey: ['skill-templates', 'full'] as const,
@@ -87,23 +92,67 @@ export function SkillManage({ skillId, skill: s, reload, onClose, onPublish }: P
       action === 'approve' ? '已核准上架，已通知各 AI 的主人' : '已退回',
     );
   }
-  async function remove() {
+  async function copyToProject() {
     const ok = await confirmDialog({
-      title: t('下架技能？'),
-      confirmText: t('下架這個技能'),
-      danger: true,
-      message: L(
-        `「${s.name}」下架後，主人按「同步」時會從 AI 的技能資料夾移除；之後可以再發布。`,
-        `Once ${s.name} is withdrawn, the next sync removes it from the AI's skill folder. You can publish it again later.`,
+      title: L('複製成專案技能', 'Copy as a project skill'),
+      confirmText: L('複製', 'Copy'),
+      message: (
+        <ul className="small">
+          <li>
+            {L(
+              '複製後這份就是專案自己的版本，之後共用區更新不會再套用到這裡。',
+              'The copy is this project’s own version; later shared updates will not apply.',
+            )}
+          </li>
+          <li>
+            {L('原本的「選用」會自動移除（避免同名撞名）。', 'The original pick is removed automatically.')}
+          </li>
+          <li>{L('發給誰的設定會一起帶過來。', 'Who gets it carries over.')}</li>
+        </ul>
       ),
     });
     if (!ok) return;
-    if (await run(() => api(`${route}/remove`, { method: 'POST' }), '已下架，已通知各 AI 的主人')) onClose();
+    if (await run(() => api(`${route}/copy`, { method: 'POST' }), '已複製成專案技能')) onClose();
+  }
+  async function remove() {
+    const ok = await confirmDialog({
+      title: s.shared ? L('取消選用？', 'Stop using this shared skill?') : t('下架技能？'),
+      confirmText: t('下架這個技能'),
+      danger: true,
+      message: L(
+        `「${s.name}」${s.shared ? '取消選用' : '下架'}後，主人按「同步」時會從 AI 的技能資料夾移除；之後可以再${s.shared ? '選用' : '發布'}。`,
+        `Once ${s.name} is ${s.shared ? 'unpicked' : 'withdrawn'}, the next sync removes it from the AI's skill folder. You can ${s.shared ? 'pick it' : 'publish it'} again later.`,
+      ),
+    });
+    if (!ok) return;
+    const url = platform
+      ? `/api/skills/shared/${encodeURIComponent(s.name)}/remove`
+      : s.shared
+        ? `${route}/unuse`
+        : `${route}/remove`;
+    if (
+      await run(
+        () => api(url, { method: 'POST' }),
+        s.shared ? '已取消選用，已通知各 AI 的主人' : '已下架，已通知各 AI 的主人',
+      )
+    )
+      onClose();
   }
 
   return (
     <>
-      {live && (
+      {s.shared && (
+        <div className="sk-sec" data-testid="skill-shared-note">
+          <p className="note">
+            🔗{' '}
+            {L(
+              `這是平台共用技能 v${s.version}，共用區更新時這個專案會自動拿新版；內容不能在這裡改。`,
+              `This is shared skill v${s.version}. When the shared library updates, this project gets the new version automatically; edit it by copying.`,
+            )}
+          </p>
+        </div>
+      )}
+      {live && !platform && (
         <div className="sk-sec" id="sk-to-sec">
           <b className="sk-h">{t('發給誰')}</b>
           {editing && project ? (
@@ -134,7 +183,7 @@ export function SkillManage({ skillId, skill: s, reload, onClose, onPublish }: P
           )}
         </div>
       )}
-      {s.status === 'published' && (
+      {s.status === 'published' && !platform && (
         <div className="sk-sec" data-sk-installs>
           <b className="sk-h">{t('裝到哪些 AI')}</b>
           {!s.installs.length && <p className="muted small">{t('這個專案沒有符合發給誰的 AI。')}</p>}
@@ -196,14 +245,25 @@ export function SkillManage({ skillId, skill: s, reload, onClose, onPublish }: P
             {t('看範本新版')}
           </button>
         )}
-        {project?.canUpload && (
+        {s.shared && s.canManage && (
+          <button
+            type="button"
+            className="btn"
+            data-skcopy
+            disabled={busy}
+            onClick={() => void copyToProject()}
+          >
+            {L('複製成專案技能', 'Copy as a project skill')}
+          </button>
+        )}
+        {!s.shared && !platform && project?.canUpload && (
           <button type="button" className="btn" data-skup onClick={() => onPublish()}>
             {t('上傳新版本')}
           </button>
         )}
         {s.canManage && live && (
           <button type="button" className="btn danger-outline" disabled={busy} onClick={() => void remove()}>
-            {t('下架')}
+            {s.shared ? L('取消選用', 'Stop using') : t('下架')}
           </button>
         )}
       </div>

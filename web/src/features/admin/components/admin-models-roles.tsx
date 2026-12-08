@@ -1,3 +1,4 @@
+import { useRef, useState, type FormEvent } from 'react';
 import { isAdminOf } from '../../../shared/permissions/members';
 import { dueForMe } from '../../../shared/todo/logic';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -7,6 +8,7 @@ import { useProjects } from '../../../shared/api/queries';
 import { useJoinRequests, useSkillsLibrary } from '../../settings';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
+import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 import { fmtK } from '../../settings';
 import type { AdminSectionKey } from '../logic';
@@ -299,6 +301,16 @@ export function AdminRolesSection({
   );
 }
 
+interface ProjectReqItem {
+  id?: string;
+  requestId?: string;
+  name: string;
+  status: string;
+  reason?: string;
+  requesterName?: string;
+  createdAt?: string;
+}
+
 export function AdminTodoSection({
   meId,
   onSelectSection,
@@ -306,12 +318,21 @@ export function AdminTodoSection({
   meId: string;
   onSelectSection: (sec: AdminSectionKey) => void;
 }) {
+  const qc = useQueryClient();
   const joinsQ = useJoinRequests();
   const skillsQ = useSkillsLibrary();
   const invQ = useQuery({
     queryKey: ['admin', 'invites'],
     queryFn: () => api<{ items: InviteItem[] }>('/api/invites'),
   });
+  const projReqQ = useQuery({
+    queryKey: [...keys.projectRequests(), 'admin-todo'],
+    queryFn: () => api<{ items: ProjectReqItem[]; canReview?: boolean }>('/api/project-creation-requests'),
+  });
+  const [busyReq, setBusyReq] = useState<string | null>(null);
+  const busyReqRef = useRef<string | null>(null);
+  const [rejectTarget, setRejectTarget] = useState<{ id: string; name: string } | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   const projects = useProjects().data;
   const now = Math.max(joinsQ.dataUpdatedAt, skillsQ.dataUpdatedAt, invQ.dataUpdatedAt);
@@ -322,24 +343,95 @@ export function AdminTodoSection({
   const soonInvites = (invQ.data?.items ?? []).filter(
     i => i.status === '有效' && Date.parse(i.expiresAt) - now < 6 * 3600_000,
   );
+  const allProjReqs = projReqQ.data?.items ?? [];
+  const pendingProjReqs = allProjReqs.filter(r => r.status === 'pending');
+  const decidedProjReqs = allProjReqs.filter(r => r.status !== 'pending');
+
+  async function decideProjectReq(id: string, action: 'approve' | 'reject', reason = '') {
+    if (!id || busyReqRef.current) return;
+    busyReqRef.current = id;
+    setBusyReq(id);
+    try {
+      await api(`/api/project-creation-requests/${encodeURIComponent(id)}/${action}`, {
+        method: 'POST',
+        body: { reason },
+      });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.projectRequests() }),
+        qc.invalidateQueries({ queryKey: keys.projects() }),
+      ]);
+      toast(
+        action === 'approve'
+          ? L('已核准建案申請', 'Project request approved')
+          : L('已拒絕建案申請', 'Project request rejected'),
+      );
+    } catch (err) {
+      toast((err as Error).message);
+    } finally {
+      busyReqRef.current = null;
+      setBusyReq(null);
+    }
+  }
 
   return (
     <div className="pm-card adm-todo">
       <p className="muted small adm-todo-note">
         {L(
-          '加入申請也會出現在左側「要你處理」；技能核准和邀請到期只在這裡。',
-          'Join requests also appear in "Your to-do" on the left; skill approvals and expiring invites appear only here.',
+          '加入申請也會出現在左側「要你處理」；建案申請、技能核准和邀請到期在這裡處理。',
+          'Join requests also appear in "Your to-do" on the left; project requests, skill approvals, and expiring invites are handled here.',
         )}
       </p>
-      {joins.length === 0 && skills.length === 0 && soonInvites.length === 0 ? (
+      {joins.length === 0 &&
+      skills.length === 0 &&
+      soonInvites.length === 0 &&
+      pendingProjReqs.length === 0 &&
+      decidedProjReqs.length === 0 ? (
         <p className="muted small pm-pad">
           {L(
-            '目前沒有要管理員處理的事。加入申請、要核准的技能、快到期的邀請會出現在這裡。',
-            'Nothing needs the admin right now. Join requests, skills awaiting approval and invites about to expire will show up here.',
+            '目前沒有要管理員處理的事。加入申請、建案申請、要核准的技能、快到期的邀請會出現在這裡。',
+            'Nothing needs the admin right now. Join requests, project requests, skills awaiting approval, and expiring invites will show up here.',
           )}
         </p>
       ) : (
         <div className="stack">
+          {pendingProjReqs.map(r => {
+            const id = r.id || r.requestId || '';
+            return (
+              <div key={id} className="adm-row" data-project-request-pending={id}>
+                <div className="adm-rt">
+                  <b>{L(`申請建立專案「${r.name}」`, `Project request "${r.name}"`)}</b>
+                  <span className="muted small">
+                    {[r.requesterName, r.reason].filter(Boolean).join(' · ')}
+                  </span>
+                </div>
+                {projReqQ.data?.canReview !== false && (
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn small"
+                      data-project-req-reject={id}
+                      disabled={busyReq === id}
+                      onClick={() => {
+                        setRejectReason('');
+                        setRejectTarget({ id, name: r.name || '' });
+                      }}
+                    >
+                      {L('拒絕', 'Reject')}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      data-project-req-approve={id}
+                      disabled={busyReq === id}
+                      onClick={() => void decideProjectReq(id, 'approve')}
+                    >
+                      {L('核准', 'Approve')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
           {joins.length > 0 && (
             <div className="adm-row">
               <div className="adm-rt">
@@ -375,7 +467,81 @@ export function AdminTodoSection({
               </button>
             </div>
           )}
+          {decidedProjReqs.length > 0 && (
+            <details className="ui-fold" data-project-requests-decided="">
+              <summary>
+                {L(`已處理 ${decidedProjReqs.length} 筆`, `Processed ${decidedProjReqs.length}`)}
+              </summary>
+              <div className="stack">
+                {decidedProjReqs.map(r => {
+                  const id = r.id || r.requestId || '';
+                  return (
+                    <div key={id} className="adm-row">
+                      <div className="adm-rt">
+                        <b>{r.name}</b>{' '}
+                        <span className="muted small">
+                          {r.status === 'approved'
+                            ? L('已核准', 'Approved')
+                            : r.status === 'rejected'
+                              ? L('已拒絕', 'Rejected')
+                              : r.status}
+                          {r.reason ? ` · ${r.reason}` : ''}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+          )}
         </div>
+      )}
+      {rejectTarget && (
+        <Modal
+          title={L(`拒絕建立「${rejectTarget.name}」`, `Reject "${rejectTarget.name}"`)}
+          size="narrow"
+          onClose={() => setRejectTarget(null)}
+          foot={
+            <>
+              <button type="button" className="btn" onClick={() => setRejectTarget(null)}>
+                {t('取消')}
+              </button>
+              <button
+                type="submit"
+                form="adm-proj-reject-form"
+                className="btn primary"
+                data-project-req-reject-confirm=""
+                disabled={busyReq === rejectTarget.id || !rejectReason.trim()}
+              >
+                {L('確定拒絕', 'Reject')}
+              </button>
+            </>
+          }
+        >
+          <form
+            id="adm-proj-reject-form"
+            className="stack"
+            onSubmit={async (e: FormEvent) => {
+              e.preventDefault();
+              const reason = rejectReason.trim();
+              if (!reason) return;
+              await decideProjectReq(rejectTarget.id, 'reject', reason);
+              setRejectTarget(null);
+              setRejectReason('');
+            }}
+          >
+            <label>
+              {L('拒絕原因（1～500 字）', 'Reason (1–500 characters)')}
+              <textarea
+                rows={3}
+                required
+                maxLength={500}
+                value={rejectReason}
+                onChange={e => setRejectReason(e.target.value)}
+              />
+            </label>
+          </form>
+        </Modal>
       )}
     </div>
   );

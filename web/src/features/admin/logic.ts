@@ -28,16 +28,16 @@ export const ADM_SECS: AdminSectionMeta[] = [
     icon: '📋',
     zh: '待處理',
     en: 'To do',
-    descZh: '加入申請、技能核准、邀請到期',
-    descEn: 'Join requests, skill approvals, expiring invites',
+    descZh: '加入申請、建案申請、技能核准、邀請到期',
+    descEn: 'Join requests, project requests, skill approvals, expiring invites',
   },
   {
     key: 'group',
     icon: '🏷️',
-    zh: '群組設定',
-    en: 'Group settings',
-    descZh: '群組名稱、開放註冊、群組密碼',
-    descEn: 'Group name, open registration, group passcode',
+    zh: '工作區設定',
+    en: 'Workspace settings',
+    descZh: '工作區名稱、開放註冊、工作區密碼、建案政策',
+    descEn: 'Workspace name, open registration, workspace passcode, project policy',
   },
   {
     key: 'invites',
@@ -74,10 +74,10 @@ export const ADM_SECS: AdminSectionMeta[] = [
   {
     key: 'accounts',
     icon: '🔑',
-    zh: '帳號與救援',
-    en: 'Accounts & recovery',
-    descZh: '跨專案角色、重設登入、停用、救援指令',
-    descEn: 'Cross-project roles, reset login, disable, rescue',
+    zh: '帳號與權限',
+    en: 'Accounts & permissions',
+    descZh: '設定管理員、跨專案角色、重設登入、停用帳號、救援指令。',
+    descEn: 'Admins, cross-project roles, reset login, disable account, rescue command.',
   },
   {
     key: 'projects',
@@ -130,7 +130,7 @@ export const ADM_SECS: AdminSectionMeta[] = [
 ];
 
 export const ADM_GROUPS: { group: string; zh: string; en: string; keys: AdminSectionKey[] }[] = [
-  { group: 'group', zh: '群組', en: 'Workspace', keys: ['todo', 'group', 'invites'] },
+  { group: 'group', zh: '工作區', en: 'Workspace', keys: ['todo', 'group', 'invites'] },
   { group: 'people', zh: '人', en: 'People', keys: ['members', 'roles', 'skills', 'accounts'] },
   { group: 'projects', zh: '專案', en: 'Projects', keys: ['projects', 'models'] },
   { group: 'system', zh: 'AI 與系統', en: 'AI and system', keys: ['tools', 'audit', 'system', 'platform'] },

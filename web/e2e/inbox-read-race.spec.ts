@@ -114,6 +114,10 @@ test('a failed DM acknowledgement stays unread and can be retried', async ({ pag
   await page.reload();
   await expect(react ? page.getByTestId('inbox-page') : page.locator('#page-work')).toBeVisible();
   await expect(row).toHaveCount(0);
+  await call(server, ai, '/api/dm', 'POST', { requestId: requestId(), text: '已讀後的新私訊' });
+  await page.reload();
+  await expect(row).toHaveCount(1);
+  await expect.poll(pending).toBe(1);
 });
 
 test('an old notifications response cannot resurrect a DM marked read', async ({ page, server }) => {

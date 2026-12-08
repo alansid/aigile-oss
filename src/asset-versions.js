@@ -1,6 +1,6 @@
 // 長快取：靜態檔的內容版本＝Cloudflare 靜態檔的 ETag（內容雜湊），每個 isolate 只讀一次；網頁裡的網址帶上它。
 // 讀不到 ETag 時用這個 isolate 自己的隨機版本號：只是多下載一次，不會拿到舊檔
-export const ASSET_FILES = ['/app.js', '/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
+export const ASSET_FILES = ['/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
 export const LONG_CACHE = 'public, max-age=31536000, immutable';
 // React 版建置出來的檔（/assets/名稱-內容雜湊.js）：內容變了檔名就變，可以直接快取一年
 export const isHashedAsset = pathname => /^\/assets\/[^/]+-[\w-]{8}\.(js|css)$/.test(pathname);

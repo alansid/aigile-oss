@@ -117,8 +117,8 @@ try {
   await go('/p/main/messages', "!!document.querySelector('article.msg')", '訊息');
   await go('/p/main/messages', "!!document.querySelector('article.msg')", '訊息篩選', () => click('#tb-page [data-tb-filter]'));
   await go('/p/main/team', "!!document.querySelector('#page-work')", '團隊');
-  await go('/p/main/files', "!!document.querySelector('#files-pane')", '文件');
-  await go('/p/main/files', "!!document.querySelector('#files-pane')", '搜尋', async () => { await js("document.querySelector('.topbar [data-search-form] input')?.focus(); true"); await js("(() => { const f = document.querySelector('.topbar [data-search-form]'); if (!f) return; f.querySelector('input').value = " + JSON.stringify(val.T12?.[0] || '等甲T12') + "; f.requestSubmit(); })(); true"); await sleep(1200); });
+  await go('/p/main/files', "!!document.querySelector('[data-testid=files-page]')", '文件');
+  await go('/p/main/files', "!!document.querySelector('[data-testid=files-page]')", '搜尋', async () => { await js("document.querySelector('.topbar [data-search-form] input')?.focus(); true"); await js("(() => { const f = document.querySelector('.topbar [data-search-form]'); if (!f) return; f.querySelector('input').value = " + JSON.stringify(val.T12?.[0] || '等甲T12') + "; f.requestSubmit(); })(); true"); await sleep(1200); });
   await go('/my-ai', "!!document.querySelector('#ai-list, .ma-item, [data-ma]')", '私訊', async () => { await js(`document.querySelector('[data-dm-open="${aid}"]')?.click(); true`); await sleep(800); });
   await go('/p/main/settings/basics', "!!document.querySelector('.settings-nav')", '設定');
   for (const s of ['membership', 'roles', 'templates']) await go('/p/main/settings/' + s, "!!document.querySelector('.settings-panel')", '設定 ' + s);

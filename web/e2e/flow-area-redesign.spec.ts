@@ -95,9 +95,10 @@ test('plat695: 流程區收起沒走的路線、輪到你與輪到別人分開',
   await box.getByRole('button', { name: '快速', exact: true }).click();
   const devStep = page.locator('[data-flow-stepbox="quick"]');
   await expect(devStep).toHaveAttribute('data-turn', 'other');
-  await expect(devStep.locator('[data-flow-badge]')).toContainText('等 Dev');
-  await expect(devStep).toContainText('輪到');
-  await expect(devStep).toContainText('可代他操作');
+  await expect(devStep.locator('[data-flow-badge]')).toContainText('等人處理');
+  await expect(devStep).toContainText('輪到：');
+  await expect(devStep).toContainText('Dev');
+  await expect(devStep).toContainText('你也可以代為處理');
   await expect(devStep.getByRole('button', { name: '標完成' })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('plat743-after.png') });
   const toggle = page.locator('[data-flow-notrun]');

@@ -30,7 +30,7 @@ try {
   const work = fs.realpathSync(path.join(root, 'work'));
 
   // C：沒配對過又沒帶碼 → 叫人回網頁拿含 --otp 的指令
-  await assert.rejects(cli(work, kit.BASE), e => e.stderr.includes('--otp'));
+  await assert.rejects(cli(work, kit.BASE), e => e.stderr.includes('配對指令'));
 
   // C：網頁發一次性碼，格式 8 碼、只存雜湊
   const issued = await call(owner.token, '/api/launcher/otp', 'POST');

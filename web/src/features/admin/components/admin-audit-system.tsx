@@ -146,7 +146,7 @@ export function AdminAuditSection({
       </div>
 
       {ttl && (
-        <div className="pm-card adm-ttl">
+        <div className="pm-card adm-ttl stack">
           <div className="pm-setrow">
             <label htmlFor="adm-ttl" className="field-label">
               {L('訊息附件保存時間', 'Attachment retention')}
@@ -179,6 +179,10 @@ export function AdminAuditSection({
             >
               {t('儲存')}
             </button>
+          </div>
+          <div className="stack" data-retention-pair="">
+            <AttachmentRetentionSettings platform />
+            <AttachmentRetentionSettings />
           </div>
           <p className="muted small">
             {L(

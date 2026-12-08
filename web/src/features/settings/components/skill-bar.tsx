@@ -1,4 +1,5 @@
 // 技能庫上方：專案篩選、搜尋、新增，以及多專案提醒與待核准黃條（舊版 skillsViewHtml）
+import type { ReactNode } from 'react';
 import { L, t } from '../../../shared/i18n';
 import { Select } from '../../../shared/ui/select';
 import type { SkillItem, SkillsLibraryResponse } from '../types';
@@ -12,12 +13,27 @@ interface BarProps {
   items: SkillItem[];
   filter: string;
   query: string;
+  showHeader?: boolean;
+  intro?: ReactNode;
   onFilter: (projectId: string) => void;
   onQuery: (query: string) => void;
   onNew?: () => void;
+  /** 從共用區選用（有上架中的共用技能、又能管理這個專案時才有） */
+  onPick?: () => void;
 }
 
-export function SkillBar({ projects, items, filter, query, onFilter, onQuery, onNew }: BarProps) {
+export function SkillBar({
+  projects,
+  items,
+  filter,
+  query,
+  showHeader = false,
+  intro,
+  onFilter,
+  onQuery,
+  onNew,
+  onPick,
+}: BarProps) {
   const total = items.filter(s => s.status !== 'removed' && s.status !== 'rejected').length;
   const chip = (value: string, label: string, count: number) => (
     <button
@@ -34,33 +50,52 @@ export function SkillBar({ projects, items, filter, query, onFilter, onQuery, on
   const more = projects.slice(CHIPS);
   return (
     <div className="sk-bar" role="group" aria-label={t('依專案篩選')}>
-      {chip('', t('全部'), total)}
-      {projects.slice(0, CHIPS).map(p => chip(p.id, p.name, p.count))}
-      {!!more.length && (
-        <Select
-          className="sk-more"
-          label={t('更多專案')}
-          value={more.some(p => p.id === filter) ? filter : ''}
-          options={[
-            { value: '', label: t('更多 ▾'), keep: true },
-            ...more.map(p => ({ value: p.id, label: `${p.name}（${p.count}）`, keep: true })),
-          ]}
-          onChange={onFilter}
-        />
-      )}
-      <span className="grow" />
-      <SearchInput
-        className="sk-q"
-        placeholder={t('找技能名稱或說明')}
-        aria-label={t('找技能')}
-        value={query}
-        onValue={onQuery}
-      />
-      {onNew && (
-        <button type="button" className="btn primary" data-sknew onClick={onNew}>
-          {t('＋ 新增技能')}
-        </button>
-      )}
+      <div className={`sk-bar-top${showHeader ? ' with-head' : ''}`}>
+        {showHeader && (
+          <header className="adm-section-head sk-head-inline">
+            <h2 className="adm-h">{L('技能', 'Skills')}</h2>
+            <p className="muted small adm-desc">
+              {L('檢視及管理專案技能', 'View and manage project skills')}
+            </p>
+          </header>
+        )}
+        <div className="sk-bar-actions">
+          <SearchInput
+            className="sk-q"
+            placeholder={L('找技能名稱或說明', 'Search skills')}
+            aria-label={t('找技能')}
+            value={query}
+            onValue={onQuery}
+          />
+          {onPick && (
+            <button type="button" className="btn" data-skpick onClick={onPick}>
+              {L('從共用區選用', 'Pick from shared')}
+            </button>
+          )}
+          {onNew && (
+            <button type="button" className="btn primary" data-sknew onClick={onNew}>
+              {t('＋ 新增技能')}
+            </button>
+          )}
+        </div>
+      </div>
+      {intro}
+      <div className="sk-bar-chips">
+        {chip('', t('全部'), total)}
+        {projects.slice(0, CHIPS).map(p => chip(p.id, p.name, p.count))}
+        {!!more.length && (
+          <Select
+            className="ui-sel--sk sk-more"
+            label={t('更多專案')}
+            value={more.some(p => p.id === filter) ? filter : ''}
+            options={[
+              { value: '', label: L('更多', 'More'), keep: true },
+              ...more.map(p => ({ value: p.id, label: `${p.name}（${p.count}）`, keep: true })),
+            ]}
+            onChange={onFilter}
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -77,25 +112,26 @@ export function MultiProjectNote({ projects }: { projects: Project[] }) {
   ];
   if (!multi.length) return null;
   return (
-    <div className="sk-multi" role="note">
-      {multi.slice(0, 3).map(a => (
-        <p key={a.participantId} className="small warn-text">
-          ⚠ <b>{a.name}</b>{' '}
-          {L(
-            `在 ${a.projectCount} 個專案，會拿到每個專案的技能`,
-            `is in ${a.projectCount} projects and gets every project's skills`,
-          )}
-        </p>
-      ))}
-      {multi.length > 3 && (
-        <p className="small muted">
-          {L(
-            `還有 ${multi.length - 3} 隻 AI 也在多個專案`,
-            `${multi.length - 3} more AIs are in several projects`,
-          )}
-        </p>
-      )}
-    </div>
+    <details className="sk-multi" role="note">
+      <summary className="small warn-text sk-multi-summary">
+        ⚠{' '}
+        {L(
+          `${multi.length} 隻 AI 在多個專案，會拿到每個專案的技能 ▸`,
+          `${multi.length} ${multi.length === 1 ? 'AI is' : 'AIs are'} in multiple projects and ${multi.length === 1 ? 'gets' : 'get'} every project's skills ▸`,
+        )}
+      </summary>
+      <ul className="sk-multi-list">
+        {multi.map(a => (
+          <li key={a.participantId} className="small warn-text">
+            <b>{a.name}</b>{' '}
+            {L(
+              `在 ${a.projectCount} 個專案，會拿到每個專案的技能`,
+              `is in ${a.projectCount} projects and gets every project's skills`,
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

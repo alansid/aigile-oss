@@ -1,5 +1,5 @@
 // 英文介面字典檢查（不開瀏覽器）
-// 1. 介面上每段中文（app.js、index.html、React 版 web/src）和伺服器錯誤訊息都要在 public/i18n/en.js 有英文；新增介面文字忘了翻會在這裡列出來
+// 1. 介面上每段中文（web/index.html、React 版 web/src）和伺服器錯誤訊息都要在 public/i18n/en.js 有英文；新增介面文字忘了翻會在這裡列出來
 // 2. {0}{1} 變數英文裡也要有；協定標籤（[接單]、[完成]…）與「選項：」「建議：」不能被翻掉
 // 3. 用詞表在字典開頭
 // 4. 問候只對人名去掉姓：「管理員」不會變「理員」
@@ -43,9 +43,10 @@ try {
   assert.ok(rt.includes('.msg-text') && rt.includes('textarea'), '訊息內文、textarea 不翻');
 
   // 4. 問候用全名（「林新人」不會被截成「新人」，「管理員」不會變「理員」）；名字不給畫面翻譯碰
-  const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
-  assert.ok(app.includes("${esc(greeting())}，<span data-nt=\"name\">${esc(state.me?.name || '')}</span>"), '問候用全名');
-  assert.ok(!/const shortName = /.test(app), '不再去掉姓');
+  const hub = fs.readFileSync(new URL('../web/src/features/board/pages/hub-page.tsx', import.meta.url), 'utf8');
+  const i18n = fs.readFileSync(new URL('../web/src/shared/i18n/index.ts', import.meta.url), 'utf8');
+  assert.match(hub, /personName\(me\.name\)/, '問候使用完整名稱');
+  assert.match(i18n, /name === '管理員'.*\? 'Admin' : name/, '一般名字保持原樣');
   console.log(`i18n-test：全部通過（${keys.length} 段中文都有英文）`);
 } catch (e) {
   console.error('i18n-test 失敗：', e.message);

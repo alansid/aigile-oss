@@ -36,12 +36,12 @@ try {
   await openLaunch(selector);
   await until(()=>js('!!document.querySelector(".ma-launch-dialog[open]")'));
   const cliVersion = JSON.parse(fs.readFileSync(path.resolve(process.env.LAUNCHER_CLI_DIR || 'packages/aigile-launcher', 'package.json'), 'utf8')).version;
-  const cli = 'npx aigile-cli@' + cliVersion;
+  const cli = 'npx --yes aigile-cli@' + cliVersion;
   // New computer: the page shows the command with a one-time code; there is no code input
   await until(()=>js('document.querySelector("[data-pair] code").textContent.includes("--otp")'),10000,'otp command');
   const pairLine = await js('document.querySelector("[data-pair] code").textContent');
-  assert.ok(pairLine.startsWith(cli + ' ' + kit.BASE + ' --otp '), pairLine);
-  assert.match(pairLine.split(' ').at(-1), /^[A-HJKMNP-Z2-9]{8}$/);
+  assert.ok(pairLine.endsWith(' | ' + cli + ' ' + kit.BASE + ' --otp-stdin'), 'pair command uses stdin');
+  assert.match(pairLine.split(' ')[1], /^[A-HJKMNP-Z2-9]{8}$/);
   assert.equal(await js('!!document.querySelector(".ma-launch-dialog input[name=pairCode]")'), false);
   const screenshot = async name => {
     if (!process.env.LAUNCHER_SHOTS) return;
@@ -63,7 +63,7 @@ try {
     }
   }
   // The computer runs the command (here: the pairing API); the page shows which computer paired, then Start
-  const otp = pairLine.split(' ').at(-1);
+  const otp = pairLine.split(' ')[1];
   const device = await call(null,'/api/launcher/pair','POST',{otp,name:'Demo laptop',platform:'win32',workspace:folder});
   await call(device.token,'/api/launcher/poll');
   await until(()=>js('document.querySelector("[data-paired]") && !document.querySelector("[data-paired]").hidden && document.querySelector("[data-paired]").textContent.includes("Demo laptop")'),10000,'paired notice');

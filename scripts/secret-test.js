@@ -50,7 +50,7 @@ try {
   assert.equal((await msg(boss.token, '連結格式是 /api/setup/<id>.<secret>，不要貼')).status, 201, '講到 /api/setup/ 但沒有真連結不擋');
 
   // 短版接入：提醒 Codex 沙盒放行網路、連不到改用完整版
-  const appJs = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  const appJs = fs.readFileSync(new URL('../web/src/features/my-ai/onboarding.ts', import.meta.url), 'utf8');
   assert.match(appJs, /network_access/, '短版接入提到 network_access');
   assert.match(appJs, /錯誤 7/, '短版接入提到 curl 錯誤 7');
   console.log('secret-test：全部通過');

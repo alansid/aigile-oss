@@ -1,5 +1,6 @@
 // Codex 一行啟動、前景接入、關窗與重接
 import { stopServer } from './test-process.js';
+import { parseStartLine } from './start-line-test-kit.js';
 import './test-home.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -61,8 +62,12 @@ process.exit(0);
 const FAKE_CL = path.join(dataDir, 'fake-claude.mjs');
 fs.writeFileSync(FAKE_CL, "process.exit(process.argv[2] === 'mcp' && process.argv[3] === 'get' ? 1 : 0);\n");
 const calls = () => (fs.existsSync(CXLOG) ? fs.readFileSync(CXLOG, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)) : []);
-const runNode = (args, cwd, env = {}) => new Promise(ok => execFile(process.execPath, args, { cwd, timeout: 180_000, env: { ...process.env, AIGILE_BASE: '', AIGILE_TOKEN: '', CLAUDECODE: '', AIGILE_AGENT: '', AIGILE_CLAUDE_BIN: FAKE_CL, AIGILE_CODEX_BIN: FAKE_CX, CODEX_BIN: `node "${FAKE_CX}"`, ...env } },
-  (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) })));
+let lineInput = '';
+const runNode = (args, cwd, env = {}) => new Promise(ok => {
+  const child = execFile(process.execPath, args, { cwd, timeout: 180_000, env: { ...process.env, AIGILE_BASE: '', AIGILE_TOKEN: '', CLAUDECODE: '', AIGILE_AGENT: '', AIGILE_CLAUDE_BIN: FAKE_CL, AIGILE_CODEX_BIN: FAKE_CX, CODEX_BIN: `node "${FAKE_CX}"`, ...env, ...(args[0] === '-e' ? { AIGILE_SETUP_URL: lineInput } : {}) } },
+    (e, out, err) => ok({ code: e ? (e.code ?? 1) : 0, out: String(out) + String(err) }));
+  if (args[0] === '-e') child.stdin.end();
+});
 
 try {
   const boss = (await api(null, '/api/join', 'POST', { name: '王大明', role: 'PO' })).body;
@@ -76,7 +81,8 @@ try {
   // 1～2. 網頁給的 Codex 一行啟動
   const link = (await api(boss.token, `/api/my-ais/${ai.participantId}/onboarding-link`, 'POST', { tool: 'codex', autoStandby: true, start: true })).body;
   assert.ok(link.startLine, 'Codex 也有一行啟動');
-  const code = link.startLine.slice('node -e "'.length, -1);
+  const { code, input } = parseStartLine(link.startLine);
+  lineInput = input;
   assert.match(code, /'--tool','codex'/);
   const wd = fs.mkdtempSync(path.join(dataDir, 'w-'));
   const D = path.join(wd, '.aigile', AG);

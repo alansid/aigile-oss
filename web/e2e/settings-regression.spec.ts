@@ -250,7 +250,6 @@ test('project-settings-ui: 專案設定分頁、未儲存確認、流程套用�
     roles: '[data-role-list]',
     knowledge: '.kb-ai-list',
     models: '#mc-proj',
-    review: '.rv-set',
     templates: '#ctpl-mgr',
   })) {
     await page.locator(`[data-settings-section="${section}"]`).click();

@@ -22,7 +22,11 @@ function autoScroll(e: DragEvent<HTMLElement>) {
 const columnKey = (target: EventTarget) =>
   (target as Element).closest?.<HTMLElement>('.bcol')?.dataset.boardColumn;
 
-export function useBoardDrag(columns: BoardColumn[], openCard: (cardId: string) => void) {
+export function useBoardDrag(
+  columns: BoardColumn[],
+  openCard: (cardId: string) => void,
+  openFlow: (cardId: string, close: boolean) => void,
+) {
   const { cache, readOnly } = useWork();
   const writes = useBoardWrites();
   const dragging = useRef('');
@@ -56,7 +60,10 @@ export function useBoardDrag(columns: BoardColumn[], openCard: (cardId: string) 
       e.preventDefault();
       setOver('');
       const card = cache.byId[e.dataTransfer.getData('text/plain')];
-      if (card && !readOnly) void writes.drop(card, column, openCard);
+      if (card && !readOnly) {
+        if (card.flow) openFlow(card.cardId, column.category === '已完成');
+        else void writes.drop(card, column, openCard);
+      }
     },
   };
   return { over, handlers };

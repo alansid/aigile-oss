@@ -2,3 +2,447 @@
 #root {
   display: contents;
 }
+
+/* 檔案拖曳上傳視覺提示（舊版 .drop-target） */
+.drop-target {
+  position: relative;
+}
+.drop-target.drop-over {
+  outline: 2px dashed var(--primary);
+  outline-offset: -2px;
+}
+.drop-target.drop-over::after {
+  content: '⬆  ' attr(data-drop-hint);
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.93);
+  backdrop-filter: blur(2px);
+  border: 2px dashed var(--primary);
+  color: var(--primary);
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: inherit;
+  pointer-events: none;
+  padding: 16px;
+  text-align: center;
+  box-sizing: border-box;
+}
+:root[data-theme='dark'] .drop-target.drop-over::after {
+  background: rgba(15, 23, 42, 0.93);
+}
+
+/* 技能頁頂部搜尋＋新增列、緊湊「更多」膠囊與折疊多專案警告 */
+.sk-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.sk-bar-top {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.sk-bar-top.with-head {
+  justify-content: space-between;
+}
+.sk-head-inline {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sk-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.sk-bar-top .sk-q {
+  width: 240px;
+  max-width: 100%;
+}
+.sk-bar-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.sk-bar .ui-sel.sk-more {
+  display: inline-flex;
+  width: auto;
+  flex: 0 0 auto;
+  padding: 0;
+}
+.sk-bar .ui-sel.sk-more > .ui-sel-btn {
+  min-height: 36px;
+  height: 36px;
+  width: auto;
+  min-width: 0;
+  padding: 0 14px;
+  border-radius: 999px;
+}
+.sk-multi-summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sk-multi-summary::-webkit-details-marker {
+  display: none;
+}
+.sk-multi-list {
+  margin: 6px 0 0 18px;
+  padding: 0;
+}
+:root[data-theme='dark'] .sk-multi-summary,
+:root[data-theme='dark'] .sk-multi-list .warn-text {
+  color: #fbbf24;
+}
+
+/* 專案設定左側選單、窄螢幕收合 */
+.settings-nav-toggle {
+  display: none;
+}
+@media (min-width: 900px) {
+  .project-settings .settings-nav {
+    width: 224px;
+    position: sticky;
+    top: 0;
+    align-self: stretch;
+  }
+  .project-settings .settings-nav section + section {
+    margin-top: 12px;
+  }
+  .project-settings .settings-nav h3 {
+    border-bottom: 0;
+    padding-bottom: 2px;
+  }
+  .project-settings .settings-nav a {
+    border-left: 3px solid transparent;
+    border-radius: 0 8px 8px 0;
+  }
+  .project-settings .settings-nav a:hover {
+    background: color-mix(in srgb, var(--primary) 6%, transparent);
+  }
+  .project-settings .settings-nav a[aria-current='page'] {
+    background: var(--surface);
+    border-left-color: var(--primary);
+    font-weight: 600;
+    color: var(--text);
+  }
+  .project-settings .settings-nav [data-settings-count] {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 12px;
+  }
+}
+@media (max-width: 899px) {
+  .project-settings.has-section .settings-nav-toggle {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    margin-bottom: 10px;
+  }
+  .project-settings.has-section .settings-nav:not(.open) {
+    display: none;
+  }
+  .project-settings.has-section .settings-nav.open {
+    display: block;
+  }
+}
+
+/* PLAT-751：② 程式庫與分支雙行卡片＋底部儲存列 */
+.repo-row.repo-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.repo-r1 {
+  display: grid;
+  grid-template-columns: 28px 80px minmax(0, 1fr) 76px auto;
+  align-items: start;
+  gap: 8px;
+}
+.repo-r2 {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding-left: 40px;
+}
+.repo-r1 .repo-grip {
+  margin-top: 22px;
+}
+.repo-row.repo-card .field {
+  min-width: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+}
+.repo-row.repo-card .field > span {
+  position: static;
+  clip-path: none;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  font-size: 12px;
+  color: var(--muted);
+}
+.repo-url-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
+  line-height: 1.4;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  field-sizing: content;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  box-sizing: border-box;
+}
+aside,
+.rail,
+.sidebar {
+  overflow-x: hidden;
+}
+.repo-r1 .repo-primary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-top: 20px;
+  white-space: nowrap;
+}
+.repo-r2 .repo-key {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.repo-r2 .repo-keyclear-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  white-space: nowrap;
+  flex: none;
+}
+.repo-r2 .repo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  min-height: 36px;
+}
+.repo-add-row .repo-add {
+  width: auto;
+  flex: none;
+}
+.repo-add-row > span {
+  white-space: nowrap;
+}
+@media (max-width: 720px) {
+  .repo-r1 {
+    grid-template-columns: 1fr;
+  }
+  .repo-r2 {
+    flex-wrap: wrap;
+    padding-left: 0;
+  }
+}
+.repo-card .repo-test-result {
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.repo-card .repo-test-result.connected {
+  background: #f0fdf4;
+  color: #166534;
+}
+.repo-card .repo-test-result.error {
+  background: #fef2f2;
+  color: var(--danger);
+}
+.repo-add-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.repo-save-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  z-index: 2;
+}
+@media (max-width: 640px) {
+  .repo-r2 {
+    padding-left: 0;
+  }
+}
+
+/* PLAT-751：③ 流程頁步驟表、單一編號、審查共用設定預留區 */
+.wf-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.wf-summary-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.wf-flow-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wf-flow-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wf-flow-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.wf-flow-chain {
+  padding-left: 18px;
+}
+.wf-step-head,
+.wf-step-grid {
+  display: grid;
+  grid-template-columns: minmax(160px, 2fr) minmax(110px, 1.2fr) minmax(120px, 1.3fr) minmax(110px, 1.2fr);
+  gap: 8px 12px;
+  align-items: center;
+}
+.wf-step-head {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+.wf-steps-list {
+  list-style: none !important;
+  margin: 0;
+  padding: 0;
+}
+.wf-step-row {
+  padding: 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.wf-step-row:last-child {
+  border-bottom: 0;
+}
+.wf-col-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.wf-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 600;
+  flex: none;
+}
+.wf-step-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.wf-col-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.wf-tag.ai {
+  background: #fef9c3;
+  color: #854d0e;
+}
+.wf-tag.decision {
+  background: #e0f2fe;
+  color: #075985;
+}
+.wf-review-placeholder {
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--surface);
+}
+.wf-review-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  cursor: pointer;
+  list-style: none;
+}
+.wf-review-summary::-webkit-details-marker {
+  display: none;
+}
+@media (max-width: 720px) {
+  .wf-step-head {
+    display: none;
+  }
+  .wf-step-grid {
+    grid-template-columns: 1fr;
+  }
+}

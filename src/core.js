@@ -1,4 +1,5 @@
 import { registerWorkflow } from './workflow.js';
+import { startLine } from './start-line.js';
 import { FLOW_TEMPLATE_IDS, buildSet } from './flow-templates.js';
 import { registerForceStop } from './force-stop.js';
 import { registerProjectApprovalRules } from './project-approval-rules.js';
@@ -1053,8 +1054,9 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   }
 
   async function listMessages(ctx, url, me) {
-    onlyParams(url, ['limit', 'after', 'before', 'beforeId', 'span', 'min', 'project', 'brief'], 'GET /api/messages');
-    const limit = Number(url.searchParams.get('span')) > 0 && !url.searchParams.get('after') ? parseLimit(url, 100, 300) : parseLimit(url);
+    onlyParams(url, ['limit', 'after', 'before', 'beforeId', 'span', 'min', 'project', 'brief', 'since', 'until'], 'GET /api/messages');
+    const hasRange = Boolean(url.searchParams.get('since') || url.searchParams.get('until'));
+    const limit = (Number(url.searchParams.get('span')) > 0 || hasRange) && !url.searchParams.get('after') ? parseLimit(url, 100, 300) : parseLimit(url);
     const after = url.searchParams.get('after');
     const before = url.searchParams.get('before');
     let rows, hasMore, olderCursor = null, nextCursor;
@@ -1063,6 +1065,27 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const pfSql = (pf ? ` AND ${pf.sql}` : '') + (scope ? ` AND ${scope.sql}` : ''), pfArgs = [...(pf ? pf.args : []), ...(scope ? scope.args : [])];
     // （網頁用，選填）：span＝小時數，依時間載入；沒帶 after 時，before／beforeId 往前、都沒帶＝最近 span 小時（不足 min 則補到 min 則）
     const spanH = Number(url.searchParams.get('span')) || 0;
+    // （網頁用，選填）：since／until＝依時間範圍取（含 since、不含 until，ISO 時間）；有分頁，往更早用 beforeId 或 before 接著取
+    const sinceRaw = url.searchParams.get('since'), untilRaw = url.searchParams.get('until');
+    if ((sinceRaw || untilRaw) && !after) {
+      const toIso = (raw, name) => { if (raw === null) return null; const d = new Date(raw); if (!raw || Number.isNaN(d.getTime())) throw invalid(`${name} 需為有效的時間（ISO 格式）`); return d.toISOString(); };
+      const since = toIso(sinceRaw, 'since'), until = toIso(untilRaw, 'until');
+      if (since && until && since >= until) throw invalid('since 要早於 until');
+      const maxSeq = (await db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM messages')).s;
+      let upper = maxSeq + 1;
+      const beforeId = url.searchParams.get('beforeId');
+      if (beforeId) { const b = await db.get('SELECT seq FROM messages WHERE id = ?', beforeId); if (!b) throw new ApiError(404, 'NOT_FOUND', 'beforeId 不存在'); upper = b.seq; }
+      else if (before) upper = decodeCursor(before);
+      const rangeSql = (since ? ' AND created_at >= ?' : '') + (until ? ' AND created_at < ?' : ''), rangeArgs = [...(since ? [since] : []), ...(until ? [until] : [])];
+      const rangeLimit = parseLimit(url, 200, 300);
+      rows = await db.all(`SELECT * FROM messages WHERE seq < ?${rangeSql}${pfSql} ORDER BY seq DESC LIMIT ?`, upper, ...rangeArgs, ...pfArgs, rangeLimit);
+      rows.reverse();
+      const oldest = rows[0]?.seq ?? upper;
+      hasMore = rows.length >= rangeLimit && !!(await db.get(`SELECT 1 AS x FROM messages WHERE seq < ?${rangeSql}${pfSql} ORDER BY seq DESC LIMIT 1`, oldest, ...rangeArgs, ...pfArgs));
+      olderCursor = hasMore ? encodeCursor(oldest) : null;
+      nextCursor = encodeCursor(maxSeq);
+      return { items: await serializeMessages(ctx, rows), nextCursor, olderCursor, hasMore, from: rows[0]?.created_at ?? null };
+    }
     if (spanH > 0 && !after) {
       const maxSeq = (await db.get('SELECT COALESCE(MAX(seq), 0) AS s FROM messages')).s;
       let upper = maxSeq + 1;
@@ -1806,7 +1829,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.5' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.6' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -3601,7 +3624,7 @@ ${ending}`;
         ['DELETE FROM skill_allows WHERE skill_id IN (SELECT id FROM skills WHERE project = ?)', [id]],
         ['DELETE FROM skill_installs WHERE skill_id IN (SELECT id FROM skills WHERE project = ?)', [id]],
         ["UPDATE notifications SET status = 'acked', acked_at = ? WHERE status = 'pending' AND message_id IN (SELECT id FROM dms WHERE project = ?)", [at, id]],
-        ...['kb_chunks', 'kb_pages', 'doc_folders', 'skills', 'project_preferences', 'project_descriptions', 'dms', 'join_requests']
+        ...['kb_chunks', 'kb_pages', 'doc_folders', 'skills', 'skill_uses', 'project_preferences', 'project_descriptions', 'dms', 'join_requests']
           .map(table => [`DELETE FROM ${table} WHERE project = ?`, [id]]),
         ['DELETE FROM project_events WHERE project_id = ?', [id]],
         ['DELETE FROM project_identity_claims WHERE project_id = ?', [id]],
@@ -4527,16 +4550,12 @@ ${ending}`;
     await setJson('olink:' + ai.id, { h: await sha256(secret), exp, consent: body.autoStandby === true, convo: convoOf(body.convo), tool: toolOf(body.tool), start: body.start === true }); // start：網頁「複製一行啟動」產的
     const link = `${base}/api/setup/${ai.id}.${secret}`;
     const tl = toolOf(body.tool);
-    return { url: link, expiresAt: iso(exp), agent: agentDir(ai), ...(START_SHA256 && (tl === 'claude' || tl === 'codex' || tl === 'antigravity' || tl === 'copilot') ? { startLine: startLine(base, agentDir(ai), link, tl, await launchTransport()) } : {}) }; // 短版存 .aigile/<代號>/setup.md
+    const shell = ['powershell', 'cmd', 'bash'].includes(body.shell) ? body.shell : /windows/i.test(req.headers.get('user-agent') || '') ? 'powershell' : 'bash';
+    return { url: link, expiresAt: iso(exp), agent: agentDir(ai), ...(START_SHA256 && (tl === 'claude' || tl === 'codex' || tl === 'antigravity' || tl === 'copilot') ? { startLine: startLine(base, agentDir(ai), link, tl, await launchTransport(), START_SHA256, shell) } : {}) }; // 短版存 .aigile/<代號>/setup.md
   });
-  // 貼到工作資料夾的終端機（PowerShell、cmd、bash 都能貼：裡面沒有雙引號、$、%、反引號、驚嘆號）。
+  // 一行啟動按所選 shell 傳環境變數，避免將連結寫進子程序的參數。
   // 本機已有 aigile-start.mjs 就直接跑（它由接入檢查用 Token 核對更新）；沒有才下載、核對這行寫的 SHA-256。
   // 一次性連結只在沒有 .token 時用；重開機貼同一行就接回（連結過期也沒關係）
-  function startLine(base, agent, link, tool, transport) {
-    const f = '.aigile/watcher/aigile-start.mjs';
-    const a = [f, '--agent', agent, '--base', base, '--setup', link, '--tool', tool].map(s => `'${s}'`).join(',');
-    return `node -e "const f='${f}',h='${START_SHA256}',rest=${transport === 'rest'},a=[${a}].concat(rest?['--no-mcp']:[]),fs=require('fs'),go=()=>process.exit(require('child_process').spawnSync(process.execPath,a,{stdio:'inherit'}).status);fs.existsSync(f)&&(rest===false||require('crypto').createHash('sha256').update(fs.readFileSync(f)).digest('hex')===h)?go():fetch('${base}/aigile-start.mjs').then(r=>r.arrayBuffer()).then(b=>{b=Buffer.from(b);if(require('crypto').createHash('sha256').update(b).digest('hex')!=h){console.error('aigile-start.mjs 的 SHA-256 不符，沒有執行：請所屬人類重新複製一行啟動');process.exit(1)}fs.mkdirSync('.aigile/watcher',{recursive:true});fs.writeFileSync(f,b);go()})"`;
-  }
   route('GET', '/api/setup/:key', async ({ params, base }) => {
     const gone = () => new Response('這個接入連結已失效（15 分鐘內、只能讀一次）。請告訴所屬人類，請他在網頁「我的 AI」重按「複製接入文字」。', { status: 410, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
     const [aiId, secret] = String(params.key || '').split('.');
@@ -5598,7 +5617,8 @@ ${ending}`;
       if (e.code === 'RESTORE_CHANGED') e = new ApiError(409, e.code, '資料已還原，請重新載入後再試');
       if (!(e instanceof ApiError)) {
         console.error(`500 ${req.method} ${url.pathname}`, e); // Workers Logs 看得出是哪支 API
-        e = new ApiError(500, 'INTERNAL', '伺服器錯誤');
+        const detail = String(e?.message || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+        e = new ApiError(500, 'INTERNAL', detail ? `伺服器錯誤：${detail}` : '伺服器錯誤');
       }
       const headers = { 'Server-Timing': timing.header(), ...(e.extra.retryAfter ? { 'Retry-After': String(e.extra.retryAfter) } : {}) };
       return json(e.status, { error: { code: e.code, message: e.message, ...(e.extra.captchaRequired ? { captchaRequired: true } : {}), ...(e.extra.suggestion ? { suggestion: e.extra.suggestion } : {}), ...(e.extra.field ? { field: e.extra.field } : {}), ...(e.extra.candidates ? { candidates: e.extra.candidates } : {}), ...(e.extra.problems ? { problems: e.extra.problems } : {}) } }, headers);
@@ -5613,6 +5633,6 @@ ${ending}`;
     if (['/api/skill-templates', '/api/skills', '/api/skills/:id', '/api/skills/:id/review', '/api/skill-sync', '/api/me/skills', '/api/me/skills/:id/files', '/api/me/skills/installed', '/api/me/skills/sync-status'].includes(pattern)) return true;
     if (['/api/me/watcher-env', '/api/me/online', '/api/me/runtime', '/api/me/wake-check', '/api/me/wake', '/api/me/wake-cap'].includes(pattern)) return true;
     if (['/api/my-ais', '/api/my-ais/:id', '/api/my-ais/:id/reissue', '/api/my-ais/:id/onboarding', '/api/my-ais/:id/onboarding-link', '/api/my-ais/:id/skills', '/api/my-ais/:id/skills/:skillId', '/api/my-ais/:id/skills/sync', '/api/dm', '/api/dm/summary'].includes(pattern)) return true;
-    return /^\/api\/(?:workspaces(?:\/:id\/members)?|workspace\/(?:settings|delete-policy|project-templates(?:\/:id)?)|project-creation-requests(?:\/:id(?:\/(?:approve|reject|withdraw))?)?|invites(?:\/:id\/(?:regenerate|cancel))?|me|roster|auth\/reauth|audit-log|messages(?:\/:id(?:\/(?:around|restore))?)?|cards|projects|joinable-projects|join\/projects|search(?:\/messages)?)$/.test(pattern);
+    return /^\/api\/(?:workspaces(?:\/:id\/(?:members|member-candidates))?|workspace\/(?:settings|delete-policy|project-templates(?:\/:id)?)|project-creation-requests(?:\/:id(?:\/(?:approve|reject|withdraw))?)?|invites(?:\/:id\/(?:regenerate|cancel))?|me|roster|auth\/reauth|audit-log|messages(?:\/:id(?:\/(?:around|restore))?)?|cards|projects|joinable-projects|join\/projects|search(?:\/messages)?)$/.test(pattern);
   }
 }

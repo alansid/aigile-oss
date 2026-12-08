@@ -11,9 +11,10 @@ import type { Me } from '../../shared/api/types';
 import { L, t } from '../../shared/i18n';
 import type { MessagesCacheState } from '../../shared/live/types';
 import { toast } from '../../shared/ui/toast';
+import { addFiles as addAttachmentFiles, useFileDrop } from '../../shared/attachments';
 import { NewCardModal } from '../card';
 import { AiNowStrip } from './components/ai-now-strip';
-import { MsgComposer } from './components/msg-composer';
+import { COMPOSER_ATT, MsgComposer } from './components/msg-composer';
 import { MsgFilterButton, MsgFilterDrawer, type MsgTimeRange } from './components/msg-filter-bar';
 import './messages.css';
 import { useCardsCache } from '../../shared/cards';
@@ -21,6 +22,7 @@ import { cardRefsIn, decidingMe } from '../../shared/todo';
 import { FlowLineRow, MsgItemRow, SlimMsgRow, ThinMsgRow } from './components/msg-item';
 import { useTeamStatus } from '../../shared/todo/queries';
 import { filterMessages } from './logic';
+import { useMessageRange } from './use-message-range';
 import {
   buildMessageBlocks,
   displayMessageTag,
@@ -96,6 +98,7 @@ export function MessagesPage({
   const [expandedMsgs, setExpandedMsgs] = useState<Set<string>>(() => new Set());
   const [seenSeq] = useState<number>(() => Number(localStorage.getItem(seenStorageKey(view))) || 0);
   const listRef = useRef<HTMLDivElement>(null);
+  const listDrop = useFileDrop(files => addAttachmentFiles(COMPOSER_ATT, files));
   // 原本就在底部才跟著新訊息捲
   const stick = useRef(true);
   const [showJumpLatest, setShowJumpLatest] = useState(false);
@@ -208,7 +211,28 @@ export function MessagesPage({
   }
   const [aiVisible, setAiVisible] = useState(() => localStorage.getItem('aigile-ai-now') !== '0');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => {
+    if (!filtersOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (document.querySelector('.ui-sel-menu, [role="dialog"]')) return;
+      e.preventDefault();
+      setFiltersOpen(false);
+      requestAnimationFrame(() => {
+        const btn = [...document.querySelectorAll<HTMLButtonElement>('.tb-filter-btn')].find(
+          b => b.getClientRects().length > 0,
+        );
+        btn?.focus();
+      });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filtersOpen]);
   const [range, setRange] = useState<MsgTimeRange>({ time: '', dateFrom: '', dateTo: '' });
+  const { bounds, poolMsgs, rangeLoading, rangeError, rangeMore, retryRange } = useMessageRange(
+    allMsgs,
+    range,
+  );
   const hasTimeFilter = !!(range.time && (range.time !== 'custom' || range.dateFrom || range.dateTo));
   const activeFilterCount = (member ? 1 : 0) + (tag ? 1 : 0) + (hasTimeFilter ? 1 : 0);
   const clearFilters = () => {
@@ -222,12 +246,12 @@ export function MessagesPage({
       .filter(p => p.memberType === 'ai' && p.ownerParticipantId === me.participantId)
       .map(p => p.participantId);
     return filterMessages(
-      allMsgs,
+      poolMsgs,
       { scope, tag, q: qText, ...range, myAiIds },
       view,
       me.participantId,
     ).filter(message => !member || message.author?.participantId === member);
-  }, [context, allMsgs, scope, tag, member, qText, range, view, me.participantId, partQ.data]);
+  }, [context, poolMsgs, scope, tag, member, qText, range, view, me.participantId, partQ.data]);
   const markLatestSeen = useCallback(() => {
     const maxSeq = visibleMsgs.reduce((max, m) => Math.max(max, m.sequence ?? 0), 0);
     if (!maxSeq) return;
@@ -550,13 +574,32 @@ export function MessagesPage({
             </button>
           </div>
         )}
+        {bounds && (rangeLoading || rangeError || rangeMore) && (
+          <div className="msg-q-res row wrap" role="status">
+            {rangeLoading && <span>{L('載入這段時間的訊息中…', 'Loading messages in range…')}</span>}
+            {rangeError && (
+              <>
+                <span className="error small">{rangeError.message}</span>
+                <button type="button" className="btn small" onClick={retryRange}>
+                  {L('重試', 'Retry')}
+                </button>
+              </>
+            )}
+            {!rangeLoading && !rangeError && rangeMore && (
+              <span>
+                {L('這段時間訊息太多，請縮小日期範圍', 'Too many messages in range; narrow the dates')}
+              </span>
+            )}
+          </div>
+        )}
         <div
           ref={listRef}
           id="messages"
-          className={slim ? 'messages messages-list stack slim-view' : 'messages messages-list stack'}
+          className={`${slim ? 'messages messages-list stack slim-view' : 'messages messages-list stack'} ${listDrop.dropClass}`}
           style={{ minWidth: 0, maxWidth: '100%' }}
           onScroll={handleListScroll}
           aria-busy={msgsQ.isLoading || undefined}
+          {...listDrop.dropProps}
         >
           {context && (
             <div className="ctx-bar" role="status">
@@ -593,10 +636,10 @@ export function MessagesPage({
               </button>
             </div>
           )}
-          {!context && allMsgs.length > 0 && reachedStart && (
+          {!context && !bounds && allMsgs.length > 0 && reachedStart && (
             <div className="msg-start muted small">{L('這是最早的訊息', 'This is the first message')}</div>
           )}
-          {!context && allMsgs.length > 0 && !reachedStart && (
+          {!context && !bounds && allMsgs.length > 0 && !reachedStart && (
             <div>
               <button
                 type="button"

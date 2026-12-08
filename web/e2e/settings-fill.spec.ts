@@ -9,7 +9,6 @@ const SECTIONS = [
   'membership',
   'roles',
   'workflow',
-  'review',
   'templates',
   'models',
   'knowledge',
@@ -107,7 +106,7 @@ test('專案設定頁撐滿主畫面：三種寬度、管理員與成員、儲�
   // 儲存列
   await page.goto(`${root}/settings/basics`);
   await page.locator('.settings-panel textarea').first().fill('說明');
-  const bar = page.locator('#project-settings-save');
+  const bar = page.locator('#project-settings-save, [data-settings-save-row]').first();
   await expect(bar).toBeVisible();
   const barBox = (await bar.boundingBox())!;
   const navBox = (await page.locator('.settings-nav').boundingBox())!;

@@ -15,7 +15,6 @@ import { MemberRolesPanel } from './components/member-roles-panel';
 import { SettingsMembershipSection } from './components/membership-section';
 import { SettingsModelsSection } from './components/models-section';
 import { SettingsRepositoriesSection, type ProjectRepoInfo } from './components/repositories-section';
-import { SettingsReviewSection } from './components/review-section';
 import { useNavSummaries } from './use-nav-summaries';
 
 type ProjectItem = ProjectBasicsInfo & ProjectRepoInfo;
@@ -43,7 +42,6 @@ const GROUPS: [string, string, [string, string, string][]][] = [
     [
       ['workflow', '流程', 'Workflow'],
       ['approval-rules', '核准規則', 'Approval rules'],
-      ['review', '審查', 'Review'],
       ['automation', '連線與腳本', 'Connections & scripts'],
       ['templates', '卡片範本', 'Card templates'],
       ['card-timing', '時間統計', 'Timing statistics'],
@@ -59,7 +57,7 @@ const GROUPS: [string, string, [string, string, string][]][] = [
   ],
 ];
 
-const ALL_SECTIONS = GROUPS.flatMap(g => g[2]);
+const ALL_SECTIONS: [string, string, string][] = [...GROUPS.flatMap(g => g[2]), ['review', '審查', 'Review']];
 
 export function ProjectSettingsShell({
   projectId,
@@ -80,6 +78,7 @@ export function ProjectSettingsShell({
 }) {
   const projQ = useProjects();
   const [dirty, setDirty] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
   const navigate = useNavigate();
   const projData = projQ.data;
   const project = (projData?.items ?? []).find(p => p.id === projectId) as ProjectItem | undefined;
@@ -138,15 +137,6 @@ export function ProjectSettingsShell({
     if (activeId === 'approval-rules') {
       return (
         <SettingsApprovalRulesSection projectId={projectId} projectName={displayName} editable={editable} />
-      );
-    }
-    if (activeId === 'review') {
-      return (
-        <SettingsReviewSection
-          projectId={projectId}
-          editable={editable}
-          onOpenWorkflow={() => onSelectSection('workflow')}
-        />
       );
     }
     if (activeId === 'automation') {
@@ -228,7 +218,19 @@ export function ProjectSettingsShell({
         <span>{displayName}</span>
         <small>{note}</small>
       </header>
-      <nav className="settings-nav" aria-label={header}>
+      {hasSection && (
+        <button
+          type="button"
+          className="settings-nav-toggle"
+          aria-expanded={navOpen}
+          data-settings-nav-toggle=""
+          onClick={() => setNavOpen(o => !o)}
+        >
+          <span>{L(activeMeta[1], activeMeta[2])}</span>
+          <span aria-hidden="true">{navOpen ? '▴' : '▾'}</span>
+        </button>
+      )}
+      <nav className={`settings-nav${navOpen ? ' open' : ''}`} aria-label={header}>
         {GROUPS.map(([zh, en, items]) => (
           <section key={zh}>
             <h3>{L(zh, en)}</h3>
@@ -242,6 +244,7 @@ export function ProjectSettingsShell({
                     data-settings-section={id}
                     aria-current={hasSection && id === activeId ? 'page' : undefined}
                     onClick={e => {
+                      setNavOpen(false);
                       if (hasSection && id === activeId) {
                         e.preventDefault();
                         return;
@@ -250,15 +253,7 @@ export function ProjectSettingsShell({
                     }}
                   >
                     <span>{L(sZh, sEn)}</span>
-                    <small data-settings-count={id}>{summaries[id]}</small>
-                    {!editable && (
-                      <span aria-hidden="true">
-                        <LockIcon />
-                      </span>
-                    )}
-                    <span className="settings-chevron" aria-hidden="true">
-                      ›
-                    </span>
+                    {summaries[id] && <small data-settings-count={id}>{summaries[id]}</small>}
                   </a>
                 ))}
             </div>

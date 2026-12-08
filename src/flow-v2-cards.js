@@ -243,7 +243,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const w = await approvals.cardWorkflow(c, ctx, loaded, me, options);
     ctx?.mark?.('flow-refresh');
     const advanced = loaded.v2 && await gates(c, loaded, w.steps, me, ctx, options);
-    await clearAsks(c, w.steps, me);
+    await clearAsks(c, w.steps);
     ctx?.mark?.('flow-notices');
     return advanced || w;
   }
@@ -278,12 +278,14 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const pendingOther = new Set((cond.delegates || []).filter(x => x.ownerId !== principal).map(x => x.actorId));
     await clearApprovalAsks(c, step.id, cond.id, [...actors].filter(id => !pendingOther.has(id)));
   }
-  async function clearAsks(c, steps, me) {
-    const over = (steps || []).filter(s => ['done', 'skipped', 'notRun'].includes(s.status)).map(s => s.stepId);
-    if (!me?.id || !over.length) return;
+  // 步驟已經過了（完成、跳過、不走）或卡片結案，平台發給任何人的「輪到你做／請你判／請你點頭」都不用再回；不分是誰動手的
+  async function clearAsks(c, steps) {
+    const closed = ['已完成', '已取消', '已封存'].includes(c.status);
+    const over = (steps || []).filter(s => closed || ['done', 'skipped', 'notRun'].includes(s.status)).map(s => s.stepId);
+    if (!over.length) return;
     const pats = over.flatMap(id => [`flowdoer!_${c.seq}!_${likeEsc(id)}!_%`, `flowv2!_%!_${c.seq}!_${likeEsc(id)}!_%`]);
     await db.run(`UPDATE notifications SET status = 'acked', acked_at = ? WHERE id IN (SELECT n.id FROM notifications n JOIN messages m ON m.id = n.message_id
-      WHERE n.recipient_id = ? AND n.status = 'pending' AND m.request_id LIKE 'flow%' AND EXISTS (SELECT 1 FROM ${listValues('p')} WHERE m.request_id LIKE p.value ESCAPE '!'))`, new Date().toISOString(), me.id, JSON.stringify(pats)).catch(e => console.error('clear flow asks failed:', e.message));
+      WHERE n.status = 'pending' AND m.request_id LIKE 'flow%' AND EXISTS (SELECT 1 FROM ${listValues('p')} WHERE m.request_id LIKE p.value ESCAPE '!'))`, new Date().toISOString(), JSON.stringify(pats)).catch(e => console.error('clear flow asks failed:', e.message));
   }
 
   approvals.setV2Hooks({
@@ -915,7 +917,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     const version = [c.seq, c.version];
     const ev = (stepId, cond, kind, value, why) => stmts.push(['INSERT INTO card_step_events (card_seq, step_id, condition_id, ev, round, value, reason, by_id, at) SELECT ?,?,?,?,?,?,?,?,?' + guard, [c.seq, stepId, cond, kind, null, value, why, me.id, at, ...version]]);
     if ((loaded.v2.events || []).filter(e => e.ev === 'pause' || e.ev === 'resume').at(-1)?.ev === 'pause') ev('__flow__', '__pause__', 'resume', null, null);
-    for (const s of loaded.flow.steps) {
+    for (const s of loaded.flow?.steps || []) {
       if (['done', 'skipped', 'notRun'].includes(stMap.get(s.id)?.status)) continue;
       if (isDecision(s)) {
         const opt = s.decision?.options?.[0];
@@ -923,7 +925,7 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
         continue;
       }
       stmts.push(['INSERT INTO card_steps (card_seq, flow_id, step_id, name, status, revision, reason, sha, by_id, at) SELECT ?,?,?,?,?,?,?,?,?,?' + guard + ' ON CONFLICT (card_seq, flow_id, step_id) DO UPDATE SET name = excluded.name, status = excluded.status, revision = excluded.revision, reason = excluded.reason, sha = excluded.sha, by_id = excluded.by_id, at = excluded.at',
-        [c.seq, loaded.flow.id, s.id, s.name, 'skipped', loaded.v2.lock.revision, `直接結案略過：${reason}`, null, me.id, at, ...version]]);
+        [c.seq, loaded.flow.id, s.id, s.name, 'skipped', loaded.v2.lock?.revision ?? loaded.definition?.revision ?? 1, `直接結案略過：${reason}`, null, me.id, at, ...version]]);
       skipped.push(s.name);
     }
     ev('__flow__', '__jump__', 'jump', JSON.stringify({ dir: 'close', skipped, result, ...(childSelection ? { childSelection } : {}) }), reason);
@@ -933,9 +935,11 @@ export function registerFlowV2Cards({ route, db, approvals, workflowRead, flowFo
     if (!changed) throw new ApiError(409, 'CONFLICT', '這張卡片剛被別人修改過，請重新讀取後再試。');
     c.version += 1;
     // 大家還掛著的「輪到你做／請你點頭」一起收掉，不要事後又把人或 AI 叫起來
-    const pats = loaded.flow.steps.flatMap(s => [`flowdoer!_${c.seq}!_${likeEsc(s.id)}!_%`, `flowv2!_%!_${c.seq}!_${likeEsc(s.id)}!_%`]);
-    await db.run(`UPDATE notifications SET status = 'acked', acked_at = ? WHERE id IN (SELECT n.id FROM notifications n JOIN messages m ON m.id = n.message_id
-      WHERE n.status = 'pending' AND m.request_id LIKE 'flow%' AND EXISTS (SELECT 1 FROM ${listValues('p')} WHERE m.request_id LIKE p.value ESCAPE '!'))`, at, JSON.stringify(pats));
+    const pats = (loaded.flow?.steps || []).flatMap(s => [`flowdoer!_${c.seq}!_${likeEsc(s.id)}!_%`, `flowv2!_%!_${c.seq}!_${likeEsc(s.id)}!_%`]);
+    if (pats.length) {
+      await db.run(`UPDATE notifications SET status = 'acked', acked_at = ? WHERE id IN (SELECT n.id FROM notifications n JOIN messages m ON m.id = n.message_id
+        WHERE n.status = 'pending' AND m.request_id LIKE 'flow%' AND EXISTS (SELECT 1 FROM ${listValues('p')} WHERE m.request_id LIKE p.value ESCAPE '!'))`, at, JSON.stringify(pats));
+    }
     const w = await after(c, ctx, me);
     // 只告訴負責的人（不要求回覆）；負責人是 AI 就不發，不叫醒任何 AI
     if (c.owner_id && c.owner_id !== me.id && (await peopleMap(ctx)).get(c.owner_id)?.kind === 'human') await notify(ctx, me, c, [c.owner_id], `[通知] ${key(c)} 已由專案負責人直接結案（原因：${reason}），不用再做。`, `flowv2_close_${c.seq}_${at}`, false);

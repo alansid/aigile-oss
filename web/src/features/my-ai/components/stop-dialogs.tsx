@@ -5,6 +5,7 @@ import { Sheet, SheetTitle } from '../../../shared/ui/sheet';
 import { toast } from '../../../shared/ui/toast';
 import { copyStartLine, hasStartLine } from '../start-line';
 import type { MyAiItem } from '../types';
+import { StartShellPicker } from './start-shell-picker';
 
 interface Base {
   ai: MyAiItem;
@@ -204,9 +205,12 @@ export function ResumeDialog({ ai, tool, canRun, onClose, onResume }: ResumeProp
             </span>
           </label>
           {hasStartLine(tool) && (
-            <button className="btn small" type="button" onClick={copy}>
-              {L('複製一行啟動', 'Copy the start line')}
-            </button>
+            <>
+              <StartShellPicker />
+              <button className="btn small" type="button" onClick={copy}>
+                {L('複製一行啟動', 'Copy the start line')}
+              </button>
+            </>
           )}
         </div>
         <footer>

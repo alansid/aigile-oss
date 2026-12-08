@@ -299,9 +299,18 @@ export interface CardWorkflow {
     paused?: { by?: ParticipantRef; at?: string; reason?: string } | null;
     closedByHand?: { result?: string; by?: ParticipantRef; at?: string; reason?: string } | null;
     size?: { size: 'major' | 'minor'; touchesDb?: boolean; set?: boolean };
-    jumpSteps?: Array<{ id: string; name: string; otherBranch?: boolean }>;
+    jumpSteps?: Array<{
+      id: string;
+      name: string;
+      otherBranch?: boolean;
+      action?: string;
+      kind?: string;
+      auto?: boolean;
+      decision?: unknown;
+    }>;
     state?: {
       kind?: string;
+      stepId?: string;
       owner?: ParticipantRef;
       waits?: ParticipantRef[];
       pickParent?: boolean;

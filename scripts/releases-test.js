@@ -29,7 +29,7 @@ try {
 
   // 沒有 git 也產生得出來：在沒有 .git 的暫存資料夾跑一次
   const bare = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-rel-bare-'));
-  for (const d of ['scripts', 'docs', 'public', 'src', 'migrations']) fs.cpSync(new URL(d + '/', root), path.join(bare, d), { recursive: true });
+  for (const d of ['scripts', 'docs', 'public', 'src', 'migrations', 'dist']) fs.cpSync(new URL(d + '/', root), path.join(bare, d), { recursive: true });
   fs.copyFileSync(new URL('package.json', root), path.join(bare, 'package.json'));
   fs.copyFileSync(new URL('server.js', root), path.join(bare, 'server.js'));
   const { startKit } = await import(pathToFileURL(path.join(bare, 'scripts/browser-kit.js')));

@@ -1,8 +1,8 @@
 // 原 scripts/project-access-ui-test.js 的專案存取、看板欄位順序、唯讀（英文）、復原期限與重新驗證、管理稽核、復原區
-// 沒搬（舊測試保留）：工作區名冊與公司身分綁定、看板同類別移欄、建專案帶範本、建案申請與切換工作區、公司登入
+// 舊測試保留供比對看板同類別移欄、建專案帶範本、建案申請與切換工作區
 // 新 API 的回應固定在頁面裡（跟舊腳本同一份），能單獨驗證前端送出的權限與欄位
 import { expect } from '@playwright/test';
-import { test } from './server';
+import { react, test } from './server';
 import { installFixture } from './project-access-fixture.js';
 import { ok, tokenLogin } from './settings-helpers';
 
@@ -110,4 +110,63 @@ test('專案存取與看板欄位、唯讀英文、復原期限重新驗證、�
   await expect(page.locator('[data-expired-list]')).toContainText(
     'No projects are past their recovery period',
   );
+});
+
+test('公司登入失敗後清除密碼', async ({ page, server }) => {
+  const person = await ok(server, null, '/api/join', 'POST', { name: '測試管理員', role: 'PO' });
+  await page.addInitScript(
+    `(${installFixture.toString()})(${JSON.stringify(person.participant.participantId)})`,
+  );
+  await page.goto(server.url);
+  const form = page.locator('#directory-form');
+  await page.locator('#directory-signin summary').click();
+  await form.locator('[name=username]').fill('fixture-user');
+  await form.locator('[name=password]').fill('fixture');
+  await form.locator('button[type=submit]').click();
+  await expect(form.locator('[role=alert]')).not.toBeEmpty();
+  await expect(form.locator('[name=password]')).toHaveValue('');
+  await expect
+    .poll(() =>
+      page.evaluate(() => (window as Window & { fixtureDirectoryAttempt?: string }).fixtureDirectoryAttempt),
+    )
+    .toBe('fixture-user');
+});
+
+test('名冊確認公司身分後綁定指定成員', async ({ page, server }) => {
+  const person = await ok(server, null, '/api/join', 'POST', { name: '測試管理員', role: 'PO' });
+  await page.addInitScript(
+    `(${installFixture.toString()})(${JSON.stringify(person.participant.participantId)})`,
+  );
+  await tokenLogin(page, server, person.token, '/p/main/settings/basics');
+  await page.locator('.av-btn').first().click();
+  await page.locator('[data-av=workspaces]').click();
+  if (react) {
+    await page.locator('[data-go-admin]').click();
+    await expect(page.getByTestId('admin-page')).toBeVisible();
+    await page.locator('[data-adm="members"]').click();
+    await page
+      .locator(`[data-ws-roster-person="${person.participant.participantId}"]`)
+      .getByRole('button', { name: /連結公司身分|Link company identity/ })
+      .click();
+  } else {
+    await page.getByRole('button', { name: /工作區名冊|Workspace roster/ }).click();
+    await page.getByRole('button', { name: /連結公司身分|Link company identity/ }).click();
+  }
+  const lookup = page.getByRole('dialog').last().locator('form');
+  await lookup.locator('input').fill('fixture-user');
+  await lookup.locator('button[type=submit]').click();
+  await expect(page.getByRole('dialog').last()).toContainText('fixture-user');
+  await page.getByRole('button', { name: /確認連結|Confirm link/ }).click();
+  const path = `/api/participants/${person.participant.participantId}/directory-identity`;
+  await expect
+    .poll(() =>
+      page.evaluate(
+        p =>
+          (window as unknown as FixtureWindow).fixtureCalls.findLast(c => c.path === p && c.method === 'PUT')
+            ?.body,
+        path,
+      ),
+    )
+    .toEqual({ directoryId: '12a34567-a1b2-4c3d-a321-ab1234567890' });
+  await expect(page.getByRole('button', { name: /連結公司身分|Link company identity/ })).toBeVisible();
 });
