@@ -2,8 +2,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Participant, Project } from '../../../shared/api/types';
+import { useProjects } from '../../../shared/api/queries';
 import { NOTE_TYPE, type Card, type Suggestion } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
+import { adminIdsOf, isReadOnly, memberIn } from '../../../shared/permissions/members';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
@@ -95,6 +97,23 @@ export function NewCardModal({
 
   const isNote = type === NOTE_TYPE;
   const isDecision = type === '決策';
+  const projData = useProjects().data;
+  const admins = adminIdsOf(projData);
+  const crossRoleIds = projData?.crossRoleIds ?? [];
+  const canOwnIn = (p: Participant, pj: string) =>
+    !!pj &&
+    p.status !== 'disabled' &&
+    p.status !== 'deleted' &&
+    p.memberType !== 'system' &&
+    (!isNote || p.memberType === 'human') &&
+    (crossRoleIds.includes(p.participantId) || memberIn(p, pj, admins)) &&
+    !isReadOnly(projData?.readOnly, p, pj);
+  const owners = useMemo(
+    () => (project ? participants.filter(p => canOwnIn(p, project)) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [participants, project, isNote, projData],
+  );
+  const effectiveOwnerId = owners.some(p => p.participantId === ownerId) ? ownerId : '';
   const people = participants.filter(p => !isNote || p.memberType === 'human');
   const humans = participants.filter(p => p.memberType === 'human');
 
@@ -130,7 +149,7 @@ export function NewCardModal({
       title,
       project,
       type,
-      ownerId,
+      ownerId: effectiveOwnerId,
       status,
       reason,
       next,
@@ -278,6 +297,12 @@ export function NewCardModal({
               onChange={v => {
                 setProject(v);
                 setSelectedTpl(null);
+                if (
+                  ownerId &&
+                  (!v || !participants.some(p => p.participantId === ownerId && canOwnIn(p, v)))
+                ) {
+                  setOwnerId('');
+                }
               }}
             />
           </label>
@@ -288,10 +313,11 @@ export function NewCardModal({
           <Select
             label={t('負責人')}
             member
-            value={ownerId}
+            disabled={!project}
+            value={effectiveOwnerId}
             options={[
               { value: '', label: '未指派' },
-              ...people.map(p => ({ value: p.participantId, label: p.name })),
+              ...owners.map(p => ({ value: p.participantId, label: p.name })),
             ]}
             onChange={setOwnerId}
           />

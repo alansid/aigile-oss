@@ -1,5 +1,6 @@
 // 等你驗收：看回報、驗收通過、退回、批次通過
 import { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { api } from '../../../../shared/api/api';
 import { upsertCardInCache, type Card } from '../../../../shared/cards';
 import { L, t } from '../../../../shared/i18n';
@@ -34,7 +35,8 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
     if (await writes.patchCard(card, { status: '已完成' })) {
       toast(t(`${card.cardId} 驗收通過`));
       if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        setAccepting({ card, index, fading: true });
+        // Commit the fading class before starting its removal timer.
+        flushSync(() => setAccepting({ card, index, fading: true }));
         await new Promise<void>(resolve => window.setTimeout(resolve, 250));
       }
     }

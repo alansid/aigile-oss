@@ -36,7 +36,7 @@ export const freePort = () => new Promise((ok, bad) => { const s = net.createSer
 export function spawnLogged(kids, cmd, args, env = {}) {
   const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   p.tail = '';
-  const keep = d => { p.tail = (p.tail + d).slice(-1500); };
+  const keep = d => { p.tail = (p.tail + d).slice(-6000); };
   p.stdout.on('data', keep); p.stderr.on('data', keep);
   trackChild(kids, p);
   return p;

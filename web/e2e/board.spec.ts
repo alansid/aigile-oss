@@ -90,7 +90,7 @@ test('五欄、每張卡落在哪一欄與「等誰」那一行；打開卡片�
   await showBoard(page, server);
   await expect(page.locator('.bcol')).toHaveCount(5);
   await expect(page.locator('.bcol-head b')).toHaveText(['待處理', '進行中', '卡住', '等確認', '已完成']);
-  await expect(page.locator('.bcol-head .wcount')).toHaveText(['2', '2', '1', '3', '1']);
+  await expect(page.locator('.bcol-head .wcount')).toHaveText(['3', '2', '1', '3', '1']);
   const { counts } = await call(server, s.token, '/api/cards?limit=1&counts=1');
   expect(counts.byColumn[PROJECT]).toMatchObject({
     待處理: 2,
@@ -101,10 +101,12 @@ test('五欄、每張卡落在哪一欄與「等誰」那一行；打開卡片�
   });
   expect(counts.byStatus[PROJECT]).toMatchObject({ 待整理: 1, 進行中: 3 });
   const want = (...titles: string[]) => titles.map(t => ids[t]).sort();
-  expect(await idsIn(page, '待處理')).toEqual(want('待整理的', '沒人接'));
+  expect(await idsIn(page, '待處理')).toEqual(want('待整理的', '沒人接', '會議紀錄'));
   expect(await idsIn(page, '待確認')).toEqual(want('退款流程', '先做哪種', '做完沒驗'));
   expect(await idsIn(page, '已完成')).toEqual(want('驗收過'));
-  await expect(page.locator(`.board [data-card="${ids['會議紀錄']}"]`)).toHaveCount(0);
+  const note = page.locator(`.board [data-card="${ids['會議紀錄']}"]`);
+  await expect(note.locator('.pill-tag.grey')).toHaveText('備忘');
+  await expect(note).toHaveAttribute('draggable', 'false');
 
   const tile = (title: string) => page.locator(`.ctile[data-card="${ids[title]}"]`);
   for (const [title, who] of [

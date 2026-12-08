@@ -53,7 +53,7 @@ test('三塊摘要、分類、清單、紀錄分頁', async ({ page, server }) =
     /^等確認0/,
     /^已完成（7 天）1/,
     /^已封存0/,
-    /^紀錄1/,
+    /^備忘1/,
   ]);
   await expect(chip(page, 'open')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('.crows [data-card]')).toHaveCount(3);

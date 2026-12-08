@@ -1,6 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import { react, test, type Server } from './server';
 
+test.use({ locale: 'zh-TW' });
+
 async function tokenLogin(page: Page, server: Server, token: string, path = '/') {
   await page.goto(`${server.url}/login`);
   await page.evaluate(t => localStorage.setItem('aigile-switch-token', t), token);
@@ -246,7 +248,7 @@ test('project-settings-ui: 專案設定分頁、未儲存確認、流程套用�
 
   for (const [section, target] of Object.entries({
     repositories: '#repo-form',
-    membership: '.settings-members',
+    membership: '.sm-wrap',
     roles: '[data-role-list]',
     knowledge: '.kb-ai-list',
     models: '#mc-proj',

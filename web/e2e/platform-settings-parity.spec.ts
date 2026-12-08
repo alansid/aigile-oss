@@ -73,9 +73,10 @@ for (const lang of ['zh', 'en'] as const) {
     const header = page.locator('.project-settings-header > span');
     await page.goto(server.url + settings + '/membership');
     await expect(header).toHaveText(label('預設專案', 'Default project'));
-    const add = page.locator('.settings-content .settings-member-add');
+    const add = page.locator('.settings-content [data-sm-add]');
     await expect(add).toContainText(label('加入成員', 'Add member'));
-    await expect(add).toContainText(label('選擇成員', 'Choose a member'));
+    await add.click();
+    await expect(page.locator('.sm-add-menu')).toBeVisible();
 
     await call(server, token, '/api/projects/' + encodeURIComponent('預設專案'), 'PATCH', {
       name: 'Custom project',

@@ -64,7 +64,9 @@ try {
       const rows = [...document.querySelectorAll('[data-ver-row]')], row = rows[4], next = rows[5];
       pw.scrollTop += row.getBoundingClientRect().top - 250;
       await new Promise(r => setTimeout(r, 200));
-      window.__seen = []; new MutationObserver(() => { if (document.querySelector('[data-ver-row].fading')) window.__seen.push('fading'); }).observe(pw, { subtree: true, attributes: true, attributeFilter: ['class'] });
+      window.__seen = [];
+      new MutationObserver(() => { if (row.classList.contains('fading')) window.__seen.push('fading'); })
+        .observe(row, { attributes: true, attributeFilter: ['class'] });
       window.__tops = []; pw.addEventListener('scroll', () => window.__tops.push(pw.scrollTop), { passive: true });
       return { id: row.dataset.verRow, nextId: next.dataset.verRow, asks: document.querySelectorAll('.ask-row-item').length, top: pw.scrollTop, title: document.title, rowY: Math.round(row.getBoundingClientRect().top) };
     })()`);
@@ -85,6 +87,7 @@ try {
     const num = t => Number((/^\((\d+)\)/.exec(t) || [])[1] || 0);
     check.equal(num(after.title), num(before.title) - 1, `分頁標題數字立刻少 1：${before.title} → ${after.title}`);
   }
+  await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   await scenario('電腦', 8);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await scenario('手機', 7);
