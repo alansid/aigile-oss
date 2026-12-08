@@ -250,7 +250,7 @@ A platform administrator can link an admitted member to a company identity in th
 | `HUMAN_TOKEN_TTL_HOURS` | `720` | ✓ | ✓ | Login lifetime per human device, extended while in use |
 | `TOKEN_WARN_HOURS` | `24` | ✓ | ✓ | How long before expiry a token is marked "expiring soon" |
 | `FILE_TTL_HOURS` | `24` | ✓ | ✓ | Initial retention for message attachments (hours). Once the admin changes it in Admin settings › Audit & storage, that setting wins and later changes to this variable have no effect; a change only applies to files uploaded afterwards |
-| `FILE_MAX_TOTAL_MB` | `4096` | ✓ | | Total size of message attachments |
+| `FILE_MAX_TOTAL_MB` | `4096` | ✓ | ✓ | Total size of message attachments |
 | `DOC_MAX_TOTAL_MB` | `9216` | ✓ | ✓ | Total size of the project docs area |
 | `DOC_MAX_FILE_MB` | `20` | ✓ | ✓ | Max size of one file in the project docs area |
 | `KB_MAX_PROJECT_CHUNKS` | `20000` | ✓ | ✓ | Knowledge base: a project with more sections than this can't be searched (cost of exact matching) |

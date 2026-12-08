@@ -2,6 +2,7 @@
 // 只有拿著主機部署權限的人能跑（正式環境要 wrangler 已登入那個 Cloudflare 帳號）。只救管理員；其他人忘記密碼請管理員「重設登入」。
 // 用法：
 //   npm run admin-rescue                                   正式環境（Cloudflare D1）
+//   DATABASE_URL=postgres://… npm run admin-rescue         正式環境（Worker 接 Postgres；用資料庫直連字串，不做升級）
 //   npm run admin-rescue -- --local [資料夾] [--base 網址]   本機 node server.js（預設 ./data、http://localhost:3000）
 //     本機版用 Postgres 時（有設 DATABASE_URL）照同一組設定連 Postgres，資料夾參數不用給
 // 每次產生都記在 rescue_links（誰＝主機使用者@主機名稱、何時），並在管理員的收件匣發一則安全通知。
@@ -53,6 +54,23 @@ if (local && (process.env.DATABASE_URL || process.env.AIGILE_TEST_PG_URL)) { // 
   const { openPgDb, pgTarget } = await import('../src/db-pg.js');
   const pg = pgTarget(process.env, dataDir);
   const db = await openPgDb(pg.url, { legacyProjects: false, schema: pg.schema, max: 1 });
+  try {
+    admin = await db.get(ADMIN_SQL);
+    if (!admin) throw new Error('群組還沒有管理員');
+    await db.batch([
+      ['INSERT INTO rescue_links (id, token_hash, participant_id, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?)', [linkId, hash, admin.id, who, now, now + TTL_MS]],
+      ["INSERT INTO account_notices (id, participant_id, kind, detail, created_at) VALUES (?,?,'rescue_link',?,?)", [noticeId, admin.id, who, now]],
+      [recordScope, ['rescue_scope:' + linkId, admin.scope]],
+    ]);
+  } finally { await db.close(); }
+} else if (process.env.DATABASE_URL) { // 正式環境接 Postgres：只讀寫救援要用的三張表，不跑資料庫升級（用舊版工作樹救援也不動結構）
+  const pg = (await import('pg')).default;
+  const { typesFor, pgAdapter } = await import('../src/db-pg-core.js');
+  const { describeUrl } = await import('../src/db-pg.js');
+  const schema = process.env.DATABASE_SCHEMA;
+  if (schema && !/^[A-Za-z_][A-Za-z0-9_]{0,62}$/.test(schema)) throw new Error('DATABASE_SCHEMA 只能用英文字母、數字、底線');
+  console.log(`資料庫：${describeUrl(process.env.DATABASE_URL)}`);
+  const db = pgAdapter(new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1, types: typesFor(pg), ...(schema ? { options: `-c search_path="${schema}"` } : {}) }));
   try {
     admin = await db.get(ADMIN_SQL);
     if (!admin) throw new Error('群組還沒有管理員');

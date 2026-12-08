@@ -3,6 +3,7 @@ import { createApp } from './src/core.js';
 import { dohGuard } from './src/cloud-ai.js'; // 雲端 AI：連線前查 DNS，指到內網或 metadata 就不連
 import { PAGE_HEADERS } from './src/security-headers.js';
 import { wrapD1 } from './src/db-d1.js';
+import { hyperdriveDb, withPg } from './src/db-pg-hyperdrive.js'; // 有綁 HYPERDRIVE 才用 Postgres
 import { dbStorage } from './src/storage-db.js';
 import { r2Storage } from './src/storage-r2.js'; // 專案文件區
 import { assetVersioner, assetResponse, hashedAssetResponse, isHashedAsset, ASSET_FILES } from './src/asset-versions.js'; // 長快取：靜態檔網址帶內容版本
@@ -17,11 +18,11 @@ let handle;
 const assetVersions = assetVersioner(); // 長快取：靜態檔內容版本（每個 isolate 讀一次 ETag）
 const app = env => {
   if (handle) return handle;
-  const db = wrapD1(env.DB);
+  const db = env.HYPERDRIVE ? hyperdriveDb() : wrapD1(env.DB);
   handle = createApp({
     db,
     workspaceDeployment: { selection: workspaceSelectionRequested(env), refusal: claimActivationRequested(env) ? 'drain-unprovable-worker' : null },
-    storage: dbStorage(db), // 訊息附件存 D1，不需要 R2
+    storage: dbStorage(db), // 訊息附件存資料庫，不需要 R2
     docStorage: env.DOCS ? r2Storage(env.DOCS) : null, // 專案文件區存 R2；還沒綁定 DOCS 就回 503，其他功能照常
     docText,
     apiRefText,
@@ -45,6 +46,7 @@ const app = env => {
       cloudKick: () => (env.SELF ? env.SELF.fetch(new Request('https://self/api/cloud-ai/kick', { method: 'POST' })).then(r => r.text()) : null),
       humanTokenTtlHours: env.HUMAN_TOKEN_TTL_HOURS,
       fileTtlHours: env.FILE_TTL_HOURS,
+      fileMaxTotalMb: env.FILE_MAX_TOTAL_MB, // 附件存在資料庫：資料庫方案小的要調低
       docMaxTotalMb: env.DOC_MAX_TOTAL_MB,
       docMaxFileMb: env.DOC_MAX_FILE_MB,
       kbMaxTotalChars: env.KB_MAX_TOTAL_CHARS,
@@ -64,7 +66,7 @@ const app = env => {
   return handle;
 };
 
-export default {
+const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     // 長快取：app.js 等幾個檔也經過 Worker，帶目前版本的才快取一年；其他 .js、.css 照原樣送（保留 304）。安全標頭照加
@@ -88,4 +90,11 @@ export default {
   async scheduled(event, env, ctx) {
     ctx.waitUntil(app(env).runScheduled().then(() => app(env).flushBells()));
   },
+};
+
+const inDb = (env, fn) => (env.HYPERDRIVE ? withPg(env, fn) : fn());
+
+export default {
+  fetch: (request, env, ctx) => inDb(env, () => worker.fetch(request, env, ctx)),
+  scheduled: (event, env, ctx) => inDb(env, () => worker.scheduled(event, env, ctx)),
 };

@@ -31,12 +31,16 @@ export function parseArgs(argv, env = {}) {
 
 const q = name => `"${name.replace(/"/g, '""')}"`;
 
-export async function migrate({ from, to, schema, log = console.log }) {
+// ignore：來源有、這版程式沒有也不用搬的表或「表.欄位」（d1-to-pg.js 用）
+export async function migrate({ from, to, schema, ignore = [], log = console.log }) {
   if (!fs.existsSync(from)) throw new Error('找不到來源資料庫：' + from);
   const src = new DatabaseSync(from, { readOnly: true });
   try {
     // 1. 來源的結構要是這版程式的
-    const tables = src.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(r => r.name).filter(t => !SKIP.has(t));
+    const tables = src.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map(r => r.name).filter(t => !SKIP.has(t) && !ignore.includes(t));
+    // SQLite 記的自動編號最高號：最後幾筆刪掉過的話會比 MAX 大，接號要照它，不然序號重用、大家的游標會漏讀
+    const highest = new Map(src.prepare("SELECT 1 AS x FROM sqlite_master WHERE name = 'sqlite_sequence'").get()
+      ? src.prepare('SELECT name, seq FROM sqlite_sequence').all().map(r => [r.name, Number(r.seq)]) : []);
     if (!tables.includes('participants')) throw new Error('來源不是 Aigile-Switch 的資料庫（沒有 participants 表）');
     const applied = new Set(tables.length && src.prepare("SELECT 1 AS x FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'").get()
       ? src.prepare('SELECT name FROM schema_migrations').all().map(r => r.name) : []);
@@ -67,12 +71,14 @@ export async function migrate({ from, to, schema, log = console.log }) {
         if (r.is_identity === 'YES') pgCols.get(r.table_name).identity.push(r.column_name);
       }
 
-      // 3. 一個交易搬完
+      // 3. 一個交易搬完。外鍵改成最後才檢查：照表名順序搬時，指到別張表（或同表後面幾筆，例如子卡先建、母卡後建）會先被擋
+      const fks = (await client.query("SELECT conrelid::regclass::text AS t, conname AS c FROM pg_constraint WHERE contype = 'f' AND NOT condeferrable AND connamespace = current_schema()::regnamespace")).rows;
+      for (const { t, c } of fks) await client.query(`ALTER TABLE ${t} ALTER CONSTRAINT ${q(c)} DEFERRABLE INITIALLY DEFERRED`);
       const counts = [];
       for (const t of tables) {
         const dest = pgCols.get(t);
         if (!dest) throw new Error(`目標沒有 ${t} 表：來源可能比程式新，請換新版程式再搬`);
-        const cols = src.prepare(`PRAGMA table_info(${q(t)})`).all().map(c => c.name);
+        const cols = src.prepare(`PRAGMA table_info(${q(t)})`).all().map(c => c.name).filter(c => !ignore.includes(`${t}.${c}`));
         const extra = cols.filter(c => !dest.cols.has(c));
         if (extra.length) throw new Error(`目標的 ${t} 表少了欄位：${extra.join('、')}`);
         if (t === 'app_settings') await client.query('DELETE FROM app_settings'); // 建表時寫的預設值，用來源的蓋掉
@@ -91,15 +97,20 @@ export async function migrate({ from, to, schema, log = console.log }) {
           } catch (e) { throw new Error(`搬 ${t} 失敗（第 ${copied + 1}～${copied + rows.length} 筆附近）：${e.message}`); }
           copied += rows.length;
         }
-        for (const c of dest.identity) await client.query(`SELECT setval(pg_get_serial_sequence(${pgLit(qualified(schema, t))}, ${pgLit(c)}), COALESCE((SELECT MAX(${q(c)}) FROM ${q(t)}), 0) + 1, false)`);
+        for (const c of dest.identity) await client.query(`SELECT setval(pg_get_serial_sequence(${pgLit(qualified(schema, t))}, ${pgLit(c)}), GREATEST(COALESCE((SELECT MAX(${q(c)}) FROM ${q(t)}), 0), ${Math.trunc(highest.get(t) || 0)}) + 1, false)`);
         counts.push({ table: t, from: Number(src.prepare(`SELECT COUNT(*) AS n FROM ${q(t)}`).get().n), to: Number((await client.query(`SELECT COUNT(*) AS n FROM ${q(t)}`)).rows[0].n) });
       }
+
+      await client.query('SET CONSTRAINTS ALL IMMEDIATE'); // 這裡一次檢查全部外鍵
+      for (const { t, c } of fks) await client.query(`ALTER TABLE ${t} ALTER CONSTRAINT ${q(c)} NOT DEFERRABLE`);
 
       // 4. 筆數對得上才提交
       const bad = counts.filter(c => c.from !== c.to);
       for (const c of counts) log(`${c.from === c.to ? '✓' : '✗'} ${c.table.padEnd(24)} ${String(c.from).padStart(8)} → ${String(c.to).padStart(8)}`);
       if (bad.length) throw new Error(`筆數對不上：${bad.map(c => c.table).join('、')}，已全部回復`);
       await client.query('COMMIT');
+      // 剛灌完的表沒有統計資訊，查詢計畫會以為只有幾筆、整批撈出來排序（讀訊息列表慢 100 倍）；不等自動分析
+      for (const t of tables) await client.query(`ANALYZE ${qualified(schema, t)}`);
       log(`\n完成：${counts.length} 張表、共 ${counts.reduce((s, c) => s + c.to, 0)} 筆搬到 ${describeUrl(to)}${schema ? '（schema ' + schema + '）' : ''}。`);
       return counts;
     } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }

@@ -22,7 +22,8 @@
     "admin-rescue": "node scripts/admin-rescue.js",
     "ad:check": "node --env-file-if-exists=.env scripts/ad-check.js",
     "releases": "node scripts/releases.mjs",
-    "deploy": "node scripts/releases.mjs --deployed && node scripts/migrate.js && npx wrangler@4 deploy"
+    "deploy": "node scripts/releases.mjs --deployed && node scripts/migrate.js && npx wrangler@4 deploy",
+    "deploy:pg": "node scripts/releases.mjs --deployed && node scripts/migrate-pg.js && npx wrangler@4 deploy"
   },
   "cloudflare": {
     "bindings": {

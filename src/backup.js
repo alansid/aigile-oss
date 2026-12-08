@@ -28,7 +28,8 @@ const DROP_COLS = { participants: ['token', 'token_expires_at'], // 匯入時換
   model_connections: ['key_enc', 'key_last4', 'status', 'last_test', 'last_test_at', 'notified_at'], cloud_agents: ['token_enc'] };
 // app_settings 不帶的：AI 接入連結（一次性密鑰的雜湊）、程式庫讀取金鑰（用舊站主密鑰加密，新站解不開，要重填）、預設管理員要改帳密的標記、快取用的版本、匯入中的標記、更新檢查的快取、卡片關聯的鎖與還沒送出的「前置卡都完成」通知
 const LOCAL_SETTINGS = ['olink:', 'repokeys:', 'must_change_cred:', 'relogin:', 'unblockq:', 'lock:', 'flowExt:', 'flowExtStat:', 'launcherScripts:', 'rescue_scope:'];
-const skipSetting = k => k.startsWith(RESTORED_DOC_PREFIX) || LOCAL_SETTINGS.some(prefix => k.startsWith(prefix)) ||
+const PARENT_PREFIX = 'restore_parent:'; // 匯入中暫存「這張子卡的母卡」
+const skipSetting = k => k.startsWith(RESTORED_DOC_PREFIX) || k.startsWith(PARENT_PREFIX) || LOCAL_SETTINGS.some(prefix => k.startsWith(prefix)) ||
   ['people_ver', 'restore_state', 'restore_generation', 'project_claims_activation', 'update_check'].includes(k);
 // 每頁幾列：一般 500；大欄位的表少一點（技能一列最多 1 MB、file_chunks 一列 512 KB、頭像是圖片）
 const PAGES = { file_chunks: 1, skills: 4, avatar_proposals: 5, avatars: 20, kb_pages: 50 }; // 知識頁一頁最多 2 萬字
@@ -220,6 +221,11 @@ export function registerBackup({ route, db, ApiError, invalid, readJson, readBod
         row[k] = blobs.includes(k) && v && typeof v === 'object' ? unb64(String(v.$b64 || '')) : v;
       }
       if (t === 'participants') Object.assign(row, { token: 'h:rs_' + randId('t') + randId('t'), token_expires_at: 1 }); // 登入一律重發：AI 顯示「Token 已過期」請主人重發；人類的登入碼是沒人拿得到的亂數
+      // 母卡可能比子卡晚建（排在後面、甚至在下一批），匯入當下掛上去會違反外鍵：先記下來，結束時再接
+      if (t === 'cards' && row.parent_seq != null) {
+        stmts.push(['INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [PARENT_PREFIX + row.seq, String(row.parent_seq)]]);
+        row.parent_seq = null;
+      }
       const cols = Object.keys(row);
       if (!cols.length) continue;
       stmts.push([`INSERT INTO ${t} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})${t === 'app_settings' ? ' ON CONFLICT(key) DO UPDATE SET value = excluded.value' : ' ON CONFLICT DO NOTHING'}`, cols.map(c => row[c])]);
@@ -278,6 +284,10 @@ export function registerBackup({ route, db, ApiError, invalid, readJson, readBod
       [target?.id ?? me.id, state.record, state.id ?? null, at]],
       [`UPDATE project_creation_requests AS r SET status = 'cancelled', decided_reason = ${restoredRequestIssue}, decided_at = ?
         WHERE r.status = 'pending' AND (${restoredRequestIssue}) IS NOT NULL`, [at]],
+      // 卡片都匯完了，接回母子關係；備份裡沒有的母卡就不接
+      [`UPDATE cards SET parent_seq = (SELECT p.seq FROM cards p, app_settings s WHERE s.key = '${PARENT_PREFIX}' || cards.seq AND p.seq = CAST(s.value AS INTEGER))
+        WHERE EXISTS (SELECT 1 FROM app_settings s WHERE s.key = '${PARENT_PREFIX}' || cards.seq)`, []],
+      ["DELETE FROM app_settings WHERE key >= 'restore_parent:' AND key < 'restore_parent;'", []],
       ["DELETE FROM app_settings WHERE key = 'restore_state'", []],
       ["INSERT INTO app_settings (key, value) VALUES ('restore_generation', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [state.id || randId('restore')]],
       ["INSERT INTO workspaces (id) VALUES ('default') ON CONFLICT (id) DO NOTHING", []],

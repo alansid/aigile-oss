@@ -5,7 +5,8 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { listMigrations, planMigrations, versionOf, TRACK_SQL, MigrationError } from './migrations.js';
-import { queryToPg, ddlToPg, NOCASE_COLLATION } from './sql-pg.js';
+import { ddlToPg, NOCASE_COLLATION } from './sql-pg.js';
+import { typesFor, pgAdapter } from './db-pg-core.js';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 const SCHEMA_FILE = new URL('./schema.sql', import.meta.url);
@@ -24,42 +25,6 @@ async function loadPg() {
 export function describeUrl(url) {
   try { const u = new URL(url); return `${u.hostname}${u.port ? ':' + u.port : ''}${u.pathname}`; } catch { return '（網址格式不對）'; }
 }
-
-// Postgres 回傳的型別換成跟 node:sqlite 一樣：bigint／numeric → Number、boolean → 1／0、bytea → Uint8Array
-function typesFor(pg) {
-  const num = v => (v === null ? null : Number(v));
-  return {
-    getTypeParser(oid, format) {
-      if (oid === 20 || oid === 1700) return num;
-      if (oid === 16) return v => (v === 't' ? 1 : 0);
-      const base = pg.types.getTypeParser(oid, format);
-      if (oid === 17) return v => { const b = base(v); return new Uint8Array(b.buffer, b.byteOffset, b.byteLength); };
-      return base;
-    },
-  };
-}
-
-// 轉好的 SQL 放快取（業務程式的 SQL 幾乎都是固定字串）
-const cache = new Map();
-function translate(sql) {
-  let t = cache.get(sql);
-  if (!t) {
-    if (cache.size > 5000) cache.clear();
-    t = queryToPg(sql);
-    cache.set(sql, t);
-  }
-  return t;
-}
-function toQuery(sql, args) {
-  const t = translate(sql);
-  const values = args.map((v, i) => {
-    if (t.arrays.includes(i)) return typeof v === 'string' ? JSON.parse(v) : v; // json_each(?) 收的是 JSON 字串
-    if (typeof v === 'number' && !Number.isInteger(v) && Number.isFinite(v)) return Math.round(v); // 資料表沒有小數欄位（都是毫秒、次數）；SQLite 會默默存成小數，Postgres 的 BIGINT 不收
-    return v === undefined ? null : v;
-  });
-  return { text: t.text, values };
-}
-const clean = rows => { for (const r of rows) if ('rowid' in r) delete r.rowid; return rows; }; // 隱藏的流水號不外露（SQLite 的 * 也不含 rowid）
 
 // 測試用：只准連本機或 CI 的 postgres 服務，其他（含任何雲端、正式庫）一律拒絕
 export function assertTestPgUrl(url) {
@@ -98,32 +63,7 @@ export async function openPgDb(url, { legacyProjects = true, max, schema } = {})
     await pool.query('UPDATE participants SET token_expires_at = $1 WHERE token_expires_at = 0', [Date.now() + 24 * 3600_000]); // 同 db-node.js 的 startupFixes
   } catch (e) { await pool.end().catch(() => {}); throw e; }
 
-  const q = (client, sql, args) => client.query(toQuery(sql, args));
-  return {
-    kind: 'postgres',
-    async get(sql, ...args) { return clean((await q(pool, sql, args)).rows)[0] ?? null; },
-    async all(sql, ...args) { return clean((await q(pool, sql, args)).rows); },
-    async run(sql, ...args) { return { changes: (await q(pool, sql, args)).rowCount ?? 0 }; },
-    async batch(stmts, { restoreLock } = {}) {
-      const c = await pool.connect();
-      try {
-        await c.query(restoreLock ? 'BEGIN ISOLATION LEVEL READ COMMITTED' : 'BEGIN');
-        if (restoreLock === 'shared') await c.query('SELECT pg_advisory_xact_lock_shared(764138, hashtext(current_schema()))');
-        if (restoreLock === 'exclusive') await c.query('SELECT pg_advisory_xact_lock(764138, hashtext(current_schema()))');
-        const changes = [];
-        for (const [sql, args] of stmts) changes.push((await q(c, sql, args)).rowCount);
-        await c.query('COMMIT');
-        return changes;
-      } catch (e) { await c.query('ROLLBACK').catch(() => {}); throw e; }
-      finally { c.release(); }
-    },
-    // 自動編號（IDENTITY）接到目前最大號之後：備份匯入、搬家這種明寫流水號的寫入完要呼叫（SQLite 會自己接）
-    async syncIds() {
-      const cols = (await pool.query("SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema = current_schema() AND is_identity = 'YES' AND identity_generation = 'BY DEFAULT'")).rows;
-      for (const { t, c } of cols) await pool.query(`SELECT setval(pg_get_serial_sequence(quote_ident(current_schema()) || '.' || quote_ident($1), $2), COALESCE((SELECT MAX("${c}") FROM "${t}"), 0) + 1, false)`, [t, c]);
-    },
-    close() { return pool.end(); },
-  };
+  return pgAdapter(pool);
 }
 
 // 升級檔：migrations/NNN_x.sql 自動轉成 Postgres 寫法；轉不過去的寫一份同名的 migrations/pg/NNN_x.sql 取代

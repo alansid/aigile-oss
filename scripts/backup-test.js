@@ -112,6 +112,8 @@ try {
   assert.ok(card.cardId, JSON.stringify(card));
   const dec = (await A.call(liu.token, '/api/cards', 'POST', { requestId: rid(), project: pj, type: '決策', title: '要不要上線', question: '？', options: ['上線', '先不要'], deciderId: liu.participant.participantId })).body;
   assert.ok(dec.cardId, JSON.stringify(dec));
+  // 子卡比母卡早建（流水號比較小）：匯入時母卡還不在，不能因此失敗
+  await A.db.run('UPDATE cards SET parent_seq = (SELECT MAX(seq) FROM cards) WHERE seq = (SELECT MIN(seq) FROM cards)');
   const sk = await A.call(liu.token, `/api/projects/${pj}/skills`, 'POST', { files: [{ path: 'SKILL.md', text: '---\nname: rules\ndescription: 規則\n---\n規則\n' }] });
   assert.equal(sk.status, 201, JSON.stringify(sk.body));
   const pack = await A.call(liu.token, `/api/projects/${pj}/skills`, 'POST', { files: [{ path: '.claude-plugin/plugin.json', text: '{"name":"demo-pack"}' }, { path: 'skills/a/SKILL.md', text: '---\nname: a\ndescription: a\n---\na\n' }] });
@@ -200,6 +202,9 @@ try {
   for (const t of ['participants', 'messages', 'cards', 'card_log', 'skills', 'docs', 'files', 'projects', 'kb_chunks', 'kb_pages']) {
     assert.equal((await B.db.get(`SELECT COUNT(*) AS n FROM ${t}`)).n, backup.tables[t].length, t + ' 列數一樣');
   }
+  const parents = 'SELECT seq, parent_seq FROM cards WHERE parent_seq IS NOT NULL';
+  assert.deepEqual(await B.db.all(parents), await A.db.all(parents), '母子關係照舊');
+  assert.equal((await B.db.get("SELECT COUNT(*) AS n FROM app_settings WHERE key >= 'restore_parent:' AND key < 'restore_parent;'")).n, 0, '暫存的母卡紀錄清掉了');
   const meB = (await B.call(dev, '/api/me')).body;
   assert.equal(meB.participantId, liu.participant.participantId, '你的裝置登入改掛到備份裡的管理員');
   assert.equal((await B.call(me.token, '/api/me')).body.participantId, liu.participant.participantId, '你的登入碼也跟著過去');

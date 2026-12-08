@@ -3,6 +3,8 @@
 // 2. 有 AIGILE_TEST_PG_URL（只准本機）時實際搬：用伺服器 API 做一個有成員、訊息、卡片、頭像（BLOB）的站，
 //    搬完逐表筆數一樣、內容一樣、流水號接得下去，用 Postgres 啟動伺服器登入看得到原本的資料
 // 3. 目標已經有資料就停（不蓋掉）；來源還沒套這版的升級就停
+// 4. 子母卡與卡片關聯搬得過去；最後幾則訊息刪掉過時流水號不重用
+// 5. D1 匯出檔（scripts/d1-to-pg.js）：平台版多的表、欄位要明講 --skip 才搬，搬完逐欄一致
 // 用法：node scripts/sqlite-to-pg-test.js（AIGILE_TEST_PG_URL=postgres://…@127.0.0.1/… 另外跑實際搬家）
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -54,6 +56,16 @@ const secondary = await call(device, '/api/workspaces', 'POST', { name: '次工�
 assert.equal(secondary.status, 201);
 await lite.run("UPDATE workspaces SET name = '原本的工作區', recovery_days = 60, revision = 3 WHERE id = 'default'");
 await lite.run("INSERT INTO avatars (participant_id, mime, data, updated_at) VALUES (?, 'image/png', ?, 't')", boss.participant.participantId, new Uint8Array([137, 80, 78, 71, 0, 255]));
+// 子卡比母卡早建、卡片關聯（表名排在 cards 前面）：照表名順序搬時外鍵會擋
+const parent = (await call(boss.token, '/api/cards', 'POST', { requestId: 'c2', project: '預設專案', title: '後建的母卡' })).body;
+assert.ok(parent.cardId, '建母卡：' + JSON.stringify(parent));
+const [childSeq, parentSeq] = (await lite.all('SELECT seq FROM cards ORDER BY seq')).map(r => r.seq);
+await lite.run('UPDATE cards SET parent_seq = ? WHERE seq = ?', parentSeq, childSeq);
+await lite.run("INSERT INTO card_links (from_seq, to_seq, kind, created_by, created_at) VALUES (?, ?, 'related', ?, 't')", childSeq, parentSeq, boss.participant.participantId);
+// 最後一則訊息寫了又刪：它的序號大家的游標可能已經讀過，搬完不能重發同一號
+await lite.run("INSERT INTO messages (id, author_id, text, created_at) VALUES ('msg_gone', ?, '會刪掉', 't')", boss.participant.participantId);
+const goneSeq = (await lite.get("SELECT seq FROM messages WHERE id = 'msg_gone'")).seq;
+await lite.run("DELETE FROM messages WHERE id = 'msg_gone'");
 await lite.close();
 
 // 實際搬
@@ -79,7 +91,12 @@ try {
   // 流水號接得下去：新訊息的 seq 比搬過去的大
   const maxSeq = Math.max(...msgs.map(m => m.seq));
   await pgdb.run("INSERT INTO messages (id, author_id, text, created_at) VALUES ('msg_after', ?, '搬家後', 't')", boss.participant.participantId);
-  assert.equal((await pgdb.get("SELECT seq FROM messages WHERE id = 'msg_after'")).seq, maxSeq + 1, '流水號從最大號之後接');
+  assert.ok(goneSeq > maxSeq);
+  assert.equal((await pgdb.get("SELECT seq FROM messages WHERE id = 'msg_after'")).seq, goneSeq + 1, '流水號從用過的最高號之後接，不重用刪掉的號');
+  assert.ok((await pgdb.get('SELECT COUNT(*) AS n FROM pg_stats WHERE schemaname = current_schema() AND tablename = ?', 'messages')).n > 0, '搬完就有統計資訊');
+  assert.equal((await pgdb.get('SELECT parent_seq FROM cards WHERE seq = ?', childSeq)).parent_seq, parentSeq, '子母關係還在');
+  assert.equal((await pgdb.get('SELECT COUNT(*) AS n FROM card_links')).n, 1);
+  assert.equal((await pgdb.get("SELECT COUNT(*) AS n FROM pg_constraint WHERE contype = 'f' AND condeferrable AND connamespace = current_schema()::regnamespace")).n, 0, '搬完外鍵改回立即檢查');
   assert.equal((await pgdb.get("SELECT value FROM app_settings WHERE key = 'isolation_since'")).value, src.prepare("SELECT value FROM app_settings WHERE key = 'isolation_since'").get().value, '設定用來源的');
 } finally { await pgdb.close(); src.close(); }
 
@@ -93,6 +110,21 @@ try {
     assert.equal(r.status, 200, JSON.stringify(body));
     assert.equal(body.title, '搬家測試卡', '看得到原本的卡');
   } finally { await db2.close(); }
+}
+
+// 正式環境接 Postgres 的管理員救援：寫得進救援連結與通知
+{
+  const { spawnSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  const r = spawnSync(process.execPath, [fileURLToPath(new URL('./admin-rescue.js', import.meta.url)), '--base', 'https://example.test'],
+    { encoding: 'utf8', env: { ...process.env, DATABASE_URL: PG_URL, DATABASE_SCHEMA: schema } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /https:\/\/example\.test\/rescue\/[\w-]{43}/);
+  const check = await openPgDb(PG_URL, { legacyProjects: false, schema, max: 1 });
+  try {
+    assert.equal((await check.get('SELECT COUNT(*) AS n FROM rescue_links WHERE participant_id = ?', boss.participant.participantId)).n, 1);
+    assert.equal((await check.get("SELECT COUNT(*) AS n FROM account_notices WHERE kind = 'rescue_link'")).n, 1);
+  } finally { await check.close(); }
 }
 
 // 3. 目標已經有資料：停、不蓋掉
@@ -109,6 +141,35 @@ const old = path.join(tmp, 'old.db');
 fs.copyFileSync(file, old);
 { const d = new DatabaseSync(old); d.exec("DELETE FROM schema_migrations WHERE name = '002_wake_counts.sql'"); d.close(); }
 await assert.rejects(migrate({ from: old, to: PG_URL, schema: testSchemaFor(path.join(tmp, 'target2')), log: () => {} }), /還沒套這版的資料庫升級/);
+
+// 5. D1 匯出檔：用 SQLite 的內容做一份同格式的 SQL，再加平台版才有的表與欄位
+{
+  const { d1ToPg } = await import('./d1-to-pg.js');
+  const d = new DatabaseSync(file, { readOnly: true });
+  const lines = ['PRAGMA defer_foreign_keys=TRUE;'];
+  const objects = d.prepare("SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY type = 'table' DESC").all();
+  for (const o of objects.filter(x => x.type === 'table')) {
+    lines.push(o.sql + ';');
+    const cols = d.prepare(`PRAGMA table_info("${o.name}")`).all().map(c => c.name);
+    for (const r of d.prepare(`SELECT ${cols.map(c => `quote("${c}") AS "${c}"`).join(', ')} FROM "${o.name}"`).all()) {
+      lines.push(`INSERT INTO "${o.name}" (${cols.map(c => `"${c}"`).join(', ')}) VALUES (${cols.map(c => r[c]).join(', ')});`);
+    }
+  }
+  lines.push('DELETE FROM sqlite_sequence;');
+  for (const r of d.prepare('SELECT name, seq FROM sqlite_sequence').all()) lines.push(`INSERT INTO sqlite_sequence (name, seq) VALUES ('${r.name}', ${r.seq});`);
+  for (const o of objects.filter(x => x.type !== 'table')) lines.push(o.sql + ';');
+  d.close();
+  lines.push('CREATE TABLE d1_migrations (id INTEGER PRIMARY KEY, name TEXT);', 'CREATE TABLE wishes (id TEXT);', "INSERT INTO wishes VALUES ('w1');", "ALTER TABLE participants ADD COLUMN env TEXT NOT NULL DEFAULT 'x';");
+  const dump = path.join(tmp, 'd1.sql');
+  fs.writeFileSync(dump, lines.join('\n'));
+  const target = testSchemaFor(path.join(tmp, 'd1-target'));
+  await assert.rejects(d1ToPg({ from: dump, to: PG_URL, schema: target, skip: ['participants.env'], log: () => {} }), /沒有 wishes 表/);
+  await assert.rejects(d1ToPg({ from: dump, to: PG_URL, schema: target, skip: ['wishes'], log: () => {} }), /少了欄位：env/);
+  const logs = [];
+  await d1ToPg({ from: dump, to: PG_URL, schema: target, skip: ['wishes', 'participants.env'], log: l => logs.push(l) });
+  assert.ok(logs.some(l => l.includes('略過 wishes（1 筆')), logs.join('\n'));
+  assert.ok(logs.some(l => /內容比對：\d+ 張表逐欄一致/.test(l)), logs.join('\n'));
+}
 
 fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 console.log('sqlite-to-pg-test：全部通過（含實際搬家）');
