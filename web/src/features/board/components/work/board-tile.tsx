@@ -9,12 +9,15 @@ import { useBoardWrites } from '../../work/writes';
 
 const MAX_SELECTED = 50;
 
-/** 能勾起來批次改的卡：我在這個專案、不是唯讀、不是決策或紀錄 */
+/** 能勾起來批次改的卡：我在這個專案、不是唯讀、不是決策；備忘只有人能勾 */
 export function useSelectable() {
   const { me, people, readOnly } = useWork();
   const projects = people.find(p => p.participantId === me.participantId)?.projects ?? me.projects;
   return (c: Card) =>
-    !!projects?.includes(c.project) && !readOnly && c.type !== '決策' && c.type !== NOTE_TYPE;
+    !!projects?.includes(c.project) &&
+    !readOnly &&
+    c.type !== '決策' &&
+    (c.type !== NOTE_TYPE || me.memberType === 'human');
 }
 
 function BatchCheck({ card }: { card: Card }) {

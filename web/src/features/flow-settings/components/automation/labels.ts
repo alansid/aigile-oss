@@ -82,6 +82,8 @@ export interface Usage {
   short: string;
   full: string;
   auto?: boolean;
+  flowId?: string;
+  stepId?: string;
 }
 
 export const stepName = (flows: UsageFlow[], id: string, flow?: string) => {
@@ -99,18 +101,31 @@ export function usesOf(c: FlowConnection, flows: UsageFlow[]): Usage[] {
   for (const e of c.events ?? []) {
     const name = e.step === '*' ? L('任何一步', 'Any step') : stepName(flows, e.step, e.flow);
     const flowName = e.flow ? `${flows.find(f => f.id === e.flow)?.name || ''} › ` : '';
-    out.push({ short: `${name} ${evText(e.ev)}`, full: `${flowName}${name} ${evText(e.ev)}` });
+    out.push({
+      short: `${name} ${evText(e.ev)}`,
+      full: `${flowName}${name} ${evText(e.ev)}`,
+      ...(e.step !== '*' && e.flow ? { flowId: e.flow, stepId: e.step } : {}),
+    });
   }
   for (const f of flows)
     for (const s of f.steps) {
       for (const h of s.hooks ?? [])
-        if (h.to?.kind === 'conn' && h.to.id === c.id)
-          out.push({ short: `${s.name} ${evText(h.ev)}`, full: `${f.name} › ${s.name} ${evText(h.ev)}` });
+        if (h.to?.kind === 'conn' && h.to.id === c.id) {
+          const evLabel = s.kind === 'decision' && h.ev === 'done' ? L('決定後', 'decided') : evText(h.ev);
+          out.push({
+            short: `${s.name} ${evLabel}`,
+            full: `${f.name} › ${s.name} ${evLabel}`,
+            flowId: f.id,
+            stepId: s.id,
+          });
+        }
       if (s.auto?.type === 'api' && s.auto.conn === c.id)
         out.push({
           short: s.name,
           full: `${f.name} › ${s.name}${L('（自動步驟）', ' (automatic step)')}`,
           auto: true,
+          flowId: f.id,
+          stepId: s.id,
         });
     }
   return out;

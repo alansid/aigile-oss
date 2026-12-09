@@ -531,7 +531,9 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     const compiled = compileFlowText(input, context, { check: (ok, message) => { if (!ok) throw invalid(message); },
       fail: problems => { throw new ApiError(400, 'FLOW_TEXT', '有幾行要你看一下：' + problems.slice(0, 5).map(p => p.message).join('；'), { problems }); } });
     input = compiled.input;
-    const data = validateWorkflow(input, { projectName: nameOf(project), members, humans, roles, repositoryUrls, families, retired: [...retired], ext: await extRefs(project, ctx), skillCatalog: context.skills, invalid });
+    const keptHookConns = new Set((old.flows || []).flatMap(f => (f.steps || []).flatMap(s => (s.hooks || []).filter(h => h.to?.kind === 'conn').map(h => h.to.id))));
+    const ext = await extRefs(project, ctx);
+    const data = validateWorkflow(input, { projectName: nameOf(project), members, humans, roles, repositoryUrls, families, retired: [...retired], ext: ext ? { ...ext, keptHookConns } : null, skillCatalog: context.skills, invalid });
     // AI 直接選指定角色時，角色裡要剛好一隻 AI（沒有或兩隻以上請指定一隻）
     for (const f of data.flows) for (const st of f.steps) {
       const w = st.decision?.ai?.who;

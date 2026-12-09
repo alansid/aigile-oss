@@ -271,6 +271,28 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                 </div>
               </details>
             )}
+            {card?.type === NOTE_TYPE && canEdit && card.status !== '已封存' && (
+              <>
+                {card.status !== '已完成' && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    data-act="note-done"
+                    onClick={() => void handleStatusChange('已完成')}
+                  >
+                    {L('結案', 'Close')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn small"
+                  data-act="note-archive"
+                  onClick={() => void handleStatusChange('已封存')}
+                >
+                  {L('封存', 'Archive')}
+                </button>
+              </>
+            )}
             {card && (
               <details className="more-acts">
                 <summary

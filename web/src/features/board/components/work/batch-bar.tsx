@@ -1,6 +1,6 @@
 // 看板勾了卡之後的批次操作：加到母卡、移出母卡、改狀態
 import { useState } from 'react';
-import type { Card } from '../../../../shared/cards';
+import { NOTE_TYPE, type Card } from '../../../../shared/cards';
 import { L, t } from '../../../../shared/i18n';
 import { toast } from '../../../../shared/ui/toast';
 import { statusName } from '../../work/context';
@@ -15,6 +15,9 @@ export function BatchBar({ cards, human }: { cards: Card[]; human: boolean }) {
   const [status, setStatus] = useState('');
   const [picking, setPicking] = useState(false);
   const n = cards.length;
+  // 備忘不能掛母卡；只選備忘時，狀態就只有結案和封存
+  const hasNote = cards.some(c => c.type === NOTE_TYPE);
+  const statuses = cards.every(c => c.type === NOTE_TYPE) ? ['已完成', '已封存'] : COLUMNS;
   const sameProject = () => {
     if (new Set(cards.map(c => c.project)).size === 1) return true;
     toast(L('請選同一專案的卡片', 'Choose cards from the same project'));
@@ -33,27 +36,31 @@ export function BatchBar({ cards, human }: { cards: Card[]; human: boolean }) {
       {n > 0 && (
         <div className="batch-bar card-status-batch" role="group" aria-label={L('批次操作', 'Batch actions')}>
           <strong>{L(`已選 ${n} 張`, `${n} selected`)}</strong>
-          <button
-            type="button"
-            className="btn small"
-            data-family-batch="pick"
-            onClick={() => sameProject() && setPicking(true)}
-          >
-            {L('加到母卡…', 'Add to parent…')}
-          </button>
-          <button
-            type="button"
-            className="btn small"
-            data-family-batch="remove"
-            onClick={() => sameProject() && void removeParent()}
-          >
-            {L('移出母卡', 'Remove from parent')}
-          </button>
+          {!hasNote && (
+            <>
+              <button
+                type="button"
+                className="btn small"
+                data-family-batch="pick"
+                onClick={() => sameProject() && setPicking(true)}
+              >
+                {L('加到母卡…', 'Add to parent…')}
+              </button>
+              <button
+                type="button"
+                className="btn small"
+                data-family-batch="remove"
+                onClick={() => sameProject() && void removeParent()}
+              >
+                {L('移出母卡', 'Remove from parent')}
+              </button>
+            </>
+          )}
           {human && (
             <details className="st-menu">
               <summary className="btn small">{L('改狀態', 'Change status')} ▾</summary>
               <div className="st-list">
-                {COLUMNS.map(s => (
+                {statuses.map(s => (
                   <button
                     key={s}
                     type="button"

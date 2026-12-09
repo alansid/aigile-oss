@@ -173,7 +173,7 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
   // 送什麼內容。沒設＝575 的舊格式（卡號、步驟、狀態，專案打開才帶標題）
   function payloadOf(conn, v, extra = null) {
     const b = conn.body;
-    if (b?.mode === 'text') { const t = render(b.text, { ...v, event: EV_TEXT[v.event] || v.event }); return /(^|\.)discord(app)?\.com$/i.test(String(conn.host || '').split(':')[0]) ? { content: t } : { text: t }; }
+    if (b?.mode === 'text') { const t = render(b.text, { ...v, event: v.eventLabel || EV_TEXT[v.event] || v.event }); return /(^|\.)discord(app)?\.com$/i.test(String(conn.host || '').split(':')[0]) ? { content: t } : { text: t }; }
     if (b?.mode === 'json') return { ...renderDeliveryJson(b.text, v), ...(extra || {}) };
     if (b?.mode !== 'fields') return { id: v.id, type: v.type, event: v.event, card: v.card, step: v.step, status: v.status, ...(v.sendTitle ? { title: v.title } : {}), ...(extra || {}) };
     return { id: v.id, type: v.type, ...Object.fromEntries(b.fields.map(f => [f, v[f] ?? ''])), ...(extra || {}) };
@@ -813,11 +813,20 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
     if (r.kind === 'api' && !await current(c, s, r)) return finish(r, 'failed', '這一步已經作廢');
     let out;
     const to = r.kind === 'notify' ? parse(r.ref) : null;
+    let chosenLabel = '';
+    if (r.kind === 'notify' && s.kind === 'decision' && r.ev === 'done') {
+      const ch = await db.get("SELECT value FROM card_step_events WHERE card_seq = ? AND step_id = ? AND ev = 'choose' ORDER BY seq DESC LIMIT 1", c.seq, s.id);
+      const optId = ch ? parse(ch.value).optionId : '';
+      chosenLabel = (s.decision?.options || []).find(o => o.id === optId)?.label || '';
+    }
+    const evLabel = s.kind === 'decision' && r.ev === 'done'
+      ? (chosenLabel ? `決定後（選了「${chosenLabel}」）` : '決定後')
+      : EV_TEXT[r.ev];
     if (to && to.kind !== 'conn') {
       try {
         const all = to.kind === 'group' ? [] : await peopleFor(c, to), people = all.filter(p => p.id !== to.skip);
         if (all.length && !people.length) return finish(r, 'ok', '');
-        out = to.kind !== 'group' && !people.length ? { ok: false, error: '找不到要通知的人', stop: true } : await say(c, people, `[通知] ${cardKey(c)}「${s.name}」${EV_TEXT[r.ev]}（流程設定的通知）`, 'flowhook_' + r.id, false) ? { ok: true } : { ok: false, error: '沒有合適的人可以代發', stop: true };
+        out = to.kind !== 'group' && !people.length ? { ok: false, error: '找不到要通知的人', stop: true } : await say(c, people, `[通知] ${cardKey(c)}「${s.name}」${evLabel}（流程設定的通知）`, 'flowhook_' + r.id, false) ? { ok: true } : { ok: false, error: '沒有合適的人可以代發', stop: true };
       } catch (e) { out = { ok: false, error: text(e.message, 100) || '發不出去' }; }
     } else {
       const conn = x.conns.find(y => y.id === (to ? to.id : r.ref));
@@ -825,7 +834,8 @@ export function registerFlowExt({ route, db, v2after, getJson, setJson, encrypt,
       else {
         const people = wants(conn, 'owner') || wants(conn, 'doer') ? await peopleMap({}) : null, as = wants(conn, 'doer') ? await db.get("SELECT value FROM card_step_events WHERE card_seq = ? AND step_id = ? AND ev = 'assign' ORDER BY seq DESC LIMIT 1", c.seq, s.id) : null;
         const v = { id: r.id, type: r.kind, event: r.ev, card: cardKey(c), step: s.name, status: c.status, link: x.base ? `${x.base}/#card/${encodeURIComponent(cardKey(c) || '')}` : '', at: nowIso(), title: c.title, sendTitle: x.sendTitle,
-          owner: people?.get(c.owner_id)?.name || '', doer: as ? people?.get(parse(as.value).to)?.name || '' : '' };
+          owner: people?.get(c.owner_id)?.name || '', doer: as ? people?.get(parse(as.value).to)?.name || '' : '',
+          ...(s.kind === 'decision' && r.ev === 'done' ? { eventLabel: evLabel, ...(chosenLabel ? { choice: chosenLabel } : {}) } : {}) };
         out = await sendPayload(conn, x.base, v, r.id, r.kind === 'api' && s.auto.reply === 'callback' && x.base ? { callback: `${x.base}/api/flow-callback/${r.id}/${await sign('flow-callback|' + r.id)}` } : null);
         const final = out.ok || out.stop || r.tries >= r.max_tries;
         try {

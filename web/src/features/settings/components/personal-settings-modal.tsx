@@ -1,6 +1,7 @@
 // 個人設定（openSettings）與邀請（openInvite）；各分頁在 personal/
 export { DevicesModal };
 import { useCallback, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
@@ -83,8 +84,13 @@ export function PersonalSettingsModal({
   initialTab?: SettingsTab;
   onClose: () => void;
 }) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const goToMyAi = useCallback(() => {
+    onClose();
+    void navigate('/my-ai');
+  }, [navigate, onClose]);
   const viewOnly =
     me.memberType === 'human' &&
     !!me.projects?.length &&
@@ -395,8 +401,8 @@ export function PersonalSettingsModal({
                         <b>{L('請 AI 設計', 'Ask AI')}</b>
                         <span className="muted small">
                           {me.prefs?.aiThemeReady
-                            ? L('輸入描述產生配色', 'Describe your theme')
-                            : L('站台還沒設定雲端 AI', 'Cloud AI not configured')}
+                            ? L('打一句話，AI 幫你配色', 'Describe it; AI picks the colors')
+                            : L('先接一隻 AI 就能用', 'Connect an AI first')}
                         </span>
                       </button>
                     )}
@@ -404,9 +410,17 @@ export function PersonalSettingsModal({
                   {!viewOnly && !me.prefs?.aiThemeReady && customStyles.length < 3 && (
                     <p className="muted small custom-style-note">
                       {L(
-                        '站台還沒設定雲端 AI，請找管理員設定。',
-                        'Site cloud AI is not configured yet. Please contact an admin.',
-                      )}
+                        '你還沒有接上任何 AI。到「我的 AI」接一隻就能用。',
+                        'You have not connected an AI yet. Connect one in "My AI" to get started.',
+                      )}{' '}
+                      <button
+                        type="button"
+                        className="link small"
+                        data-testid="go-myai-from-style"
+                        onClick={goToMyAi}
+                      >
+                        {L('前往我的 AI ›', 'Go to My AI ›')}
+                      </button>
                     </p>
                   )}
                   {customStyles.length >= 3 && (
@@ -535,6 +549,7 @@ export function PersonalSettingsModal({
       {aiModalOpen && (
         <AskAiStyleModal
           onClose={() => setAiModalOpen(false)}
+          onGoMyAi={goToMyAi}
           onSaved={prefs => {
             setCustomStyles(prefs.customStyles || []);
             if (prefs.style) setStyle(prefs.style);

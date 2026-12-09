@@ -1,5 +1,7 @@
 // 流程編輯器「地圖」分頁：n8n 式流程圖（節點、決策點分支、平行群組、SVG 實線與退回虛線、拖曳設同時進行、AI 草稿預覽）
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { api } from '../../../shared/api/api';
 import { useParticipants } from '../../../shared/api/queries';
 import { L, lang } from '../../../shared/i18n';
 import {
@@ -12,6 +14,8 @@ import {
 } from '../flow-diagram';
 import { ownerLabel, ownerTitle } from '../owner-options';
 import type { WorkflowStepConfig } from '../types';
+import type { FlowAutomationResponse } from './automation/types';
+import { stepNotificationLines } from './workflow-step-notifications';
 
 interface RectBox {
   l: number;
@@ -29,6 +33,8 @@ interface SvgEdge {
 }
 
 export function WorkflowMapView({
+  project,
+  flowId,
   steps,
   selectedStepId,
   aiPreviewSteps,
@@ -43,6 +49,8 @@ export function WorkflowMapView({
   onAddFirst,
   onOpenAi,
 }: {
+  project?: string;
+  flowId?: string;
   steps: WorkflowStepConfig[];
   selectedStepId: string | null;
   aiPreviewSteps?: WorkflowStepConfig[] | null;
@@ -59,6 +67,12 @@ export function WorkflowMapView({
 }) {
   const en = lang() === 'en';
   const people = useParticipants().data ?? [];
+  const { data: extData } = useQuery({
+    queryKey: ['flow-ext', project ?? ''],
+    queryFn: () => api<FlowAutomationResponse>(`/api/projects/${encodeURIComponent(project!)}/flow-ext`),
+    enabled: !!project,
+  });
+  const connections = extData?.connections ?? [];
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [fitAll, setFitAll] = useState(false);
@@ -287,6 +301,10 @@ export function WorkflowMapView({
     const ownerTip = step.assignee.kind === 'person' ? ownerTitle(step.assignee, people) : undefined;
     const summary = stepBriefSummary(step, en);
     const hasLock = stepHasApprovalLock(step);
+    const notifyLines = stepNotificationLines(step, flowId, connections, people);
+    const bellTip = notifyLines.length
+      ? `${L('🔔 這一步會送通知', '🔔 Notifications on this step')}\n${notifyLines.join('\n')}`
+      : '';
 
     return (
       <div key={step.id} className="wf-node-wrap">
@@ -325,7 +343,30 @@ export function WorkflowMapView({
             setOverId(null);
           }}
         >
-          <span className="wf-node-title">{`${num} · ${step.name}`}</span>
+          <span className="wf-node-head">
+            <span className="wf-node-title">{`${num} · ${step.name}`}</span>
+            {notifyLines.length > 0 && (
+              <span
+                className="wf-node-bell"
+                data-wf-bell={step.id}
+                title={bellTip}
+                aria-label={bellTip}
+                onMouseEnter={e => {
+                  const wrap = wrapRef.current?.getBoundingClientRect();
+                  if (!wrap) return;
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setTip({
+                    text: bellTip,
+                    left: r.left - wrap.left + r.width / 2,
+                    top: r.top - wrap.top - 8,
+                  });
+                }}
+                onMouseLeave={() => setTip(null)}
+              >
+                🔔
+              </span>
+            )}
+          </span>
           <span className="wf-node-sub">
             <span title={ownerTip}>{owner}</span>
             {summary.length > 0 && <span>· {summary.join(' · ')}</span>}
@@ -578,7 +619,7 @@ export function WorkflowMapView({
           </div>
         </div>
         {tip && (
-          <div className="wf-map-tip" style={{ left: tip.left, top: tip.top }}>
+          <div className="wf-map-tip" style={{ left: tip.left, top: tip.top, whiteSpace: 'pre-line' }}>
             {tip.text}
           </div>
         )}

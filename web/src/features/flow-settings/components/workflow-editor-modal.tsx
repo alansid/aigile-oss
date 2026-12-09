@@ -35,11 +35,15 @@ export function WorkflowEditorModal({
   project,
   projectName,
   initialConfig,
+  initialFlowId,
+  initialStepId,
   onClose,
 }: {
   project: string;
   projectName: string;
   initialConfig: ProjectWorkflowConfig;
+  initialFlowId?: string | null;
+  initialStepId?: string | null;
   onClose: () => void;
 }) {
   const saveMutation = useSaveWorkflowConfig(project);
@@ -58,10 +62,17 @@ export function WorkflowEditorModal({
   const [aiOpen, setAiOpen] = useState(false);
   const [aiPreview, setAiPreview] = useState<AiPreviewState | null>(null);
   const [importedSessionId, setImportedSessionId] = useState<string | null>(null);
-  const [activeFlowId, setActiveFlowId] = useState(initialConfig.flows[0]?.id ?? '');
-  const [selectedStepId, setSelectedStepId] = useState<string | null>(
-    initialConfig.flows[0]?.steps[0]?.id ?? null,
-  );
+  const [activeFlowId, setActiveFlowId] = useState(() => {
+    if (initialFlowId && initialConfig.flows.some(f => f.id === initialFlowId)) return initialFlowId;
+    return initialConfig.flows[0]?.id ?? '';
+  });
+  const [selectedStepId, setSelectedStepId] = useState<string | null>(() => {
+    const startFlow =
+      (initialFlowId ? initialConfig.flows.find(f => f.id === initialFlowId) : null) ??
+      initialConfig.flows[0];
+    if (initialStepId && startFlow?.steps.some(s => s.id === initialStepId)) return initialStepId;
+    return startFlow?.steps[0]?.id ?? null;
+  });
   const [templateFoldOpen, setTemplateFoldOpen] = useState(
     () => !(initialConfig.flows?.length && initialConfig.flows[0]?.steps.length),
   );
@@ -326,6 +337,7 @@ export function WorkflowEditorModal({
         setImportedSessionId(null);
       }
       setSavedSnapshot(makeConfigSnapshot(mode, flows, typeDefaults));
+      void queryClient.invalidateQueries({ queryKey: ['flow-ext', project] });
       toast(t('已儲存流程'));
       if (closeAfter) onClose();
       return true;
@@ -483,6 +495,8 @@ export function WorkflowEditorModal({
               <div className="stack">
                 {viewMode === 'map' && (
                   <WorkflowMapView
+                    project={project}
+                    flowId={activeFlow.id}
                     steps={activeFlow.steps}
                     selectedStepId={selectedStepId}
                     aiPreviewSteps={aiPreview?.steps ?? null}
@@ -516,7 +530,10 @@ export function WorkflowEditorModal({
                             data-step-id={s.id}
                             onClick={() => handleSelectStep(s.id)}
                           >
-                            <span>{`${idx + 1} · ${s.name}`}</span>
+                            <span>
+                              {`${idx + 1} · ${s.name}`}
+                              {s.hooks?.length ? ' 🔔' : ''}
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -571,6 +588,7 @@ export function WorkflowEditorModal({
                           step={selectedStep}
                           allSteps={activeFlow.steps}
                           skillCatalog={initialConfig.textContext?.skills}
+                          flowV2={!!initialConfig.flowV2}
                           onChange={patch => updateStep(selectedStep.id, patch)}
                         />
                       </fieldset>

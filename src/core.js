@@ -1830,7 +1830,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.7' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.8' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -2106,10 +2106,14 @@ ${ending}`;
   let themeAi = null;
   async function prefsOf(me, ctx = null) {
     const p = await rawPrefs(me);
-    const meta = themeAi && ctx ? await themeAi.themeMeta(ctx, me) : { customStyles: sanitizeStoredCustomStyles(p.customStyles), aiThemeReady: false };
+    const meta = themeAi && ctx ? await themeAi.themeMeta(ctx, me) : { customStyles: sanitizeStoredCustomStyles(p.customStyles), aiThemeReady: false, hasOwnAi: false, hasCloudAi: false, lastThemeAiId: null };
     const validCustom = new Set(meta.customStyles.map(s => s.id));
     const style = STYLES.includes(p.style) || validCustom.has(p.style) ? p.style : 'a';
-    return { style, customStyles: meta.customStyles, ...(ctx ? { aiThemeReady: meta.aiThemeReady } : {}) };
+    return {
+      style,
+      customStyles: meta.customStyles,
+      ...(ctx ? { aiThemeReady: meta.aiThemeReady, hasOwnAi: meta.hasOwnAi, hasCloudAi: meta.hasCloudAi, lastThemeAiId: meta.lastThemeAiId } : {}),
+    };
   }
   route('PUT', '/api/me/prefs', async ({ ctx, me, req }) => {
     requireHuman(me);
@@ -5237,7 +5241,7 @@ ${ending}`;
   cloudApi = registerCloudAi({ db, route, ApiError, invalid, readJson, randId, nowIso, requireAdmin, requireHuman, peopleMap, adminOf, docStorage, config, background,
     getJson, setJson, invalidatePeople, createAi, projectsOf, newToken, leadersOf: async pj => (await loadLeaders())[pj] || [], projectIds: () => [...PROJECTS], nameOf, hosted: config.hosted === true || config.hosted === '1', inner: (req, base) => handleInner(req, base) });
   registerFlowAi({ route, db, getJson, setJson, projectsOf, isManager: kbManager, assertWritable, roIn, roleNamesIn, peopleMap, roleDefsMap, builtinRoles: ROLES.map(r => r.key), v2On: p => workflow.v2On(p), workflowRead: p => workflow.read(p), hosted: config.hosted === true || config.hosted === '1', cloud: () => cloudApi, writeDm, readJson, ApiError, invalid, randId, nowIso }); // 跟 AI 討論流程
-  themeAi = registerThemeAi({ db, route, readJson, cloud: () => cloudApi, projectsOf, isAdmin: async (ctx, me) => adminOf.is(await peopleMap(ctx), me), rawPrefs, setJson, prefsOf, onboardOf, ApiError, ModelError });
+  themeAi = registerThemeAi({ db, route, readJson, cloud: () => cloudApi, projectsOf, isAdmin: async (ctx, me) => adminOf.is(await peopleMap(ctx), me), rawPrefs, getJson, setJson, prefsOf, onboardOf, peopleMap, isOnline, writeDm, randId, nowIso, ApiError, ModelError });
   handle.cloudDrain = opts => cloudApi.drain({ maxSteps: 100, ...opts }); // 測試用：把排好的雲端 AI 跑完
   const cardsApi = registerCards({ projectBoard, workspaceOf, flowWarning: p => workflow.warningText(p), route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), uploadsOf: (c, ctx) => reviewsApi.uploadsOf(c, ctx), workflowOf: (c, ctx, me) => approvalsApi.cardWorkflow(c, ctx, null, me), flowViews: approvalsApi.flowViews, flowSeqs: approvalsApi.flowSeqs, flowManaged: approvalsApi.flowManaged, syncFlow: approvalsApi.syncFlow, createFlowLock: flowV2Api.createFlowLock, manualFlowStatus: flowV2Api.manualFlowStatus, assertWritable, cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, archivedCountMs: config.archivedCountMs !== undefined && config.archivedCountMs !== '' ? Number(config.archivedCountMs) : 5 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
   // 審查者：設定能改的人跟知識庫一樣（管理員或這個專案的 leader）
@@ -5646,7 +5650,7 @@ ${ending}`;
         e = new ApiError(500, 'INTERNAL', detail ? `伺服器錯誤：${detail}` : '伺服器錯誤');
       }
       const headers = { 'Server-Timing': timing.header(), ...(e.extra.retryAfter ? { 'Retry-After': String(e.extra.retryAfter) } : {}) };
-      return json(e.status, { error: { code: e.code, message: e.message, ...(e.extra.captchaRequired ? { captchaRequired: true } : {}), ...(e.extra.suggestion ? { suggestion: e.extra.suggestion } : {}), ...(e.extra.field ? { field: e.extra.field } : {}), ...(e.extra.candidates ? { candidates: e.extra.candidates } : {}), ...(e.extra.problems ? { problems: e.extra.problems } : {}) } }, headers);
+      return json(e.status, { error: { code: e.code, message: e.message, ...(e.extra.captchaRequired ? { captchaRequired: true } : {}), ...(e.extra.suggestion ? { suggestion: e.extra.suggestion } : {}), ...(e.extra.field ? { field: e.extra.field } : {}), ...(e.extra.candidates ? { candidates: e.extra.candidates } : {}), ...(e.extra.problems ? { problems: e.extra.problems } : {}), ...(e.extra.job ? { job: e.extra.job } : {}) } }, headers);
     }
   }
   function scopedWorkspaceRoute(pattern) {

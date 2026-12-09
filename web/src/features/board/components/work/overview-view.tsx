@@ -31,7 +31,7 @@ export interface OverviewActions {
 /** 清單列哪些卡 */
 function useListed() {
   const { shown, state } = useWork();
-  const notes = shown.filter(c => c.type === NOTE_TYPE && c.status !== '已封存');
+  const notes = shown.filter(c => c.type === NOTE_TYPE && !isClosedStatus(c.status));
   const cards = shown.filter(c => c.type !== NOTE_TYPE);
   const inFilter = (c: Card) => {
     const column = cardColumn(c);
@@ -42,7 +42,8 @@ function useListed() {
     state.filter === NOTE_TYPE
       ? notes
       : state.filter === '已封存'
-        ? shown.filter(c => c.status === '已封存')
+        ? // 結案的備忘不在備忘清單，跟封存的一起找
+          shown.filter(c => c.status === '已封存' || (c.type === NOTE_TYPE && c.status === '已完成'))
         : cards.filter(inFilter);
   return { notes, cards, listed };
 }

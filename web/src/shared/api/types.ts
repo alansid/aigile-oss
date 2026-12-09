@@ -18,7 +18,14 @@ export interface Me {
   setupWizard?: boolean;
   projects?: string[];
   readOnlyIn?: string[];
-  prefs?: { style?: string; customStyles?: CustomStyle[]; aiThemeReady?: boolean };
+  prefs?: {
+    style?: string;
+    customStyles?: CustomStyle[];
+    aiThemeReady?: boolean;
+    hasOwnAi?: boolean;
+    hasCloudAi?: boolean;
+    lastThemeAiId?: string | null;
+  };
   fileTtlHours?: number;
   boardLimit?: number;
   onboard?: Onboard;

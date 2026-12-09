@@ -58,7 +58,7 @@ export function BoardView({ onOpen }: { onOpen: (cardId: string) => void }) {
   const canDrag = (c: Card) =>
     board.wide &&
     !readOnly &&
-    c.type !== NOTE_TYPE &&
+    (c.type !== NOTE_TYPE || human) &&
     (!c.flow ||
       (human &&
         (isAdminOf(projects, me.participantId) ||

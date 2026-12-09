@@ -6,6 +6,7 @@ import { ownerFromValue, ownerOptions, ownerValue } from '../owner-options';
 import type { FlowReviewConfig, WorkflowSkill, WorkflowStepConfig } from '../types';
 import { WorkflowStepSkills } from './workflow-step-skills';
 import { WorkflowStepConnection } from './workflow-step-connection';
+import { WorkflowStepNotifications } from './workflow-step-notifications';
 
 const DEFAULT_REVIEW: FlowReviewConfig = {
   skipWhen: 'never',
@@ -20,12 +21,14 @@ export function WorkflowStepPanel({
   step,
   allSteps,
   skillCatalog,
+  flowV2 = false,
   onChange,
 }: {
   project: string;
   step: WorkflowStepConfig;
   allSteps: WorkflowStepConfig[];
   skillCatalog?: WorkflowSkill[];
+  flowV2?: boolean;
   onChange: (patch: Partial<WorkflowStepConfig>) => void;
 }) {
   const people = useParticipants().data ?? [];
@@ -283,6 +286,15 @@ export function WorkflowStepPanel({
             {t('自動步驟')}：{step.auto.type}
           </p>
         )
+      )}
+
+      {(step.version === 2 || flowV2) && (
+        <WorkflowStepNotifications
+          key={`notify-${step.id}`}
+          project={project}
+          step={step}
+          onChange={onChange}
+        />
       )}
     </div>
   );

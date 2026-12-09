@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.6",
+      "at": "2026-12-09T01:00:00.000Z",
+      "title": "AI 配色改用你自己的 AI 產生、流程步驟可設通知、備忘可結案與封存 · Color styles designed by your own AI, step notifications in workflow settings, notes can be closed and archived"
+    },
+    {
       "version": "2.0.5",
       "at": "2026-12-08T10:00:00.000Z",
       "title": "我的 AI 列尾改「自動啟動／手動接上」、按啟動直接開、Mac 網頁啟動修復、AI 配色、啟動器自動升級與版本顯示、專案負責人可在卡上放行 AI 判的檢查項目 · My AI row actions split into Auto start and Connect manually, direct launch, Mac web launch fix, AI color styles, launcher auto-upgrade and version display, project leads can decide AI check items on the card"

@@ -290,7 +290,7 @@ function validateExtra(step, { check, obj, who, members, humans, scope, when, be
       check(HOOK_EV.includes(h.ev), 'Notification event must be start, done, back or stuck');
       let to;
       if (h.to.kind === 'group') to = { kind: 'group' };
-      else if (h.to.kind === 'conn') { check(typeof h.to.id === 'string' && (!ext || ext.conns.has(h.to.id)), 'Unknown connection'); to = { kind: 'conn', id: h.to.id }; }
+      else if (h.to.kind === 'conn') { check(typeof h.to.id === 'string' && (!ext || ext.conns.has(h.to.id) || ext.keptHookConns?.has(h.to.id)), 'Unknown connection'); to = { kind: 'conn', id: h.to.id }; }
       else { to = who(h.to); check(to.kind !== 'requester', 'Pick a person, a role, the project lead, the group or a connection'); }
       return { id: h.id, ev: h.ev, to };
     });

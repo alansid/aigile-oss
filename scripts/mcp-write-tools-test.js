@@ -59,8 +59,9 @@ try {
     const t = MCP_TOOLS.find(x => x.name === n);
     assert.ok(t && /[一-鿿]/.test(t.description), `${n} 有繁中說明`);
   }
-  assert.equal(names.length, 24);
+  assert.equal(names.length, 25);
   assert.ok(names.includes('aigile_change_upload'), '流程可用只附比較');
+  assert.ok(names.includes('aigile_theme_design'), '可用平台已接好的 AI 設計風格');
 
   // A 建卡：requestId 不帶自動產生；重送同內容回原卡；負責人 me
   let r = await tool(po.tok, 'aigile_card_create', { project: '預設專案', title: 'PLAT 測試建卡', ownerId: 'me', status: '待處理', criteria: 'A. 做完' });

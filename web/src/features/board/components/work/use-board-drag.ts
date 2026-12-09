@@ -1,7 +1,10 @@
 // 看板拖曳（桌面）。靠近看板、欄、頁面邊緣自動捲動，才拖得到畫面外的地方
 import { useRef, useState, type DragEvent } from 'react';
+import { NOTE_TYPE, isClosedStatus } from '../../../../shared/cards';
+import { L } from '../../../../shared/i18n';
+import { toast } from '../../../../shared/ui/toast';
 import { useWork } from '../../work/context';
-import type { BoardColumn } from '../../work/logic';
+import { columnOfCard, type BoardColumn } from '../../work/logic';
 import { useBoardWrites } from '../../work/writes';
 
 function autoScroll(e: DragEvent<HTMLElement>) {
@@ -61,7 +64,11 @@ export function useBoardDrag(
       setOver('');
       const card = cache.byId[e.dataTransfer.getData('text/plain')];
       if (card && !readOnly) {
-        if (card.flow) openFlow(card.cardId, column.category === '已完成');
+        if (card.type === NOTE_TYPE && !isClosedStatus(column.category)) {
+          // 備忘固定放在第一個待辦欄，只有結案、封存能搬走
+          if (columnOfCard(columns, card) !== column)
+            toast(L('備忘只能拖到「已完成」或「已封存」', 'Notes can only be moved to Done or Archived'));
+        } else if (card.flow) openFlow(card.cardId, column.category === '已完成');
         else void writes.drop(card, column, openCard);
       }
     },

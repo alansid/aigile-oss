@@ -72,20 +72,32 @@ async function openLookSettings(page: Page) {
 test('ai-custom-style: 個人設定我的風格、請 AI 設計、預覽套用與刪除', async ({ page, server }, testInfo) => {
   const user = await joinMember(server, '林風格', 'PG');
 
-  // 1. 無雲端 AI 時：「＋ 請 AI 設計」反灰並顯示提示
+  // 1. 無自有 AI 也無雲端 AI 時：「＋ 請 AI 設計」反灰並引導到「我的 AI」
   await tokenLogin(page, server, user.token);
   await openLookSettings(page);
 
   await expect(page.getByText('我的風格 0 / 3')).toBeVisible();
   const addBtnDisabled = page.getByTestId('ask-ai-style-btn');
   await expect(addBtnDisabled).toBeDisabled();
-  await expect(page.getByText('站台還沒設定雲端 AI，請找管理員設定。')).toBeVisible();
+  await expect(page.getByText('你還沒有接上任何 AI。到「我的 AI」接一隻就能用。')).toBeVisible();
+  await expect(page.getByTestId('go-myai-from-style')).toBeVisible();
 
-  // 2. 有雲端 AI 時（mock aiThemeReady + generate）：產生、預覽、套用並儲存
+  // 2. 有雲端 AI 時（mock aiThemeReady + hasCloudAi + generate）：產生、預覽、套用並儲存
   await page.route('**/api/me', async route => {
     const res = await route.fetch();
     const json = await res.json();
-    if (json.prefs) json.prefs.aiThemeReady = true;
+    if (json.prefs) {
+      json.prefs.aiThemeReady = true;
+      json.prefs.hasCloudAi = true;
+    }
+    await route.fulfill({ response: res, json });
+  });
+  await page.route('**/api/me/custom-styles', async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const res = await route.fetch();
+    const json = await res.json();
+    json.aiThemeReady = true;
+    json.hasCloudAi = true;
     await route.fulfill({ response: res, json });
   });
   await page.route('**/api/me/custom-styles/generate', async route => {

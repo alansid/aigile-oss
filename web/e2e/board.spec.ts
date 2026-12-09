@@ -106,7 +106,7 @@ test('五欄、每張卡落在哪一欄與「等誰」那一行；打開卡片�
   expect(await idsIn(page, '已完成')).toEqual(want('驗收過'));
   const note = page.locator(`.board [data-card="${ids['會議紀錄']}"]`);
   await expect(note.locator('.pill-tag.grey')).toHaveText('備忘');
-  await expect(note).toHaveAttribute('draggable', 'false');
+  await expect(note).toHaveAttribute('draggable', 'true');
 
   const tile = (title: string) => page.locator(`.ctile[data-card="${ids[title]}"]`);
   for (const [title, who] of [

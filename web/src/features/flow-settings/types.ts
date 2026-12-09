@@ -31,6 +31,21 @@ export interface FlowStepAutoConfig {
   fail?: FlowOwnerRef;
 }
 
+export type FlowHookEvent = 'start' | 'done' | 'back' | 'stuck';
+
+export type FlowHookTarget =
+  | { kind: 'conn'; id: string }
+  | { kind: 'group' }
+  | { kind: 'person'; id: string }
+  | { kind: 'role'; id: string }
+  | { kind: 'lead' };
+
+export interface FlowStepHookConfig {
+  id: string;
+  ev: FlowHookEvent;
+  to: FlowHookTarget;
+}
+
 export interface WorkflowSkillRef {
   name: string;
   version: number | null;
@@ -66,6 +81,7 @@ export interface WorkflowStepConfig {
   review?: FlowReviewConfig | null;
   decision?: FlowStepDecisionConfig | null;
   auto?: FlowStepAutoConfig | null;
+  hooks?: FlowStepHookConfig[];
   skills?: WorkflowSkillRef[];
   text?: { v?: number; lines: FlowTextLine[] };
 }

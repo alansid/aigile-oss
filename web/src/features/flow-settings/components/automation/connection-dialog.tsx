@@ -39,7 +39,7 @@ interface Props extends DialogRequest {
   flows: UsageFlow[];
   onClose: () => void;
   onSaved: (next: FlowAutomationResponse) => void;
-  forStep?: { name: string };
+  forStep?: { name: string; mode?: 'auto' | 'notify' };
 }
 
 export function ConnectionDialog(props: Props) {
@@ -112,9 +112,14 @@ export function ConnectionDialog(props: Props) {
       toast(
         conn
           ? L('已儲存', 'Saved')
-          : props.forStep
-            ? L('已建立連線，請儲存流程以套用綁定', 'Connection created. Save the workflow to apply it.')
-            : L('已打開，流程走到勾的地方就會送', 'Turned on; it sends when the flow gets there'),
+          : props.forStep?.mode === 'notify'
+            ? L(
+                '已帶入剛建好的連線，預設「做完」。按存流程才生效。',
+                'Added the new connection (default: Done). Save the workflow to apply.',
+              )
+            : props.forStep
+              ? L('已建立連線，請儲存流程以套用綁定', 'Connection created. Save the workflow to apply it.')
+              : L('已打開，流程走到勾的地方就會送', 'Turned on; it sends when the flow gets there'),
       );
       props.onSaved(next);
     } catch (error) {
@@ -190,7 +195,13 @@ export function ConnectionDialog(props: Props) {
               {step === 2 && !tested ? L('先不測，下一步', 'Skip the test, next') : L('下一步', 'Next')}
             </button>
           ) : (
-            saveButton(conn ? L('儲存', 'Save') : L('完成並打開', 'Finish and turn on'))
+            saveButton(
+              conn
+                ? L('儲存', 'Save')
+                : props.forStep?.mode === 'notify'
+                  ? L('建立並帶入', 'Create and use')
+                  : L('完成並打開', 'Finish and turn on'),
+            )
           )}
         </>
       )}
@@ -200,6 +211,14 @@ export function ConnectionDialog(props: Props) {
   return (
     <Modal title={title} size="form" onClose={props.onClose} foot={foot}>
       <div className="fa-dlg" data-fa-dlg="">
+        {props.forStep?.mode === 'notify' && !conn && (
+          <p className="muted small" data-fa-forstep-notify="">
+            {L(
+              `為「${props.forStep.name}」新增。建好後會回到這一步，自動帶入。`,
+              `Created for "${props.forStep.name}". When saved, you come back to this step with it filled in.`,
+            )}
+          </p>
+        )}
         {!only && (
           <>
             <div className="fa-steps" aria-hidden="true">
@@ -215,9 +234,16 @@ export function ConnectionDialog(props: Props) {
         )}
         {step === 1 ? (
           <Choose
-            templates={(data.templates ?? []).filter(t => !props.forStep || t.kind !== 'notify')}
+            templates={(data.templates ?? []).filter(tpl =>
+              !props.forStep
+                ? true
+                : props.forStep.mode === 'notify'
+                  ? tpl.kind !== 'act'
+                  : tpl.kind !== 'notify',
+            )}
             onPick={tpl => {
-              setForm(f => applyTemplate(props.forStep ? { ...f, kind: 'act' } : f, tpl, conn));
+              const forcedKind = props.forStep?.mode === 'notify' ? 'notify' : props.forStep ? 'act' : null;
+              setForm(f => applyTemplate(forcedKind ? { ...f, kind: forcedKind } : f, tpl, conn));
               setKindName(tpl.name);
               setTested(null);
               setErrors({});

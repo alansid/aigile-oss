@@ -5,7 +5,7 @@ import { L, t } from '../../../../shared/i18n';
 import { Select } from '../../../../shared/ui/select';
 import { DeliveryHistory } from './delivery-history';
 import { LinkIcon, SendIcon, XIcon } from './icons';
-import { authText, fieldText, keptNote, shownUrl, statusOf, usesOf } from './labels';
+import { authText, fieldText, keptNote, shownUrl, statusOf, usesOf, type Usage } from './labels';
 import { TestBox } from './sent-request';
 import type { FlowConnection, TestResult, UsageFlow } from './types';
 
@@ -102,14 +102,14 @@ export function ConnectionDrawer(props: Props) {
             <DeliveryHistory project={project} connection={c.id} canManage={canManage} />
           </>
         ) : (
-          <Settings {...props} uses={usesOf(c, flows).map(u => u.full)} />
+          <Settings {...props} uses={usesOf(c, flows)} />
         )}
       </div>
     </aside>
   );
 }
 
-function Settings(props: Props & { uses: string[] }) {
+function Settings(props: Props & { uses: Usage[] }) {
   const { project, conn: c, uses, busy, onEdit, onPolicy } = props;
   const a = c.auth ?? { type: 'none' as const };
   const row = (label: string, step: 2 | 3 | 4, value: ReactNode) => (
@@ -142,19 +142,42 @@ function Settings(props: Props & { uses: string[] }) {
       </div>
     </>
   );
-  const when = uses.length ? (
-    uses.map((u, i) => <div key={i}>{u}</div>)
-  ) : (
+  const workflowBase = `/p/${encodeURIComponent(project)}/settings/workflow`;
+  const when = (
     <>
-      {L('還沒選', 'Nothing yet')}
+      {uses.length ? (
+        <div className="fa-uses stack" data-fa-uses="">
+          {uses.map((u, i) => (
+            <div key={i} className="fa-use-row">
+              <span>{u.full}</span>
+              {u.flowId && u.stepId && (
+                <Link
+                  to={`${workflowBase}?flow=${encodeURIComponent(u.flowId)}&step=${encodeURIComponent(u.stepId)}`}
+                  className="link small"
+                  data-fa-goto-step={u.stepId}
+                >
+                  {L('到這一步 ›', 'Go to step ›')}
+                </Link>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div>{L('還沒選', 'Nothing yet')}</div>
+      )}
       {c.kind !== 'act' && (
-        <div className="muted small" data-fa-nowhen="">
-          {L(
-            '現在不會送。按「改」在這裡勾，或到流程步驟加「通知」。',
-            'Nothing is sent yet. Press Edit to pick events here, or add a notification to a workflow step.',
-          )}{' '}
-          <Link to={`/p/${encodeURIComponent(project)}/settings/workflow`} data-settings-section="workflow">
-            {L('去流程設定', 'Workflow settings')} ›
+        <div className="muted small" data-fa-nowhen={uses.length ? undefined : ''}>
+          {uses.length
+            ? L(
+                '要新增或修改，到流程設定點那一步，在「通知」加。這裡和流程設定是同一份，改哪邊都一樣。',
+                'To add or edit, open that step in Workflow settings under Notifications. Both views share the same configuration.',
+              )
+            : L(
+                '現在不會送。按「改」在這裡勾，或到流程設定點那一步，在「通知」加。',
+                'Nothing is sent yet. Press Edit to pick events here, or open a step in Workflow settings under Notifications.',
+              )}{' '}
+          <Link to={workflowBase} data-settings-section="workflow">
+            {L('開啟流程設定 ›', 'Open workflow settings ›')}
           </Link>
         </div>
       )}

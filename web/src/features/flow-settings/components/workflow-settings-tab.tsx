@@ -1,6 +1,7 @@
 // 專案設定「流程」分頁：顯示模式、流程清單與步驟摘要（每張卡／一批一起上線、平行步驟、展開步驟說明）、開編輯器與程式庫設定
 import { useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { api } from '../../../shared/api/api';
 import { useParticipants } from '../../../shared/api/queries';
 import { L, t } from '../../../shared/i18n';
@@ -149,7 +150,13 @@ export function WorkflowSettingsTab({
 }) {
   const { data: workflow, isLoading, error } = useWorkflowConfig(project);
   const participants = useParticipants().data ?? [];
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepFlowId = searchParams.get('flow');
+  const deepStepId = searchParams.get('step');
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTarget, setEditorTarget] = useState<{ flowId?: string | null; stepId?: string | null } | null>(
+    null,
+  );
   const [repoOpen, setRepoOpen] = useState(false);
   const [openNotes, setOpenNotes] = useState<Record<string, boolean>>({});
   const [expandedFlows, setExpandedFlows] = useState<Record<string, boolean>>({});
@@ -159,6 +166,23 @@ export function WorkflowSettingsTab({
   if (!workflow) return null;
 
   const editable = canEdit || (workflow.canEditFlows?.length ?? 0) > 0;
+  const openEditorFor = (flowId?: string | null, stepId?: string | null) => {
+    setEditorTarget(flowId || stepId ? { flowId, stepId } : null);
+    setEditorOpen(true);
+  };
+  const closeEditor = () => {
+    setEditorOpen(false);
+    setEditorTarget(null);
+    if (deepFlowId || deepStepId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('flow');
+      next.delete('step');
+      setSearchParams(next, { replace: true });
+    }
+  };
+  const isEditorOpen = editorOpen || (editable && !!(deepFlowId || deepStepId));
+  const resolvedFlowId = editorTarget?.flowId ?? deepFlowId;
+  const resolvedStepId = editorTarget?.stepId ?? deepStepId;
   const totalSteps = workflow.flows.reduce((sum, f) => sum + f.steps.length, 0);
 
   const ownerName = (o: FlowOwnerRef) => ownerLabel(o, participants);
@@ -262,7 +286,7 @@ export function WorkflowSettingsTab({
                   </span>
                 </button>
                 {editable && (
-                  <button type="button" className="btn small" onClick={() => setEditorOpen(true)}>
+                  <button type="button" className="btn small" onClick={() => openEditorFor(flow.id)}>
                     {L('編輯', 'Edit')}
                   </button>
                 )}
@@ -363,6 +387,11 @@ export function WorkflowSettingsTab({
                                       {SYSTEM_ACTIONS.has(step.action) && (
                                         <span className="wf-tag sys">{L('系統步驟', 'System step')}</span>
                                       )}
+                                      {!!step.hooks?.length && (
+                                        <span className="wf-tag" data-wf-sum-bell={step.id}>
+                                          🔔 {L(`通知 ${step.hooks.length}`, `Notify ${step.hooks.length}`)}
+                                        </span>
+                                      )}
                                     </div>
                                   </div>
                                   {step.notes && noteOpen && (
@@ -404,12 +433,14 @@ export function WorkflowSettingsTab({
         </summary>
       </details>
 
-      {editorOpen && (
+      {isEditorOpen && (
         <WorkflowEditorModal
           project={project}
           projectName={projectName}
           initialConfig={workflow}
-          onClose={() => setEditorOpen(false)}
+          initialFlowId={resolvedFlowId}
+          initialStepId={resolvedStepId}
+          onClose={closeEditor}
         />
       )}
 

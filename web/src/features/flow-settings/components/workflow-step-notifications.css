@@ -1,0 +1,187 @@
+/* 流程步驟「🔔 通知」區樣式（PLAT-792） */
+.wf-notify {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  gap: 8px;
+}
+
+.wf-notify-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.wf-notify-desc {
+  margin: 0;
+}
+
+.wf-notify-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.wf-notify-card.is-deleted {
+  opacity: 0.78;
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 40%, var(--border));
+}
+
+.wf-notify-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-notify-lbl {
+  flex: none;
+  width: 34px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.wf-notify-sel {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.wf-notify-sel > .ui-sel {
+  flex: 1;
+  min-width: 0;
+}
+
+.wf-notify-new-tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #15803d;
+  background: color-mix(in srgb, #22c55e 16%, transparent);
+}
+
+.wf-notify-rm {
+  flex: none;
+  color: var(--muted);
+}
+
+.wf-notify-evs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.wf-ev-pill {
+  padding: 3px 10px;
+  min-height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.wf-ev-pill.on {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: #fff;
+  font-weight: 600;
+}
+
+.wf-ev-pill:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wf-notify-add {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--primary) 50%, var(--border));
+  border-radius: 10px;
+  background: transparent;
+  color: var(--primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.wf-notify-add:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 8%, transparent);
+}
+
+.wf-notify-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wf-notify-note {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.wf-notify-note.ok {
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: #15803d;
+}
+
+.wf-notify-note.warn {
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+  color: #b45309;
+}
+
+.wf-notify-note.danger {
+  background: color-mix(in srgb, #ef4444 13%, transparent);
+  color: #b91c1c;
+}
+
+[data-theme='dark'] .wf-notify-note.ok {
+  color: #86efac;
+}
+
+[data-theme='dark'] .wf-notify-note.warn {
+  color: #fcd34d;
+}
+
+[data-theme='dark'] .wf-notify-note.danger {
+  color: #fca5a5;
+}
+
+/* 流程圖步驟上的 🔔 標記與滑過提示 */
+.wf-node-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.wf-node-head > .wf-node-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.wf-node-bell {
+  flex: none;
+  font-size: 13px;
+  line-height: 1;
+}
+
+/* 連線詳細「什麼時候送」每一列附「到這一步 ›」 */
+.fa-use-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+}

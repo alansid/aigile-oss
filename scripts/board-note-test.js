@@ -53,7 +53,7 @@ try {
   assert.ok([first, second, note].every(card => data.items.some(item => item.cardId === card.cardId)));
   await until(() => js(`!!document.querySelector('[data-col="待處理"] [data-card="${first.cardId}"]') && !!document.querySelector('[data-col="待處理"] [data-card="${second.cardId}"]')`), 25000, 'live board updates');
   assert.match(await js(`document.querySelector('[data-col="待處理"] [data-card="${note.cardId}"] .pill-tag.grey').textContent`), /備忘/);
-  assert.equal(await js(`document.querySelector('.board [data-card="${note.cardId}"]').draggable`), false);
+  assert.equal(await js(`document.querySelector('.board [data-card="${note.cardId}"]').draggable`), true);
   assert.match(await js("document.querySelector('[data-tb-work-count]').textContent"), /2 張未完成/);
   await click('#toast-act');
   await until(() => js(`!!document.querySelector('[data-card="${note.cardId}"]')`), 10000, 'memo in overview Notes');
