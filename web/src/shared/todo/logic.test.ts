@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Card } from '../cards/types.ts';
-import { dueForMe, todoByView, todoItems, verifyingMe } from './logic.ts';
-import type { TodoInput } from './types.ts';
+import { dmGroups, dueForMe, todoByView, todoItems, verifyingMe } from './logic.ts';
+import type { Notice, TodoInput } from './types.ts';
 
 const card = (patch: Partial<Card>): Card => ({
   cardId: 'AA-1',
@@ -106,4 +106,34 @@ test('流程等我核准時列入待辦，並可對到步驟', () => {
     items.map(x => [x.kind, x.title, x.key]),
     [['核准', 'AA-1 做事 · 部署', 'f:fa:AA-1:s-deploy']],
   );
+});
+
+test('dmGroups：同一毫秒連發的私訊，預覽用伺服器排在最前面（最新）那則', () => {
+  const dm = (id: string, preview: string, createdAt: string): Notice => ({
+    notificationId: id,
+    messageId: 'm' + id,
+    project: '預設專案',
+    preview,
+    createdAt,
+    sender: { participantId: 'ai1', name: '程式助手' },
+    reasons: ['dm'],
+    dm: true,
+  });
+  // GET /api/notifications?order=desc：created_at DESC, rowid DESC
+  const [g] = dmGroups(
+    [
+      dm('3', 'Latest inbox update', '2026-12-10T02:17:26.231Z'),
+      dm('2', 'Another update', '2026-12-10T02:17:26.231Z'),
+      dm('1', 'Return to inbox', '2026-12-10T02:17:26.230Z'),
+    ],
+    s => s,
+  );
+  assert.equal(g!.list.length, 3);
+  assert.equal(g!.last.preview, 'Latest inbox update');
+  // 順序亂掉時，時間較新的仍然勝出
+  const [h] = dmGroups(
+    [dm('1', 'old', '2026-12-10T02:17:26.230Z'), dm('2', 'new', '2026-12-10T02:17:26.231Z')],
+    s => s,
+  );
+  assert.equal(h!.last.preview, 'new');
 });
