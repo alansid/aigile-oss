@@ -72,7 +72,8 @@ export function AttachmentsTab({
     const token = getToken();
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
-    if (workspaceId && workspaceId !== 'default') headers['X-Workspace-Id'] = workspaceId;
+    // 伺服器只認 X-Aigile-Workspace；送別的名字會落回自己的主工作區
+    if (workspaceId && workspaceId !== 'default') headers['X-Aigile-Workspace'] = workspaceId;
 
     for (const f of files) {
       try {

@@ -68,7 +68,8 @@ export function UploadDocsModal({
     const token = getToken();
     const headers: Record<string, string> = {};
     if (token) headers.Authorization = `Bearer ${token}`;
-    if (workspaceId && workspaceId !== 'default') headers['X-Workspace-Id'] = workspaceId;
+    // 伺服器只認 X-Aigile-Workspace；送別的名字會落回自己的主工作區
+    if (workspaceId && workspaceId !== 'default') headers['X-Aigile-Workspace'] = workspaceId;
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i]!;

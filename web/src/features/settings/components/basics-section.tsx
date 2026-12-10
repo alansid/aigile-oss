@@ -65,9 +65,9 @@ function roleLabel(role: string) {
   return role;
 }
 
-/** AI 不能當專案管理員 */
+/** AI 只能是成員：不能當專案管理員，唯讀沿用所屬人類（伺服器對 AI 只收 member） */
 const roleOptions = (human: boolean) =>
-  (human ? ['admin', 'member', 'viewer'] : ['member', 'viewer']).map(v => (
+  (human ? ['admin', 'member', 'viewer'] : ['member']).map(v => (
     <option key={v} value={v}>
       {roleLabel(v)}
     </option>

@@ -23,7 +23,8 @@ export function ReleasesPage() {
       const token = getToken();
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-      if (workspaceId && workspaceId !== 'default') headers['X-Workspace-Id'] = workspaceId;
+      // 伺服器只認 X-Aigile-Workspace；送別的名字會落回自己的主工作區
+      if (workspaceId && workspaceId !== 'default') headers['X-Aigile-Workspace'] = workspaceId;
       const res = await fetch('/api/flows', { headers });
       if (!res.ok) throw new Error('Failed to load flows');
       return res.text();

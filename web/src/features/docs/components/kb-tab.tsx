@@ -8,6 +8,7 @@ import { toast } from '../../../shared/ui/toast';
 import type { DocItem, DocsRes, KbPageDetail, KbPageSummary, KbPagesRes, KbSearchRes } from '../types';
 import { UploadDocsModal } from './upload-docs-modal';
 import { useFileDrop } from '../../../shared/ui/file-drop';
+import { downloadAttachment } from '../../../shared/attachments/download';
 
 function isKbOut(p: { status?: string; staleNote?: string }): boolean {
   return p.status === 'stale' && /^來源已移出知識庫：/.test(p.staleNote || '');
@@ -859,6 +860,13 @@ function KbChunkView({
           className="btn small kb-dl-top"
           href={`/api/projects/${encodeURIComponent(projectId)}/docs/${encodeURIComponent(docId)}`}
           download={r.name}
+          onClick={e => {
+            // 下載要帶 Authorization（伺服器不收網址 token），直接點連結會 401
+            e.preventDefault();
+            void downloadAttachment(e.currentTarget.href, r.name).catch(() =>
+              toast(L('下載失敗', 'Download failed')),
+            );
+          }}
         >
           ⬇ {L('下載原檔', 'Download original')}
         </a>
