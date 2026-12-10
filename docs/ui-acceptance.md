@@ -19,7 +19,7 @@
 | directory-login | directory-ldaps-test.js、directory-browser-check.mjs | 本機 TLS 目錄、未准入者提示、已連結者公司登入、切回本機帳密登入。 |
 | directory-invite | directory-browser-check.mjs | 本機 TLS 目錄查詢、錯誤收件人提示、發邀請；受邀者以公司帳密或已驗證的公司裝置加入指定工作區。 |
 | reauth | web/e2e/project-delete.spec.ts | 使用帳密裝置登入，刪除前再驗證，接著變更政策免重驗。 |
-| platform-settings | web/e2e/workspace-admission.spec.ts、admin-settings-ui-test.js、backup-ui-test.js | 平台管理員查版本、示範資料與備份，修改附件預設；工作區管理員無平台入口，直接開網址回待處理。工作區保存可覆寫及繼承；移出僅影響該區。 |
+| platform-settings | web/e2e/workspace-admission.spec.ts、web/e2e/settings-regression.spec.ts、admin-access-test.js、backup-ui-test.js | 平台管理員查版本、示範資料與備份，修改附件預設；工作區管理員無平台入口，直接開網址回待處理。工作區保存可覆寫及繼承；移出僅影響該區。 |
 | project-statuses | web/e2e/project-management.spec.ts、project-access-ui-test.js | 在瀏覽器新增、編輯、排序自訂欄，拖卡後核對顯示位置與資料庫回讀的欄位，再刪欄並驗證移卡。 |
 | project-templates | web/e2e/project-management.spec.ts | 新建私有範本、自訂欄、再建專案並驗證儲存的可見度和欄位。 |
 | project-create-repo | web/e2e/project-management.spec.ts | 不完整 URL 提示、合法 URL 與分支儲存後讀回。 |

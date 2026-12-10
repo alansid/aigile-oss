@@ -86,7 +86,8 @@ export function dmGroups(notices: Notice[], tr: Tr): NoticeGroup[] {
     if (!g) groups.set(k, { list: [n], last: n });
     else {
       g.list.push(n);
-      if (String(n.createdAt) >= String(g.last.createdAt)) g.last = n;
+      // 伺服器照新到舊給（created_at DESC, rowid DESC），同一毫秒連發時先出現的才是最新的；>= 會換成較舊那則
+      if (String(n.createdAt) > String(g.last.createdAt)) g.last = n;
     }
   }
   return [...groups.values()];

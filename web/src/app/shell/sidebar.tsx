@@ -88,12 +88,10 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
   const active = people.filter(person => person.status !== 'disabled' && person.memberType !== 'system');
   const team = useTeamStatus().data?.members ?? [];
   const online = active.filter(person => person.memberType === 'human' && person.isOnline).length;
-  const working = team.filter(
-    person => person.memberType === 'ai' && person.status?.state === 'working',
-  ).length;
-  const standby = team.filter(
-    person => person.memberType === 'ai' && person.isOnline && person.status?.state !== 'working',
-  ).length;
+  const usable = team.filter(person => person.memberType === 'ai' && !person.tokenExpired);
+  const working = usable.filter(person => person.status?.state === 'working').length;
+  const standby = usable.filter(person => person.isOnline && person.status?.state !== 'working').length;
+  const expired = team.filter(person => person.memberType === 'ai' && person.tokenExpired).length;
   // 建好還沒接入的 AI 也寫出來（不然剛建好的 AI 在側欄看不到）
   const notConnected = team.filter(
     person => person.memberType === 'ai' && !person.tokenExpired && !person.lastSeenAt,
@@ -143,6 +141,15 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
                         `AIs: ${working} working · ${standby} on standby`,
                       )}
                     </span>
+                    {expired > 0 && (
+                      <>
+                        <wbr />
+                        <span className="nw">
+                          {' · '}
+                          {L(`${expired} Token 過期`, `${expired} token expired`)}
+                        </span>
+                      </>
+                    )}
                     {notConnected > 0 && (
                       <>
                         <wbr />

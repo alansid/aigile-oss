@@ -31,7 +31,7 @@ test('project switcher: 底部管理專案套用 .ps-sep/.ps-act 樣式且僅管
   await tokenLogin(page, server, admin.token, `/p/${slug}/work`);
 
   await page.locator('.ps-btn.ph-swap').click();
-  const list = page.locator('.ps-list ul');
+  const list = page.locator('.ps-list');
   await expect(list).toBeVisible();
   await expect(list.locator('li.ps-sep')).toBeVisible();
   const manageItem = list.locator('li.ps-act[data-ps-manage]');
@@ -39,7 +39,7 @@ test('project switcher: 底部管理專案套用 .ps-sep/.ps-act 樣式且僅管
   await expect(manageItem).toHaveText('管理專案');
 
   const metrics = await page.evaluate(() => {
-    const first = document.querySelector<HTMLElement>('.ps-list li[aria-current]')!;
+    const first = document.querySelector<HTMLElement>('.ps-list li[aria-current="false"]')!;
     const manage = document.querySelector<HTMLElement>('.ps-list li.ps-act[data-ps-manage]')!;
     const firstCs = getComputedStyle(first);
     const manageCs = getComputedStyle(manage);

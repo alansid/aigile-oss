@@ -13,6 +13,7 @@ export interface SyncSkill {
 export interface SyncState {
   state: string;
   scope?: string | null;
+  requestedAt?: string | null;
   lastLine?: string;
   warn?: string;
   busyIn?: string | null;

@@ -14,7 +14,13 @@ import { groupFlowColumns } from '../logic';
 import { useCardAction, useProjectWorkflow } from '../queries';
 import type { CardDetail, FlowStep } from '../types';
 import { FlowStepBox, type ReportTarget } from './flow-step-box';
-import { FlowAssignModal, FlowReviseModal, FlowStepAskModal, FlowStepReportModal } from './card-flow-modals';
+import {
+  FlowAssignModal,
+  FlowReviseModal,
+  FlowStepAskModal,
+  FlowStepReportModal,
+  type FlowReviseMode,
+} from './card-flow-modals';
 
 type FlowModalMode = 'pause' | 'close' | 'jump' | 'switch' | 'size' | null;
 
@@ -34,7 +40,7 @@ export function CardFlowSection({
   const action = useCardAction();
   const participants = useParticipants().data ?? [];
   const [modal, setModal] = useState<FlowModalMode>(null);
-  const [reviseOpen, setReviseOpen] = useState(false);
+  const [reviseMode, setReviseMode] = useState<FlowReviseMode | null>(null);
   const [askStep, setAskStep] = useState<{ id: string; name: string } | null>(null);
   const [assignStep, setAssignStep] = useState<{ id: string; name: string } | null>(null);
   const [reportTarget, setReportTarget] = useState<ReportTarget | null>(null);
@@ -87,6 +93,11 @@ export function CardFlowSection({
   const paused = w.flowV2?.paused;
   const closedCard = card.status === '已完成' || card.status === '已封存';
   const handClosed = closedCard ? w.flowV2?.closedByHand : null;
+  // 舊資料的上一階段／下一階段連結：上游改版、改判、選怎麼處理（打 revise／revise-kind／revise-choice）
+  const stage = w.stage;
+  const stageTo = stage?.to;
+  const kindText = (k?: string) =>
+    k === 'text' ? L('只改文字', 'Wording only') : L('內容有改', 'Content changed');
 
   const switchFlows =
     projectWorkflow.data?.flows?.filter(flow => flow.steps?.some(step => step.version === 2)) ?? [];
@@ -118,7 +129,7 @@ export function CardFlowSection({
       await action.mutateAsync({
         cardId: card.cardId,
         path: 'flow-pause',
-        body: { reason: reason.trim() },
+        body: { paused: true, reason: reason.trim() },
       });
       toast(t('已暫停流程'));
     } else if (modal === 'close') {
@@ -207,9 +218,11 @@ export function CardFlowSection({
               className="btn small primary"
               disabled={action.isPending}
               onClick={() =>
-                void action.mutateAsync({ cardId: card.cardId, path: 'flow-resume' }).then(() => {
-                  toast(t('已恢復流程'));
-                })
+                void action
+                  .mutateAsync({ cardId: card.cardId, path: 'flow-pause', body: { paused: false } })
+                  .then(() => {
+                    toast(t('已恢復流程'));
+                  })
               }
             >
               {L('繼續', 'Resume')}
@@ -326,11 +339,6 @@ export function CardFlowSection({
                     {L('跳步', 'Jump')}
                   </button>
                 </MenuItem>
-                <MenuItem asChild>
-                  <button type="button" data-act="flow-revise-open" onClick={() => setReviseOpen(true)}>
-                    {L('改需求', 'Revise')}
-                  </button>
-                </MenuItem>
                 {!closedCard && (
                   <>
                     <MenuSeparator className="flow-menu-sep" />
@@ -353,6 +361,68 @@ export function CardFlowSection({
             </div>
           )}
         </div>
+
+        {stage && (stageTo?.canRevise || stageTo?.revision?.canRejudge || stage.revision) && (
+          <div className="flow-stage small" data-flow-stage>
+            {stage.revision && (
+              <div className={`flow-stage-box${stage.revision.pending ? ' warn' : ''}`} data-flow-revision>
+                <b>
+                  {L('上游改版 ', 'Upstream change ')}v{stage.revision.n} → v{stage.revision.n + 1}（
+                  {kindText(stage.revision.kind)}）
+                </b>
+                <div>
+                  <span className="muted">
+                    {stage.revision.cardId} · {stage.revision.by}
+                    {L('：', ': ')}
+                  </span>
+                  {stage.revision.note}
+                </div>
+                {stage.revision.pending && (
+                  <div className="muted">
+                    {L(
+                      '這張卡暫停：選好之前不能標完成、交東西、提交。',
+                      'Paused until someone decides: no steps can be completed.',
+                    )}
+                  </div>
+                )}
+                {stage.revision.pending && stage.revision.canChoose && (
+                  <div className="flow-stepbox-acts">
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      onClick={() => setReviseMode('revise-choice')}
+                    >
+                      {L('選怎麼處理…', 'Decide…')}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+            {stageTo && (stageTo.canRevise || stageTo.revision?.canRejudge) && (
+              <div className="flow-stage-box" data-flow-stage-to>
+                {stageTo.revision && (
+                  <div className="muted">
+                    {L('最近一次改版 ', 'Last change ')}v{stageTo.revision.n + 1}（
+                    {kindText(stageTo.revision.kind)}）{L('：', ': ')}
+                    {stageTo.revision.note}
+                  </div>
+                )}
+                <div className="flow-stepbox-acts">
+                  {stageTo.canRevise && (
+                    <button type="button" className="btn small" onClick={() => setReviseMode('revise')}>
+                      {L('上游改版…', 'Announce a change…')}
+                    </button>
+                  )}
+                  {stageTo.revision?.canRejudge && (
+                    <button type="button" className="btn small" onClick={() => setReviseMode('revise-kind')}>
+                      {L('改判…', 'Reclassify…')}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         <ol className="flow-steps" style={{ ['--flow-n' as string]: cols.length }}>
           {cols.map((col, idx) =>
@@ -566,7 +636,14 @@ export function CardFlowSection({
           </form>
         </Modal>
       )}
-      {reviseOpen && <FlowReviseModal card={card} onClose={() => setReviseOpen(false)} />}
+      {reviseMode && (
+        <FlowReviseModal
+          card={card}
+          mode={reviseMode}
+          currentKind={stageTo?.revision?.kind}
+          onClose={() => setReviseMode(null)}
+        />
+      )}
       {askStep && (
         <FlowStepAskModal
           card={card}

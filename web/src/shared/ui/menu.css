@@ -9,11 +9,6 @@
 [data-radix-popper-content-wrapper] > .ps-list {
   position: static;
 }
-.ps-list > ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
 [data-radix-popper-content-wrapper] > .pm-addmenu {
   position: static;
 }

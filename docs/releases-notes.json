@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.8",
+      "at": "2026-12-10T06:00:00.000Z",
+      "title": "修好多個網頁按了沒反應的地方（審查回覆、關聯卡片、暫停流程、知識庫下載）、Postgres 上工作區能加成員了、選自訂日期直接打開月曆、手機選單可以捲動 · Fixes several web actions the server rejected (review replies, card links, pausing a workflow, knowledge base downloads), adding workspace members works on Postgres, Custom range opens the calendar right away, the mobile menu scrolls"
+    },
+    {
       "version": "2.0.7",
       "at": "2026-12-09T05:20:00.000Z",
       "title": "編輯卡片的負責人與等誰只列同專案成員、新增專案的流程選項不再跑版、AI 配色對比檢查更完整、多位管理員都看得到管理入口、AI 發文開卡改卡會提醒常見錯字、知識庫不再卡載入中、工作區成員獨立一頁、日期選擇改成平台月曆 · Card owner and waiting-on lists only show project members, New project workflow options no longer break layout, fuller contrast checks for AI color styles, every admin sees the admin entry, typo hints for AI posts and cards, the knowledge base no longer stalls on loading, workspace members on their own page, a new date picker"

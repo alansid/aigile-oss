@@ -1,4 +1,5 @@
 // 篩選那一列：負責人、狀態、類型可勾多個，時間單選。同一欄是「或」、不同欄是「且」
+import { useState } from 'react';
 import { L, t } from '../../../../shared/i18n';
 import { DatePicker } from '../../../../shared/ui/date-picker';
 import { statusName, useWork } from '../../work/context';
@@ -118,6 +119,8 @@ function TimeFilter() {
   const { state } = useWork();
   const count = useOptionCount();
   const chosen = state.time ? [timeLabel(state, { t, L })] : [];
+  // 剛選了「自訂日期」時記住原本的時間條件：面板直接打開，沒選就關掉＝回到原本的
+  const [before, setBefore] = useState<{ time: string; dateFrom: string; dateTo: string } | null>(null);
   return (
     <FilterPopup column="time" title={L('時間', 'Time')} chosen={chosen}>
       <div className="wf-list">
@@ -131,6 +134,8 @@ function TimeFilter() {
             count={value === 'custom' ? '' : count('time', value)}
             onChange={() => {
               if (value !== 'custom') setWorkState({ wfOpen: '' });
+              const { time, dateFrom, dateTo } = state;
+              setBefore(value === 'custom' ? { time, dateFrom, dateTo } : null);
               setFilters({ time: value, dateFrom: '', dateTo: '' });
             }}
           >
@@ -138,12 +143,29 @@ function TimeFilter() {
           </FilterOption>
         ))}
       </div>
-      {state.time === 'custom' && <DateRange />}
+      {state.time === 'custom' && (
+        <DateRange
+          autoOpen={!!before}
+          onPicked={() => setBefore(null)}
+          onDismiss={() => {
+            if (before) setFilters(before);
+            setBefore(null);
+          }}
+        />
+      )}
     </FilterPopup>
   );
 }
 
-function DateRange() {
+function DateRange({
+  autoOpen,
+  onPicked,
+  onDismiss,
+}: {
+  autoOpen: boolean;
+  onPicked: () => void;
+  onDismiss: () => void;
+}) {
   const { state } = useWork();
   /** 只填一邊就當同一天；填反了換回來 */
   function setRange(from: string, to: string) {
@@ -164,7 +186,12 @@ function DateRange() {
         side="right"
         align="start"
         triggerAttrs={{ 'data-flt-m-from': '' }}
-        onRangeChange={setRange}
+        autoOpen={autoOpen}
+        onDismiss={onDismiss}
+        onRangeChange={(from, to) => {
+          onPicked();
+          setRange(from, to);
+        }}
       />
     </div>
   );

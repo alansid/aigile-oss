@@ -371,5 +371,6 @@ try {
   console.log('theme-ai-791-test: all assertions passed');
 } finally {
   await db.close?.();
-  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  // Windows 上 SQLite 檔案鎖可能晚一點才放：清不掉暫存不算測試失敗
+  try { fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch {}
 }

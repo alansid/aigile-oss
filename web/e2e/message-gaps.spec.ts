@@ -45,7 +45,6 @@ test('內文卡號是膠囊、打 @ 選人送出會通知、時間篩選', async
   if (react) {
     await drawer.getByRole('button', { name: '時間' }).click();
     await page.getByRole('option', { name: '自訂日期' }).click();
-    await drawer.locator('[data-flt-m-from]').click();
     const pop = page.getByTestId('date-picker-popover');
     await expect(pop).toBeVisible();
     // 選昨天並填結束時間 23:59，驗證可讀標籤「結束時間」與範圍過濾掉今天的訊息

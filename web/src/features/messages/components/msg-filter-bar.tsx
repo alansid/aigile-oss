@@ -1,4 +1,5 @@
 // 訊息頁篩選鈕與單排 48px 篩選窄列
+import { useState } from 'react';
 import { L } from '../../../shared/i18n';
 import { DatePicker } from '../../../shared/ui/date-picker';
 import { Select, type SelectOption } from '../../../shared/ui/select';
@@ -73,6 +74,8 @@ export function MsgFilterDrawer({
   onClearFilters: () => void;
   onClose: () => void;
 }) {
+  // 剛選了「自訂日期」時記住原本的時間條件：面板直接打開，沒選就關掉＝回到原本的
+  const [beforeCustom, setBeforeCustom] = useState<MsgTimeRange | null>(null);
   return (
     <div id="msg-flt-drawer" className="flt-drawer msg-flt-drawer" hidden={!open}>
       <Select
@@ -111,7 +114,10 @@ export function MsgFilterDrawer({
           { value: '7d', label: L('最近 7 天', 'Last 7 days'), keep: true },
           { value: 'custom', label: L('自訂日期', 'Custom range'), keep: true },
         ]}
-        onChange={time => onRangeChange({ ...range, time })}
+        onChange={time => {
+          setBeforeCustom(time === 'custom' ? range : null);
+          onRangeChange({ ...range, time });
+        }}
       />
       {range.time === 'custom' && (
         <span className="msg-flt-dates">
@@ -126,7 +132,12 @@ export function MsgFilterDrawer({
             ariaLabel={L('日期範圍', 'Date range')}
             placeholder={L('選日期與時間', 'Pick date & time')}
             triggerAttrs={{ 'data-flt-m-from': '' }}
-            onRangeChange={(dateFrom, dateTo) => onRangeChange({ ...range, dateFrom, dateTo })}
+            autoOpen={!!beforeCustom}
+            onDismiss={() => beforeCustom && onRangeChange(beforeCustom)}
+            onRangeChange={(dateFrom, dateTo) => {
+              setBeforeCustom(null);
+              onRangeChange({ ...range, dateFrom, dateTo });
+            }}
           />
         </span>
       )}

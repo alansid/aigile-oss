@@ -72,7 +72,9 @@ for (const width of [1280, 375]) {
     expect(toolBox!.y + toolBox!.height).toBeLessThanOrEqual(850);
     await page.getByRole('option', { name: 'Codex' }).click();
     await expect(tool).toContainText('Codex');
-    await tool.focus();
+    // 上一個選單關閉後會把焦點還給按鈕（晚一拍）；等它還完再開，否則剛開的選單焦點被搶走
+    await expect(page.locator('.ui-sel-menu')).toHaveCount(0);
+    await expect(tool).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(page.locator('.ui-sel-menu:visible')).toBeVisible();
     await page.keyboard.press('ArrowUp');

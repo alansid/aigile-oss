@@ -4,9 +4,9 @@ import { dueForMe } from '../../../shared/todo/logic';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
-import { useProjects } from '../../../shared/api/queries';
+import { useParticipants, useProjects } from '../../../shared/api/queries';
 import { useJoinRequests, useSkillsLibrary } from '../../settings';
-import { L, t } from '../../../shared/i18n';
+import { L, personName, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
@@ -307,7 +307,7 @@ interface ProjectReqItem {
   name: string;
   status: string;
   reason?: string;
-  requesterName?: string;
+  requesterId?: string;
   createdAt?: string;
 }
 
@@ -319,6 +319,8 @@ export function AdminTodoSection({
   onSelectSection: (sec: AdminSectionKey) => void;
 }) {
   const qc = useQueryClient();
+  // 申請只回 requesterId，名字從成員清單對
+  const people = new Map((useParticipants().data ?? []).map(p => [p.participantId, p.name]));
   const joinsQ = useJoinRequests();
   const skillsQ = useSkillsLibrary();
   const invQ = useQuery({
@@ -401,7 +403,9 @@ export function AdminTodoSection({
                 <div className="adm-rt">
                   <b>{L(`申請建立專案「${r.name}」`, `Project request "${r.name}"`)}</b>
                   <span className="muted small">
-                    {[r.requesterName, r.reason].filter(Boolean).join(' · ')}
+                    {[personName(people.get(r.requesterId ?? '') ?? ''), r.reason]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </span>
                 </div>
                 {projReqQ.data?.canReview !== false && (

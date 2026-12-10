@@ -53,7 +53,6 @@ test('PLAT-804: 4 處日期選擇皆換成平台共用元件（無原生 date/da
   await expect(page.locator('input[type="date"], input[type="datetime-local"]')).toHaveCount(0);
   const boardRangeBtn = page.locator('[data-wf-pop="time"] [data-flt-m-from]');
   await expect(boardRangeBtn).toBeVisible();
-  await boardRangeBtn.click();
 
   const pop = page.getByTestId('date-picker-popover');
   await expect(pop).toBeVisible();
@@ -79,7 +78,6 @@ test('PLAT-804: 4 處日期選擇皆換成平台共用元件（無原生 date/da
   await expect(page.locator('input[type="date"], input[type="datetime-local"]')).toHaveCount(0);
   const msgPill = msgDrawer.locator('[data-flt-m-from]');
   await expect(msgPill).toBeVisible();
-  await msgPill.click();
   await expect(pop).toBeVisible();
   await expect(pop.locator('[data-dp-time="from"]')).toBeVisible();
   await expect(pop.locator('[data-dp-time="to"]')).toBeVisible();

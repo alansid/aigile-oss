@@ -16,6 +16,7 @@ for (const en of [false, true]) {
     // #2 設定在文件之後、隔細線；專案卡上沒有齒輪
     await expect(page.locator('.ph-gear')).toHaveCount(0);
     const nav = page.locator('#desktop-navigation');
+    await expect(nav.locator('[data-nav-pset]')).toBeVisible(); // 選單畫完才讀文字
     const labels = await nav.locator('button').allInnerTexts();
     expect(labels.at(-1)?.trim()).toBe(en ? 'Settings' : '設定');
     expect(labels.at(-2)).toMatch(en ? /Files|Docs/ : /文件/);

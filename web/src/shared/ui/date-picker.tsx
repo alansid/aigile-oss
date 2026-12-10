@@ -50,6 +50,10 @@ export interface DatePickerProps {
   side?: 'bottom' | 'right' | 'top' | 'left';
   align?: 'start' | 'center' | 'end';
   footerHint?: string;
+  /** 一出現就打開面板 */
+  autoOpen?: boolean;
+  /** 自動打開的面板什麼都沒選就關掉 */
+  onDismiss?: () => void;
 }
 
 const TIME_QUICK = ['09:00', '12:00', '18:00'];
@@ -115,6 +119,8 @@ export function DatePicker(props: DatePickerProps) {
     side = 'bottom',
     align = 'start',
     footerHint,
+    autoOpen = false,
+    onDismiss,
   } = props;
 
   const lang = L('zh', 'en') === 'en' ? 'en' : 'zh';
@@ -123,6 +129,8 @@ export function DatePicker(props: DatePickerProps) {
   const maxYmd = maxDate === 'today' ? today : maxDate || '';
 
   const [open, setOpen] = useState(false);
+  /** 這次是自動打開的：什麼都沒選就關掉時要通知外面 */
+  const autoOpened = useRef(false);
 
   // 草稿狀態：開啟面板時同步自外部 props，含時間模式按「完成」才送出
   const [draftFrom, setDraftFrom] = useState('');
@@ -176,18 +184,34 @@ export function DatePicker(props: DatePickerProps) {
   function handleOpenChange(next: boolean) {
     if (disabled) return;
     if (next) {
+      autoOpened.current = false;
       syncDraftOnOpen();
       setOpen(true);
     } else {
       // 範圍模式只點一天就關閉：開始 = 結束 = 那天（UX C）
       if (mode === 'range' && !withTime && pickingEnd && draftFrom) {
         onRangeChange?.(draftFrom, draftFrom);
+      } else if (autoOpened.current) {
+        onDismiss?.();
       }
+      autoOpened.current = false;
       setOpen(false);
       setPickingEnd(false);
       setHoverYmd('');
     }
   }
+
+  // 晚一拍才開：剛關掉的下拉會把焦點還給它的按鈕，太早開會被當成點到外面而關掉
+  useEffect(() => {
+    if (!autoOpen) return;
+    const timer = setTimeout(() => {
+      handleOpenChange(true);
+      autoOpened.current = true;
+    });
+    return () => clearTimeout(timer);
+    // 只在出現的那一次打開
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 鍵盤移動焦點日期時自動 focus 該格
   useEffect(() => {

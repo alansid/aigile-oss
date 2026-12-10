@@ -1,7 +1,9 @@
+// 專案核准規則：API 權限與版本、收緊才叫醒 AI、三種工具的本機規則檔同步。
+// 畫面（誰能改、唯讀）在 web/e2e/project-leader.spec.ts。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { findBrowser, startKit, until } from './browser-kit.js';
+import { startKit } from './browser-kit.js';
 import { syncProjectApprovalRules } from '../public/aigile-project-rules.mjs';
 
 const kit = await startKit('project-approval-rules');
@@ -48,30 +50,6 @@ try {
   assert.deepEqual(saved.custom, moved.custom);
   assert.equal((await kit.call(outsider.token, `/api/projects/${encodeURIComponent(other.id)}/approval-rules`)).body.revision, 0);
 
-  if (findBrowser()) {
-    const screen = '/p/' + encodeURIComponent(project.slug) + '/settings/approval-rules';
-    const { login, js, cdp } = await kit.browser(1280, 900);
-    await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
-    await login(viewer.token, screen);
-    await until(() => js("document.querySelectorAll('[data-rule-row]').length === 9"), 8000, 'member read-only settings');
-    assert.ok(await js("Array.from(document.querySelectorAll('[data-rule-method]')).every(select => select.disabled)"));
-    await login(owner.token, screen);
-    await until(() => js("!!document.querySelector('[data-rule-add]')"), 8000, 'admin approval rules');
-    assert.equal(await js("document.querySelectorAll('[data-rule-template]').length"), 4);
-    await js("document.querySelector('[data-rule-add]').click(); const field = [...document.querySelectorAll('[data-rule-name]')].at(-1); field.value = '排內部定期檢查'; field.dispatchEvent(new Event('input', { bubbles: true }));");
-    await until(() => js("!document.querySelector('#project-settings-save').hidden"));
-    await js("document.querySelector('[data-settings-save]').click()");
-    await until(async () => (await fetchRules(owner.token)).body.revision === 2, 8000, 'saving new action');
-    await until(() => js("document.querySelector('#project-settings-save').hidden"));
-    assert.match(await js("document.querySelector('[data-rule-preview]').textContent"), /排內部定期檢查/);
-    assert.equal(await js('document.documentElement.scrollWidth'), 1280);
-    if (process.env.APPROVAL_RULES_SHOT) {
-      const { result } = await cdp('Page.captureScreenshot', { format: 'png' });
-      fs.writeFileSync(path.resolve(process.env.APPROVAL_RULES_SHOT), Buffer.from(result.data, 'base64'));
-    }
-  } else {
-    console.log('project-approval-rules-test：畫面略過（找不到 Chrome／Edge）');
-  }
   const ai = await kit.call(owner.token, '/api/my-ais', 'POST', {
     projects: [project.id], roleKey: 'PG', role: 'PG', name: '規則同步測試AI', duties: '測試', style: '清楚', autonomy: '本機測試', mustConfirm: '推主分支', handoff: '交給驗收',
   });
@@ -134,7 +112,7 @@ try {
     assert.match(fallback, /目前無法確認專案的接入核准規則/);
     assert.doesNotMatch(fallback, /本機提交：在卡片流程按同意/);
   }
-  console.log('Project approval rules: settings, version sync, wake-on-tightening, and safe fallback passed');
+  console.log('Project approval rules: API, version sync, wake-on-tightening, and safe fallback passed');
 } finally {
   await kit.stop();
 }

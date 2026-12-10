@@ -249,13 +249,14 @@ test('flow-area-unified-layout: 步驟統一版面、問句不重複、選項鈕
   const fixBox = await intakeBox.locator('[data-qa="fix"]').boundingBox();
   expect(confirmBox && fixBox ? confirmBox.x < fixBox.x : false).toBe(true);
 
-  // 6. 流程區標題右側 5 個管理動作收進 ⋯ 選單，「結案」紅字在最後
+  // 6. 流程區標題右側的管理動作收進 ⋯ 選單，「結案」紅字在最後
+  //    （「改需求」不在選單：伺服器沒有 flow-revise，上游改版只在有階段連結的卡上顯示，見 card-flow-api.spec）
   await expect(flow.locator('.flow-head').getByRole('button', { name: '換流程' })).toHaveCount(0);
   await flow.locator('[data-act="flow-head-more"]').click();
   await expect(page.locator('[data-act="flow-switch-open"]')).toBeVisible();
   await expect(page.locator('[data-act="flow-pause-open"]')).toBeVisible();
   await expect(page.locator('[data-act="flow-jump-open"]')).toBeVisible();
-  await expect(page.locator('[data-act="flow-revise-open"]')).toBeVisible();
+  await expect(page.locator('[data-act="flow-revise-open"]')).toHaveCount(0);
   await expect(page.locator('[data-act="flow-close"]')).toHaveClass(/flow-menu-danger/);
   await page.keyboard.press('Escape');
 

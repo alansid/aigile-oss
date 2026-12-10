@@ -55,7 +55,7 @@ export function registerWorkspaceProjects({ route, db, ApiError, invalid, readJs
   route('GET', workspaceUrl + '/:id/member-candidates', async ({ ctx, me, params }) => {
     if (workspaceOf(me) !== params.id || params.id === 'default') return { items: [] };
     await mustAdmin(ctx, me, '查看可加入的工作區成員');
-    const items = await db.all(`SELECT p.id AS participantId, p.name, p.kind AS memberType, p.role
+    const items = await db.all(`SELECT p.id AS "participantId", p.name, p.kind AS "memberType", p.role
       FROM participants p
       WHERE p.status = 'active' AND p.kind = 'human'
         AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = ? AND m.participant_id = p.id AND m.role <> 'removed')

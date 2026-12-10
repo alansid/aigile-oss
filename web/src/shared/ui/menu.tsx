@@ -3,7 +3,7 @@ import * as Dropdown from '@radix-ui/react-dropdown-menu';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import './menu.css';
 
-export function Menu({ id, trigger, label, className, children }: Props) {
+export function Menu({ id, trigger, label, className, children, placement, onOpen }: Props) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
@@ -17,7 +17,12 @@ export function Menu({ id, trigger, label, className, children }: Props) {
   }, [id]);
 
   return (
-    <Dropdown.Root modal={false} {...(id === 'av-menu' ? { open, onOpenChange: setOpen } : {})}>
+    <Dropdown.Root
+      modal={false}
+      {...(id === 'av-menu'
+        ? { open, onOpenChange: setOpen }
+        : { onOpenChange: (next: boolean) => next && onOpen?.() })}
+    >
       <Dropdown.Trigger asChild ref={triggerRef}>
         {trigger}
       </Dropdown.Trigger>
@@ -26,8 +31,11 @@ export function Menu({ id, trigger, label, className, children }: Props) {
           id={id}
           className={className}
           aria-label={label}
-          align="end"
-          sideOffset={6}
+          side={placement?.side}
+          align={placement?.align ?? 'end'}
+          sideOffset={placement?.sideOffset ?? 6}
+          alignOffset={placement?.alignOffset}
+          style={placement && { width: placement.width }}
           collisionPadding={8}
           onPointerDownOutside={e => {
             if ((e.target as Element | null)?.closest?.('.tour-pop')) e.preventDefault();
@@ -51,6 +59,16 @@ interface Props {
   label: string;
   className: string;
   children: ReactNode;
+  placement?: MenuPlacement;
+  onOpen?: () => void;
+}
+/** 要自己指定位置、寬度的選單用；沒給就照舊對齊按鈕右緣 */
+export interface MenuPlacement {
+  side: 'bottom' | 'right';
+  align: 'start' | 'end';
+  sideOffset: number;
+  alignOffset: number;
+  width: number;
 }
 export const MenuItem = Dropdown.Item;
 export const MenuSeparator = Dropdown.Separator;

@@ -16,6 +16,22 @@ const MARK = {
   fix: ['⚠', '要處理', 'fix'],
 } as const;
 
+const two = (n: number) => String(n).padStart(2, '0');
+/** 今天只寫時分，其他天加月/日 */
+function notifiedAt(iso: string) {
+  const d = new Date(iso);
+  const clock = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.toDateString() === new Date().toDateString()
+    ? clock
+    : `${d.getMonth() + 1}/${d.getDate()} ${clock}`;
+}
+
+/** 離線那列寫出什麼時候通知的，看得出是剛通知還是很久以前 */
+function offlineText(iso: string) {
+  const at = notifiedAt(iso);
+  return L(`離線 · 已通知 ${at}，上線後自動裝`, `Offline · notified ${at}, installs when back online`);
+}
+
 interface RowProps {
   ai: SyncAi;
   ran: boolean;
@@ -40,7 +56,7 @@ function Status({ ai, ran, onAgain, onReissue }: RowProps) {
   if (known && (state !== 'done' || (ran && !ai.needs)))
     return (
       <span className={`sy-st ${known[1]}`}>
-        {t(known[0])}
+        {state === 'offline' && ai.sync.requestedAt ? offlineText(ai.sync.requestedAt) : t(known[0])}
         {(state === 'noreply' || state === 'failed') && (
           <>
             {' '}

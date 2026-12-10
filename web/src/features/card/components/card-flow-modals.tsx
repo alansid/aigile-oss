@@ -188,27 +188,84 @@ export function FlowStepReportModal({
   );
 }
 
-export function FlowReviseModal({ card, onClose }: { card: CardDetail; onClose: () => void }) {
+export type FlowReviseMode = 'revise' | 'revise-kind' | 'revise-choice';
+
+// 上游改版／改判／選怎麼處理：三個都是「選一個＋寫一行」，打 revise／revise-kind／revise-choice
+export function FlowReviseModal({
+  card,
+  mode,
+  currentKind,
+  onClose,
+}: {
+  card: CardDetail;
+  mode: FlowReviseMode;
+  /** 改判時：最近一次改版原本的性質，預選另一個 */
+  currentKind?: string;
+  onClose: () => void;
+}) {
   const action = useCardAction();
-  const [text, setText] = useState('');
-  const [reason, setReason] = useState('');
+  const kinds: Array<[string, string]> = [
+    ['content', L('內容有改（下一段做到一半會暫停）', 'Content changed (pauses work in progress)')],
+    ['text', L('只改文字（只通知）', 'Wording only (notify)')],
+  ];
+  const conf = {
+    revise: {
+      title: L('上游改版', 'Announce a change'),
+      legend: L('改了什麼性質', 'Kind of change'),
+      options: kinds,
+      pick: 'content',
+      label: L('一行寫改了什麼（下一段會看到）', 'What changed, in one line'),
+      keys: ['kind', 'note'],
+      ok: L('送出改版', 'Send'),
+      done: L('已通知下一段', 'Next stage notified'),
+    },
+    'revise-kind': {
+      title: L('改判這次改版', 'Reclassify the change'),
+      legend: L('改成', 'Change to'),
+      options: kinds,
+      pick: currentKind === 'content' ? 'text' : 'content',
+      label: L('原因', 'Reason'),
+      keys: ['kind', 'reason'],
+      ok: L('改判', 'Reclassify'),
+      done: L('已改判', 'Reclassified'),
+    },
+    'revise-choice': {
+      title: L('上游改版了，怎麼處理', 'Upstream changed: what now'),
+      legend: L('選一個', 'Pick one'),
+      options: [
+        ['continue', L('繼續（照舊版）', 'Continue with the old version')],
+        ['redo', L('重做（照新版，從第一步）', 'Redo with the new version, from the first step')],
+        ['back', L('退回上一段', 'Send back upstream')],
+      ] as Array<[string, string]>,
+      pick: '',
+      label: L('理由（三種都要寫）', 'Reason (required)'),
+      keys: ['choice', 'reason'],
+      ok: L('確定', 'Confirm'),
+      done: L('已處理', 'Done'),
+    },
+  }[mode];
+  const [pick, setPick] = useState(conf.pick);
+  const [note, setNote] = useState('');
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!text.trim()) return;
+    if (!pick || !note.trim()) {
+      toast(L('要選一個、寫一行', 'Pick one and write a line'));
+      return;
+    }
     await action.mutateAsync({
       cardId: card.cardId,
-      path: 'flow-revise',
-      body: { text: text.trim(), reason: reason.trim() },
+      path: mode,
+      body: { [conf.keys[0]]: pick, [conf.keys[1]]: note.trim() },
     });
-    toast(L('已更新需求版本', 'Requirement revised'));
+    toast(conf.done);
     onClose();
   }
 
   return (
     <Modal
-      title={L('修改需求', 'Revise requirement')}
-      size="form"
+      title={conf.title}
+      size="narrow"
       onClose={onClose}
       foot={
         <>
@@ -216,19 +273,31 @@ export function FlowReviseModal({ card, onClose }: { card: CardDetail; onClose: 
             {t('取消')}
           </button>
           <button type="submit" form="flow-revise-form" className="btn primary" disabled={action.isPending}>
-            {t('儲存')}
+            {conf.ok}
           </button>
         </>
       }
     >
       <form id="flow-revise-form" className="stack" onSubmit={e => void handleSubmit(e)}>
-        <label>
-          {L('新版需求內容', 'Updated requirement')}
-          <textarea rows={4} required maxLength={2000} value={text} onChange={e => setText(e.target.value)} />
-        </label>
-        <label>
-          {L('修改原因', 'Reason for revision')}
-          <input maxLength={300} value={reason} onChange={e => setReason(e.target.value)} />
+        <fieldset className="stack">
+          <legend className="small">{conf.legend}</legend>
+          {conf.options.map(([value, label]) => (
+            <label key={value} className="radio-card">
+              <input
+                type="radio"
+                name="pick"
+                value={value}
+                checked={pick === value}
+                required
+                onChange={() => setPick(value)}
+              />{' '}
+              <span>{label}</span>
+            </label>
+          ))}
+        </fieldset>
+        <label className="field">
+          <span>{conf.label}</span>
+          <textarea rows={2} maxLength={300} required value={note} onChange={e => setNote(e.target.value)} />
         </label>
       </form>
     </Modal>

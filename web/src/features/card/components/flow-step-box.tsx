@@ -748,7 +748,13 @@ export function FlowStepBox({
                   .mutateAsync({
                     cardId: card.cardId,
                     path: 'review',
-                    body: { result: 'pass', comment: '' },
+                    // 伺服器要照送審的版本回覆（沒帶 version 回 409 VERSION_MISMATCH）；這一輪就是卡片目前的審查
+                    body: {
+                      version: card.review?.version,
+                      roundId: card.review?.roundId,
+                      result: 'pass',
+                      comment: '',
+                    },
                   })
                   .then(() => toast(t('審查通過')))
               }

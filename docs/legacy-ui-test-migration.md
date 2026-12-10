@@ -77,3 +77,90 @@ PO 決定不補舊版 F12 `aigileTiming()` 計時表，故刪除僅測該工具�
 以 2.0.3 整合基底 `1ab6ccd3f0c46ab8ffe1c58077c72d8952349795` 合入 PLAT-744 的 `265de4d544becc3f5c58f1a61df04acad184d8d6` 後，`topbar-regression.spec.ts` 的桌機／手機版面與英文 Escape 復焦兩項均已通過。
 
 2.0.3 發布後的遷移：workflow-skill、workflow-delegation、release-batches 保留原有 API 斷言。個人代理設定與訊息批次作廢提示仍做 React 畫面驗證。步驟技能設定、卡片同意者轉交、卡片發布批次明細依發布交接另排 2.0.4。workflow-builtin 保留比較腳本的狀態 API 斷言和 React 完成方式選單測試，舊版卡片的等待／過期提示和分組樣式未遷移。
+
+## 2.0.7 之後：專案／成員／版面類 13 支
+
+| 舊腳本 | 處理 | 理由與 React 對應 |
+|---|---|---|
+| `directory-ldaps-test` | 保留，瀏覽器段改寫 | LDAPS 傳輸本來就過；紅的是舊畫面段。`directory-browser-check.mjs` 改用 React 畫面 |
+| `project-approval-rules-test` | 保留 API 與規則檔同步，刪畫面段 | 誰能改、唯讀在 `project-leader.spec.ts` |
+| `project-overview-test` | 保留 API，刪畫面段 | `home.spec.ts`、`project-overview.spec.ts`、`team-page.spec.ts` |
+| `onboard-tool-ui-test` | 改名 `onboard-tool-test`，只留 API | `my-ai.spec.ts`、`token-launch.spec.ts` |
+| `old-computers-ui-test` | 改寫 | `old-computers.spec.ts` |
+| `repository-editor-test` | 改寫缺的部分 | `repository-editor.spec.ts`（鍵盤排序、上限、連線測試原本就在 `settings-migrated.spec.ts`） |
+| `member-intro-ui-test` | 改寫權限與通知部分 | `member-roles-permission.spec.ts`；存介紹與採用建議在 `settings-migrated.spec.ts`，伺服器規則在 `member-intro-test` |
+| `live-ui-test` | 刪 | `live-status.spec.ts` 測即時通道與輪詢兩種 |
+| `project-access-ui-test` | 刪 | `project-access.spec.ts`；看板同類別移欄在 `board-actions.spec.ts`、範本在 `project-management.spec.ts`、建案申請與切換工作區在 `workspace-requests.spec.ts`、`workspace-navigation.spec.ts` |
+| `project-settings-ui-test` | 刪 | `settings-regression.spec.ts`、`project-settings.spec.ts` |
+| `project-entry-ui-test` | 刪 | 管理員／負責人／成員的設定入口在 `project-leader.spec.ts`，切換清單在 `project-switcher-menu.spec.ts` |
+| `mobile-topbar-ui-test` | 刪 | 手機不再要求；頂列不溢出在 `topbar-regression.spec.ts` |
+| `narrow-layout-ui-test` | 刪 | 舊版版面與用詞細節，多為手機寬度 |
+
+沒有逐項搬過來的舊斷言：各頁手機頂列按鈕順序、版本紀錄手機標題、0 則頻道不放「載入更早」、卡片抽屜點灰底不關、專案設定流程編輯視窗的放棄確認、封存入口與手機「新增專案」。
+
+比對時發現舊版有、React 目前沒有的行為（本次只改測試，沒有修）：管理員的專案清單只顯示主要程式庫；卡片送審只給一個比較連結（伺服器有回每個程式庫的）；存完讀取金鑰後要重新整理，欄位才顯示「已設定」。
+
+## 2.0.7 之後：管理、AI 面板、啟動類 13 支
+
+以 2.0.7（`17dd66ce`）為基底。13 支在舊 DOM 上全部失敗。
+
+保留伺服器行為、改成不開瀏覽器（3 支）：
+
+| 舊測試 | 新測試 | 沒搬的舊斷言 |
+|---|---|---|
+| `dup-name-ui-test` | `dup-name-test` | 跨專案畫面的短代碼、@ 選單分組標題、英文消歧列（`composer-hints.spec.ts` 只測同名要叫誰） |
+| `force-stop-ui-test` | `force-stop-test`（照樣真的跑接入程式與等待腳本） | 列上狀態文字、恢復框選項、團隊頁紀錄文字；按鈕與確認框在 `my-ai.spec.ts` |
+| `admin-settings-ui-test` | `admin-access-test`（非管理員被擋、稽核範圍） | 待處理列文字、舊網址轉址、非管理員看到的目錄項目、手機清單；目錄與各區塊在 `settings-regression.spec.ts`、`admin-directory.spec.ts` |
+
+改寫成 Playwright（2 支）：
+
+- `layout-clip-test` → `layout-clip.spec.ts`。
+- `first-run-e2e-ui-test` → `register-room-code.spec.ts`（群組密碼）。改帳密在 `login.spec.ts`、引導在 `setup-wizard-entry.spec.ts`、註冊欄位在 `register-cred.spec.ts`。沒搬：引導各步亂填的錯誤訊息、預填值是否合法。
+
+刪除（8 支）：
+
+| 舊測試 | 理由與對應 | 沒搬的舊斷言 |
+|---|---|---|
+| `ai-menu-ui-test` | 選單項目、圖示、顏色、停用／雲端／過期各種情況已在 `my-ai-row-regression.spec.ts`、`my-ai.spec.ts` | 「其他」工具的選單組合、分組標題字級、英文選單逐項文字 |
+| `ai-panel-ui-test` | 測的是舊的單顆「接上…」按鈕；現在是自動啟動／手動接上兩顆（`my-ai-row-actions.spec.ts`），分頁與接法在 `my-ai.spec.ts` | 已接好時的現況文字、Copilot 只有一張卡、技能狀態排序 |
+| `boot-load-ui-test` | 測舊版 `app.js` 內部：逐元素掃描下拉、手寫的請求去重與舊回覆覆蓋；React 版沒有這些程式 | 開頁每支 API 只抓一次 |
+| `boot-shell-ui-test` | 舊版開頁外框與佔位元素；網路錯誤重試、登入失效回登入頁在 `boot-retry.spec.ts`、`login.spec.ts` | 訊息很慢時先出外框且不能送出、訊息載入失敗的說明與重新載入鈕 |
+| `button-consistency-ui-test` | 舊版按鈕的像素與樣式；程式庫編輯在 `repository-editor.spec.ts` | 按鈕高度、滑過變色、編輯 AI 視窗的主要按鈕順序 |
+| `cloud-ai-ui-test` | 伺服器行為在 `cloud-ai-test`；畫面在 `project-models.spec.ts`、`my-ai.spec.ts` 的雲端案例 | 模型設定表單的私人模型／未加密提示、群組「正在處理…」、要你處理的三顆按鈕 |
+| `dropdown-fold-ui-test` | 舊版自製下拉與摺疊箭頭元件已不存在 | 成員下拉的人／AI 分組 |
+| `filter-row-time-ui-test` | `message-filter-bar.spec.ts`、`messages-custom-date-query.spec.ts`、`board-filter.spec.ts`、`date-picker-804.spec.ts` | 已套用列的文字、英文時間範圍分隔線 |
+
+本機 macOS：3 支改寫的腳本、2 支新 spec、上表引用的 Playwright 檔（57 過、2 略過）與 `cloud-ai-test` 通過。全套、Windows、Linux、Postgres 沒跑。
+
+## 2.0.7 之後：審查、技能、同步類
+
+改寫成 Playwright（3 支）：
+
+| 舊測試 | 新測試 | 沒搬的舊斷言 |
+|---|---|---|
+| `sidebar-project-scroll-test` | `sidebar-project-scroll.spec.ts` | 手機抽屜裡的專案清單 |
+| `token-expired-ui-test` | `token-expired.spec.ts` | 側欄 AI 人數（目前是錯的，見下方）、手機啟動按鈕位置 |
+| `sync-feedback-ui-test` | `skill-sync-feedback.spec.ts` | 「叫醒中…」瞬間、AI 開始同步後的更新、全部裝好後提示消失 |
+
+保留不開瀏覽器的部分（1 支）：`verify-batch-ui-test` 的資料庫遷移段 → `verify-human-done-test`。畫面部分在 `board-actions.spec.ts`、`inbox.spec.ts`、`work-overview.spec.ts`；沒搬超過 200 張舊卡的增量同步與英文版面位置。
+
+刪除（6 支）：
+
+| 舊測試 | 對應 | 沒搬的舊斷言 |
+|---|---|---|
+| `review-ui-test` | `review-regression.spec.ts`、`review-test` | 版本對不上的紅框細節、375 版面 |
+| `review-model-ui-test` | `review-model.spec.ts`、`review-regression.spec.ts`、`review-model-test` | 專案設定的審查區已拿掉（`review-shared-747.spec.ts`） |
+| `settings-tabs-test` | `personal-settings.spec.ts` | 上下鍵切換分頁、記住上次分頁、彈窗高度固定 |
+| `skill-sync-ui-test` | `skills-by-project.spec.ts`、`skill-sync-test` | 上傳成功畫面的「全部同步」 |
+| `skill-template-ui-test` | `settings-regression.spec.ts`、`skills.spec.ts`、`skill-publish.spec.ts`、`skill-template-test` | 範本有新版的標示與對照 |
+| `walkthrough-ui-test` | `login.spec.ts`、`register-cred.spec.ts`、`setup-wizard-entry.spec.ts` | 審核加入申請時預帶角色、下拉標籤；工作總覽決策按鈕位置 |
+
+其他：
+
+- `theme-ai-791-test`：Windows 清暫存資料庫時偶爾 EBUSY，清不掉不再算失敗（Windows 上未驗證）。
+- `launcher-select-regression.spec.ts`：測試在上一個下拉把焦點還回按鈕之前就開下一個，改成先等焦點回來。
+
+寫測試時看到、尚未修的產品問題：
+
+- ~~側欄 AI 人數把 Token 已過期、但剛有活動的 AI 算成「待命」~~（已修：另外寫「N Token 過期」）。
+- ~~技能同步清單的離線列不再寫通知時間~~（已補回：「離線 · 已通知 14:59，上線後自動裝」）。

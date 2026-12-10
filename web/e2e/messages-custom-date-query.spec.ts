@@ -74,7 +74,6 @@ test('messages-custom-date-query: 選自訂時間向伺服器查詢、Esc 關抽
 
   const rangeBtn = drawer.locator('[data-flt-m-from]');
   await expect(rangeBtn).toBeVisible();
-  await rangeBtn.click();
 
   const pop = page.getByTestId('date-picker-popover');
   await expect(pop).toBeVisible();
