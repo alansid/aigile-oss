@@ -34,10 +34,10 @@ test('an admin can make and remove other admins; the last one cannot be removed'
   await table.locator(`[data-adm-grant="${other}"]`).click();
   await page.locator('[data-testid="confirm-ok"]').click();
   const reauth = page.locator('#device-reauth');
-  if (await reauth.isVisible({ timeout: 3000 }).catch(() => false)) {
-    await reauth.locator('input[type="password"]').fill(admin.password);
-    await reauth.locator('input[type="password"]').press('Enter');
-  }
+  // isVisible() 不會等：再驗證框晚一點才跳出來時會被當成沒有，這裡要等它出現
+  await expect(reauth).toBeVisible();
+  await reauth.locator('input[type="password"]').fill(admin.password);
+  await reauth.locator('input[type="password"]').press('Enter');
   await expect(table.locator(`[data-adm-revoke="${other}"]`)).toBeVisible();
   await expect(table.locator('[data-adm-revoke]')).toHaveCount(2);
   await expect(table.locator('[data-adm-revoke]:disabled')).toHaveCount(0);
