@@ -11,7 +11,7 @@ import { L, personName, t } from '../../../shared/i18n';
 import { toast } from '../../../shared/ui/toast';
 import { cardDisplayStatus, isClosingSoon, shortTime } from '../logic';
 import { verifyingMe } from '../../../shared/todo';
-import { useCardAction, useCardDetail, usePatchCard, usePostMessage } from '../queries';
+import { useCardDetail, usePatchCard, usePostMessage } from '../queries';
 import { CardLinkModal } from './card-action-modals';
 import { FlowStatusModal } from './flow-status-modal';
 import { CardCompose } from './card-compose';
@@ -50,7 +50,6 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   const participants = useParticipants().data ?? [];
   const projects = useProjects().data?.items ?? [];
   const patchCard = usePatchCard();
-  const cardAction = useCardAction();
   const postMsg = usePostMessage();
 
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
@@ -169,12 +168,12 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
     toast(t('已重新打開'));
   }
 
+  // 待確認的卡驗收通過＝改成已完成（PATCH status）；/verify 只收已完成的卡，打了會回 409 NOT_DONE
   async function handleVerify() {
     if (!card) return;
-    await cardAction.mutateAsync({
+    await patchCard.mutateAsync({
       cardId: card.cardId,
-      path: 'verify',
-      body: { version: card.version },
+      body: { status: '已完成', version: card.version },
     });
     toast(t('已驗收通過'));
   }
@@ -466,7 +465,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                       <button
                         type="button"
                         className="btn act-btn primary"
-                        disabled={cardAction.isPending}
+                        disabled={patchCard.isPending}
                         data-testid="card-verify-btn"
                         onClick={() => void handleVerify()}
                       >
