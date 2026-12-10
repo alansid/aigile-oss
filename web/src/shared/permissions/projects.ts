@@ -2,6 +2,7 @@
 import { useProjects } from '../api/queries';
 import type { Me } from '../api/types';
 import { lang } from '../i18n';
+import { isAdminOf } from './members';
 
 export function projectDisplayName(id: string, name = id) {
   return lang() === 'en' && id === '預設專案' && name === id ? 'Default project' : name;
@@ -12,7 +13,7 @@ export function useMyProjects(me: Me) {
   const all = data?.items ?? [];
   const active = all.filter(p => !p.archived);
   const mine = (me.projects ?? []).filter(id => active.some(p => p.id === id));
-  const isAdmin = !!data?.adminId && data.adminId === me.participantId;
+  const isAdmin = isAdminOf(data, me.participantId);
   const leads = mine.filter(id => data?.leaders?.[id]?.includes(me.participantId));
   const name = (id: string) => projectDisplayName(id, all.find(p => p.id === id)?.name);
   return { loaded: !!data, all, mine, isAdmin, leads, name };

@@ -18,6 +18,7 @@ import { openTestDb } from './test-db.js';
 import { dbStorage } from '../src/storage-db.js';
 import { memStorage } from '../src/storage-r2.js';
 import { testToken } from './test-token.js';
+import { contrastRatio } from '../src/theme-ai.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-791-'));
 const db = await openTestDb(path.join(dataDir, 'switch.db'));
@@ -202,6 +203,14 @@ try {
   assert.equal(readRes.job.jobId, jobId1);
   assert.equal(readRes.job.prompt, '森林系淺綠護眼，側欄深綠');
   assert.equal(readRes.spec.requiredVars.length, 20);
+  // 每個變數都寫用途；--sb-active 是文字色，範例不能是淺底色
+  for (const v of readRes.spec.requiredVars) assert.ok(readRes.spec.varUsage[v], `${v} 沒有用途說明`);
+  assert.match(readRes.spec.varUsage['--sb-active'], /文字色/);
+  assert.match(readRes.spec.contrastRule, /--sb-active 對 --sb-bg/);
+  for (const mode of ['light', 'dark']) {
+    const ex = readRes.spec.submitExample[mode];
+    assert.ok(contrastRatio(ex['--sb-active'], ex['--sb-bg']) >= 4.5, `範例 ${mode} 的 --sb-active 要是看得到的文字色`);
+  }
 
   const pollReceived = (await call(human.token, `/api/me/custom-styles/job?jobId=${jobId1}`)).body;
   assert.equal(pollReceived.job.status, 'received');
@@ -252,6 +261,47 @@ try {
   assert.equal(pollDone.job.result.byAiName, '小綠設計');
   assert.ok(pollDone.job.result.contrast.muted >= 4.5);
   assert.ok(pollDone.job.result.contrast.primary >= 4.5);
+
+  // 6b. 「十萬伏特」——側欄選中字用黃色放在淺底上，會被自動調深（原本檢查漏掉）
+  const genY = await call(human.token, '/api/me/custom-styles/generate', 'POST', {
+    prompt: '皮卡丘十萬伏特',
+    aiId: aiA.id,
+  });
+  assert.equal(genY.status, 200);
+  const yellowLight = {
+    ...FULL_LIGHT_LOW_CONTRAST,
+    '--muted': '#5b6475',
+    '--primary-text': '#ffffff',
+    '--sb-bg': '#fff8d6',
+    '--sb-card': '#ffffff',
+    '--sb-text': '#fef08a', // 側欄文字太淺
+    '--sb-active': '#facc15', // 黃色選中字
+    '--primary': '#facc15', // 主色黃色當文字放在白卡片上
+  };
+  const yellowSubmit = await mcpTool(aiA.tok, 'aigile_theme_design', {
+    op: 'submit',
+    jobId: genY.body.job.jobId,
+    name: '十萬伏特',
+    description: '黃色系',
+    radius: '12px',
+    light: yellowLight,
+    dark: FULL_DARK,
+  });
+  assert.equal(yellowSubmit.ok, true);
+  assert.equal(yellowSubmit.adjusted, true);
+  assert.equal(yellowSubmit.passed, true);
+  const slots = yellowSubmit.adjustedDetails.map(d => d.slot);
+  for (const slot of ['sbActive', 'sbText', 'primaryOnSurface']) assert.ok(slots.includes(slot), `${slot} 該被調整`);
+  const yRes = (await call(human.token, `/api/me/custom-styles/job?jobId=${genY.body.job.jobId}`)).body.job.result;
+  for (const mode of ['light', 'dark']) {
+    const t = yRes[mode];
+    assert.ok(contrastRatio(t['--sb-active'], t['--sb-bg']) >= 4.5);
+    assert.ok(contrastRatio(t['--sb-active'], t['--sb-card']) >= 4.5);
+    assert.ok(contrastRatio(t['--sb-text'], t['--sb-bg']) >= 4.5);
+    assert.ok(contrastRatio(t['--primary'], t['--surface']) >= 4.5);
+    assert.ok(contrastRatio(t['--primary-text'], t['--primary']) >= 4.5);
+  }
+  assert.ok(yRes.contrast.sbActive >= 4.5 && yRes.contrast.sbText >= 4.5 && yRes.contrast.primaryOnSurface >= 4.5);
 
   // 7. 換一隻 AI（replaceJobId）：舊 AI 遲交必須被忽略
   const gen3 = await call(human.token, '/api/me/custom-styles/generate', 'POST', {
@@ -320,5 +370,6 @@ try {
 
   console.log('theme-ai-791-test: all assertions passed');
 } finally {
-  fs.rmSync(dataDir, { recursive: true, force: true });
+  await db.close?.();
+  fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.7",
+      "at": "2026-12-09T05:20:00.000Z",
+      "title": "編輯卡片的負責人與等誰只列同專案成員、新增專案的流程選項不再跑版、AI 配色對比檢查更完整、多位管理員都看得到管理入口、AI 發文開卡改卡會提醒常見錯字、知識庫不再卡載入中、工作區成員獨立一頁、日期選擇改成平台月曆 · Card owner and waiting-on lists only show project members, New project workflow options no longer break layout, fuller contrast checks for AI color styles, every admin sees the admin entry, typo hints for AI posts and cards, the knowledge base no longer stalls on loading, workspace members on their own page, a new date picker"
+    },
+    {
       "version": "2.0.6",
       "at": "2026-12-09T01:00:00.000Z",
       "title": "AI 配色改用你自己的 AI 產生、流程步驟可設通知、備忘可結案與封存 · Color styles designed by your own AI, step notifications in workflow settings, notes can be closed and archived"

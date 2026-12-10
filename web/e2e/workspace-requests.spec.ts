@@ -272,7 +272,7 @@ test('workspace creation requires reauth and policies stay isolated by workspace
     dialog = await open();
     await dialog.locator('[data-go-admin]').click();
     await expect(page.getByTestId('admin-page')).toBeVisible();
-    await page.locator('[data-adm="members"]').click();
+    await page.locator('[data-adm="roster"]').click();
     await page.locator('[data-open-ws-add-member]').click();
     const candidate = page.locator(`[data-ws-candidate="${member.participant.participantId}"]`);
     await expect(candidate).toBeVisible();

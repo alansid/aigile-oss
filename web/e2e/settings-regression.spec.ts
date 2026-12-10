@@ -84,7 +84,7 @@ test('admin-settings-ui: 管理員設定目錄、待處理數、各區塊與帳�
   );
   expect(navGroups).toEqual([
     ['group', ['todo', 'group', 'invites']],
-    ['people', ['members', 'roles', 'skills', 'accounts']],
+    ['people', ['members', 'roster', 'roles', 'skills', 'accounts']],
     ['projects', ['projects', 'models']],
     ['system', ['tools', 'audit', 'system', 'platform']],
   ]);

@@ -3,6 +3,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
 import { L, t } from '../../../shared/i18n';
+import { DatePicker } from '../../../shared/ui/date-picker';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
@@ -440,19 +441,23 @@ export function ManagementAuditModal({ onClose }: { onClose: () => void }) {
             {L('操作者 ID', 'Actor ID')}
             <input name="actorId" value={actorId} onChange={e => setActorId(e.target.value)} />
           </label>
-          <label>
-            {L('開始日期', 'Start date')}
-            <input
-              type="date"
-              name="startDate"
-              value={startDate}
-              onChange={e => setStartDate(e.target.value)}
+          <div className="field">
+            <span className="field-label">{L('日期', 'Date')}</span>
+            <DatePicker
+              mode="range"
+              presets="past"
+              maxDate="today"
+              from={startDate}
+              to={endDate}
+              ariaLabel={L('日期範圍', 'Date range')}
+              placeholder={L('選日期', 'Pick a date')}
+              triggerAttrs={{ 'data-audit-date': '' }}
+              onRangeChange={(f, t) => {
+                setStartDate(f);
+                setEndDate(t);
+              }}
             />
-          </label>
-          <label>
-            {L('結束日期', 'End date')}
-            <input type="date" name="endDate" value={endDate} onChange={e => setEndDate(e.target.value)} />
-          </label>
+          </div>
           <button type="submit" className="btn small" disabled={audit.isFetching}>
             {L('查詢', 'Search')}
           </button>

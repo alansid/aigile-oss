@@ -11,12 +11,13 @@ import { HubProjects } from '../components/hub-projects';
 import { PendingRequests } from '../components/pending-requests';
 import { greeting } from '../hub-logic';
 import type { BoardActions } from '../types';
+import { isAdminOf } from '../../../shared/permissions/members';
 
 export function HubPage({ me, actions }: { me: Me; actions: BoardActions }) {
   const todo = useTodo(me);
   const view = useHubView();
   const people = useParticipants().data ?? [];
-  const adminId = useProjects().data?.adminId;
+  const projectsData = useProjects().data;
   if (!todo.cards.data?.loaded || !todo.input.team) return <p className="muted">{t('載入中…')}</p>;
   const mine = todo.input.cards.filter(c => c.owner?.participantId === me.participantId);
   const now = new Date();
@@ -38,7 +39,7 @@ export function HubPage({ me, actions }: { me: Me; actions: BoardActions }) {
         me={me}
         todo={todo}
         people={people}
-        isAdmin={adminId === me.participantId}
+        isAdmin={isAdminOf(projectsData, me.participantId)}
         actions={actions}
       />
       <Metrics todo={todo} mine={mine} />

@@ -21,7 +21,6 @@ import { ProjectMembers } from './members/by-project';
 import { createPerm, type Drafts, type Perm, type PermEnv } from './members/model';
 import { MemberPicker } from './members/picker';
 import { resetLogin } from './reset-login';
-import { WorkspaceRosterPanel } from './workspace-roster-panel';
 
 interface Props {
   meId: string;
@@ -332,7 +331,6 @@ export function AdminMembersSection(props: Props) {
 
   return (
     <div className="stack">
-      <WorkspaceRosterPanel meId={meId} onOpenInvites={props.onOpenInvites} />
       <div className={`pm-split${layout}`}>
         <section
           className="pm-col pm-list"

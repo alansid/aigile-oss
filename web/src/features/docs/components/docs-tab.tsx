@@ -2,7 +2,7 @@ import { FilesChevron } from './files-chevron';
 import { ImageLink } from '../../../shared/attachments/image-link';
 import { downloadAttachment } from '../../../shared/attachments/download';
 import { createPortal } from 'react-dom';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { L, t } from '../../../shared/i18n';
@@ -11,6 +11,9 @@ import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 import { docFolderPath, fmtBytes, folderChildCount } from '../logic';
 import type { DocFolder, DocItem, DocsRes } from '../types';
+import { useDocList } from '../use-doc-list';
+import { LoadError } from './load-error';
+import { LoadMore } from './load-more';
 import { UploadDocsModal } from './upload-docs-modal';
 import { useFileDrop } from '../../../shared/ui/file-drop';
 
@@ -32,7 +35,10 @@ export function DocsTab({
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const [folderId, setFolderId] = useState<string | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  // 勾選的文件整筆留著：換資料夾或搜尋後，不在目前清單裡的仍算已勾
+  const [picked, setPicked] = useState<Map<string, DocItem>>(() => new Map());
+  const [searchText, setSearchText] = useState('');
+  const [search, setSearch] = useState('');
   const [moreId, setMoreId] = useState<string | null>(null);
   const [uploadFiles, setUploadFiles] = useState<File[] | null>(null);
   const [addKbPrompt, setAddKbPrompt] = useState<{ docIds: string[]; curate: boolean } | null>(null);
@@ -40,10 +46,16 @@ export function DocsTab({
   const [logOpen, setLogOpen] = useState(false);
   const dropZone = useFileDrop();
 
-  const q = useQuery({
-    queryKey: ['files', 'docs', projectId],
-    queryFn: () => api<DocsRes>(`/api/projects/${encodeURIComponent(projectId)}/docs`),
-  });
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(searchText.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [searchText]);
+
+  const q = useDocList(
+    ['files', 'docs', projectId],
+    projectId,
+    search ? { q: search } : { folderId: folderId ?? '' },
+  );
 
   const eventsQ = useQuery({
     queryKey: ['files', 'docs-events', projectId],
@@ -54,14 +66,32 @@ export function DocsTab({
     enabled: logOpen,
   });
 
-  if (q.isLoading) return <p className="muted">{t('載入中…')}</p>;
-  if (q.error) return <p className="error">{(q.error as Error).message}</p>;
+  const d = q.list;
+  if (!d) {
+    if (q.error) return <LoadError error={q.error} onRetry={() => void q.refetch()} />;
+    return <p className="muted">{t('載入中…')}</p>;
+  }
+  // 別人刪掉了目前這個資料夾：回最上層
+  if (folderId && !q.isPlaceholderData && !d.folders.some(f => f.folderId === folderId)) setFolderId(null);
 
-  const d = q.data!;
   const activeFolder = folderId && d.folders.some(f => f.folderId === folderId) ? folderId : null;
   const trail = docFolderPath(d.folders, activeFolder);
-  const subs = d.folders.filter(f => (f.parentId || null) === activeFolder);
-  const docs = d.items.filter(x => (x.folderId || null) === activeFolder);
+  const subs = search ? [] : d.folders.filter(f => (f.parentId || null) === activeFolder);
+  // 換資料夾或搜尋時，新結果回來前不顯示上一個畫面的清單
+  const switching = q.isPlaceholderData;
+  const docs = switching ? [] : d.items;
+
+  const openFolder = (id: string | null) => {
+    setSearchText('');
+    setSearch('');
+    setFolderId(id);
+  };
+  const unpick = (id: string) =>
+    setPicked(prev => {
+      const next = new Map(prev);
+      next.delete(id);
+      return next;
+    });
 
   const base = `/api/projects/${encodeURIComponent(projectId)}`;
   const refresh = () => qc.invalidateQueries({ queryKey: ['files', 'docs', projectId] });
@@ -122,6 +152,7 @@ export function DocsTab({
         : `${base}/docs/${encodeURIComponent(id)}`;
     try {
       await api(path, { method: 'DELETE' });
+      unpick(id);
       await refresh();
       toast(L('已刪除', 'Deleted'));
     } catch (err) {
@@ -136,7 +167,7 @@ export function DocsTab({
         body: { action: 'add', docIds, ...(curate ? {} : { curate: false }) },
       });
       setAddKbPrompt(null);
-      setPicked(new Set());
+      setPicked(new Map());
       await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ['files', 'kb', projectId] })]);
       toast(
         curate
@@ -149,7 +180,7 @@ export function DocsTab({
   }
 
   async function kbMove(add: boolean) {
-    const sel = d.items.filter(x => picked.has(x.docId));
+    const sel = selectedItems;
     const docIds = sel.filter(x => (add ? !x.kb?.inKb : !!x.kb?.inKb)).map(x => x.docId);
     if (!docIds.length) return;
     if (add) {
@@ -171,7 +202,7 @@ export function DocsTab({
         method: 'POST',
         body: { action: 'remove', docIds },
       });
-      setPicked(new Set());
+      setPicked(new Map());
       await Promise.all([refresh(), qc.invalidateQueries({ queryKey: ['files', 'kb', projectId] })]);
       toast(L(`已移出知識庫（${docIds.length} 份）`, `Removed ${docIds.length} from KB`));
     } catch (err) {
@@ -179,7 +210,8 @@ export function DocsTab({
     }
   }
 
-  const selectedItems = d.items.filter(x => picked.has(x.docId));
+  const loaded = new Map(d.items.map(x => [x.docId, x]));
+  const selectedItems = [...picked.values()].map(x => loaded.get(x.docId) ?? x);
   const addCount = selectedItems.filter(x => !x.kb?.inKb).length;
   const rmCount = selectedItems.length - addCount;
 
@@ -239,7 +271,7 @@ export function DocsTab({
       <div className="docs-bar">
         <nav className="docs-crumbs" aria-label={L('資料夾位置', 'Folder path')}>
           {activeFolder ? (
-            <button type="button" className="link" onClick={() => setFolderId(null)}>
+            <button type="button" className="link" onClick={() => openFolder(null)}>
               {projectName}
             </button>
           ) : (
@@ -253,7 +285,7 @@ export function DocsTab({
               {idx === trail.length - 1 ? (
                 <b>{folderLabel(f.name)}</b>
               ) : (
-                <button type="button" className="link" onClick={() => setFolderId(f.folderId)}>
+                <button type="button" className="link" onClick={() => openFolder(f.folderId)}>
                   {folderLabel(f.name)}
                 </button>
               )}
@@ -276,10 +308,25 @@ export function DocsTab({
         }}
       />
 
+      <div className="kb-search" role="search">
+        <input
+          id="docs-q"
+          type="search"
+          maxLength={100}
+          placeholder={L('用檔名搜尋整個專案的文件', 'Search all project files by name')}
+          aria-label={L('用檔名搜尋文件', 'Search files by name')}
+          value={searchText}
+          onChange={e => setSearchText(e.target.value)}
+        />
+      </div>
+      {q.error && (
+        <LoadError error={q.error} onRetry={() => void (q.hasNextPage ? q.fetchNextPage() : q.refetch())} />
+      )}
+
       <div className="file-list">
         {subs.map(f => (
           <div key={f.folderId} className="file-row doc-row">
-            <button type="button" className="file-info doc-open" onClick={() => setFolderId(f.folderId)}>
+            <button type="button" className="file-info doc-open" onClick={() => openFolder(f.folderId)}>
               <b className="file-name">📁 {folderLabel(f.name)}</b>
               <span className="muted small">{countLabel(folderChildCount(d, f.folderId))}</span>
             </button>
@@ -338,8 +385,8 @@ export function DocsTab({
                 checked={picked.has(x.docId)}
                 onChange={e =>
                   setPicked(prev => {
-                    const next = new Set(prev);
-                    if (e.target.checked) next.add(x.docId);
+                    const next = new Map(prev);
+                    if (e.target.checked) next.set(x.docId, x);
                     else next.delete(x.docId);
                     return next;
                   })
@@ -427,7 +474,14 @@ export function DocsTab({
           </div>
         ))}
 
-        {subs.length === 0 && docs.length === 0 && (
+        {switching && !q.error && <p className="muted">{t('載入中…')}</p>}
+        {!switching && search && docs.length === 0 && (
+          <p className="muted">
+            {L(`找不到檔名有「${search}」的文件。`, `No file names match "${search}".`)}
+          </p>
+        )}
+
+        {!switching && !search && subs.length === 0 && docs.length === 0 && (
           <div className="empty-box">
             <p>{t(activeFolder ? '這個資料夾是空的。' : '還沒有文件。')}</p>
             {canUpload && (
@@ -438,6 +492,15 @@ export function DocsTab({
           </div>
         )}
       </div>
+
+      {!switching && q.hasNextPage && (
+        <LoadMore
+          shown={docs.length}
+          total={d.total}
+          busy={q.isFetchingNextPage}
+          onMore={() => void q.fetchNextPage()}
+        />
+      )}
 
       {d.canWrite && selectedItems.length > 0 && (
         <div className="kb-selbar" role="region" aria-label={L('已勾選的文件', 'Selected documents')}>
@@ -451,7 +514,7 @@ export function DocsTab({
             </span>
           )}
           <span className="kb-grow" />
-          <button type="button" className="btn small" onClick={() => setPicked(new Set())}>
+          <button type="button" className="btn small" onClick={() => setPicked(new Map())}>
             {t('取消')}
           </button>
           {d.canManageKb && rmCount > 0 && (

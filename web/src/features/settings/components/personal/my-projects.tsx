@@ -8,6 +8,7 @@ import type { Me, Participant } from '../../../../shared/api/types';
 import { L } from '../../../../shared/i18n';
 import { PromptModal } from '../../../../shared/ui/prompt-modal';
 import { toast } from '../../../../shared/ui/toast';
+import { isAdminOf } from '../../../../shared/permissions/members';
 
 const ROLE_CHOICES = ['PO', 'PG', 'UX', 'QA', 'BA', 'SM', 'Sponsor', 'BU'];
 const OTHER = '__other';
@@ -43,7 +44,7 @@ export function MyProjectsPane(props: {
   const [other, setOther] = useState<string | null>(null);
   const roleOf = (pj: string) => edits[pj] ?? saved[pj] ?? '';
   const canMakeRole = (pj: string) =>
-    projData?.adminId === me.participantId || !!projData?.leaders?.[pj]?.includes(me.participantId);
+    isAdminOf(projData, me.participantId) || !!projData?.leaders?.[pj]?.includes(me.participantId);
 
   function choose(pj: string, value: string) {
     if (value === OTHER) return setOther(pj);

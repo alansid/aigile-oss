@@ -31,6 +31,9 @@ describe('admin logic', () => {
     assert.equal(canOpenAdminSection('projects', leadOpts), true);
     assert.equal(canOpenAdminSection('audit', leadOpts), false);
     assert.equal(resolveAdminSection('audit', leadOpts), 'members');
+    assert.equal(canOpenAdminSection('roster', adminOpts), true);
+    assert.equal(canOpenAdminSection('roster', leadOpts), false);
+    assert.equal(canOpenAdminSection('roster', { ...leadOpts, secondaryWorkspace: true }), true);
   });
 
   it('puts skills under People: leads may open it, members may not', () => {

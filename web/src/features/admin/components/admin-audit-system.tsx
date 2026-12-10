@@ -65,7 +65,7 @@ export function AdminAuditSection({
         api<{ enabled: boolean; usedBytes: number; limitBytes: number }>('/api/files').catch(() => null),
         firstProj
           ? api<{ enabled: boolean; usedBytes: number; limitBytes: number }>(
-              `/api/projects/${encodeURIComponent(firstProj)}/docs`,
+              `/api/projects/${encodeURIComponent(firstProj)}/docs?limit=1`,
             ).catch(() => null)
           : null,
         api<FileTtlRes>('/api/file-ttl').catch(() => null),

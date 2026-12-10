@@ -8,6 +8,32 @@ export const COLOR_VARS = [
   '--sb-bg', '--sb-card', '--sb-line', '--sb-text', '--sb-muted', '--sb-active', '--sb-bar',
 ];
 
+// 每個變數在畫面上的用途：文字色放在對應底色上，底色別拿來當文字
+export const VAR_USAGE = {
+  '--bg': '底色：頁面背景',
+  '--surface': '底色：卡片、視窗、輸入框背景',
+  '--surface-2': '底色：次一層區塊背景',
+  '--border': '線條色：分隔線、框線',
+  '--text': '文字色：一般文字，放在 --bg 與 --surface 上',
+  '--muted': '文字色：次要說明文字，放在 --surface 上',
+  '--primary': '底色：主要按鈕背景；也會直接當文字色用在連結、選中項（放在 --surface 上）',
+  '--primary-text': '文字色：主要按鈕上的字，放在 --primary 上',
+  '--human-bg': '底色：真人訊息泡泡背景',
+  '--human-text': '文字色：真人訊息泡泡上的字，放在 --human-bg 上',
+  '--human-border': '線條色：真人訊息泡泡框線',
+  '--mention': '文字色：@提及、連結、強調字，放在 --surface 上',
+  '--quote-bg': '底色：引用區塊背景',
+  '--sb-bg': '底色：側欄背景',
+  '--sb-card': '底色：側欄內卡片、選中項目的背景',
+  '--sb-line': '線條色：側欄分隔線',
+  '--sb-text': '文字色：側欄一般文字，放在 --sb-bg 上',
+  '--sb-muted': '文字色：側欄次要文字，放在 --sb-bg 上',
+  '--sb-active': '文字色（不是底色）：側欄選中項目的字與連結，放在 --sb-bg、--sb-card 上',
+  '--sb-bar': '線條色：側欄選中項目左邊的色條',
+};
+
+const CONTRAST_RULE = '--text 對 --bg/--surface、--muted 對 --surface、--primary-text 對 --primary、--primary 對 --surface、--mention 對 --surface、--sb-text 對 --sb-bg、--sb-active 對 --sb-bg/--sb-card（--sb-active 是文字色，不要放淺底色）。';
+
 export const CLOUD_AI_ID = '__cloud__';
 const STANDBY_MS = 20 * 60_000; // 待命心跳 20 分鐘內＝在線（與 flow-ai 一致）
 const JOB_TTL_MS = 30 * 60_000; // 超過 30 分鐘的舊待機任務不再擋住新請求
@@ -25,7 +51,7 @@ const DEFAULT_LIGHT = {
   '--human-bg': '#e0f2fe', '--human-text': '#0369a1', '--human-border': '#bae6fd',
   '--mention': '#1d4ed8', '--quote-bg': '#f1ead2',
   '--sb-bg': '#f1f4f9', '--sb-card': '#ffffff', '--sb-line': '#dde3ec', '--sb-text': '#111827',
-  '--sb-muted': '#5b6475', '--sb-active': '#e0f2fe', '--sb-bar': '#dde3ec',
+  '--sb-muted': '#5b6475', '--sb-active': '#1d4ed8', '--sb-bar': '#dde3ec',
 };
 
 const DEFAULT_DARK = {
@@ -34,7 +60,7 @@ const DEFAULT_DARK = {
   '--human-bg': '#10304a', '--human-text': '#7dd3fc', '--human-border': '#1e4b6e',
   '--mention': '#93b4ff', '--quote-bg': '#2e2a1c',
   '--sb-bg': '#131926', '--sb-card': '#171e2c', '--sb-line': '#2c3647', '--sb-text': '#e8ecf3',
-  '--sb-muted': '#9aa5b8', '--sb-active': '#1f2838', '--sb-bar': '#2c3647',
+  '--sb-muted': '#9aa5b8', '--sb-active': '#93c5fd', '--sb-bar': '#2c3647',
 };
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/;
@@ -165,6 +191,10 @@ export function evaluateModeContrast(tokens) {
     muted: contrastRatio(tokens['--muted'], tokens['--surface']),
     primary: contrastRatio(tokens['--primary-text'], tokens['--primary']),
     mention: contrastRatio(tokens['--mention'], tokens['--surface']),
+    // 側欄文字與選中項目的字（--sb-active 是文字色、不是底色），以及主色直接當文字放在卡片上
+    sbText: contrastRatio(tokens['--sb-text'], tokens['--sb-bg']),
+    sbActive: Math.min(contrastRatio(tokens['--sb-active'], tokens['--sb-bg']), contrastRatio(tokens['--sb-active'], tokens['--sb-card'])),
+    primaryOnSurface: contrastRatio(tokens['--primary'], tokens['--surface']),
   };
   return pairs;
 }
@@ -178,6 +208,12 @@ const ADJUST_LABELS = {
   'muted:dark': '深色次要文字',
   'primary:dark': '深色按鈕文字',
   'mention:dark': '深色連結／強調字',
+  'sbText:light': '淺色側欄文字',
+  'sbText:dark': '深色側欄文字',
+  'sbActive:light': '淺色側欄選中字',
+  'sbActive:dark': '深色側欄選中字',
+  'primaryOnSurface:light': '淺色主色（當文字用）',
+  'primaryOnSurface:dark': '深色主色（當文字用）',
 };
 
 export function checkAndAdjustTheme({ light, dark, radius }) {
@@ -209,6 +245,16 @@ export function checkAndAdjustTheme({ light, dark, radius }) {
     const mFrom = tokens['--muted'];
     const m = adjustForeground(mFrom, [tokens['--surface']]);
     if (m.changed) { tokens['--muted'] = m.hex; record(modeName, 'muted', '--muted', mFrom, m); }
+    // 主色會當文字放在卡片上（連結、選中項）：先調主色，再確認按鈕文字對主色
+    const sFrom = tokens['--sb-text'];
+    const sb = adjustForeground(sFrom, [tokens['--sb-bg']]);
+    if (sb.changed) { tokens['--sb-text'] = sb.hex; record(modeName, 'sbText', '--sb-text', sFrom, sb); }
+    const aFrom = tokens['--sb-active'];
+    const a = adjustForeground(aFrom, [tokens['--sb-bg'], tokens['--sb-card']]);
+    if (a.changed) { tokens['--sb-active'] = a.hex; record(modeName, 'sbActive', '--sb-active', aFrom, a); }
+    const poFrom = tokens['--primary'];
+    const po = adjustForeground(poFrom, [tokens['--surface']]);
+    if (po.changed) { tokens['--primary'] = po.hex; record(modeName, 'primaryOnSurface', '--primary', poFrom, po); }
     const pFrom = tokens['--primary-text'];
     const p = adjustForeground(pFrom, [tokens['--primary']]);
     if (p.changed) { tokens['--primary-text'] = p.hex; record(modeName, 'primary', '--primary-text', pFrom, p); }
@@ -224,6 +270,9 @@ export function checkAndAdjustTheme({ light, dark, radius }) {
     muted: Number(Math.min(lightC.muted, darkC.muted).toFixed(2)),
     primary: Number(Math.min(lightC.primary, darkC.primary).toFixed(2)),
     mention: Number(Math.min(lightC.mention, darkC.mention).toFixed(2)),
+    sbText: Number(Math.min(lightC.sbText, darkC.sbText).toFixed(2)),
+    sbActive: Number(Math.min(lightC.sbActive, darkC.sbActive).toFixed(2)),
+    primaryOnSurface: Number(Math.min(lightC.primaryOnSurface, darkC.primaryOnSurface).toFixed(2)),
   };
   const passed = Object.values(contrast).every(v => v >= 4.5);
   return {
@@ -263,7 +312,8 @@ const SYSTEM_PROMPT = [
   '}',
   '嚴格要求：',
   '1. 所有顏色必須是 6 位數 #rrggbb 十六進位格式。',
-  '2. 淺色與深色兩套都要確保文字對比度 >= 4.5:1：--text 對 --bg/--surface、--muted 對 --surface、--primary-text 對 --primary、--mention 對 --surface。',
+  '2. 淺色與深色兩套都要確保文字對比度 >= 4.5:1：' + CONTRAST_RULE,
+  '   各變數用途：' + Object.entries(VAR_USAGE).map(([k, v]) => `${k}＝${v}`).join('；') + '。',
   '3. radius 介於 6px 到 16px。',
 ].join('\n');
 
@@ -678,7 +728,8 @@ export function registerThemeAi({
       spec: {
         requiredVars: COLOR_VARS,
         radiusRange: '6px to 16px',
-        contrastRule: '淺色與深色兩套都要確保文字對比度 >= 4.5:1：--text 對 --bg/--surface、--muted 對 --surface、--primary-text 對 --primary、--mention 對 --surface。',
+        contrastRule: '淺色與深色兩套都要確保文字對比度 >= 4.5:1：' + CONTRAST_RULE,
+        varUsage: VAR_USAGE,
         submitExample: {
           jobId: current.id,
           name: '森林晨霧',

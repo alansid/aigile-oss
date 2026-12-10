@@ -19,7 +19,7 @@ async function joinMember(server: Server, name: string, role: string) {
   return (await res.json()) as { token: string; participant: { participantId: string; name: string } };
 }
 
-test('workspace-roster-layout: 管理員設定成員頁標題在上、清單整寬在下且每人一列', async ({
+test('workspace-roster-layout: 管理員設定工作區成員頁標題在上、清單整寬在下且每人一列', async ({
   page,
   server,
 }, testInfo) => {
@@ -27,7 +27,7 @@ test('workspace-roster-layout: 管理員設定成員頁標題在上、清單整�
   await joinMember(server, '王小明', 'PG');
   await joinMember(server, '陳大文', 'UX');
 
-  await tokenLogin(page, server, admin.token, '/admin/members');
+  await tokenLogin(page, server, admin.token, '/admin/roster');
   const panel = page.locator('[data-workspace-roster-panel]');
   await expect(panel).toBeVisible();
   await expect(page.getByRole('heading', { name: '工作區成員與角色' })).toBeVisible();

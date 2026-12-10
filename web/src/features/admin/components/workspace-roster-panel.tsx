@@ -280,7 +280,7 @@ function AddWorkspaceMembersModal({
         ) : items.length ? (
           <div className="stack" data-ws-candidate-list="">
             {items.map(c => (
-              <label key={c.participantId} className="row" data-ws-candidate={c.participantId}>
+              <label key={c.participantId} className="check" data-ws-candidate={c.participantId}>
                 <input
                   type="checkbox"
                   checked={picked.has(c.participantId)}

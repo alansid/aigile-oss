@@ -3,6 +3,7 @@ export type AdminSectionKey =
   | 'group'
   | 'invites'
   | 'members'
+  | 'roster'
   | 'roles'
   | 'skills'
   | 'accounts'
@@ -54,6 +55,14 @@ export const ADM_SECS: AdminSectionMeta[] = [
     en: 'Members',
     descZh: '依專案或成員檢視',
     descEn: 'View by project or member',
+  },
+  {
+    key: 'roster',
+    icon: '🪪',
+    zh: '工作區成員',
+    en: 'Workspace members',
+    descZh: '這個工作區有哪些人、各是什麼角色',
+    descEn: 'Who is in this workspace and their roles',
   },
   {
     key: 'roles',
@@ -131,7 +140,7 @@ export const ADM_SECS: AdminSectionMeta[] = [
 
 export const ADM_GROUPS: { group: string; zh: string; en: string; keys: AdminSectionKey[] }[] = [
   { group: 'group', zh: '工作區', en: 'Workspace', keys: ['todo', 'group', 'invites'] },
-  { group: 'people', zh: '人', en: 'People', keys: ['members', 'roles', 'skills', 'accounts'] },
+  { group: 'people', zh: '人', en: 'People', keys: ['members', 'roster', 'roles', 'skills', 'accounts'] },
   { group: 'projects', zh: '專案', en: 'Projects', keys: ['projects', 'models'] },
   { group: 'system', zh: 'AI 與系統', en: 'AI and system', keys: ['tools', 'audit', 'system', 'platform'] },
 ];
@@ -151,6 +160,8 @@ export function canOpenAdminSection(
   if (sec === 'platform') return opts.canCreateWorkspace && !opts.secondaryWorkspace;
   if (sec === 'todo' && opts.workspaceAdmin) return true;
   if (opts.isAdmin) return true;
+  // 專案負責人在預設工作區看不到工作區名冊
+  if (sec === 'roster') return opts.leadCount > 0 && opts.secondaryWorkspace;
   return opts.leadCount > 0 && (PEOPLE_SECS.includes(sec) || sec === 'projects');
 }
 

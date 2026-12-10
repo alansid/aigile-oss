@@ -5,6 +5,7 @@
 // 決策卡片（第二階段）：只有指定決策者（人類）能決定；要求補充會把球丟回提案人，補充後自動回到決策者。AI 建議在後續階段。
 import { isBrief, slimCard, slimCardList } from './slim.js';
 import { createCardParents } from './card-parents.js';
+import { typoWarnings } from './post-format.js';
 export const CARD_STATUSES = ['待整理', '待處理', '進行中', '待確認', '受阻', '已完成', '已封存'];
 export const CARD_TYPES = ['工作', '阻塞', '決策', '人類紀錄'];
 // 人類紀錄卡——人類記內容；AI 平常的列表、增量、計數、團隊狀態都不含，不發任何群組訊息；
@@ -698,7 +699,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       ...(parent ? { parent: parents.ref(parent, people) } : {}),
       ...(tpl ? { template: tpl.name } : {}),
       ...(tplCheck ? { templateCheck: { passed: tplCheck.passed, total: tplCheck.total, failed: tplCheck.failed.map(f => ({ section: f.section, label: f.label, detail: f.detail })) } } : {}),
-      ...(tplWarnings.length ? { warnings: tplWarnings } : {}),
+      ...((w => (w.length ? { warnings: w } : {}))([...tplWarnings, ...(me.kind === 'ai' ? typoWarnings(title, reasonVal, text(body, 'next'), text(body, 'blocker'), criteriaVal, text(body, 'question'), text(body, 'recommendation'), text(body, 'impact')) : [])])),
     };
   });
 
@@ -865,6 +866,8 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     }
     if (body.waitForId !== undefined) {
       const w = await validPerson(people, body.waitForId, '等誰');
+      // 決策卡下面的整體檢查不看等誰（決策者另有規則）；手動改成別人時照樣要同專案
+      if (c.type === '決策' && w !== c.wait_for_id && w !== (sets.decider_id || c.decider_id)) sameProject(people, w, sets.project || c.project, '等誰');
       if (w !== c.wait_for_id) { sets.wait_for_id = w; logs.push(`等誰改為 ${people.get(w)?.name || '不用等人'}`); }
     }
     if (body.status !== undefined && checkStatus(body.status) !== c.status) {
@@ -898,7 +901,8 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       if (sets.status) await afterClosedChange(ctx, me, c, c.status, sets.status);
       if (sets.owner_id !== undefined || sets.status) await syncFlow(c.seq, ctx);
     }
-    return view(await load(params.id), people);
+    const typos = me.kind === 'ai' ? typoWarnings(...['title', 'reason', 'next', 'blocker', 'criteria'].map(k => sets[k])) : [];
+    return { ...view(await load(params.id), people), ...(typos.length ? { warnings: typos } : {}) };
   });
 
   // 決定：只有指定決策者（人類）能做。result 可以是某個選項、「不同意」（需寫原因）或「要求補充」（需寫要補什麼）

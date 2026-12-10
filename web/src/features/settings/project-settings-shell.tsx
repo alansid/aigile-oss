@@ -16,6 +16,7 @@ import { SettingsMembershipSection } from './components/membership-section';
 import { SettingsModelsSection } from './components/models-section';
 import { SettingsRepositoriesSection, type ProjectRepoInfo } from './components/repositories-section';
 import { useNavSummaries } from './use-nav-summaries';
+import { isAdminOf } from '../../shared/permissions/members';
 
 type ProjectItem = ProjectBasicsInfo & ProjectRepoInfo;
 
@@ -82,7 +83,7 @@ export function ProjectSettingsShell({
   const navigate = useNavigate();
   const projData = projQ.data;
   const project = (projData?.items ?? []).find(p => p.id === projectId) as ProjectItem | undefined;
-  const isAdmin = projData?.adminId === me.participantId;
+  const isAdmin = isAdminOf(projData, me.participantId);
   const isLead = (projData?.leaders?.[projectId] ?? []).includes(me.participantId);
   const ro = ((me as { readOnlyIn?: string[] }).readOnlyIn ?? []).includes(projectId);
   const editable = me.memberType === 'human' && !ro && (isAdmin || isLead);

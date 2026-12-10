@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../shared/api/api';
 import { useParticipants, useProjects } from '../../shared/api/queries';
 import { L } from '../../shared/i18n';
-import { memberIn } from '../../shared/permissions/members';
+import { adminIdsOf, memberIn } from '../../shared/permissions/members';
 
 type Project = { repo?: unknown; repositories?: unknown[] };
 type Workflow = { flowV2?: boolean; flows: { steps: unknown[] }[] };
@@ -25,7 +25,7 @@ function useSummary<T>(projectId: string, path: string, enabled = true) {
 
 export function useNavSummaries(projectId: string, project: Project | undefined): Record<string, string> {
   const people = useParticipants().data ?? [];
-  const adminId = useProjects().data?.adminId;
+  const adminIds = adminIdsOf(useProjects().data);
   const workflow = useSummary<Workflow>(projectId, '/workflow');
   const templates = useSummary<Templates>(projectId, '/card-templates');
   const models = useSummary<Models>(projectId, '/model-connections');
@@ -37,7 +37,7 @@ export function useNavSummaries(projectId: string, project: Project | undefined)
     p =>
       !['disabled', 'deleted'].includes(p.status ?? '') &&
       p.memberType !== 'system' &&
-      memberIn(p, projectId, adminId),
+      memberIn(p, projectId, adminIds),
   ).length;
   const repoCount = project.repositories?.length ?? Number(!!project.repo);
   const out: Record<string, string> = {};

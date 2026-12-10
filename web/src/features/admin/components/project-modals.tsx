@@ -314,7 +314,7 @@ export function NewProjectModal({
         {!requestOnly && (
           <fieldset className="stack" data-flow-templates="">
             <legend>{L('流程', 'Workflow')}</legend>
-            <label className="row">
+            <label className="check">
               <input
                 type="radio"
                 name="np-dev-flow"
@@ -324,7 +324,7 @@ export function NewProjectModal({
               />{' '}
               {L('開發流程（完整）', 'Development flow (Full)')}
             </label>
-            <label className="row">
+            <label className="check">
               <input
                 type="radio"
                 name="np-dev-flow"
@@ -334,7 +334,7 @@ export function NewProjectModal({
               />{' '}
               {L('開發流程（快速）', 'Development flow (Quick)')}
             </label>
-            <label className="row">
+            <label className="check">
               <input
                 type="radio"
                 name="np-dev-flow"
@@ -344,7 +344,13 @@ export function NewProjectModal({
               />{' '}
               {L('先不套流程', 'No workflow for now')}
             </label>
-            <label className="row">
+            <span className="small muted np-flow-extra">
+              {L(
+                '另外加上（跟上面的開發流程一起用）',
+                'Also add (used together with the development flow above)',
+              )}
+            </span>
+            <label className="check">
               <input
                 type="checkbox"
                 name="np-deploy-flow"

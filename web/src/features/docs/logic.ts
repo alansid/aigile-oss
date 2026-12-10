@@ -1,4 +1,4 @@
-import type { DocFolder, DocsRes } from './types';
+import type { DocFolder, DocItem, DocsPageRes, DocsRes } from './types';
 
 export const ALLOWED_DOC_EXTS = ['pdf', 'docx', 'xlsx', 'pptx', 'md', 'txt', 'png', 'jpg', 'jpeg'];
 
@@ -33,9 +33,17 @@ export function docFolderPath(folders: DocFolder[], id: string | null): DocFolde
   return p ? [p, f] : [f];
 }
 
-export function folderChildCount(data: Pick<DocsRes, 'items' | 'folders'>, folderId: string): number {
-  return (
-    data.items.filter(x => x.folderId === folderId).length +
-    data.folders.filter(f => f.parentId === folderId).length
-  );
+export function folderChildCount(data: Pick<DocsRes, 'folderCounts' | 'folders'>, folderId: string): number {
+  return (data.folderCounts[folderId] ?? 0) + data.folders.filter(f => f.parentId === folderId).length;
+}
+
+/** 把載入過的各頁接起來：資料夾、權限、總數以最後一頁為準；翻頁之間清單有變動時同一份只留一次 */
+export function mergeDocPages(pages: DocsPageRes[]): DocsRes {
+  const items = new Map<string, DocItem>();
+  for (const page of pages) {
+    for (const x of page.items) {
+      items.set(x.docId, { ...x, uploader: x.uploaderId ? page.uploaders[x.uploaderId] : x.uploader });
+    }
+  }
+  return { ...pages[pages.length - 1]!, items: [...items.values()] };
 }
