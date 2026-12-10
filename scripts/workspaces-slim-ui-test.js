@@ -91,8 +91,8 @@ try {
   assert.match(await js("document.querySelector('[data-adm=\"accounts\"]').textContent"), /帳號與權限/, '帳號與救援應改名為帳號與權限');
   assert.equal(await hscroll(), false, '後台 1280 不應有水平捲軸');
 
-  // 成員頁：有工作區成員與角色＋加入成員清單按鈕
-  await js("document.querySelector('[data-adm=\"members\"]').click()");
+  // 工作區成員頁：有工作區成員與角色＋加入成員清單按鈕
+  await js("document.querySelector('[data-adm=\"roster\"]').click()");
   await until(() => js("!!document.querySelector('[data-workspace-roster-panel]')"), 5000, 'workspace roster panel');
   await js("document.querySelector('[data-open-ws-add-member]').click()");
   await until(() => js("document.querySelector('.modal')?.innerText.includes('加入成員')"), 5000, 'add members modal');

@@ -143,7 +143,7 @@ test('名冊確認公司身分後綁定指定成員', async ({ page, server }) =
   if (react) {
     await page.locator('[data-go-admin]').click();
     await expect(page.getByTestId('admin-page')).toBeVisible();
-    await page.locator('[data-adm="members"]').click();
+    await page.locator('[data-adm="roster"]').click();
     await page
       .locator(`[data-ws-roster-person="${person.participant.participantId}"]`)
       .getByRole('button', { name: /連結公司身分|Link company identity/ })

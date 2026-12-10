@@ -6,7 +6,7 @@ const focus = (selector: string) => document.querySelector<HTMLElement>(selector
 const OVERLAY = '#modal-root .modal, .modal, .confirm-root, #card-drawer';
 
 function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape') return;
+  if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.dp-pop')) return;
   const { wfOpen, fltOpen } = getWorkState();
   if (wfOpen) {
     e.preventDefault();
@@ -22,8 +22,8 @@ function onKey(e: KeyboardEvent) {
 
 function onClick(e: MouseEvent) {
   if (!getWorkState().wfOpen) return;
-  // 用事件路徑判斷：按到的節點可能在重畫後已經不在畫面上
-  const inside = e.composedPath().some(x => x instanceof Element && x.matches('.wf-dd'));
+  // 用事件路徑判斷：按到的節點可能在重畫後已經不在畫面上（也放行 DatePicker Portal）
+  const inside = e.composedPath().some(x => x instanceof Element && x.matches('.wf-dd, .dp-pop'));
   if (!inside) setWorkState({ wfOpen: '' });
 }
 

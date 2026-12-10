@@ -8,6 +8,7 @@ import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { toast } from '../../../shared/ui/toast';
 import { credentialError } from '../logic';
+import { isAdminOf } from '../../../shared/permissions/members';
 
 interface Credential {
   set: boolean;
@@ -63,7 +64,7 @@ function PasswordForm(props: { me: Me; cred: Credential; onDirtyChange?: (dirty:
   const dirty = !!(current || password || again) || username.trim() !== (cred.username ?? '');
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange]);
   const device = me.authKind === 'device';
-  const isAdmin = projects?.adminId === me.participantId;
+  const isAdmin = isAdminOf(projects, me.participantId);
 
   function switchMode(on: boolean) {
     setForgot(on);

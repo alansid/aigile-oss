@@ -5,8 +5,11 @@ import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
-import type { DocItem, DocsRes, KbPageDetail, KbPageSummary, KbPagesRes, KbSearchRes } from '../types';
+import type { DocItem, KbPageDetail, KbPageSummary, KbPagesRes, KbSearchRes } from '../types';
 import { UploadDocsModal } from './upload-docs-modal';
+import { useDocList } from '../use-doc-list';
+import { LoadError } from './load-error';
+import { LoadMore } from './load-more';
 import { useFileDrop } from '../../../shared/ui/file-drop';
 
 function isKbOut(p: { status?: string; staleNote?: string }): boolean {
@@ -70,14 +73,15 @@ export function KbTab({
   const q = useQuery({
     queryKey: ['files', 'kb', projectId],
     queryFn: async () => {
-      const [pages, settings, docs] = await Promise.all([
+      const [pages, settings] = await Promise.all([
         api<KbPagesRes>(`${base}/pages`),
         api<{ aiId: string; candidates: { participantId: string; name: string }[] }>(`${base}/settings`),
-        api<DocsRes>(`/api/projects/${encodeURIComponent(projectId)}/docs`),
       ]);
-      return { pages, settings, docs };
+      return { pages, settings };
     },
   });
+  // 文件清單另外載入：慢或失敗只影響那一塊
+  const docsQ = useDocList(['files', 'kb', projectId, 'docs'], projectId, { kb: '1' });
 
   const refresh = () =>
     Promise.all([
@@ -114,15 +118,20 @@ export function KbTab({
     );
   }
 
-  if (q.isLoading) return <p className="muted">{t('載入中…')}</p>;
-  if (q.error) return <p className="error">{(q.error as Error).message}</p>;
+  if (!q.data) {
+    if (q.error) return <LoadError error={q.error} onRetry={() => void q.refetch()} />;
+    return <p className="muted">{t('載入中…')}</p>;
+  }
 
-  const { pages: idx, settings, docs: kd } = q.data!;
+  const { pages: idx, settings } = q.data;
+  const kd = docsQ.list;
   const aiName = settings.candidates.find(c => c.participantId === settings.aiId)?.name;
-  const kdocs = kd.items.filter(x => x.kb?.inKb);
-  const mgr = !!(kd.canManageKb && kd.canWrite);
-  const empty = !kdocs.length && !idx.items.length;
-  const drop = dropZone.bind(files => setUploadFiles(files), t('放開就上傳到知識庫'), mgr && kd.enabled);
+  const kdocs = kd?.items ?? [];
+  const mgr = !!(kd?.canManageKb && kd.canWrite);
+  const canUpload = mgr && !!kd?.enabled;
+  const empty = !!kd && !kd.total && !idx.items.length;
+  const drop = dropZone.bind(files => setUploadFiles(files), t('放開就上傳到知識庫'), canUpload);
+  const retryDocs = () => void (docsQ.hasNextPage ? docsQ.fetchNextPage() : docsQ.refetch());
 
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
@@ -243,7 +252,7 @@ export function KbTab({
         <button className="btn primary" type="submit">
           {L('搜尋', 'Search')}
         </button>
-        {!empty && mgr && kd.enabled && (
+        {!empty && canUpload && (
           <button
             className="btn kb-up-btn"
             type="button"
@@ -254,6 +263,8 @@ export function KbTab({
           </button>
         )}
       </form>
+
+      {q.error && <LoadError error={q.error} onRetry={() => void q.refetch()} />}
 
       <div id="kb-results" aria-live="polite">
         {searchRes ? (
@@ -349,7 +360,7 @@ export function KbTab({
             </p>
             {mgr && (
               <span className="kb-empty-btns">
-                {kd.enabled && (
+                {canUpload && (
                   <button
                     type="button"
                     className="btn small primary"
@@ -370,11 +381,21 @@ export function KbTab({
           </div>
         ) : (
           <div className="stack">
-            {kdocs.length > 0 && (
+            {!kd && (
               <>
-                <h3 className="kb-h">
-                  {L(`知識庫文件（${kdocs.length} 份）`, `KB documents (${kdocs.length})`)}
-                </h3>
+                <h3 className="kb-h">{L('知識庫文件', 'KB documents')}</h3>
+                {docsQ.error ? (
+                  <LoadError error={docsQ.error} onRetry={retryDocs} />
+                ) : (
+                  <p className="muted small" data-kb-docs-loading="">
+                    {t('載入中…')}
+                  </p>
+                )}
+              </>
+            )}
+            {kd && kdocs.length > 0 && (
+              <>
+                <h3 className="kb-h">{L(`知識庫文件（${kd.total} 份）`, `KB documents (${kd.total})`)}</h3>
                 <p className="muted small kb-docs-note">
                   {L(
                     '這些文件也在「專案文件」裡，只存一份、不會自動刪除。移出知識庫不會刪檔，只是 AI 不再整理、搜尋它。',
@@ -464,6 +485,15 @@ export function KbTab({
                     );
                   })}
                 </div>
+                {docsQ.error && <LoadError error={docsQ.error} onRetry={retryDocs} />}
+                {docsQ.hasNextPage && (
+                  <LoadMore
+                    shown={kdocs.length}
+                    total={kd.total}
+                    busy={docsQ.isFetchingNextPage}
+                    onMore={() => void docsQ.fetchNextPage()}
+                  />
+                )}
               </>
             )}
 
@@ -528,7 +558,7 @@ export function KbTab({
         )}
       </div>
 
-      {uploadFiles && (
+      {uploadFiles && kd && (
         <UploadDocsModal
           projectId={projectId}
           projectName={projectName}

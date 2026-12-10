@@ -5,7 +5,7 @@ import type { Participant, Project } from '../../../shared/api/types';
 import { useProjects } from '../../../shared/api/queries';
 import { NOTE_TYPE, type Card, type Suggestion } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
-import { adminIdsOf, isReadOnly, memberIn } from '../../../shared/permissions/members';
+import { canAssignIn } from '../../../shared/permissions/members';
 import { Modal } from '../../../shared/ui/modal';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
@@ -98,16 +98,7 @@ export function NewCardModal({
   const isNote = type === NOTE_TYPE;
   const isDecision = type === '決策';
   const projData = useProjects().data;
-  const admins = adminIdsOf(projData);
-  const crossRoleIds = projData?.crossRoleIds ?? [];
-  const canOwnIn = (p: Participant, pj: string) =>
-    !!pj &&
-    p.status !== 'disabled' &&
-    p.status !== 'deleted' &&
-    p.memberType !== 'system' &&
-    (!isNote || p.memberType === 'human') &&
-    (crossRoleIds.includes(p.participantId) || memberIn(p, pj, admins)) &&
-    !isReadOnly(projData?.readOnly, p, pj);
+  const canOwnIn = (p: Participant, pj: string) => canAssignIn(p, pj, projData, isNote);
   const owners = useMemo(
     () => (project ? participants.filter(p => canOwnIn(p, project)) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps

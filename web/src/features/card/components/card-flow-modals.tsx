@@ -105,17 +105,14 @@ export function FlowStepReportModal({
   const [docIds, setDocIds] = useState<string[]>([]);
   const canAttach = itemType !== 'sha' && itemKey !== 'sha' && !!card.project;
   const docs = useQuery({
-    queryKey: ['files', 'flow-report', card.project],
+    queryKey: ['files', 'flow-report', card.project, itemType === 'image'],
     queryFn: () =>
-      api<{ items: Array<FlowReportDocument & { updatedAt: string }> }>(
-        `/api/projects/${encodeURIComponent(card.project)}/docs`,
+      api<{ items: FlowReportDocument[] }>(
+        `/api/projects/${encodeURIComponent(card.project)}/docs?limit=12&sort=updated${itemType === 'image' ? '&type=image' : ''}`,
       ),
     enabled: canAttach,
   });
-  const choices = [...(docs.data?.items ?? [])]
-    .filter(doc => itemType !== 'image' || /^(png|jpe?g)$/i.test(doc.ext))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, 12);
+  const choices = docs.data?.items ?? [];
   const canSubmit = itemType === 'image' ? docIds.length > 0 : !!(value.trim() || docIds.length);
 
   async function handleSubmit(e: FormEvent) {

@@ -23,6 +23,7 @@ import { InlineAnswer, type InlineSubmitPayload } from '../../../shared/inline-a
 import { toast } from '../../../shared/ui/toast';
 import type { CardDetail } from '../types';
 import { CardSendBack } from './card-send-back';
+import { adminIdsOf } from '../../../shared/permissions/members';
 
 type ComposeMode = 'reply' | 'note' | 'handover' | 'back';
 
@@ -72,11 +73,11 @@ export function CardCompose({
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState('');
 
-  const adminId = useProjects().data?.adminId;
+  const adminIds = adminIdsOf(useProjects().data);
   const hoCandidates = participants.filter(
     person =>
       person.participantId !== meId &&
-      (person.participantId !== adminId || !!person.projectRoles?.[card.project]),
+      (!adminIds.includes(person.participantId) || !!person.projectRoles?.[card.project]),
   );
   const [selectedHoId, setHoTo] = useState('');
   const hoTo =

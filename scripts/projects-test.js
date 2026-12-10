@@ -192,6 +192,8 @@ const msg = (tok, text, extra = {}) => call(tok, '/api/messages', 'POST', { requ
     // PO ：指派、收件人只能選同專案成員，跨專案擋下並說明
     assert.equal((await call(boss.token, '/api/cards', 'POST', { requestId: 'req_x1', title: '跨專案指派', project: '預設專案', ownerId: bank.participantId })).body.error?.code, 'PROJECT_MISMATCH', '負責人不同專案擋下');
     assert.equal((await call(boss.token, '/api/cards', 'POST', { requestId: 'req_x2', title: '跨專案等誰', project: '預設專案', waitForId: bank.participantId })).body.error?.code, 'PROJECT_MISMATCH', '等誰不同專案擋下');
+    const dc = (await call(boss.token, '/api/cards', 'POST', { requestId: 'req_x3', title: '決策卡的等誰', project: '預設專案', type: '決策' })).body;
+    assert.equal((await call(boss.token, `/api/cards/${dc.cardId}`, 'PATCH', { waitForId: bank.participantId })).body.error?.code, 'PROJECT_MISMATCH', '決策卡改等誰也擋別專案的人');
     const xm = await msg(plat.token, '[回覆] 指定第二專案 PG', { project: '預設專案', recipientIds: [bank.participantId] });
     assert.equal(xm.body.error?.code, 'PROJECT_MISMATCH', '收件人不同專案擋下');
     assert.ok(xm.body.error.message.includes('第二專案PG'), '錯誤訊息說明是誰');

@@ -2,6 +2,7 @@
 import { useState, type FormEvent } from 'react';
 import { api } from '../../../../shared/api/api';
 import { L } from '../../../../shared/i18n';
+import { DatePicker } from '../../../../shared/ui/date-picker';
 import { toast } from '../../../../shared/ui/toast';
 import { scopeLabels, type Delegation, type DelegationData } from './delegation-model';
 
@@ -9,16 +10,6 @@ const toLocal = (value?: string) =>
   value
     ? new Date(Date.parse(value) - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
     : '';
-
-/** 今天／明天／這週五的下午六點 */
-function presetEnd(kind: 'today' | 'tomorrow' | 'friday') {
-  const now = new Date();
-  const days = { today: 0, tomorrow: 1, friday: 5 - (now.getDay() || 7) }[kind];
-  const end = new Date(now);
-  end.setDate(end.getDate() + days);
-  end.setHours(18, 0, 0, 0);
-  return { end, past: end <= now };
-}
 
 export function DelegationForm(props: {
   data: DelegationData;
@@ -38,6 +29,10 @@ export function DelegationForm(props: {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!until) {
+      toast(L('請選擇結束時間', 'Please select an end time'));
+      return;
+    }
     try {
       await api('/api/me/delegation', {
         method: 'PUT',
@@ -55,12 +50,6 @@ export function DelegationForm(props: {
       toast((err as Error).message);
     }
   }
-
-  const presets = [
-    ['today', L('到今天下班', 'Until end of today')],
-    ['tomorrow', L('到明天', 'Until tomorrow')],
-    ['friday', L('到這週五', 'Until Friday')],
-  ] as const;
 
   return (
     <form className="stack" data-del-form="" onSubmit={e => void submit(e)}>
@@ -85,40 +74,37 @@ export function DelegationForm(props: {
         <span className="field-hint">{L('AI 不能當代理人', 'AI cannot be a delegate')}</span>
       </label>
       <div className="row">
-        <label style={{ flex: 1 }}>
-          {L('開始時間', 'Start time')}
-          <input
-            type="datetime-local"
-            name="from"
-            readOnly={locked}
+        <div className="field" style={{ flex: 1 }}>
+          <span className="field-label">{L('開始時間', 'Start time')}</span>
+          <DatePicker
+            mode="single"
+            withTime
+            presets="none"
+            minDate="today"
+            disabled={locked}
             value={from}
-            onChange={e => setFrom(e.target.value)}
+            placeholder={L('現在', 'Now')}
+            ariaLabel={L('開始時間', 'Start time')}
+            footerHint={L('過去的日子不能選', 'Past dates unavailable')}
+            triggerAttrs={{ 'data-del-from': '' }}
+            onChange={setFrom}
           />
-        </label>
-        <label style={{ flex: 1 }}>
-          {L('結束時間（必填）', 'End time (required)')}
-          <input
-            type="datetime-local"
-            name="until"
-            required
+        </div>
+        <div className="field" style={{ flex: 1 }}>
+          <span className="field-label">{L('結束時間（必填）', 'End time (required)')}</span>
+          <DatePicker
+            mode="single"
+            withTime
+            presets="delegation"
+            minDate="today"
             value={until}
-            onChange={e => setUntil(e.target.value)}
+            placeholder={L('選結束時間', 'Pick end time')}
+            ariaLabel={L('結束時間（必填）', 'End time (required)')}
+            footerHint={L('過去的日子不能選', 'Past dates unavailable')}
+            triggerAttrs={{ 'data-del-until': '' }}
+            onChange={setUntil}
           />
-        </label>
-      </div>
-      <div className="row">
-        {presets.map(([kind, label]) => (
-          <button
-            key={kind}
-            type="button"
-            className="btn small"
-            data-del-preset={kind}
-            disabled={presetEnd(kind).past}
-            onClick={() => setUntil(toLocal(presetEnd(kind).end.toISOString()))}
-          >
-            {label}
-          </button>
-        ))}
+        </div>
       </div>
       <label>
         {L('哪些專案', 'Projects')}

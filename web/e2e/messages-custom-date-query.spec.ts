@@ -72,17 +72,22 @@ test('messages-custom-date-query: 選自訂時間向伺服器查詢、Esc 關抽
   await drawer.getByRole('button', { name: '時間' }).click();
   await page.locator('.ui-sel-opt', { hasText: '自訂日期' }).click();
 
-  const fromInput = drawer.locator('[data-flt-m-from]');
-  const toInput = drawer.locator('[data-flt-m-to]');
-  await expect(fromInput).toBeVisible();
-  await expect(toInput).toBeVisible();
+  const rangeBtn = drawer.locator('[data-flt-m-from]');
+  await expect(rangeBtn).toBeVisible();
+  await rangeBtn.click();
 
-  const fromBox = await fromInput.boundingBox();
-  const toBox = await toInput.boundingBox();
-  expect(fromBox && toBox && Math.abs(fromBox.y - toBox.y) < 8 && toBox.x > fromBox.x).toBe(true);
-
-  await fromInput.fill('2026-12-06T15:00');
-  await toInput.fill('2026-12-06T23:59');
+  const pop = page.getByTestId('date-picker-popover');
+  await expect(pop).toBeVisible();
+  // 切到 2026 年 12 月並選 2026-12-06（單日範圍：點兩下 12/06），設時分 15:00～23:59
+  const day6 = pop.locator('button[data-ymd="2026-12-06"]');
+  for (let i = 0; i < 24 && (await day6.count()) === 0; i += 1) {
+    await pop.getByRole('button', { name: '上個月' }).click();
+  }
+  await day6.click();
+  await day6.click();
+  await pop.locator('[data-dp-time="from"]').fill('15:00');
+  await pop.locator('[data-dp-time="to"]').fill('23:59');
+  await pop.locator('[data-dp-done]').click();
 
   // 不用點「載入更早」，兩則 12/06（含台灣時間 16:00 與 23:30）直接出現
   await expect(page.getByText('target-1206')).toBeVisible({ timeout: 10_000 });
@@ -90,13 +95,21 @@ test('messages-custom-date-query: 選自訂時間向伺服器查詢、Esc 關抽
   await expect(page.locator('#load-older')).toHaveCount(0);
 
   // 縮小到時分範圍（2026-12-06 23:00～23:59）：只有 23:30 那則出現、16:00 不出現
-  await fromInput.fill('2026-12-06T23:00');
+  await rangeBtn.click();
+  await expect(pop).toBeVisible();
+  await pop.locator('[data-dp-time="from"]').fill('23:00');
+  await pop.locator('[data-dp-done]').click();
   await expect(page.getByText('edge-2330')).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('target-1206')).toHaveCount(0);
 
-  // 查沒有訊息的區間顯示明確空狀態
-  await fromInput.fill('2026-12-01T00:00');
-  await toInput.fill('2026-12-01T23:59');
+  // 查沒有訊息的區間顯示明確空狀態（2026-12-01 00:00～23:59）
+  await rangeBtn.click();
+  await expect(pop).toBeVisible();
+  await pop.locator('button[data-ymd="2026-12-01"]').click();
+  await pop.locator('button[data-ymd="2026-12-01"]').click();
+  await pop.locator('[data-dp-time="from"]').fill('00:00');
+  await pop.locator('[data-dp-time="to"]').fill('23:59');
+  await pop.locator('[data-dp-done]').click();
   await expect(page.locator('#messages .empty')).toContainText('沒有符合篩選條件的訊息');
 
   // 打開篩選列後按 Escape 應關閉並將焦點還給「篩選」按鈕

@@ -87,12 +87,13 @@ test('工作區名冊顯示 AI 的所屬人類與啟用狀態；唯讀成員的�
     page,
     server,
     admin.token,
-    react ? '/admin/members' : '/p/membership-check/settings/basics',
+    react ? '/admin/roster' : '/p/membership-check/settings/basics',
   );
   if (react) {
     await expect(
       page.locator(`[data-ws-roster-person="${memberId}"] [data-rank="workspaceRole"]`),
     ).toHaveCount(1);
+    await page.locator('[data-adm="members"]').click();
     await page.locator('[data-pm-view="byMember"]').click();
     await page.locator(`[data-pm-mem="${aiId}"]`).click();
     await expect(page.locator('.pm-detail')).toContainText('名冊主管');

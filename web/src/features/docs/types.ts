@@ -22,6 +22,7 @@ export interface DocItem {
   updatedAt: string;
   downloadUrl?: string;
   uploader?: { name?: string; memberType?: string };
+  uploaderId?: string;
   kb?: DocKbMeta;
 }
 
@@ -37,6 +38,16 @@ export interface DocsRes {
   maxFolderDepth: number;
   folders: DocFolder[];
   items: DocItem[];
+  /** 各資料夾裡的文件數 */
+  folderCounts: Record<string, number>;
+  /** 符合篩選的總份數（不只已載入的） */
+  total: number;
+}
+
+/** 伺服器回的一頁：上傳者名字放在 uploaders，一人一份 */
+export interface DocsPageRes extends DocsRes {
+  offset: number;
+  uploaders: Record<string, { name?: string; memberType?: string }>;
 }
 
 export interface KbPageSummary {

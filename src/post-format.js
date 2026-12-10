@@ -16,6 +16,14 @@ function dist1(a, b) { // 兩字串的編輯距離是否 ≤1（差一個字、�
 }
 const known = tag => TAGS.includes(tag) || /^進度[^\]\n]{0,6}$/.test(tag);
 
+// 內建常見錯字清單：AI 會照抄錯字傳染開來，命中時只在 warnings 提醒（照送、不擋）
+export const TYPOS = [['部屬', '部署'], ['各人電腦', '每個人的電腦'], ['昭志', '昱志']];
+// 純函式：傳入要檢查的文字（可多段），回 ['疑似錯字：A→B', ...]，同一個錯字只回一條
+export function typoWarnings(...texts) {
+  const all = texts.map(t => (typeof t === 'string' ? t : '')).join('\n');
+  return TYPOS.filter(([bad]) => all.includes(bad)).map(([bad, good]) => `疑似錯字：${bad}→${good}`);
+}
+
 const OPTION_EXAMPLE = '範例：\n問題1：要不要今天上線？\n選項：\nA. 今天上線\nB. 明天再上';
 
 // 回 { blocks: [擋下的原因（含範例）], warnings: [只提醒的] }

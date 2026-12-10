@@ -58,7 +58,8 @@ test('personal-settings: 分頁、介紹、代理、我的角色、裝置、登�
   // 代理同意
   await modal.locator('#st-delegation').click();
   await modal.locator('select[name=toId]').selectOption(mate.participant.participantId);
-  await modal.locator('[data-del-preset=tomorrow]').click();
+  await modal.locator('[data-del-until]').click();
+  await page.locator('[data-del-preset=tomorrow]').click();
   await modal.getByRole('button', { name: '儲存代理' }).click();
   await expect(modal.locator('.del-list li')).toContainText('林小美');
   await modal.locator('.del-list [data-del-end]').click();

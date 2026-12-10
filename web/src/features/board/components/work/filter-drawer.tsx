@@ -1,5 +1,6 @@
 // 篩選那一列：負責人、狀態、類型可勾多個，時間單選。同一欄是「或」、不同欄是「且」
 import { L, t } from '../../../../shared/i18n';
+import { DatePicker } from '../../../../shared/ui/date-picker';
 import { statusName, useWork } from '../../work/context';
 import { TIME_OPTIONS, timeLabel } from '../../work/filter-text';
 import { COLUMNS, parseYmd, WORK_TYPES } from '../../work/logic';
@@ -152,26 +153,19 @@ function DateRange() {
   }
   return (
     <div className="flt-m-custom">
-      <label>
-        {t('從')}
-        <input
-          type="date"
-          data-flt-m-from
-          aria-label={t('開始日期')}
-          value={parseYmd(state.dateFrom) || ''}
-          onChange={e => setRange(e.target.value, state.dateTo)}
-        />
-      </label>
-      <label>
-        {t('到')}
-        <input
-          type="date"
-          data-flt-m-to
-          aria-label={t('結束日期')}
-          value={parseYmd(state.dateTo) || ''}
-          onChange={e => setRange(state.dateFrom, e.target.value)}
-        />
-      </label>
+      <DatePicker
+        mode="range"
+        presets="past"
+        maxDate="today"
+        from={parseYmd(state.dateFrom) || ''}
+        to={parseYmd(state.dateTo) || ''}
+        ariaLabel={L('日期範圍', 'Date range')}
+        placeholder={L('選日期', 'Pick a date')}
+        side="right"
+        align="start"
+        triggerAttrs={{ 'data-flt-m-from': '' }}
+        onRangeChange={setRange}
+      />
     </div>
   );
 }

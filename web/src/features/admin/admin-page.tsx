@@ -16,6 +16,7 @@ import { AdminMembersSection } from './components/admin-members';
 import { AdminModelsSection, AdminRolesSection, AdminTodoSection } from './components/admin-models-roles';
 import { AdminProjectsSection } from './components/admin-projects';
 import { UpdateBanner } from './components/admin-update';
+import { WorkspaceRosterPanel } from './components/workspace-roster-panel';
 import {
   AdminInviteModal,
   AdminInvitesSection,
@@ -116,6 +117,11 @@ export function AdminPage({
           onOpenAccounts={() => onSelectSection('accounts')}
           onShowInviteLink={out => setInviteLink(out)}
         />
+      );
+    }
+    if (activeSec === 'roster') {
+      return (
+        <WorkspaceRosterPanel meId={me.participantId} onOpenInvites={() => onSelectSection('invites')} />
       );
     }
     if (activeSec === 'roles') {
@@ -221,7 +227,7 @@ export function AdminPage({
         <section
           // 舊版的頁籤 class：成員那幾頁用自己的名字，專案清單給負責人看時是 leadproj，其他是 admin（不套外層白框）
           className={`adm-main wpanel pm-panel adm-sec-${activeSec} pm-tab-${
-            ['members', 'roles', 'skills'].includes(activeSec)
+            ['members', 'roster', 'roles', 'skills'].includes(activeSec)
               ? activeSec
               : activeSec === 'projects' && !isAdmin
                 ? 'leadproj'

@@ -138,19 +138,67 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
       if (usageRead === pending) usageRead = null;
     }
   }
-  // 清單：整個專案的資料夾與文件一次給（前端自己組樹）
-  route('GET', '/api/projects/:id/docs', async ({ ctx, me, params }) => {
+  // 分頁清單的篩選：folderId（空字串＝最上層）、q（檔名，找整個專案）、kb=1（只列知識庫）、type=image
+  function pageFilter(query) {
+    let where = '';
+    const args = [];
+    const q = (query.get('q') || '').trim();
+    if (q.length > 100) throw invalid('q 最多 100 字');
+    if (q) { where += " AND LOWER(name) LIKE ? ESCAPE '\\'"; args.push(likeArg(q.toLowerCase())); }
+    else if (query.has('folderId')) {
+      const folderId = query.get('folderId');
+      if (folderId) { where += ' AND folder_id = ?'; args.push(folderId); }
+      else where += " AND (folder_id IS NULL OR folder_id = '')";
+    }
+    if (query.get('kb') === '1') where += ' AND in_kb = 1';
+    if (query.get('type') === 'image') where += " AND LOWER(ext) IN ('png','jpg','jpeg')";
+    return { where, args };
+  }
+
+  // 清單。不帶 limit：整個專案的資料夾與文件一次給（給舊用戶端）。
+  // 帶 limit（1～200）：只回一頁（offset、sort=updated 最近的在前），每筆只帶 uploaderId，名字放 uploaders 一人一份。
+  route('GET', '/api/projects/:id/docs', async ({ ctx, me, url, params }) => {
     const pj = params.id;
     memberOf(me, pj);
     await loadReadOnly();
+    const query = url.searchParams;
+    const paged = query.has('limit');
+    const limit = Number(query.get('limit')), offset = Number(query.get('offset') || 0);
+    if (paged && !(Number.isInteger(limit) && limit >= 1 && limit <= 200)) throw invalid('limit 需為 1～200 的整數');
+    if (paged && !(Number.isInteger(offset) && offset >= 0)) throw invalid('offset 需為 0 以上的整數');
     const people = await peopleMap(ctx);
     const folders = await db.all('SELECT * FROM doc_folders WHERE project = ? AND deleted_at IS NULL ORDER BY name', pj);
-    const docs = await db.all('SELECT * FROM docs WHERE project = ? AND deleted_at IS NULL' + visibleDocs(me) + ' ORDER BY name', pj);
+    const from = ' FROM docs WHERE project = ? AND deleted_at IS NULL' + visibleDocs(me);
+    let docs, total, projectBytes, inFolder;
+    if (paged) {
+      const f = pageFilter(query);
+      const order = query.get('sort') === 'updated' ? ' ORDER BY updated_at DESC, id' : ' ORDER BY name, id';
+      docs = await db.all('SELECT *' + from + f.where + order + ' LIMIT ? OFFSET ?', pj, ...f.args, limit, offset);
+      total = Number((await db.get('SELECT COUNT(*) AS n' + from + f.where, pj, ...f.args)).n);
+      const groups = await db.all('SELECT folder_id, COUNT(*) AS n, SUM(size) AS bytes' + from + ' GROUP BY folder_id', pj);
+      projectBytes = groups.reduce((n, g) => n + Number(g.bytes), 0);
+      inFolder = new Map(groups.filter(g => g.folder_id).map(g => [g.folder_id, Number(g.n)]));
+    } else {
+      docs = await db.all('SELECT *' + from + ' ORDER BY name', pj);
+      projectBytes = docs.reduce((n, d) => n + d.size, 0);
+      inFolder = new Map();
+      for (const d of docs) if (d.folder_id) inFolder.set(d.folder_id, (inFolder.get(d.folder_id) || 0) + 1);
+    }
     const used = await usageFor();
     const marks = (await kbHooks.docMarks?.(pj, docs)) || new Map(); // 已整理／可能過時／排在整理卡
+    const uploaders = {};
+    const items = docs.map(d => {
+      const v = docView(d, people), m = marks.get(d.id);
+      if (m) Object.assign(v.kb, m);
+      if (!paged) return v;
+      const { uploader, ...rest } = v;
+      uploaders[d.uploader_id] ??= { name: uploader.name, memberType: uploader.memberType };
+      return { ...rest, uploaderId: d.uploader_id };
+    });
     return {
-      project: pj, folders: folders.filter(f => me.kind === 'human' || !f.parent_id?.startsWith('card-files:') || docs.some(d => d.folder_id === f.id)).map(folderView), items: docs.map(d => { const v = docView(d, people), m = marks.get(d.id); if (m) Object.assign(v.kb, m); return v; }),
-      projectBytes: docs.reduce((n, d) => n + d.size, 0), workspaceUsedBytes: used.workspaces.get(workspaceOf(me)) ?? 0,
+      project: pj, folders: folders.filter(f => me.kind === 'human' || !f.parent_id?.startsWith('card-files:') || inFolder.has(f.id)).map(folderView), items,
+      ...(paged ? { uploaders, total, limit, offset, folderCounts: Object.fromEntries(inFolder) } : {}),
+      projectBytes, workspaceUsedBytes: used.workspaces.get(workspaceOf(me)) ?? 0,
       usedBytes: used.bytes, limitBytes: maxTotalBytes, maxFileBytes,
       maxFolderDepth: FOLDER_DEPTH, enabled: !!docStorage, canWrite: !roIn(me, pj),
       canManageKb: await kbManager(ctx, me, pj), // 補建索引

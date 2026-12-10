@@ -1,8 +1,10 @@
 // 卡片抽屜內的編輯表單（#card-edit：基本欄位、決策欄位、類型轉換確認、流程跳轉）
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useProjects } from '../../../shared/api/queries';
 import type { Participant, Project } from '../../../shared/api/types';
 import { NOTE_TYPE } from '../../../shared/cards';
 import { L, t } from '../../../shared/i18n';
+import { adminIdsOf, canAssignIn, memberIn } from '../../../shared/permissions/members';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { Select } from '../../../shared/ui/select';
 import { toast } from '../../../shared/ui/toast';
@@ -64,7 +66,28 @@ export function CardEditForm({
 
   const isNote = type === NOTE_TYPE;
   const jumping = !!(flowStepId && flowStepId !== (curStep?.stepId ?? ''));
-  const people = participants.filter(p => !isNote || p.memberType === 'human');
+  const projData = useProjects().data;
+  // 只列這張卡（表單上選的）專案能接的人；原本選著、現在不能接的照樣列出並標明，才改得掉
+  const peopleOptions = (current: string) =>
+    participants
+      .filter(p =>
+        project
+          ? p.participantId === current || canAssignIn(p, project, projData, isNote)
+          : !isNote || p.memberType === 'human',
+      )
+      .map(p => {
+        const outside =
+          !!project &&
+          !projData?.crossRoleIds?.includes(p.participantId) &&
+          !memberIn(p, project, adminIdsOf(projData));
+        return outside
+          ? {
+              value: p.participantId,
+              label: L(`${p.name}（不在這個專案）`, `${p.name} (not in this project)`),
+              keep: true,
+            }
+          : { value: p.participantId, label: p.name };
+      });
   const humans = participants.filter(p => p.memberType === 'human');
 
   const statusList = isNote
@@ -340,10 +363,7 @@ export function CardEditForm({
           label={t('負責人')}
           member
           value={ownerId}
-          options={[
-            { value: '', label: '未指派' },
-            ...people.map(p => ({ value: p.participantId, label: p.name })),
-          ]}
+          options={[{ value: '', label: '未指派' }, ...peopleOptions(ownerId)]}
           onChange={setOwnerId}
         />
       </label>
@@ -372,10 +392,7 @@ export function CardEditForm({
               label={t('等誰')}
               member
               value={waitForId}
-              options={[
-                { value: '', label: '不用等人' },
-                ...people.map(p => ({ value: p.participantId, label: p.name })),
-              ]}
+              options={[{ value: '', label: '不用等人' }, ...peopleOptions(waitForId)]}
               onChange={setWaitForId}
             />
           </label>

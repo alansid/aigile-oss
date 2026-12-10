@@ -22,6 +22,7 @@ import type {
   TeamStatus,
   TodoInput,
 } from './types';
+import { isAdminOf } from '../permissions/members';
 
 export const useTeamStatus = () =>
   useQuery({ queryKey: keys.team(), queryFn: () => api<TeamStatus>('/api/team-status'), staleTime: 30_000 });
@@ -60,7 +61,7 @@ async function loadNotes(reviewer: boolean, human: boolean): Promise<NotesBundle
 
 export function useNotes(me: Me) {
   const projects = useProjects().data;
-  const isAdmin = !!projects?.adminId && projects.adminId === me.participantId;
+  const isAdmin = isAdminOf(projects, me.participantId);
   const reviewer = isAdmin || Object.values(projects?.leaders ?? {}).some(l => l.includes(me.participantId));
   return useQuery({
     queryKey: keys.notifications(),

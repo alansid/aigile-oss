@@ -8,6 +8,7 @@ import { L, lang, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { toast } from '../../../shared/ui/toast';
 import './membership-section.css';
+import { adminIdsOf } from '../../../shared/permissions/members';
 
 type MemberP = Participant & {
   status?: string;
@@ -58,7 +59,7 @@ export function SettingsMembershipSection({
   const allProjects = projData?.items.map(p => p.id) ?? [];
   const crossRoleIds = projData?.crossRoleIds ?? [];
   const leaders = projData?.leaders?.[projectId] ?? [];
-  const adminId = projData?.adminId ?? null;
+  const adminIds = adminIdsOf(projData);
 
   const people = ((partQ.data ?? []) as MemberP[]).filter(
     p => p.status !== 'disabled' && p.status !== 'deleted' && p.memberType !== 'system',
@@ -73,7 +74,7 @@ export function SettingsMembershipSection({
     draft[p.participantId] ?? { included: memberIn(p, projectId), readOnly: roOf(p, projectId) };
 
   const lockReason = (p: MemberP): string | null => {
-    if (p.participantId === adminId) return L('管理員', 'Administrator');
+    if (adminIds.includes(p.participantId)) return L('管理員', 'Administrator');
     if (leaders.includes(p.participantId)) return L('專案負責人', 'Project lead');
     if (crossRoleIds.includes(p.participantId)) return L('全專案成員', 'All-projects member');
     return null;

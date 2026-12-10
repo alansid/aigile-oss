@@ -147,8 +147,15 @@ test('management audit filters and paginates without duplicating rows', async ({
   await form.locator('[name=project]').fill(id);
   await form.locator('[name=actorId]').fill(participantId);
   await form.locator('[name=action]').fill('status.update');
-  await form.locator('[name=startDate]').fill('2026-01-10');
-  await form.locator('[name=endDate]').fill('2026-01-20');
+  await form.locator('[data-audit-date]').click();
+  const dpPop = page.getByTestId('date-picker-popover');
+  await expect(dpPop).toBeVisible();
+  const jan10 = dpPop.locator('button[data-ymd="2026-01-10"]');
+  for (let i = 0; i < 24 && (await jan10.count()) === 0; i += 1) {
+    await dpPop.getByRole('button', { name: /上個月|Previous month/ }).click();
+  }
+  await jan10.click();
+  await dpPop.locator('button[data-ymd="2026-01-20"]').click();
   await form.evaluate((element: HTMLFormElement) => element.requestSubmit());
   const rows = dialog.locator('[data-audit-list] .settings-detail');
   await expect(rows).toHaveCount(50);

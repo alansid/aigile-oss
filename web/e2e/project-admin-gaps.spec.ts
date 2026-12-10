@@ -81,7 +81,7 @@ test('project-admin-gaps: 描述、代號、封存還原、負責人選單、唯
   await expect.poll(async () => (await first()).name).toBe(original.name);
 
   // 邀請連結視窗有 QR（元件載不到時顯示替代說明）
-  await page.goto(`${server.url}/members`);
+  await page.goto(`${server.url}/admin/roster`);
   await page.locator('[data-workspace-roster-panel]').getByRole('button', { name: '邀請新的人 ›' }).click();
   await page.locator('[data-pm-invite]').click();
   await page.locator('#inv-new input[name=name]').fill('新朋友');

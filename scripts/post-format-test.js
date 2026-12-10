@@ -1,7 +1,7 @@
 // AI 發文格式檢查（純函式）：哪些擋、哪些只警告，同一草稿最多擋 2 次。HTTP 行為在 ask-test。
 // 用法：node scripts/post-format-test.js
 import assert from 'node:assert';
-import { formatProblems, makeBlockCounter, TAGS } from '../src/post-format.js';
+import { formatProblems, makeBlockCounter, typoWarnings, TAGS } from '../src/post-format.js';
 
 const f = (text, o) => formatProblems(text, o);
 // 標籤
@@ -34,4 +34,11 @@ assert.equal(c.hit('p_b', 'r1', '[需確定] 要不要'), 1, '別的作者分開
 assert.equal(c.hit('p_a', 'r9', '[需確定] 另一件事'), 1, '別的草稿重算');
 assert.equal(c.hit('p_a', 'r9', '[需確定] 另一件事改寫'), 2, '同 requestId＝同一草稿');
 assert.equal(c.hit('p_a', 'r1', '[需確定] 要不要', Date.now() + 5000), 1, '過期重算');
+// 內建錯字清單：只提醒、不擋
+assert.deepEqual(typoWarnings('明天做部屬'), ['疑似錯字：部屬→部署']);
+assert.deepEqual(typoWarnings('各人電腦都要裝', '請昭志看'), ['疑似錯字：各人電腦→每個人的電腦', '疑似錯字：昭志→昱志'], '多段文字、依清單順序');
+assert.deepEqual(typoWarnings('部屬 部屬 部屬'), ['疑似錯字：部屬→部署'], '同一個錯字只回一條');
+assert.deepEqual(typoWarnings('部署、每個人的電腦、昱志'), [], '正確寫法不提醒');
+assert.deepEqual(typoWarnings(undefined, null, '', 5), [], '非字串略過');
+assert.deepEqual(f('[通知] 部屬完成').blocks, [], '錯字不擋發送');
 console.log('post-format-test：全部通過');

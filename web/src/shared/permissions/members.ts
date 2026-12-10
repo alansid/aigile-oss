@@ -32,3 +32,28 @@ export function isReadOnly(
   const human = person?.memberType === 'ai' ? person.ownerParticipantId : person?.participantId;
   return !!human && !!readOnly?.[projectId]?.includes(human);
 }
+
+/** 能不能當這個專案卡片的負責人、等誰（新增與編輯卡片共用）。humanOnly：人的紀錄只能給人 */
+export function canAssignIn(
+  p: Participant,
+  projectId: string,
+  list:
+    | {
+        adminId?: string | null;
+        adminIds?: readonly string[];
+        crossRoleIds?: readonly string[];
+        readOnly?: Record<string, string[]>;
+      }
+    | undefined,
+  humanOnly = false,
+) {
+  return (
+    !!projectId &&
+    p.status !== 'disabled' &&
+    p.status !== 'deleted' &&
+    p.memberType !== 'system' &&
+    (!humanOnly || p.memberType === 'human') &&
+    (!!list?.crossRoleIds?.includes(p.participantId) || memberIn(p, projectId, adminIdsOf(list))) &&
+    !isReadOnly(list?.readOnly, p, projectId)
+  );
+}

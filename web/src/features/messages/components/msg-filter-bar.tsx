@@ -1,5 +1,6 @@
 // 訊息頁篩選鈕與單排 48px 篩選窄列
 import { L } from '../../../shared/i18n';
+import { DatePicker } from '../../../shared/ui/date-picker';
 import { Select, type SelectOption } from '../../../shared/ui/select';
 import { MSG_TAGS } from '../logic';
 
@@ -114,24 +115,18 @@ export function MsgFilterDrawer({
       />
       {range.time === 'custom' && (
         <span className="msg-flt-dates">
-          <input
-            type="datetime-local"
-            className="msg-flt-date"
-            data-flt-m-from
-            aria-label={L('開始時間', 'Start time')}
-            value={range.dateFrom}
-            onChange={e => onRangeChange({ ...range, dateFrom: e.target.value })}
-          />
-          <span className="muted" aria-hidden="true">
-            –
-          </span>
-          <input
-            type="datetime-local"
-            className="msg-flt-date"
-            data-flt-m-to
-            aria-label={L('結束時間', 'End time')}
-            value={range.dateTo}
-            onChange={e => onRangeChange({ ...range, dateTo: e.target.value })}
+          <DatePicker
+            mode="range"
+            withTime
+            variant="pill"
+            presets="past"
+            maxDate="today"
+            from={range.dateFrom}
+            to={range.dateTo}
+            ariaLabel={L('日期範圍', 'Date range')}
+            placeholder={L('選日期與時間', 'Pick date & time')}
+            triggerAttrs={{ 'data-flt-m-from': '' }}
+            onRangeChange={(dateFrom, dateTo) => onRangeChange({ ...range, dateFrom, dateTo })}
           />
         </span>
       )}

@@ -8,6 +8,7 @@ import './files.css';
 import { AttachmentsTab } from './components/attachments-tab';
 import { DocsTab } from './components/docs-tab';
 import { KbTab } from './components/kb-tab';
+import { isAdminOf } from '../../shared/permissions/members';
 
 type FilesTabKey = 'kb' | 'docs' | 'att';
 
@@ -28,7 +29,7 @@ export function FilesPage({
   const projects = projQ.data?.items ?? [];
   const hasProject = !!projectId && projects.some(p => p.id === projectId);
   const projectName = projects.find(p => p.id === projectId)?.name ?? projectId ?? '';
-  const isAdmin = projQ.data?.adminId === me.participantId;
+  const isAdmin = isAdminOf(projQ.data, me.participantId);
 
   const { search } = useLocation();
   const [tab, setTab] = useState<FilesTabKey>(() =>

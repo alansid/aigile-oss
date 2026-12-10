@@ -43,7 +43,7 @@ import { registerDemo } from './demo.js'; // 示範資料
 import { optionWarnings } from './questions.js';
 import { handoffWarning, wakeHintWarnings } from './wake-hint.js';
 import { parseMentions } from './mentions.js';
-import { formatProblems, dbBlockCounter, blockMessage, passWarning } from './post-format.js';
+import { formatProblems, dbBlockCounter, blockMessage, passWarning, typoWarnings } from './post-format.js';
 import { mcpDispatch } from './mcp.js'; // 平台 MCP
 import { isBrief, slimMe, slimTeam } from './slim.js';
 import { hashPassword, verifyPassword, normUsername } from './password.js';
@@ -1037,6 +1037,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
       warnings.push(...handoffWarning(text, rawAsk, people, me.id, members));
     }
     warnings.push(...fmt.warnings, ...roleWarn);
+    if (me.kind === 'ai') warnings.push(...typoWarnings(text));
     if (me.kind === 'ai' && !fmt.passed) warnings.push(...optionWarnings(text)); // 擋過 2 次照送的不再叫它重發；[需確認] 的選項沒變成按鈕就提醒發文的 AI
     if (me.kind === 'ai' && me.role_key === 'PO' && !audience) { // [決策紀錄]／[回覆] 點名 AI 要他動手卻沒 replyFrom（只提醒、不擋）
       const ais = [...people.values()].filter(p => p.kind === 'ai' && p.status === 'active' && p.id !== me.id && (!project || projectsOf(p).includes(project)))

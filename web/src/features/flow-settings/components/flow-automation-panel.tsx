@@ -6,7 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
 import { L, t } from '../../../shared/i18n';
-import { memberIn } from '../../../shared/permissions/members';
+import { adminIdsOf, memberIn } from '../../../shared/permissions/members';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { toast } from '../../../shared/ui/toast';
 import { useWorkflowConfig } from '../queries';
@@ -52,9 +52,9 @@ export function FlowAutomationPanel({ project }: { project: string }) {
   const flows = ((workflow.data?.flows ?? []) as unknown as UsageFlow[]).filter(f =>
     f.steps?.some(s => s.version === 2),
   );
-  const adminId = projects.data?.adminId;
+  const adminIds = adminIdsOf(projects.data);
   const people = (participants.data ?? [])
-    .filter(p => p.memberType === 'human' && p.status !== 'deleted' && memberIn(p, project, adminId))
+    .filter(p => p.memberType === 'human' && p.status !== 'deleted' && memberIn(p, project, adminIds))
     .map(p => ({ id: p.participantId, name: p.name }));
   const conn = data.connections.find(c => c.id === selected) ?? null;
 

@@ -22,6 +22,15 @@ test('plat662: 建專案選流程、舊版專案提示轉成新版', async ({ pa
   await page.locator('.hub-side [data-hub-newproj]').click();
   const form = page.locator('#np-form');
   await expect(form.locator('[data-flow-templates]')).toBeVisible({ timeout: 10000 });
+  // 圓鈕、勾選框和文字同一行靠左（沒有被全站輸入框樣式撐成一整排）
+  for (const row of await form.locator('[data-flow-templates] label').all()) {
+    const label = (await row.boundingBox())!;
+    const box = (await row.locator('input').boundingBox())!;
+    expect(box.width).toBeLessThan(30);
+    expect(box.x - label.x).toBeLessThan(10);
+    expect(label.height).toBeLessThan(40);
+  }
+  await expect(form.locator('[data-flow-templates]')).toContainText('另外加上');
   await form.locator('[name=name]').fill('New flow project');
   await form.locator('details.np-adv > summary').click();
   await form.locator('[name=slug], #np-slug').fill('new-flow');

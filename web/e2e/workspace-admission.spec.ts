@@ -184,7 +184,7 @@ test('secondary workspace invites admit new and existing accounts and roster rem
   if (react) {
     await settings();
     await page.locator('[data-go-admin]').click();
-    await page.locator('[data-adm="members"]').click();
+    await page.locator('[data-adm="roster"]').click();
     const row = page.locator('[data-ws-roster-person]').filter({ hasText: joinedName }).last();
     await expect(row).not.toContainText('停用');
     await row.getByRole('button', { name: /移出/ }).click();
