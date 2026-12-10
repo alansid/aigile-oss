@@ -283,6 +283,29 @@ export interface CardWorkflow {
   canAttach?: boolean;
   steps: FlowStep[];
   removed?: Array<{ stepId?: string; name: string; status: string; reason?: string }>;
+  /** 上一階段／下一階段（舊資料的階段連結）與上游改版 */
+  stage?: {
+    from?: { cardId: string; title?: string; status?: string; flowName?: string };
+    to?: {
+      cardId: string;
+      title?: string;
+      status?: string;
+      claimed?: boolean;
+      joined?: boolean;
+      canRevise?: boolean;
+      revision?: { n: number; kind: string; note: string; canRejudge?: boolean };
+    };
+    revision?: {
+      cardId: string;
+      n: number;
+      kind: string;
+      note: string;
+      at?: string;
+      by?: string;
+      pending: boolean;
+      canChoose?: boolean;
+    };
+  };
   next?: Array<{
     stepId: string;
     name: string;
