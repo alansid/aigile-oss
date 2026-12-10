@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.10",
+      "at": "2026-12-10T13:30:00.000Z",
+      "title": "修好存檔後偶爾還看到舊資料（頭像、名稱、AI 設定、專案封存與還原） · Fixes saved changes sometimes showing old data (avatars, names, AI settings, archiving and restoring projects)"
+    },
+    {
       "version": "2.0.9",
       "at": "2026-12-10T07:00:00.000Z",
       "title": "網站可以裝成手機和電腦的 app（訊息、活動、卡片、我）、需要你回覆或同意時推播通知、程式庫讀取金鑰與多程式庫比較連結修正 · Install the site as an app on phones and computers (chat, activity, cards, me), push notifications when your reply or approval is needed, fixes for repository read keys and multi-repository compare links"

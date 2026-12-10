@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test as base, type Page } from '@playwright/test';
+import { test as base, type Page, type TestInfo } from '@playwright/test';
 import { openStageDb, startServer } from '../../scripts/browser-kit.js';
 import { removeBrowserFixture, stopChild } from '../../scripts/test-process.js';
 
@@ -31,7 +31,7 @@ export interface Server {
   post: (path: string, body: unknown, token?: string) => ReturnType<typeof call>;
 }
 
-async function serve(env: Record<string, string>, use: (server: Server) => Promise<void>) {
+async function serve(env: Record<string, string>, use: (server: Server) => Promise<void>, info: TestInfo) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-e2e-'));
   const kids: Parameters<typeof stopChild>[0][] = [];
   try {
@@ -49,6 +49,10 @@ async function serve(env: Record<string, string>, use: (server: Server) => Promi
       createAdmin: async () => (await post('/api/join', { ...admin, passwordAgain: admin.password })).token,
     });
   } finally {
+    // 測試沒過時印出伺服器最後的輸出：500 的原因只在這裡看得到
+    if (info.status !== info.expectedStatus)
+      for (const child of kids)
+        console.log(`--- server output ---\n${(child as { tail?: string }).tail ?? ''}`);
     // Windows 上伺服器還沒真的結束就刪資料夾會 EPERM
     for (const child of kids) await stopChild(child);
     await removeBrowserFixture(dir);
@@ -57,9 +61,9 @@ async function serve(env: Record<string, string>, use: (server: Server) => Promi
 
 export const test = base.extend<{ env: Record<string, string>; server: Server; other: Server }>({
   env: [{}, { option: true }],
-  server: async ({ env }, use) => serve(env, use),
+  server: async ({ env }, use, info) => serve(env, use, info),
   /** 第二個空站（備份搬家用）；沒用到不會起 */
-  other: async ({ env }, use) => serve(env, use),
+  other: async ({ env }, use, info) => serve(env, use, info),
 });
 
 export async function passwordLogin(page: Page, username: string, password: string) {

@@ -406,6 +406,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   // 專案清單存在資料表；PROJECTS 是「未封存專案 id」的陣列，原地更新（cards.js 拿的是同一個陣列）
   const PROJECTS = [];
   let projectRows = [], projectsAt = 0, projectsLoadedAt = 0, projectsVerSeen = null, projectsTouched = false;
+  let projectsGen = 0; // 專案快取清掉幾次；整張重讀途中被清過，讀到的可能是寫入前的資料，下次要再讀
   // 讀取成本：雲端（Cloudflare）同時有很多份程式，各自每 60 秒整張重讀。改成跟成員表一樣用版本記號：
   // 改專案的請求（有呼叫 loadProjects(true) 或 invalidateProjects）結束時把 app_settings 的 projects_ver 換新；
   // 其他份程式每 60 秒只讀這 1 列，版本沒變就沿用；保險起見最多 10 分鐘還是整張重讀一次。
@@ -420,11 +421,12 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   async function loadProjects(force = false) {
     const now = Date.now();
     if (force === true) projectsTouched = true; // 這個請求會改專案：請求結束時換新版本記號
+    const gen = projectsGen;
     let ver = null;
     if (force !== true && projectsAt && projectRows.length) {
       if (force !== 'fresh' && now - projectsAt < PROJECTS_CHECK_MS) return; // 專案很少改，原 10 秒一天讀 8 千多次；改專案時會清除
       ver = await projectsVer();
-      if (now - projectsLoadedAt < 10 * 60_000 && ver === projectsVerSeen) { projectsAt = now; return; }
+      if (gen === projectsGen && now - projectsLoadedAt < 10 * 60_000 && ver === projectsVerSeen) { projectsAt = now; return; }
     }
     if (ver === null) ver = await projectsVer();
     projectRows = await db.all('SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY created_at, id');
@@ -446,7 +448,8 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     PROJECTS.length = 0;
     PROJECTS.push(...projectRows.filter(r => !r.archived).map(r => r.id));
     await loadCodes();
-    projectsAt = projectsLoadedAt = Date.now();
+    projectsLoadedAt = Date.now();
+    projectsAt = gen === projectsGen ? projectsLoadedAt : 0;
     projectsVerSeen = ver;
   }
   // 專案代號（2～5 個英文大寫，卡片顯示 MAIN-12）。設定存 app_settings 的 pcode:<專案>；沒設就取網址英文名的字母
@@ -477,7 +480,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   }
   // 卡號（MAIN-12 或舊的 C-xxx）→ seq；找不到回 null
   const seqOfCardId = async id => { const m = /^C-(\d+)$/i.exec(String(id || '').trim()); return m ? Number(m[1]) - 100 : cardSeqByKey(id); };
-  const invalidateProjects = () => { projectsAt = 0; projectsTouched = true; }; // 下一次載入時整張重讀；請求結束時換新版本記號
+  const invalidateProjects = () => { projectsGen++; projectsAt = 0; projectsTouched = true; }; // 下一次載入時整張重讀；請求結束時換新版本記號
   // 成員所屬專案：欄位是空字串＝沒有任何專案（只看得到「全部專案」）；沒有欄位值（舊資料）＝所有專案
   const projectsOf = p => {
     const raw = p?.projects;
@@ -1382,7 +1385,6 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const id = randId('p');
     const token = newToken();
     const ts = nowIso();
-    invalidatePeople();
     // 新加入的人類：群組裡第一位（建立者）預設所有專案；之後加入的預設沒有專案，只看得到「全部專案」，等被指派
     // 「是不是第一位」在同一條 INSERT 裡判斷，加上排隊，兩人同時建群只有一位拿到所有專案
     await asFirstHuman([[`INSERT INTO participants (id, kind, name, role, code, token, token_expires_at, created_at, updated_at, last_seen_at, projects, is_admin, platform_role)
@@ -1390,6 +1392,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
         CASE WHEN EXISTS (SELECT 1 FROM participants WHERE kind = 'human' AND status = 'active') THEN 0 ELSE 1 END,
         CASE WHEN EXISTS (SELECT 1 FROM participants WHERE kind = 'human' AND status = 'active') THEN 'none' ELSE 'admin' END`,
     [id, 'human', name, role, await newCode(), await tokenKey(token), Date.now() + HUMAN_TOKEN_TTL_MS, ts, ts, Date.now(), PROJECTS.join(',')]]]);
+    invalidatePeople(); // 寫完才清：寫之前清，同時進來的讀取會把舊成員表又存回快取
     if (jb) jb.n++; // 成功建立才算一次
     if (cred) {
       try { await login.saveCred(id, cred.username, cred.password); }
@@ -1450,13 +1453,13 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     await loadReadOnly(); { const bad = aiProjects.split(',').filter(pj => roHuman(me.id, pj)); if (bad.length) throw readOnlyError(me, bad[0]); }
     const outside = aiProjects.split(',').filter(x => !mineP.includes(x));
     if (outside.length) throw new ApiError(400, 'OWNER_NOT_IN_PROJECT', `你不在「${outside.join('、')}」，AI 的專案不能超出所屬人類。`);
-    invalidatePeople();
     const token = newToken();
     await db.run(`INSERT INTO participants (id, kind, name, role, role_key, code, owner_id, duties, style, autonomy, must_confirm, handoff,
       avatar, token, token_expires_at, created_at, updated_at, projects, workspace_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       id, 'ai', name, s.role, s.roleKey, await newCode(), me.id, s.duties, s.style, s.autonomy, s.mustConfirm, s.handoff,
       s.avatar, await tokenKey(token), Date.now() + AI_TOKEN_TTL_MS, ts, ts,
       aiProjects, workspaceOf(me));
+    invalidatePeople();
     try { await assertNameFree(name, { exceptId: id, projects: aiProjects.split(',') }); }
     catch (e) { await db.run('DELETE FROM participants WHERE id = ?', id); invalidatePeople(); throw e; }
     return { ...aiView(await db.get('SELECT * FROM participants WHERE id = ?', id), await peopleMap(ctx)), token }; // Token 原文只在建立當下給一次
@@ -1481,18 +1484,18 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
       if (body.dryRun === true) return { dryRun: true, impact };
     }
     const s = readSettings(body, { role: ai.role, avatar: ai.avatar || '', ...settingsOf(ai) }, await projRoleKeys(body.projects !== undefined ? readProjects(body.projects) : projectsOf(ai)));
-    invalidatePeople();
     await db.run(`UPDATE participants SET name = ?, role = ?, role_key = ?, duties = ?, style = ?, autonomy = ?, must_confirm = ?,
       handoff = ?, avatar = ?, version = version + 1, updated_at = ? WHERE id = ?`,
       name, s.role, s.roleKey, s.duties, s.style, s.autonomy, s.mustConfirm, s.handoff, s.avatar, nowIso(), ai.id);
+    invalidatePeople();
     const view = aiView(await db.get('SELECT * FROM participants WHERE id = ?', ai.id), await peopleMap(ctx));
     return impact ? { ...view, impact } : view;
   }
 
   async function setAiStatus(ctx, me, id, status) {
     const ai = await myAi(me, id);
-    invalidatePeople();
     await db.run('UPDATE participants SET status = ?, updated_at = ? WHERE id = ?', status, nowIso(), ai.id);
+    invalidatePeople();
     return aiView(await db.get('SELECT * FROM participants WHERE id = ?', ai.id), await peopleMap(ctx));
   }
 
@@ -1915,14 +1918,14 @@ ${ending}`;
     if (!mime) throw invalid('頭像只接受 png、jpg、webp 圖片');
     const ts = nowIso();
     await db.run(AVATAR_UPSERT, target.id, mime, bytes, ts);
-    invalidatePeople();
     await db.run('UPDATE participants SET avatar_v = ?, updated_at = ? WHERE id = ?', Date.now(), ts, target.id);
+    invalidatePeople();
     return identity(await db.get('SELECT * FROM participants WHERE id = ?', target.id), await peopleMap(ctx));
   }
   async function deleteAvatar(ctx, target) {
     await db.run('DELETE FROM avatars WHERE participant_id = ?', target.id);
-    invalidatePeople();
     await db.run('UPDATE participants SET avatar_v = 0, updated_at = ? WHERE id = ?', nowIso(), target.id);
+    invalidatePeople();
     return identity(await db.get('SELECT * FROM participants WHERE id = ?', target.id), await peopleMap(ctx));
   }
   // 退回②：AI 不能直接換自己的頭像圖片，要走提案（?for=self）由所屬人類套用
@@ -1950,8 +1953,9 @@ ${ending}`;
       await loadCrossRoles();
       await assertNameFree(name, { exceptId: me.id, projects: crossRole(me) || Number(me.is_admin) === 1 ? [...PROJECTS] : projectsOf(me) });
     }
-    invalidatePeople();
     await db.run('UPDATE participants SET name = ?, avatar = ?, updated_at = ? WHERE id = ?', name, avatar, nowIso(), me.id);
+    // Clear the cache after the write so a concurrent read cannot refill it with the old profile.
+    invalidatePeople();
     return identity({ ...me, name, avatar }, await peopleMap(ctx));
   });
   // ---------- 專案與成員管理：只有群組管理員能新增／改名／封存專案、調整成員所屬專案 ----------

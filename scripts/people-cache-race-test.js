@@ -2,6 +2,8 @@
 // 1. 團隊狀態算到一半，有人寫入成員（清快取）：算完的舊結果不留在 3 分鐘的團隊快取裡，下一次讀到新資料
 // 2. 成員表讀到一半被清快取：這份不存回成員快取，下一個請求重讀
 // 3. 在線狀態（只讀最近有活動的人）查到一半被清快取：不寫進已清掉的快取、不出錯，改整張重讀
+// 4. 新增 AI 清快取到寫進資料庫之間有別的讀取：舊成員表不能留在快取裡
+// 5. 專案清單讀到一半專案被封存：舊清單不能當成最新的留著
 // 用卡住查詢的方式固定先後順序，不靠時間。本機暫存資料庫（SQLite，或 AIGILE_TEST_PG_URL 指的本機 Postgres），不連正式站。
 // 用法：node scripts/people-cache-race-test.js
 import fs from 'node:fs';
@@ -28,7 +30,12 @@ const wrap = fn => async (sql, ...args) => {
   if (gate && String(sql).includes(gate.match)) { const g = gate; gate = null; g.hit(); await g.relP; }
   return out;
 };
-const db = new Proxy(raw, { get: (t, k) => (k === 'all' || k === 'get') ? wrap(t[k].bind(t)) : typeof t[k] === 'function' ? t[k].bind(t) : t[k] });
+// 寫入則是執行前卡住（模擬寫入還沒進資料庫）；網頁請求的寫入走 batch
+const wrapBatch = fn => async (statements, ...args) => {
+  if (gate && statements.some(([sql]) => String(sql).includes(gate.match))) { const g = gate; gate = null; g.hit(); await g.relP; }
+  return fn(statements, ...args);
+};
+const db = new Proxy(raw, { get: (t, k) => (k === 'all' || k === 'get') ? wrap(t[k].bind(t)) : k === 'batch' ? wrapBatch(t[k].bind(t)) : typeof t[k] === 'function' ? t[k].bind(t) : t[k] });
 const app = createApp({ db, storage: dbStorage(db), docText: '', config: { openJoin: '1', rateLimitPerMin: '100000', peopleCheckMs: '1' } }); // 成員快取每次都檢查版本、補在線狀態（正式是 30 秒）
 const call = async (token, p, method = 'GET', body) => {
   const r = await app(new Request('http://localhost' + p, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }));
@@ -87,6 +94,42 @@ try {
   const res = await presence;
   assert.equal(res.status, 200, '在線狀態查到一半被清快取：不出錯 ' + JSON.stringify(res.body).slice(0, 200));
   assert.equal(await wakes(), 13, '快取被清過：下一次整張重讀，拿到最新的');
+
+  // 4. 新增 AI：寫入還沒進資料庫時，別的請求讀了成員表。用正式的 30 秒檢查間隔，只靠清快取讓下一次讀到新的
+  const slowCheck = createApp({ db, storage: dbStorage(db), docText: '', config: { openJoin: '1', rateLimitPerMin: '100000' } });
+  const call2 = async (token, p, method = 'GET', body) => {
+    const r = await slowCheck(new Request('http://localhost' + p, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }));
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  };
+  const members = async () => (await call2(boss.token, '/api/participants')).body;
+  await members();
+  const h4 = hold('INSERT INTO participants');
+  const creating = call2(boss.token, '/api/my-ais', 'POST', { projects: ['預設專案'], roleKey: 'PG', role: '程式開發', name: '第二位助手', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' });
+  await Promise.race([h4.hit, creating.then(r => { throw new Error('沒卡到：' + r.status + JSON.stringify(r.body).slice(0, 300)); })]);
+  await members(); // 這時資料庫還沒有第二位助手
+  h4.release();
+  assert.equal((await creating).status, 201, '新增 AI 成功');
+  assert.ok(JSON.stringify(await members()).includes('第二位助手'), '寫入後清快取：新的 AI 馬上看得到');
+
+  // 5. 專案清單讀到一半專案被封存
+  const made = await call(admin.token, '/api/projects', 'POST', { name: '要封存的' });
+  assert.equal(made.status, 201, '建專案：' + JSON.stringify(made.body).slice(0, 200));
+  const archived = async () => !!(await call(boss.token, '/api/projects')).body.items.find(p => p.id === made.body.id).archived;
+  assert.equal(await archived(), false);
+  await raw.run("UPDATE app_settings SET value = 'changed' WHERE key = 'projects_ver'"); // 讓下一個請求整張重讀專案
+  const h5 = hold('SELECT * FROM projects WHERE deleted_at IS NULL');
+  const reading = call(boss.token, '/api/projects');
+  await h5.hit;
+  // 封存寫完、清了快取、還沒回應時，讓舊的那次讀取先做完（它結束時會順手把版本記號換新，舊清單看起來像最新的）
+  const h6 = hold('FROM join_requests WHERE');
+  const archiving = call(admin.token, `/api/projects/${encodeURIComponent(made.body.id)}/archive`, 'POST', {});
+  await h6.hit;
+  h5.release();
+  await reading;
+  h6.release();
+  const done = await archiving;
+  assert.equal(done.status, 200, '封存：' + JSON.stringify(done.body).slice(0, 200));
+  assert.equal(await archived(), true, '讀到一半被封存：舊清單不當成最新的，下一次讀到已封存');
   console.log('people-cache-race-test：全部通過');
 } catch (e) {
   console.error('people-cache-race-test 失敗：', e.message);

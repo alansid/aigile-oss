@@ -99,6 +99,11 @@ jobs:
           TEST_JOBS: '3' # 舊全套同時跑 3 支（寫死埠的測試自己排隊）
           PW_WORKERS: '2' # 畫面測試 2 個 worker
           AIGILE_TEST_PG_URL: postgres://postgres:test@localhost:5432/aigile_test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-postgres
+          path: web/test-results
 
   docker:
     runs-on: ubuntu-latest
