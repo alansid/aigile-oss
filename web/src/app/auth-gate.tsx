@@ -29,6 +29,10 @@ import { FilesPage } from '../features/docs';
 import { HelpPage, ReleasesPage } from '../features/help';
 import { MessagesScreen } from './messages-screen';
 import { MyAiScreen } from './my-ai-screen';
+import { AppShell } from './installed/app-shell';
+import { APP_MODE } from './installed/mode';
+import { ChatsScreen } from './mobile/chats-screen';
+import { MyCardsScreen } from './mobile/my-cards-screen';
 import { AdminScreen } from './admin-screen';
 import { MustChangePage } from '../features/login/pages/must-change-page';
 import { useProjects } from '../shared/api/queries';
@@ -155,6 +159,23 @@ function AuthenticatedApp({ me }: { me: Me }) {
     }
   }
 
+  const modals = (
+    <>
+      {wizard && <SetupWizardModal onClose={() => setWizard(false)} />}
+      {recoveryProj !== null && (
+        <RecoveryModal projectId={recoveryProj} onClose={() => setRecoveryProj(null)} />
+      )}
+    </>
+  );
+  // 裝起來的 app 只有訊息／活動／卡片／我
+  if (APP_MODE)
+    return (
+      <>
+        <AppShell me={me} cardId={hashCardId} openCard={openCard} />
+        {modals}
+      </>
+    );
+
   return (
     <>
       <Shell me={me} openCardId={hashCardId}>
@@ -174,6 +195,12 @@ function AuthenticatedApp({ me }: { me: Me }) {
           }
           if (route.page === 'overview' && route.view !== 'hub' && route.view !== 'cross') {
             return <OverviewScreen me={me} route={route} openCard={id => openCard(id)} />;
+          }
+          if (route.page === 'chats') {
+            return <ChatsScreen me={me} route={route} />;
+          }
+          if (route.page === 'mine') {
+            return <MyCardsScreen me={me} openCard={id => openCard(id)} />;
           }
           if (route.page === 'myai') {
             return <MyAiScreen me={me} route={route} />;
@@ -297,10 +324,7 @@ function AuthenticatedApp({ me }: { me: Me }) {
         onClose={() => openCard(null)}
         onSelectCard={id => openCard(id)}
       />
-      {wizard && <SetupWizardModal onClose={() => setWizard(false)} />}
-      {recoveryProj !== null && (
-        <RecoveryModal projectId={recoveryProj} onClose={() => setRecoveryProj(null)} />
-      )}
+      {modals}
     </>
   );
 }
