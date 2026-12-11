@@ -367,7 +367,15 @@ try {
   }
   const cmdline = pid => {
     try {
-      if (process.platform === 'win32') return spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', timeout: 10_000, windowsHide: true }).stdout || '';
+      if (process.platform === 'win32') {
+        // CIM 冷啟動可能超過 10 秒，與等待腳本核對程序的限時一致。
+        const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: 'utf8', timeout: 30_000, windowsHide: true });
+        if (result.error || result.status !== 0) {
+          out(`! 無法核對背景程序 ${pid}（${result.error?.code || result.status}），保留原程序`);
+          return '';
+        }
+        return result.stdout || '';
+      }
       return spawnSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5_000 }).stdout || '';
     } catch { return ''; }
   };

@@ -10,7 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
-import { startKit, until, sleep } from './browser-kit.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { startKit, until } from './browser-kit.js';
 
 const kit = await startKit('p549');
 const kids = [];
@@ -161,10 +162,13 @@ try {
   await until(async () => (await st(a3.participantId)).window?.until, 20_000, '開始收尾');
   assert.ok(alive(cli), 'D 收尾中還開著');
   await call(a3.token, '/api/dm', 'POST', { text: '[收尾完成] 好了', requestId: 'fin' }).then(async r => { if (r.status >= 300) await call(token.trim(), '/api/dm', 'POST', { text: '[收尾完成] 好了', requestId: 'fin' }); });
-  const code = await Promise.race([done, sleep(30_000).then(() => 'timeout')]);
+  // Windows 需要核對兩個背景程序的 CIM 命令列，每次最多等 30 秒。
+  const stopTimeout = process.platform === 'win32' ? 90_000 : 30_000;
+  const code = await Promise.race([done, delay(stopTimeout, 'timeout', { ref: false })]);
   assert.equal(code, 75, 'D 結束碼 75：' + out.slice(-600));
   await until(() => !alive(cli) && !alive(grand), 10_000, 'D AI 程序和它開的都停了');
-  await until(() => !alive(waiter.pid), 10_000, 'D 等待腳本停了');
+  await until(() => waiter.exitCode !== null || waiter.signalCode !== null, 10_000, 'D 等待腳本停了')
+    .catch(e => { console.error(out.slice(-1500)); throw e; });
   await until(() => !(watcher > 0) || !alive(watcher), 10_000, 'D watcher 停了');
   assert.equal(fs.readFileSync(path.join(agentDir, '.token'), 'utf8'), token, 'D Token 不變');
   // 關的那一刻連不上平台時，收據留著給啟動器補報

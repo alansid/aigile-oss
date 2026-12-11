@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import assert from 'node:assert';
 import { fileURLToPath } from 'node:url';
+import { untilStarted, WAIT_SCALE } from './browser-kit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..');
@@ -28,8 +29,10 @@ function runWait(extraArgs = [], env = {}) {
     const t0 = Date.now();
     const p = spawn(process.execPath, [WAIT, '--agent', 'T', ...extraArgs], { cwd: work, env: { ...process.env, AIGILE_BASE: BASE, ...env }, stdio: 'pipe' });
     let out = '';
-    p.stdout.on('data', d => { out += d; });
-    p.stderr.on('data', d => { out += d; });
+    p.tail = '';
+    const keep = d => { out += d; p.tail = out.slice(-6000); };
+    p.stdout.on('data', keep);
+    p.stderr.on('data', keep);
     p.on('close', code => res({ code, lines: out.trim().split('\n'), last: out.trim().split('\n').pop(), ms: Date.now() - t0, proc: p }));
     runWait.last = p;
   });
@@ -49,8 +52,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, '.token'), ai.token);
     let n = 0;
-    const ping = () => call(boss.token, '/api/messages', 'POST', { project: '預設專案', requestId: 'p' + (++n), text: '請看 ' + n, recipientIds: [ai.participantId] });
-    const ackAll = async () => { const items = (await call(ai.token, '/api/notifications?status=pending&limit=50')).body.items; if (items.length) await call(ai.token, '/api/notifications/ack', 'POST', { notificationIds: items.map(x => x.notificationId) }); };
+    const ping = async () => {
+      const sent = await call(boss.token, '/api/messages', 'POST', { project: '預設專案', requestId: 'p' + (++n), text: '請看 ' + n, recipientIds: [ai.participantId] });
+      assert.equal(sent.status, 201, '成功發出通知：' + JSON.stringify(sent.body.error || {}));
+    };
+    const ackAll = async () => {
+      const pending = await call(ai.token, '/api/notifications?status=pending&limit=50');
+      assert.equal(pending.status, 200, '讀取待處理通知：' + JSON.stringify(pending.body.error || {}));
+      if (!pending.body.items.length) return;
+      const ack = await call(ai.token, '/api/notifications/ack', 'POST', { notificationIds: pending.body.items.map(x => x.notificationId) });
+      assert.equal(ack.status, 200, '確認待處理通知：' + JSON.stringify(ack.body.error || {}));
+    };
 
     // 設定缺少、Token 錯
     let r = await runWait([], { AIGILE_BASE: '' });
@@ -83,11 +95,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     // watcher 不在：印 WARN，改備援輪詢
     noWatcher();
-    const p2 = runWait(['--exit-on-timeout', '--max-min=0.5', '--poll-sec=1']);
-    await sleep(1500); await ping();
+    const p2 = runWait(['--exit-on-timeout', `--max-min=${0.5 * WAIT_SCALE}`, '--poll-sec=1']);
+    const fallback = runWait.last;
+    await untilStarted(fallback, () => fallback.tail.includes('WARN watcher 不在'), '等待腳本開始備援輪詢');
+    await ping();
     r = await p2;
-    assert.ok(r.lines.some(l => l.includes('WARN watcher 不在')), '沒有 watcher 印 WARN');
-    assert.equal(r.last, 'PENDING 1', '備援輪詢抓到');
+    assert.equal(r.last, 'PENDING 1', '備援輪詢抓到：' + r.lines.join('\n'));
     await ackAll();
 
     // 門鈴檔心跳太舊也算 watcher 不在
@@ -116,8 +129,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     };
     for (let i = 0; i < 100 && !waiterReady(); i++) await sleep(100);
     assert.ok(waiterReady(), '這輪等待腳本已登記');
-    const sent = await ping();
-    assert.equal(sent.status, 201, '成功發出通知：' + JSON.stringify(sent.body.error || {}));
+    await ping();
     r = await p3;
     assert.equal(r.last, 'PENDING 1', 'watcher 寫門鈴 → 等待腳本醒：' + wlog.slice(-800));
     assert.ok(!r.lines.some(l => l.includes('WARN')), '有 watcher 不走備援');
@@ -127,7 +139,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     console.error('wait-test 失敗：', e.message);
     process.exitCode = 1;
   } finally {
-    await Promise.all([stopChild(watcher), stopChild(server)]);
+    await Promise.all([stopChild(runWait.last), stopChild(watcher), stopChild(server)]);
     for (const dir of [dataDir, work]) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 })();
