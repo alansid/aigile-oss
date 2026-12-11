@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../../../shared/api/api';
 import { keys } from '../../../../shared/api/keys';
+import type { Me } from '../../../../shared/api/types';
 import { L, t } from '../../../../shared/i18n';
 import { cardRefsIn, type Notice, type Todo } from '../../../../shared/todo';
 import { confirmDialog } from '../../../../shared/ui/confirm';
@@ -13,9 +14,10 @@ import { askShown } from '../../inbox-logic';
 import type { InboxWrites } from '../../inbox-queries';
 import type { InboxActions } from '../../inbox-types';
 import { useSelection } from '../../use-selection';
+import { ConfirmReply } from './confirm-reply';
 import { BatchBar, RowCheck, Section } from './section';
 
-export function AskSection({ items, todo, writes, actions }: Props) {
+export function AskSection({ items, todo, writes, actions, me }: Props) {
   const selection = useSelection(items.map(n => n.notificationId));
   if (!items.length) return null;
 
@@ -91,6 +93,9 @@ export function AskSection({ items, todo, writes, actions }: Props) {
               {L('不用回', 'No reply needed')}
             </button>
           </div>
+          {!n.flowAction && !n.sender.cloud && me && (
+            <ConfirmReply messageId={n.messageId} me={me} writes={writes} />
+          )}
         </div>
       ))}
     </Section>
@@ -98,6 +103,7 @@ export function AskSection({ items, todo, writes, actions }: Props) {
 }
 interface Props {
   items: Notice[];
+  me?: Me;
   todo: Todo;
   writes: InboxWrites;
   actions: InboxActions;
@@ -188,7 +194,7 @@ function Shortcut({ notice: n, todo, writes, actions }: Omit<Props, 'items'> & {
       type="button"
       className="btn small"
       data-note-goto={n.messageId}
-      onClick={() => void writes.ackNotes([n.notificationId]).then(() => actions.goMessages(n.project))}
+      onClick={() => actions.goMessages(n.project)}
     >
       {t('到訊息 ›')}
     </button>

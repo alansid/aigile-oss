@@ -93,6 +93,7 @@ test('忘記目前密碼：切換模式、確認框、其他裝置登出、安�
   expect((await login(PW2)).status).toBe(200);
 
   await page.goto(`${server.url}/p/main/inbox`);
+  await page.locator('[data-inbox-notices]').click();
   const note = page.locator('.sec-note').filter({ hasText: '重設了你的密碼' });
   await expect(note).toContainText(
     /用一台已登入的裝置（[^）]+）重設了你的密碼，沒有填目前密碼 · [^。]+。其他裝置都已登出。/,
@@ -102,10 +103,12 @@ test('忘記目前密碼：切換模式、確認框、其他裝置登出、安�
   await page.evaluate(() => localStorage.setItem('aigile-lang', 'en'));
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+  await page.locator('[data-inbox-notices]').click();
   await expect(page.locator('.sec-note').first()).toBeVisible();
   await expect(page.locator('.sec-note').filter({ hasText: 'password was reset' })).toContainText(
     /Your password was reset from a signed-in device \([^)]+\) without entering the current password/,
   );
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
   await openAccount(page);
   await expect(page.locator('#pwd-forgot-cur')).toHaveText('Forgot current password?');
   const help = page.locator('#pwd-forgot');

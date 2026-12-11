@@ -354,7 +354,20 @@ export interface CardWorkflow {
   };
 }
 
+export interface ReleaseCardRef {
+  cardId: string;
+  title: string;
+  status: string;
+}
+
 export interface CardDetail extends Card {
+  isRelease?: boolean;
+  release?: ReleaseCardRef | null;
+  releaseContents?: {
+    total: number;
+    completed: number;
+    cards: Array<ReleaseCardRef & { parent: ReleaseCardRef | null }>;
+  } | null;
   links?: CardLinks;
   log?: CardLogEntry[];
   notes?: CardNote[];

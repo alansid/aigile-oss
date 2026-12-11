@@ -93,18 +93,18 @@ export function dmGroups(notices: Notice[], tr: Tr): NoticeGroup[] {
   return [...groups.values()];
 }
 
-type Ctx = Pick<TodoInput, 'meId' | 'isHuman' | 'projectCodes' | 'texts' | 'answered' | 'team'> & {
+type Ctx = Pick<TodoInput, 'meId' | 'isHuman' | 'answered' | 'team'> & {
   cards: ReadonlyMap<string, Card>;
+  reviews: TodoInput['reviews'];
 };
 export const todoContext = (input: TodoInput): Ctx => ({
   ...input,
   cards: new Map(input.cards.map(c => [c.cardId, c])),
 });
 
-/** [需確認] 訊息提到「正在等我決定（或我擱著）的決策卡」→ 以決策卡為準 */
-export function cardOfConfirm(messageId: string, title: string, ctx: Ctx) {
-  const text = ctx.texts.get(messageId) || title;
-  for (const id of cardRefsIn(text, ctx.cards, ctx.projectCodes)) {
+/** [需確認] 已關聯到正在等我決定（或我擱著）的卡時，以決策卡為準。 */
+export function cardOfConfirm(cardIds: readonly string[] | undefined, ctx: Ctx) {
+  for (const id of cardIds ?? []) {
     const c = ctx.cards.get(id);
     if (
       c &&
@@ -117,35 +117,36 @@ export function cardOfConfirm(messageId: string, title: string, ctx: Ctx) {
 const unanswered = (d: TeamDecision, ctx: Ctx) => !(d.messageId && ctx.answered.has(d.messageId));
 /** 團隊狀態裡等我決定的 */
 export const myDecisions = (ctx: Ctx) =>
-  (ctx.team?.decisions ?? []).filter(
-    d =>
-      ((!d.cardId && !cardOfConfirm(d.messageId, d.title ?? '', ctx)) || d.deciderId === ctx.meId) &&
-      unanswered(d, ctx),
-  );
+  (ctx.team?.decisions ?? []).filter(d => (!d.cardId || d.deciderId === ctx.meId) && unanswered(d, ctx));
 /** 沒開成卡的 [需確認] 訊息 */
 export const legacyConfirms = (ctx: Ctx) =>
-  (ctx.team?.decisions ?? []).filter(
-    d => !d.cardId && !cardOfConfirm(d.messageId, d.title ?? '', ctx) && unanswered(d, ctx),
-  );
+  (ctx.team?.decisions ?? []).filter(d => !d.cardId && unanswered(d, ctx));
 
 /** 「要你回覆」：只看通知；[需確認]、交接、等你驗收／決定的卡已在別區 */
 export function askNotices(notices: Notice[], ctx: Ctx): Notice[] {
-  const dup = new Set(legacyConfirms(ctx).map(d => d.messageId));
-  const elsewhere = (n: Notice) => {
-    const first = cardRefsIn(n.preview ?? '', ctx.cards, ctx.projectCodes)[0];
-    return [...(n.cardIds ?? []), first].some(id => {
-      const c = id ? ctx.cards.get(id) : undefined;
-      return !!c && (verifyingMe(c, ctx.meId, ctx.isHuman) || decidingMe(c, ctx.meId));
+  const dup = new Set([...legacyConfirms(ctx), ...ctx.reviews].map(d => d.messageId));
+  const elsewhere = (n: Notice) =>
+    !!n.flowAction &&
+    (n.cardIds ?? []).some(id => {
+      const c = ctx.cards.get(id);
+      if (!c) return false;
+      if (verifyingMe(c, ctx.meId, ctx.isHuman)) return n.flowAction === 'do';
+      const step = c.flow;
+      return (
+        !!step &&
+        !!n.flowStep &&
+        n.flowStep === step.stepName &&
+        n.flowAction === step.kind &&
+        !!step.waits?.some(p => p.participantId === ctx.meId)
+      );
     });
-  };
   return notices.filter(
     n =>
       !n.dm &&
       n.ask === true &&
       !ctx.answered.has(n.messageId) &&
       !dup.has(n.messageId) &&
-      !/^\s*\[(需確認|交接)\]/.test(n.preview ?? '') &&
-      !cardOfConfirm(n.messageId, n.preview ?? '', ctx) &&
+      !/^\s*\[交接\]/.test(n.preview ?? '') &&
       !elsewhere(n),
   );
 }

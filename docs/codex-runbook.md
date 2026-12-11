@@ -23,7 +23,7 @@
 3. 切到該 Agent 的工作目錄，貼上執行（15 分鐘內有效）。
 4. 啟動器會依序完成：取得 Token 存至 `.aigile/<代號>/.token` → 下載核對腳本 → 設定共用 MCP `[mcp_servers.aigile]`（含 `env_vars = ["AIGILE_AGENT"]`）→ 完成一次性簽到（固定 `requestId`）→ 啟動該 Agent 專屬 Watcher → 開啟受管理前景 Codex 視窗。
 
-Codex 的接入檢查會替 `aigile` 伺服器列出的協作工具補上逐工具核准設定；實際清單在 `public/aigile-codex-ui.mjs` 的 `approvedAigileTools`。`aigile_review_diff`、其他 MCP 伺服器及 shell／檔案操作不在清單內；既有逐工具設定保留，不會改寫。這不改變專案對提交、推送、部署和正式資料遷移的核准規則。CLI 內建版及站台下載版均使用相同設定；改前會備份，Codex 驗證失敗則嘗試還原。
+Codex 的接入檢查會替 `aigile` 伺服器列出的協作工具補上逐工具核准設定；實際清單在 `public/aigile-tool-approvals.mjs`（跟 Antigravity 共用）。`aigile_review_diff`、其他 MCP 伺服器及 shell／檔案操作不在清單內；既有逐工具設定保留，不會改寫。這不改變專案對提交、推送、部署和正式資料遷移的核准規則。CLI 內建版及站台下載版均使用相同設定；改前會備份，Codex 驗證失敗則嘗試還原。
 
 ---
 

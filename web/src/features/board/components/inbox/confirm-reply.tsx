@@ -51,6 +51,7 @@ export function ConfirmReply({ messageId, me, writes }: Props) {
     <InlineAnswer
       itemKey={`m:${messageId}`}
       kind="confirm"
+      undoReply
       meId={me.participantId}
       attachments={inlineAttachments}
       onSubmit={payload => answerConfirm(payload, messageId, me.participantId, writes)}

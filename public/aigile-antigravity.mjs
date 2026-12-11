@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { AUTO_APPROVED_TOOLS } from './aigile-tool-approvals.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -124,14 +125,8 @@ const projectRulesNote = 'Read the managed project approvals for this agent in .
 const gitNote = "Before editing, run git status in the target repository; if it has another worker's uncommitted changes, coordinate in the project group before touching those files.";
 const PROMPT = `You are Aigile agent ${AGENT}. Doorbell: read your saved Aigile notes, .aigile/${AGENT}/state.json and GET /api/me/state, run one round per section 4.1 of the Aigile spec using aigile MCP tools, then stop. ${roundNote} ${workNote} ${projectRulesNote} ${gitNote} Acknowledge assigned tasks in the group and report the result. ACK only handled notifications.`;
 
-// 隨喚醒腳本逐項審查；平台新增工具時由測試比對 MCP 工具清單提醒更新。
-export const APPROVED_AIGILE_TOOLS = [
-  'aigile_ack', 'aigile_batch', 'aigile_card_create', 'aigile_card_get',
-  'aigile_card_handover', 'aigile_card_update', 'aigile_cards', 'aigile_dm',
-  'aigile_doc_read', 'aigile_doc_upload', 'aigile_history', 'aigile_inbox', 'aigile_kb_read', 'aigile_kb_search', 'aigile_kb_write', 'aigile_me', // 知識庫工具（kb_write 只寫知識頁，跟發文、改卡同級）
-  'aigile_memory', 'aigile_post', 'aigile_read', 'aigile_team', 'aigile_theme_design', 'aigile_use',
-  'aigile_review', 'aigile_review_request', // 審查（送審只帶版本與說明；附 diff 要專案開了上傳、AI 明確聲明，轉接腳本只讀工作區內的 diff 檔）
-];
+// 清單跟 Codex 共用（aigile-tool-approvals.mjs）
+export const APPROVED_AIGILE_TOOLS = AUTO_APPROVED_TOOLS;
 
 // 只放行 Aigile MCP 工具與沙盒內工作資料夾操作；不用 --dangerously-skip-permissions
 const wakeSettings = {

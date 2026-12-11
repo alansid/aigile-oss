@@ -1,9 +1,12 @@
+import { toolDef, toolKeys, toolLabel } from './agent-tools.js';
+import { scriptDownloads } from './agent-scripts.js';
 import { registerWorkflow } from './workflow.js';
 import { startLine } from './start-line.js';
 import { FLOW_TEMPLATE_IDS, buildSet } from './flow-templates.js';
 import { registerForceStop } from './force-stop.js';
 import { registerProjectApprovalRules } from './project-approval-rules.js';
 import { registerApprovals } from './approvals.js';
+import { collectResponseItems, legacyApprovalOwner, messageResponseItem, responseItem } from './response-items.js';
 import { registerFlowAssign } from './flow-assign.js';
 import { registerFlowV2Cards } from './flow-v2-cards.js';
 import { registerFlowDelegation } from './flow-delegation.js';
@@ -213,16 +216,8 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   const SB_TOPIC = config.supabaseTopic || 'aigile-switch';
   // AI 下載的腳本（watcher、等待、接入檢查、opencode 喚醒）的 SHA-256，寫進接入設定讓 AI 核對。
   // 不再手寫：部署時 scripts/releases.mjs 算好打包（worker.js），本機 server.js 與測試用 scripts/script-hashes.mjs 現算
-  const WATCHER_SHA256 = scriptHashes['watcher.mjs'] || '';
-  const WAIT_SHA256 = scriptHashes['aigile-wait.mjs'] || '';
   const SETUP_SHA256 = scriptHashes['aigile-setup.mjs'] || '';
-  const OPENCODE_SHA256 = scriptHashes['aigile-opencode.mjs'] || '';
-  const MCP_SHA256 = scriptHashes['aigile-mcp.mjs'] || ''; // MCP 轉接
-  const CODEX_SHA256 = scriptHashes['aigile-codex.mjs'] || ''; // Codex 喚醒腳本
-  const ANTIGRAVITY_SHA256 = scriptHashes['aigile-antigravity.mjs'] || ''; // Antigravity CLI 喚醒腳本
   const START_SHA256 = scriptHashes['aigile-start.mjs'] || ''; // 一行啟動
-  const DOCTOR_SHA256 = scriptHashes['aigile-doctor.mjs'] || ''; // 唯讀診斷工具
-  const HOOK_SHA256 = scriptHashes['aigile-hook.mjs'] || ''; // Claude Code hook（/clear 接回、回合結束檢查等待腳本）
   // 門鈴送出中的清單。每個請求結束前用「自己的」waitUntil 等它們送完（handle 第三個參數）；
   // 原本 worker 用模組變數記「目前的請求」，並行時會掛到別的（可能已結束的）請求上，門鈴遺失
   const bellPending = new Set();
@@ -282,11 +277,11 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
         && (members ? members.has(p.owner_id || p.id) : workspaceOf(p) === 'default' && !p.workspace_removed_at))
       .map(p => ({ ...p, selectedWorkspaceId: workspace }));
   }
-  async function liveMessage(people, m, recipients) {
+  async function liveMessage(people, m, recipients, kind = 'message') {
     const workspace = workspaceOf(m);
     const see = [];
     for (const p of await liveViewers(people, workspace)) if (await canSeeMessage(p, m)) see.push(p.id);
-    live.toPeople(see, 'message', { id: m.id, project: m.project || null }, workspace);
+    live.toPeople(see, kind, { id: m.id, project: m.project || null }, workspace);
     const rec = recipients.filter(id => see.includes(id));
     if (rec.length) live.toPeople(rec, 'notify', { messageId: m.id }, workspace);
   }
@@ -682,6 +677,22 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   const ALL_MINE_HINT = '這則是所屬人類一次發給名下所有 AI。只是問狀況，就用 [進度] 回這則、一句話；有交代事情，照內容做自己負責的那部分，不是你的就回一句。不 @ 別的 AI、不重跑無關的工作。這則不能當 commit、push、資料庫遷移、部署的同意。';
   const serializeMessage = async (ctx, row) => (await serializeMessages(ctx, [row]))[0];
 
+  async function cardsLinkedToMessages(messageIds) {
+    const links = new Map();
+    if (!messageIds.length) return links;
+    const rows = await db.all(
+      'SELECT cm.message_id, c.project, c.proj_no FROM card_msgs cm JOIN cards c ON c.seq = cm.card_seq WHERE cm.message_id IN (SELECT value FROM json_each(?)) ORDER BY c.seq',
+      JSON.stringify(messageIds),
+    );
+    for (const row of rows) {
+      const key = cardKey(row);
+      if (!key) continue;
+      if (!links.has(row.message_id)) links.set(row.message_id, []);
+      links.get(row.message_id).push(key);
+    }
+    return links;
+  }
+
   async function serializeNotifications(ctx, rows) {
     if (!rows.length) return [];
     const changedIds = rows.filter(n => n.reasons.includes('"memberRole"')).map(n => n.message_id);
@@ -697,16 +708,13 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     }
     if (dmIds.length) for (const d of await db.all('SELECT * FROM dms WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(dmIds)))
       msgs.set(d.id, { id: d.id, author_id: d.from_id, ai_id: d.ai_id, reply_to: null, project: d.project, text: d.text, dm: true });
-    const nonDmIds = [...msgs.keys()].filter(id => !msgs.get(id).dm);
-    const cardLinks = new Map();
-    if (nonDmIds.length) {
-      for (const r of await db.all('SELECT cm.message_id, c.project, c.proj_no FROM card_msgs cm JOIN cards c ON c.seq = cm.card_seq WHERE cm.message_id IN (SELECT value FROM json_each(?))', JSON.stringify(nonDmIds))) {
-        const k = cardKey(r);
-        if (!k) continue;
-        if (!cardLinks.has(r.message_id)) cardLinks.set(r.message_id, []);
-        if (!cardLinks.get(r.message_id).includes(k)) cardLinks.get(r.message_id).push(k);
-      }
-    }
+    const cardLinks = await cardsLinkedToMessages([...msgs.values()].filter(m => !m.dm).map(m => m.id));
+    const askedIds = rows.filter(n => n.status === 'pending' && msgs.get(n.message_id)?.reply_from)
+      .map(n => n.id);
+    const waiting = new Set(askedIds.length ? (await db.all(
+      'SELECT notification_id FROM pending_response_messages WHERE notification_id IN (SELECT value FROM json_each(?))',
+      JSON.stringify(askedIds),
+    )).map(n => n.notification_id) : []);
     const people = await peopleMap(ctx, [...msgs.values()].map(m => m.author_id).filter(id => id !== 'system')); // 平台通知不是成員，別為它重讀成員表
     return rows.filter(n => msgs.has(n.message_id) && !msgs.get(n.message_id).deleted_at).map(n => {
       const m = msgs.get(n.message_id);
@@ -714,7 +722,8 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
       const p = m.author_id === 'system' ? null : people.get(m.author_id);
       const sender = p ? { participantId: p.id, name: byPlatform(m) ? `平台（${p.name} 的操作觸發）` : p.name, role: p.role, shortCode: p.code, ...(byPlatform(m) ? { byPlatform: true } : {}) }
         : { participantId: m.author_id === 'system' && m.ai_id ? m.ai_id : m.author_id, name: m.author_id === 'system' ? '平台通知' : '?', role: m.author_id === 'system' ? '系統' : null, shortCode: null, ...(m.author_id === 'system' ? { system: true } : {}) };
-      const ask = (() => { try { return m.reply_from ? JSON.parse(m.reply_from).includes(n.recipient_id) : null; } catch { return null; } })();
+      const ask = m.reply_from ? n.status === 'pending' ?
+        waiting.has(n.id) : Boolean(askOf(m)?.has(n.recipient_id)) : null;
       const reasons = JSON.parse(n.reasons);
       const flowAction = !m.dm && byPlatform(m) ? (
         /輪到你選/.test(m.text) ? 'choose'
@@ -735,6 +744,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
         ...(flowAction ? { flowAction } : {}),
         ...(flowStep ? { flowStep } : {}),
         ask, // true 要你回覆、false 知會、null 沒標
+        ...(ask && n.status === 'pending' ? { responseItem: messageResponseItem(m, [n.recipient_id], cardLinks.get(m.id), legacyApprovalOwner(m, p)) } : {}),
         wake: needsWake(ask, reasons, m.text, !!m.dm), // B：false＝知會，watcher 不為它叫醒
         ...(m.dm ? { dm: true } : {}), // 私訊（用 GET /api/dm 讀，GET /api/messages/:id 讀不到）
         sender,
@@ -1524,11 +1534,12 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
   const convoOf = v => (CONVO_MODES.includes(v) ? v : null); // null＝用預設
   // 所屬人類在網頁選的工具（Claude Code／Codex／Copilot CLI／其他；opencode 等算「其他」）；null＝沒選，照 Claude Code 寫並提醒
   // Copilot CLI 第一階段只接入：手動模式（不開 watcher、不跑等待腳本），日常用 MCP 工具（跟 Codex 一樣）
-  const TOOLS = ['claude', 'codex', 'antigravity', 'copilot', 'other'];
+  // 工具清單與每個工具的特性在 agent-tools.js
+  const TOOLS = toolKeys();
   const toolOf = v => (TOOLS.includes(v) ? v : null);
   // 管理員關掉用不了的 AI 工具（全站一份，不分專案）：存 app_settings 的 ai_tools＝{ off: [...] }，不改資料表；改的紀錄寫進群組異動紀錄
   // 只擋新接入：接入文字、一次性連結、一行啟動都拿不到；已接好的 AI（watcher、MCP、重新接上 /api/me/reconnect）照常
-  const TOOL_LABEL = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity CLI', copilot: 'Copilot CLI', other: '其他' };
+  const TOOL_LABEL = Object.fromEntries(TOOLS.map(key => [key, toolLabel(key)]));
   async function aiToolsOff() {
     const v = await getJson('ai_tools');
     const off = Array.isArray(v?.off) ? [...new Set(v.off)].filter(t => TOOLS.includes(t)) : [];
@@ -1556,8 +1567,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
     const agreed = oneLine ? '已用一行啟動同意自動待命' : '已在網頁同意自動待命'; // 用一行啟動＝所屬人類同意待命
     const reconnect = self || !!(await readState(ai.id))?.state; // 平台已有工作記憶＝重新接上；self＝AI 自己拿（一行啟動、/clear）
     const tl = toolOf(tool) || 'claude';
-    const manual = tl === 'copilot'; // 手動模式：不開 watcher、不跑等待腳本，所屬人類開視窗叫它跑一輪
-    const mcp = tl === 'codex' || tl === 'antigravity' || tl === 'copilot'; // 每輪用 aigile MCP 工具（不用 HTTP）
+    const { manual, mcp } = toolDef(tl); // manual：所屬人類開視窗叫它跑一輪；mcp：每輪用 aigile MCP 工具（不用 HTTP）
     const cm = convoOf(convo) || convoDefault(ai);
     const convoDesc = `對話接續（${O} 選的）：${{ auto: '太長才換新（太長＝同一個對話叫醒滿 10 次，由喚醒腳本數）', fresh: '每次叫醒開新對話，接續靠工作記憶', keep: '一直接續同一個對話（越長越貴）' }[cm]}${cm === 'fresh' && tl === 'claude' ? '；照規格 3.12 用 claude -p' : ''}`;
     const envFile = `.aigile/${agent}/watcher.env`;
@@ -1603,60 +1613,7 @@ export function createApp({ db, docText, apiRefText = '', flowsText = '', releas
 - 簽到不等於已待命：回報時說清楚你是試用者、沒有在背景待命，不可假稱。
 - 接入檢查（Node 22 以上）：${setupDl}。它核對 Token、同步技能（指定給你的技能裝在你的代號資料夾）；失敗就把最後一行告訴 ${O}。雜湊不符照規格 3.12。
 - ${O} 要求停止就立刻停。`
-      : manual
-      ? `## 五、待命：手動（Copilot CLI，由 ${O} 開視窗叫你跑一輪）
-- 目前不自動叫醒：不開 watcher、不開等待腳本、不要自行建立排程或常駐程式。${O} 開 Copilot CLI 叫你時，照第三節跑一輪，做完回報就結束。
-- 簽到不等於已待命：回報時說清楚你是手動模式、沒有在背景待命，不可假稱。
-- 每問一次扣 1 次 premium 請求（免費版每月 50 次）：一輪做完再回報，不要拆成很多次來回。
-- 接入檢查（Node 22 以上，接好後跑一次，技能有更新再跑）：${setupDl}。它核對 Token、同步技能（指定給你的技能裝在你的代號資料夾）、把通用 MCP aigile 加進 ~/.copilot/mcp-config.json（先備份，不動其他 MCP）；失敗就把最後一行告訴 ${O}。雜湊不符照規格 3.12。
-- ${O} 要求停止就立刻停。`
-      : tl === 'other'
-      ? `## 五、待命：其他工具${head}
-- 能被外部指令叫起來跑一輪的（例 opencode）：watcher＋喚醒腳本，不用等待腳本。不能的：手動，不開 watcher，${O} 叫你時照第三節跑一輪，回報時說清楚你是手動模式。
-${gate}
-${order('跑接入檢查、啟動 watcher')}
-- 接入檢查（Node 22 以上）：${setupDl}。它核對 Token、下載並核對 watcher 與喚醒腳本、同步技能（指定給你的技能裝在你的代號資料夾）、印出啟動指令，不會改你工具的設定；失敗就把最後一行告訴 ${O}。雜湊不符照規格 3.12。
-- opencode：${envFile} 的 WAKE_CMD 改成 node .aigile/watcher/aigile-opencode.mjs --agent ${agent} --mode ${cm}${cm === 'auto' ? '（次數由它數）' : ''}，門鈴響一次叫一輪；不要用 --continue（會接到同資料夾別的 AI 的對話）。
-- 啟動 watcher 照檢查腳本印的指令（watcher.pid 的程序還在就不要再開${bell}）。
-- ${convoDesc}。
-- ${clearWhy}
-- ${O} 要求停止就立刻停 watcher 與排程。`
-      : tl === 'antigravity'
-      ? `## 五、待命：Antigravity CLI（${autoStandby ? '所屬人類已同意：簽到後啟動，啟動後回報' : `取得 ${O} 同意後才啟動`}）
-${autoStandby ? `- ${O} ${agreed}，不必再問；失敗就照實回報，改成手動模式等他叫你。` : `- ${O} 明確同意後才啟動；不要自行建立排程或常駐程式。`}簽到不等於已待命：watcher 在跑、等待腳本也在等才算成功，不可假稱。
-${order('跑接入檢查、啟動 watcher')}
-- 接入檢查裝好通用 MCP aigile 後，日常操作用 aigile 工具（在預設沙盒下 MCP 仍可直接連上平台，不用開 --dangerously-skip-permissions）。
-- 一律走前景：開著視窗才會處理，關掉就等下次打開（watcher 只寫門鈴給前景等待腳本，不在關窗時另開背景回合）。
-- 接入檢查（Node 22 以上）：${setupDl} --mode ${cm}。它核對 Token、下載並核對腳本、設好 WAKE_CMD、同步技能到 .agents/skills/（指定給你的裝在代號資料夾）、放規則到 .agents/rules/aigile.md、加前景 hook 到 .agents/hooks.json，並把通用 MCP aigile 加進 ~/.gemini/config/mcp_config.json（先備份，不動其他 MCP）；失敗就把最後一行告訴 ${O}。雜湊不符照規格 3.12。
-- 啟動 watcher 照檢查腳本印的指令背景執行（watcher.pid 的程序還在就不要再開）；回合結束 watcher 就被收掉的話，請 ${O} 照規格 3.12 自己啟動。
-- 處理完一輪後用背景執行開等待腳本待命，有新通知會直接叫醒這個視窗。
-- ${convoDesc}${cm === 'auto' ? '，免得對話越來越長、每次叫醒重讀越來越貴' : ''}。
-- ${clearWhy}
-- ${O} 要求停止就結束本代號的 watcher（強制結束後刪 watcher.pid）與等待腳本；可在工作管理員核對對應的 agy.exe 與 node.exe。`
-      : tl === 'codex'
-      ? `## 五、待命：Codex（${autoStandby ? '所屬人類已同意：簽到後啟動，啟動後回報' : `取得 ${O} 同意後才啟動`}）
-${autoStandby ? `- ${O} ${agreed}，不必再問；失敗就照實回報，改成手動模式等他叫你。` : `- ${O} 明確同意後才啟動；不要自行建立排程或常駐程式。`}簽到不等於已待命：watcher 在跑、日誌有連線或巡檢紀錄才算成功，不可假稱。
-${order('跑接入檢查、啟動 watcher')}
-- 先確認網路已開：127.0.0.1:9、curl 錯誤 7、連線被拒＝沒開網路（不是代理）。停下請 ${O} 在 ~/.codex/config.toml 加 sandbox_mode = "workspace-write" 與 [sandbox_workspace_write] network_access = true 後重開 Codex；不用完全權限，你也不要自己改設定。
-- 接入檢查裝好 MCP 後，日常操作用 aigile 工具。首次接入需要呼叫 HTTP 時用 Node。
-- Codex 視窗開著才會處理工作；關掉的話，工作會等你下次打開再做。
-- 接入檢查（Node 22 以上）：${setupDl} --mode ${cm}。它核對 Token、下載並核對腳本、設好 WAKE_CMD、同步技能（指定給你的技能裝在你的代號資料夾）、裝好通用 MCP aigile（先備份 config.toml）；失敗就把最後一行告訴 ${O}。雜湊不符照規格 3.12。
-- 啟動 watcher 照檢查腳本印的指令背景執行（watcher.pid 的程序還在就不要再開）；回合結束 watcher 就被收掉的話，請 ${O} 照規格 3.12 自己啟動。
-- 前景叫醒依規格 4.2：本機合併並跑全套；開了審查先 commit、推平台工作分支再送審（開源 GitHub 只留 main，審查範圍照實際存到的差異）。核准方式讀取本代號的專案規則檔，並依當前平台檢查。
-- ${convoDesc}${cm === 'auto' ? '，免得對話越來越長、每次叫醒重讀越來越貴' : ''}。
-- ${clearWhy}
-- ${O} 要求停止就結束本代號的 watcher（強制結束後刪 watcher.pid）與背景回合；可在工作管理員核對對應的 codex.exe 與 node.exe。`
-      : `## 五、待命：Claude Code${head}${noTool}
-${gate}
-${order('跑接入檢查、啟動 watcher、等待')}
-- 做法：watcher＋等待腳本。
-- 接入檢查（Node 22 以上）：${setupDl}。它核對 Token、下載並核對 watcher、同步技能（指定給你的技能裝在你的代號資料夾）、印出啟動指令，並裝好通用 MCP aigile（全機一次，工具 mcp__aigile__*）與 /clear 後帶入重新接上設定的 hook（.claude/settings.local.json；${O} 同意待命就包含這一步，不用另外問）；失敗就把最後一行告訴 ${O}。雜湊不符照規格 3.12。
-- 啟動 watcher 照檢查腳本印的指令（watcher.pid 的程序還在就不要再開${bell}）。
-- 等待：node --env-file=${envFile} .aigile/watcher/aigile-wait.mjs --agent ${agent}。用背景執行、逾時設最長；不要用 Monitor、不要 sleep 迴圈（每次醒來都耗用量）。
-${waitEnd}
-- ${convoDesc}。
-- ${clearWhy}
-- ${O} 要求停止就立刻停 watcher、等待腳本與排程。`;
+      : toolDef(tl).standby({ O, agent, agreed, autoStandby, bell, clearWhy, cm, convoDesc, envFile, gate, head, noTool, order, setupDl, waitEnd });
 
     const report = trial
       ? `8. 回報 ${O}：接入結果，並說明你是試用者，不常駐、不開 watcher，之後由他叫醒才跑一輪。`
@@ -1851,7 +1808,7 @@ ${ending}`;
       claimActivation: workspaceDeployment.refusal ? 'refused' : await workspaceActivationMatches(db, workspaceDeployment.claimActivation) ? 'active' : 'inactive',
       ...(workspaceDeployment.refusal ? { reason: workspaceDeployment.refusal } : {}),
     } : undefined;
-    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.8' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
+    return { ok: true, launcherVersions: { min: '1.1.0', max: '1.4.9' }, roomCodeRequired: js.roomCodeSet, setup: !admin, openJoin: js.openJoin, ...(defaultCredentials ? { defaultCredentials: true } : {}), loginMethods: [...login.methods, ...(directoryAccess.enabled ? ['directory'] : [])], directorySignIn: directoryAccess.enabled, ...(config.directory?.allowInsecureHttp ? { directoryAllowHttp: true } : {}), live: !!live, workspaceWrites, ...(TURNSTILE ? { turnstileSiteKey: TS_SITE, captchaAfterFails: TS_AFTER } : {}) }; // site key 本來就公開 // 公開端點不回管理員姓名
   }, { open: true });
   route('GET', '/api/roles', () => ({ items: ROLES, fields: SETTING_FIELDS }), { open: true });
   const feedbackRepo = String(config.feedbackRepo ?? 'alansid/aigile-oss').trim();
@@ -3864,8 +3821,8 @@ ${ending}`;
   route('GET', '/api/me/watcher-env', async ({ me, base }) => {
     if (me.kind !== 'ai') throw new ApiError(403, 'FORBIDDEN', '只有 AI 需要 watcher 設定。');
     await forceStopApi.reconnected(me.id); // 在電腦上重跑接入指令＝解除強制停止
-    const extras = Object.fromEntries(['aigile-project-rules.mjs', 'aigile-review.mjs', 'aigile-mcp.mjs'].filter(name => scriptHashes[name]).map(name => [name, scriptHashes[name]]));
-    return { agent: agentDir(me), env: watcherEnvText(base, me), approvalRuleVersions: await projectApprovalRules.versions(me), files: { 'watcher.mjs': WATCHER_SHA256, 'aigile-wait.mjs': WAIT_SHA256, 'aigile-opencode.mjs': OPENCODE_SHA256, ...(MCP_SHA256 ? { 'aigile-mcp.mjs': MCP_SHA256 } : {}), ...(CODEX_SHA256 ? { 'aigile-codex.mjs': CODEX_SHA256 } : {}), ...(scriptHashes['aigile-codex-ui.mjs'] ? { 'aigile-codex-ui.mjs': scriptHashes['aigile-codex-ui.mjs'] } : {}), ...(ANTIGRAVITY_SHA256 ? { 'aigile-antigravity.mjs': ANTIGRAVITY_SHA256 } : {}), ...(START_SHA256 ? { 'aigile-start.mjs': START_SHA256 } : {}), ...(HOOK_SHA256 ? { 'aigile-hook.mjs': HOOK_SHA256, ...(DOCTOR_SHA256 ? { 'aigile-doctor.mjs': DOCTOR_SHA256 } : {}) } : {}) }, setup: SETUP_SHA256, poll: scriptHashes['poll.mjs'], ...(Object.keys(extras).length ? { extras } : {}) }; // setup＝接入檢查自己的雜湊（不同就自己更新）；extras＝選用工具（送審附差異），舊版 CLI 打包的接入檢查看不懂就略過
+    // setup＝接入檢查自己的雜湊（不同就自己更新）；extras＝舊版 CLI 打包的接入檢查看不懂就略過、不會失敗
+    return { agent: agentDir(me), env: watcherEnvText(base, me), approvalRuleVersions: await projectApprovalRules.versions(me), ...scriptDownloads(scriptHashes) };
   });
   // AI 自己拿「重新接上」設定（一行啟動、/clear 的 hook 用）：不含 Token；start=1（用一行啟動接的）＝所屬人類同意待命
   // 重新接上時附的開場摘要：身分、工作記憶、待處理通知、手上的卡，各一行。只讀不寫；讀不到的那段就略過，AI 照舊自己查
@@ -4608,7 +4565,7 @@ ${ending}`;
     const link = `${base}/api/setup/${ai.id}.${secret}`;
     const tl = toolOf(body.tool);
     const shell = ['powershell', 'cmd', 'bash'].includes(body.shell) ? body.shell : /windows/i.test(req.headers.get('user-agent') || '') ? 'powershell' : 'bash';
-    return { url: link, expiresAt: iso(exp), agent: agentDir(ai), ...(START_SHA256 && (tl === 'claude' || tl === 'codex' || tl === 'antigravity' || tl === 'copilot') ? { startLine: startLine(base, agentDir(ai), link, tl, await launchTransport(), START_SHA256, shell) } : {}) }; // 短版存 .aigile/<代號>/setup.md
+    return { url: link, expiresAt: iso(exp), agent: agentDir(ai), ...(START_SHA256 && toolDef(tl)?.startLine ? { startLine: startLine(base, agentDir(ai), link, tl, await launchTransport(), START_SHA256, shell) } : {}) }; // 短版存 .aigile/<代號>/setup.md
   });
   // 一行啟動按所選 shell 傳環境變數，避免將連結寫進子程序的參數。
   // 本機已有 aigile-start.mjs 就直接跑（它由接入檢查用 Token 核對更新）；沒有才下載、核對這行寫的 SHA-256。
@@ -5085,11 +5042,16 @@ ${ending}`;
       replyCount.set(r.reply_to, (replyCount.get(r.reply_to) || 0) + 1);
       if (closes(r)) resolved.add(r.reply_to);
     }
-    const decisions = asks.filter(m => !resolved.has(m.id)).slice(0, 30).map(m => ({
-      messageId: m.id, sequence: m.seq, title: headline(m.text), createdAt: m.created_at, project: m.project || null, at: m.created_at,
-      author: identity(people.get(m.author_id) || { id: m.author_id, name: '?', kind: 'human' }, people), replyCount: replyCount.get(m.id) || 0,
-      _ask: [...(askOf(m) || [])].filter(id => people.get(id)?.kind === 'human'), // 被問的人類（不回傳，route 依看的人過濾）
-    }));
+    const decisions = asks.filter(m => !resolved.has(m.id)).slice(0, 30).map(m => {
+      const item = messageResponseItem(m, [...(askOf(m) || [])]);
+      return {
+        messageId: m.id, sequence: m.seq, title: headline(m.text), createdAt: m.created_at, project: m.project || null, at: m.created_at,
+        category: item.category, responseItem: item,
+        author: identity(people.get(m.author_id) || { id: m.author_id, name: '?', kind: 'human' }, people), replyCount: replyCount.get(m.id) || 0,
+        _ask: item.recipientIds.filter(id => people.get(id)?.kind === 'human'), // 被問的人類（不回傳，route 依看的人過濾）
+        _legacyApprovalOwner: legacyApprovalOwner(m, people.get(m.author_id)),
+      };
+    });
 
     // 決策卡片等決策者的，一併列入「等你決定」（網頁只對指定的決策者顯示）
     for (const d of cardWork.decisions) {
@@ -5362,6 +5324,91 @@ ${ending}`;
   }
   // brief=1 每人一列（不帶 backlog），沒回的只留問我的
   route('GET', '/api/team-status', async args => (isBrief(args.url) ? slimTeam(await teamStatusView(args), args.me.id) : teamStatusView(args)));
+  route('GET', '/api/response-items/closed', async ({ ctx, me, url }) => {
+    onlyParams(url, ['messages'], 'GET /api/response-items/closed');
+    const ids = (url.searchParams.get('messages') || '').split(',').filter(Boolean);
+    if (ids.length > 40 || ids.some(id => !/^msg_[A-Za-z0-9_-]+$/.test(id))) throw invalid('訊息 ID 格式不符');
+    if (!ids.length) return { items: [] };
+    const original = await messageScope(me, 'm');
+    const reply = await messageScope(me, 'r');
+    const rows = await db.all(`SELECT m.* FROM messages m WHERE m.id IN (SELECT value FROM json_each(?)) AND ${original.sql}`,
+      JSON.stringify(ids), ...original.args);
+    const accessible = JSON.stringify(rows.map(row => row.id));
+    const [replies, resolutions, people] = await Promise.all([
+      db.all(`SELECT r.reply_to, r.author_id, r.text FROM messages r WHERE r.reply_to IN (SELECT value FROM json_each(?))
+        AND r.deleted_at IS NULL AND ${reply.sql} ORDER BY r.seq`, accessible, ...reply.args),
+      db.all('SELECT message_id FROM decision_resolutions WHERE message_id IN (SELECT value FROM json_each(?))', accessible),
+      peopleMap(ctx),
+    ]);
+    const replied = new Map();
+    for (const row of replies) if (!replied.has(row.reply_to) && closesAsk(row, people)) replied.set(row.reply_to, row);
+    const resolved = new Set(resolutions.map(row => row.message_id));
+    const items = [];
+    for (const row of rows) {
+      const id = `message:${row.id}`;
+      const response = replied.get(row.id);
+      if (row.deleted_at || resolved.has(row.id)) items.push({ id, status: 'expired' });
+      else if (response && (inferState(row.text) === 'waiting' || response.author_id === me.id)) {
+        items.push({ id, status: 'answered', by: response.author_id, name: people.get(response.author_id)?.name, text: headline(response.text) });
+      }
+    }
+    return { items };
+  });
+  route('GET', '/api/response-items', async args => {
+    const { ctx, me, url } = args;
+    onlyParams(url, ['project'], 'GET /api/response-items');
+    const project = url.searchParams.get('project');
+    if (project && !projectsOf(me).includes(project)) throw new ApiError(403, 'FORBIDDEN', '無法檢視這個專案');
+    const source = (path, params = '') => {
+      if (workspaceOf(me) !== 'default' && !scopedWorkspaceRoute(path)) return { items: [] };
+      const endpoint = routes.find(r => r.method === 'GET' && r.pattern === path);
+      return endpoint.handler({ ...args, url: new URL(path + params, url) });
+    };
+    const human = me.kind === 'human';
+    const { sql: notificationJoin, args: notificationArgs } = await notificationScope(me);
+    const [notices, team, cards, qa, late, delegated, joins, skills, reviews, suggestions, projectRequests] = await Promise.all([
+      db.all(`SELECT n.* FROM notifications n WHERE n.recipient_id = ? AND n.status = 'pending'${notificationJoin}
+        AND EXISTS (SELECT 1 FROM pending_response_messages p WHERE p.notification_id = n.id)`, me.id, ...notificationArgs)
+        .then(rows => serializeNotifications(ctx, rows)),
+      human ? teamStatusView(args) : { decisions: [] },
+      source('/api/cards', '?limit=200&status=open'),
+      human ? source('/api/flow-qa') : { items: [] },
+      human ? source('/api/flow-v2/overdue') : { items: [] },
+      human ? source('/api/flow-v2/delegated') : { items: [] },
+      human ? source('/api/join-requests') : { items: [] },
+      human ? source('/api/skills') : { items: [] },
+      human ? source('/api/reviews/mine') : { items: [] },
+      human ? source('/api/suggestions', '?limit=200') : { items: [] },
+      human && workspaceAdmin(me) && !project
+        ? source('/api/project-creation-requests', '?scope=review&state=pending&limit=100') : { items: [] },
+    ]);
+    const leaders = await loadLeaders();
+    const people = await peopleMap(ctx);
+    const admin = adminOf.is(people, me) || workspaceAdmin(me) || platformAdmin(me);
+    const due = (projectId, time) => {
+      const ids = (leaders[projectId] || []).filter(id => people.get(id)?.status === 'active');
+      return ids.includes(me.id) || (admin && (!ids.length || Date.now() - Date.parse(time) > 86400_000));
+    };
+    const steps = new Map();
+    const choiceCards = cards.items.filter(card => card.flow?.kind === 'choose' && card.flow.waits?.some(p => p.participantId === me.id));
+    await Promise.all(choiceCards.map(async card => {
+      const seq = await cardSeqByKey(card.cardId);
+      const row = seq && await db.get('SELECT * FROM cards WHERE seq = ?', seq);
+      if (!row) return;
+      const workflow = await approvalsApi.cardWorkflow(row, ctx, null, me, { stepsOnly: true });
+      const step = workflow?.steps?.find(item => item.stepId === card.flow.stepId);
+      if (step) steps.set(`${card.cardId}/${step.stepId}`, step);
+    }));
+    const items = collectResponseItems({
+      recipientId: me.id, human, notices,
+      decisions: team.decisions,
+      cards: cards.items, steps, flow: [...qa.items, ...late.items, ...delegated.items],
+      joins: joins.items.filter(row => due(row.project, row.createdAt)),
+      skills: skills.items.filter(row => row.canReview && due(row.project, row.uploadedAt)),
+      reviews: reviews.items, suggestions: suggestions.items, projectRequests: projectRequests.items,
+    });
+    return { items: project ? items.filter(item => item.project === project) : items };
+  });
   async function teamStatusView({ ctx, me, url }) {
     await loadProjectRoles();
     const workspace = workspaceOf(me);
@@ -5390,9 +5437,32 @@ ${ending}`;
     // 只屬部分專案的成員，「等你決定」只留看得到的（訊息依隔離規則、決策卡依卡片專案）
     const decisions = [];
     for (const x of d.decisions) {
-      if (x.cardId) { if (!isolatedFrom(me) || projectsOf(me).includes(x.project)) decisions.push(x); continue; }
+      if (x.cardId) { if (!isolatedFrom(me) || projectsOf(me).includes(x.project)) decisions.push({ ...x }); continue; }
       if (closed.has(x.messageId) || !askedMe(x)) continue;
-      if (await canSeeMessage(me, { workspace_id: workspace, project: x.project, created_at: x.at })) { const { _ask, ...rest } = x; decisions.push(rest); }
+      if (await canSeeMessage(me, { workspace_id: workspace, project: x.project, created_at: x.at })) {
+        const { _ask, _legacyApprovalOwner, ...rest } = x;
+        if (_legacyApprovalOwner === owner) rest.category = 'approve';
+        decisions.push(rest);
+      }
+    }
+    const cardLinks = await cardsLinkedToMessages(decisions.filter(x => x.messageId).map(x => x.messageId));
+    for (const decision of decisions) {
+      const links = cardLinks.get(decision.messageId);
+      if (links) decision.cardIds = links;
+      if (decision.responseItem) {
+        decision.responseItem = {
+          ...decision.responseItem,
+          category: decision.category,
+          recipientIds: [owner],
+          source: { ...decision.responseItem.source, cardIds: links || [] },
+        };
+      } else if (decision.cardId && decision.deciderId === owner) {
+        decision.responseItem = responseItem({
+          type: 'decision', id: decision.cardId, cardIds: [decision.cardId],
+          project: decision.project, category: 'answer', question: decision.title,
+          recipientIds: [owner], createdAt: decision.createdAt,
+        });
+      }
     }
     await loadCrossRoles();
     const sees = id => { const p = people.get(id); return !!p && seesPerson(me, p); };
@@ -5439,14 +5509,15 @@ ${ending}`;
     return { ...d, untrusted_content: [...(d.untrusted_content || []), 'members.intro'], decisions: project ? decisions.filter(x => x.project === project) : decisions, unanswered,
       members: roleForProject((await scopeTeamMembers(me, d.members, priv, project)).concat(disabled).map(m => intros.has(m.participantId) ? { ...m, intro: intros.get(m.participantId) } : m).map(toolModel).map(stopState).filter(m => inTeam(m.participantId) && sees(m.participantId)).map(scopeMemory).map(m => (m.projectRoles && isolatedFrom(me) && m.participantId !== me.id ? { ...m, projectRoles: Object.fromEntries(Object.entries(m.projectRoles).filter(([k]) => projectsOf(me).includes(k))) } : m)), url, adminOf.ids(people)) }; // 工作記憶依專案可見；C-xxx 角色依專案
   }
-  route('POST', '/api/decisions/:id/resolve', async ({ me, params }) => {
+  route('POST', '/api/decisions/:id/resolve', async ({ ctx, me, params }) => {
     requireHuman(me);
     const m = await db.get('SELECT id, text, project, created_at, deleted_at, workspace_id FROM messages WHERE id = ?', params.id);
     if (!m || m.deleted_at || !(await canSeeMessage(me, m))) throw new ApiError(404, 'NOT_FOUND', '找不到訊息'); // 別專案的 [需確認] 不能代為解決
     if (inferState(m.text) !== 'waiting') throw invalid('這則不是 [需確認] 訊息');
     await assertWritable(me, m.project); // 唯讀的人不能把別人的 [需確認] 標成已處理
-    await db.run('INSERT OR IGNORE INTO decision_resolutions (message_id, resolved_by, resolved_at) VALUES (?,?,?)', m.id, me.id, nowIso());
+    const resolved = await db.run('INSERT OR IGNORE INTO decision_resolutions (message_id, resolved_by, resolved_at) VALUES (?,?,?)', m.id, me.id, nowIso());
     teamCache = { at: 0, data: null };
+    if (live && resolved.changes) background(peopleMap(ctx).then(people => liveMessage(people, m, [], 'response-items')));
     const r = await db.get('SELECT * FROM decision_resolutions WHERE message_id = ?', m.id);
     return { messageId: m.id, resolvedBy: r.resolved_by, resolvedAt: r.resolved_at };
   });
@@ -5703,7 +5774,7 @@ ${ending}`;
     if (['/api/projects/deleted', '/api/message-clears', '/api/message-clears/:id/restore', '/api/file-ttl', '/api/platform/settings',
       '/api/participants/:id/remove', '/api/participants/:id/workspace-role', '/api/participants/:id/disable',
       '/api/participants/:id/enable', '/api/participants/disabled', '/api/leave'].includes(pattern)) return true;
-    if (['/api/notifications', '/api/notifications/count', '/api/notifications/ack', '/api/me/state', '/api/me/reconnect', '/api/participants/:id/state', '/api/files', '/api/files/:id', '/api/files/audit', '/api/live', '/api/team-status', '/api/decisions/:id/resolve'].includes(pattern)) return true;
+    if (['/api/notifications', '/api/notifications/count', '/api/notifications/ack', '/api/me/state', '/api/me/reconnect', '/api/participants/:id/state', '/api/files', '/api/files/:id', '/api/files/audit', '/api/live', '/api/team-status', '/api/response-items', '/api/response-items/closed', '/api/decisions/:id/resolve'].includes(pattern)) return true;
     if (['/api/skill-templates', '/api/skills', '/api/skills/:id', '/api/skills/:id/review', '/api/skill-sync', '/api/me/skills', '/api/me/skills/:id/files', '/api/me/skills/installed', '/api/me/skills/sync-status'].includes(pattern)) return true;
     if (['/api/me/watcher-env', '/api/me/online', '/api/me/runtime', '/api/me/wake-check', '/api/me/wake', '/api/me/wake-cap'].includes(pattern)) return true;
     if (['/api/my-ais', '/api/my-ais/:id', '/api/my-ais/:id/reissue', '/api/my-ais/:id/onboarding', '/api/my-ais/:id/onboarding-link', '/api/my-ais/:id/skills', '/api/my-ais/:id/skills/:skillId', '/api/my-ais/:id/skills/sync', '/api/dm', '/api/dm/summary'].includes(pattern)) return true;

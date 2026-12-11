@@ -8,10 +8,10 @@ for (const lang of ['zh', 'en']) {
     const { cardId } = await reviewCard(server, session, '預設專案', '活動頁手機版排版');
     await page.setViewportSize({ width: 390, height: 844 });
     await openApp(page, server, '/p/main/inbox', lang);
-    const row = page.locator(`[data-ver-row="${cardId}"]`);
+    const row = page.locator(`[data-response-item="verification:${cardId}"]`);
     await expect(row).toBeVisible();
     if (lang === 'en') await expect(row).toContainText('Send back');
-    const actions = row.locator('.sugg-actions > :visible');
+    const actions = row.locator('.attention-actions button:visible');
     await expect.poll(() => actions.count()).toBeGreaterThanOrEqual(3);
     const bounds = await row.boundingBox();
     expect(bounds).not.toBeNull();

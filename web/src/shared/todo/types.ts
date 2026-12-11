@@ -5,6 +5,8 @@ import type { Card, ParticipantRef, Suggestion } from '../cards/types.ts';
 export interface TeamDecision {
   messageId: string;
   cardId?: string | null;
+  cardIds?: string[];
+  category?: 'answer' | 'approve';
   project?: string | null;
   title?: string;
   deciderId?: string;
@@ -87,6 +89,7 @@ export interface SkillReview {
 }
 export interface CodeReviewAsk {
   cardId: string;
+  at?: string;
   roundId?: string;
   project: string;
   title: string;
@@ -112,6 +115,7 @@ export interface FlowTodoItem {
   name?: string;
   kind?: string;
   count?: number;
+  at?: string;
   askedBy?: ParticipantRef | null;
   owner?: string;
   delegate?: string;

@@ -28,6 +28,7 @@ import { ApprovalsNote, TypedHint } from './answered';
 import { DecisionNote } from './decision-note';
 import { voidedBatch } from './status';
 import type { AuthMe, AuthMessage, FlowNote } from './types';
+import { ReplyUndo, useUndoableReply } from '../ui/undo-reply';
 
 const newRequestId = () => `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
@@ -39,6 +40,7 @@ interface Props {
   decisionCard?: DecisionCardRef;
   onOpenCard?: (cardId: string) => void;
   onFlowNote?: (note?: FlowNote) => void;
+  undoReply?: boolean;
 }
 
 export interface DecisionCardRef {
@@ -56,11 +58,13 @@ export function QuickReply(props: Props) {
   );
 }
 
-function Quick({ message, me, people, onSent, onFlowNote }: Props) {
+function Quick({ message, me, people, onSent, onFlowNote, undoReply }: Props) {
   const live = useLive();
+  const undo = useUndoableReply();
   const text = message.text ?? '';
   const key = `q:${message.messageId}` as const;
   const [note, setNote] = useState('');
+  const [writing, setWriting] = useState(false);
   const [picks, setPicks] = useState<(string | undefined)[]>([]);
   const [asking, setAsking] = useState<'send' | 'hold' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -112,9 +116,14 @@ function Quick({ message, me, people, onSent, onFlowNote }: Props) {
     setBusy(true);
     setError('');
     try {
-      if (
-        await alreadyAnswered(message, me.id, kind === 'send' && !textOnly && !asked.length ? grants : [])
-      ) {
+      const sameGrants = kind === 'send' && !textOnly && !asked.length ? grants : [];
+      const delayed = undoReply && kind === 'send' && !grantAsks(text).length;
+      let answered = await alreadyAnswered(message, me.id, sameGrants);
+      if (!answered && delayed) {
+        if (!(await undo.wait())) return;
+        answered = await alreadyAnswered(message, me.id, sameGrants);
+      }
+      if (answered) {
         toast(t('這則你已經回覆過了，沒有再發一次'));
         setPicks([]);
         onSent?.();
@@ -150,6 +159,8 @@ function Quick({ message, me, people, onSent, onFlowNote }: Props) {
 
   const blocked = busy || !!asking;
   const stale = !!voidedBatch(message.approvals);
+  const showEditor = !undoReply || writing || filled || (!qs.length && !grants.length);
+  if (undo.pending) return <ReplyUndo cancel={undo.cancel} />;
   return (
     <div className="auth-row quick" data-q-root={message.messageId}>
       {qs.map((q, i) => (
@@ -188,31 +199,38 @@ function Quick({ message, me, people, onSent, onFlowNote }: Props) {
           </div>
         </div>
       ))}
-      <div className="att-box">
-        {inlineAttachments.renderGrid?.(key)}
-        <textarea
-          className="inl-text"
-          rows={2}
-          maxLength={1500}
-          data-att-key={key}
-          data-q-text={message.messageId}
-          placeholder={t('想說什麼都可以寫在這裡')}
-          aria-label={t('輸入想法')}
-          value={note}
-          onChange={e => setNote(e.target.value)}
-          onPaste={e => pasteInto(key, e)}
-          onKeyDown={e => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
-            e.preventDefault();
-            if (!missing || textOnly || !qs.length) void send('send');
-          }}
-        />
-        <div className="att-bar">
-          {inlineAttachments.renderPickButton?.(key)}
-          <AttachmentHint desk={t('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖')} />
+      {showEditor && (
+        <div className="att-box">
+          {inlineAttachments.renderGrid?.(key)}
+          <textarea
+            className="inl-text"
+            rows={2}
+            maxLength={1500}
+            data-att-key={key}
+            data-q-text={message.messageId}
+            placeholder={t('想說什麼都可以寫在這裡')}
+            aria-label={t('輸入想法')}
+            value={note}
+            onChange={e => setNote(e.target.value)}
+            onPaste={e => pasteInto(key, e)}
+            onKeyDown={e => {
+              if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              if (!missing || textOnly || !qs.length) void send('send');
+            }}
+          />
+          <div className="att-bar">
+            {inlineAttachments.renderPickButton?.(key)}
+            <AttachmentHint desk={t('Enter 送出 · Shift+Enter 換行 · 可直接貼上截圖')} />
+          </div>
         </div>
-      </div>
+      )}
       <div className="inl-actions">
+        {!showEditor && (
+          <button type="button" className="btn small" onClick={() => setWriting(true)}>
+            {L('寫回覆', 'Write a reply')}
+          </button>
+        )}
         <button type="button" className="btn small" disabled={blocked} onClick={() => void send('hold')}>
           {t('暫緩處理')}
         </button>

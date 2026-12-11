@@ -105,10 +105,6 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
       await setKb(d.id, 'failed').catch(() => {});
     }
   }
-  async function startIndex(d, bytes, by) {
-    await setKb(d.id, KB_TEXT_EXTS.includes(d.ext) ? 'pending' : 'original');
-    background(KB_TEXT_EXTS.includes(d.ext) ? indexDoc(d, bytes, by) : kbHooks.afterIndex?.(d.id, by)); // 例如圖片，也可以整理（AI 讀原檔）
-  }
   const kbOnly = async (ctx, me, pj, what) => { if (!(await kbManager(ctx, me, pj))) throw new ApiError(403, 'FORBIDDEN', `只有專案負責人或群組管理員能${what}`); };
   const folderView = f => ({ folderId: f.id, name: f.name, parentId: f.parent_id || null, createdAt: f.created_at, createdBy: f.created_by });
 
@@ -277,8 +273,11 @@ export function registerDocs({ route, db, cardSeqByKey, cardKey, ApiError, inval
       usage.bytes += bytes.length;
       usage.workspaces.set(workspace, (usage.workspaces.get(workspace) ?? 0) + bytes.length);
     }
-    if (toKb) await startIndex({ id, project: pj, ext: info.ext, sha256: hash }, bytes, me); // 背景抽字，不擋上傳
+    const indexText = toKb && KB_TEXT_EXTS.includes(info.ext);
+    if (toKb) await setKb(id, indexText ? 'pending' : 'original');
+    // 先讀上傳回覆的初始狀態，再啟動背景工作，避免快速抽字覆蓋回覆的 pending。
     const d = await db.get('SELECT * FROM docs WHERE id = ?', id);
+    if (toKb) background(indexText ? indexDoc(d, bytes, me) : kbHooks.afterIndex?.(id, me));
     await audit('upload', me, { ...d, declared: declared ? 1 : 0 }, {});
     if (!card) await kbHooks.afterUpload?.(d, me); // 同名新文件取代舊的 → 引用舊文件的知識頁標可能過時
     if (!card || card.type !== '人類紀錄') await event(pj, me, `${me.name} 上傳文件「${name}」到 ${await pathOf(pj, folderId)}（${formatBytes(bytes.length)}${toKb ? (noCurate ? '，放進知識庫、不整理' : '，放進知識庫') : ''}）`);

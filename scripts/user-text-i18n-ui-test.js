@@ -113,7 +113,9 @@ try {
   for (const [id, n] of [[first, '一般卡'], [stuck, '卡住的卡'], [dec.cardId, '決策卡'], [note, '紀錄卡']]) await go('/p/main/work?card=' + id, "!!document.querySelector('.wchips, .ctile')", '詳情 ' + n, async () => { if (id === note) await click('[data-filter="人類紀錄"]'); await until(() => js(`!!document.querySelector('[data-card="${id}"]')`), 8000, n); await click(`[data-card="${id}"]`); await until(() => js("!!document.querySelector('#card-drawer .drawer-body')"), 8000, '詳情'); });
   await go('/p/main/work', "!!document.querySelector('.wchips, .ctile')", '編輯卡', async () => { await click(`[data-card="${first}"]`); await until(() => js("!!document.querySelector('.drawer [data-act=\"edit\"]')"), 8000, '詳情'); await click('.drawer [data-act="edit"]'); });
   await go('/p/main/work', "!!document.querySelector('.wchips, .ctile')", '新增卡片', () => click('#card-new'));
-  await go('/p/main/inbox', "!!document.querySelector('.dcard')", '要你處理');
+  await go('/p/main/inbox', "!!document.querySelector('[data-response-item^=\"decision:\"]')", '要你處理', async () => {
+    await click('[data-response-item^="decision:"] .attention-question');
+  });
   await go('/p/main/messages', "!!document.querySelector('article.msg')", '訊息');
   await go('/p/main/messages', "!!document.querySelector('article.msg')", '訊息篩選', () => click('#tb-page [data-tb-filter]'));
   await go('/p/main/team', "!!document.querySelector('#page-work')", '團隊');

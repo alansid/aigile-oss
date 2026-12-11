@@ -195,6 +195,7 @@ test.describe('電腦 1280', () => {
     // B 決策回覆：Shift+Enter 換行、不送出
     const ck = `c:${dCard.cardId}`;
     await go(page, server, s.token, '/p/main/inbox');
+    await page.locator(`[data-response-item="decision:${dCard.cardId}"] .attention-question`).click();
     const decision = page.locator(`[data-inl-text="${ck}"]`);
     await expect(attBox(page, ck).locator('.att-hint')).toHaveText(
       'Enter 只留言 · Shift+Enter 換行 · 可直接貼上截圖',

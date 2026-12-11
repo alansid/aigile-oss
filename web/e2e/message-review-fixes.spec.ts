@@ -31,6 +31,7 @@ test('停在最新一則、不存在的卡號不分組、載入中不能送、@ 
   await expect(page.locator('#messages .skel-card').first()).toBeVisible();
   const input = page.locator('#input');
   await input.fill('還沒載好就送');
+  await expect(page.locator('#send')).toBeDisabled();
   await input.press('Enter');
   await expect(page.getByText('訊息還在載入，載好再送')).toBeVisible();
   await expect(input).toHaveValue('還沒載好就送');

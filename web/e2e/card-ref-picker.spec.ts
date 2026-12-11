@@ -212,10 +212,28 @@ test.describe('手機 375', () => {
 
   test('不顯示按鍵提示、列高至少 44px', async ({ page, server }) => {
     const s = await setup(server);
-    await openMessages(page, server, s.token);
-    await page.locator('#input').fill('#');
+    let releaseCards = () => {};
+    const cardsPending = new Promise<void>(resolve => {
+      releaseCards = resolve;
+    });
+    await page.route(
+      url => url.pathname === '/api/cards',
+      async route => {
+        await cardsPending;
+        await route.continue();
+      },
+    );
     const list = page.locator('#mention-list');
-    await expect(list).toBeVisible();
+    try {
+      await openMessages(page, server, s.token);
+      await page.locator('#input').fill('#');
+      await expect(list).toBeVisible();
+      await expect(list.getByRole('status')).toHaveText('載入中…');
+    } finally {
+      releaseCards();
+    }
+    await expect(list.getByRole('option').first()).toBeVisible();
+    await expect(page.locator('#input')).toHaveValue('#');
     await expect(list.locator('.card-pick-tip')).toBeHidden();
     const box = await rows(list).first().boundingBox();
     expect(box!.height).toBeGreaterThanOrEqual(44);

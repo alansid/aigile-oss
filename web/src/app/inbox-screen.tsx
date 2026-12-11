@@ -1,5 +1,6 @@
 // 收件匣的接線：開別區的彈窗
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { NewCardModal } from '../features/card';
 import { ReviewChangesModal } from '../features/card/components/card-review-section';
 import { useCardDetail } from '../features/card/queries';
@@ -12,6 +13,7 @@ import type { Suggestion } from '../shared/cards';
 import { useMyProjects } from '../shared/permissions/projects';
 import { useAskAi } from './ask-ai';
 import type { ShellRoute } from './shell/use-route';
+import { routePath } from './shell/logic';
 
 interface Props {
   me: Me;
@@ -24,6 +26,7 @@ interface Props {
 }
 
 export function InboxScreen({ me, route, openCard, goDm, joinReview, skills, projectRequests }: Props) {
+  const navigate = useNavigate();
   const projects = useProjects().data?.items ?? [];
   const myProjects = useMyProjects(me);
   const mine = myProjects.mine;
@@ -38,7 +41,13 @@ export function InboxScreen({ me, route, openCard, goDm, joinReview, skills, pro
     openCard,
     goDm,
     editSuggestion: setEditing,
-    goMessages: project => route.goTo({ view: project || route.view, page: 'messages' }),
+    goMessages: (project, messageId) => {
+      const view = project || (messageId ? 'cross' : route.view);
+      if (!messageId) return route.goTo({ view, page: 'messages' });
+      void navigate(
+        routePath({ view, page: 'messages' }, projects) + '#msg-' + encodeURIComponent(messageId),
+      );
+    },
     joinReview,
     skills,
     projectRequests,

@@ -134,20 +134,20 @@ function walkTourSteps(ctx: TourContext, proj: string): TourStep[] {
         await new Promise(r => setTimeout(r, 100));
       },
       find: () => {
-        const s = document.querySelector('#page-work .wverify');
+        const s = document.querySelector('#page-work .attention-group-verify, #page-work .wverify');
         if (!s) return null;
-        const els = [s.querySelector('.wsugg-head'), s.querySelector('.ver-row')].filter(
+        const els = [s.querySelector('.wsugg-head'), s.querySelector('.attention-item, .ver-row')].filter(
           (x): x is Element => !!x,
         );
         return els.length ? els : null;
       },
       ready: () => !!(shownEl('#page-work .work-head') || shownEl('#topbar-title')),
       title: '看過回報，再按驗收通過',
-      text: '先按「看回報」讀 AI 寫的說明。沒問題按「驗收通過」，不對就按「退回」，寫一句哪裡不對。',
+      text: '點事項展開後，按「看回報」讀 AI 寫的說明。沒問題按「驗收通過」，需要重做就按「退回」並寫原因。',
       tip: '導覽到這裡結束，按鈕要你自己按。',
       alt: {
         find: () => shownEl('#page-work .work-head') || document.querySelector('#topbar-title'),
-        text: 'AI 交件後，會出現在這裡的「等你驗收」，按「看回報」再決定通過或退回。',
+        text: 'AI 交件後，會出現在這裡的「要驗收」，點事項就能展開回報。',
         tip: '現在沒有要驗收的，等第一件交回來再試。',
       },
     },

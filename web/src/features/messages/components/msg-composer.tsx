@@ -341,7 +341,7 @@ export function MsgComposer({
             id="send"
             type="button"
             className="btn primary send"
-            disabled={sending || (!text.trim() && att.items.length === 0)}
+            disabled={loading || sending || (!text.trim() && att.items.length === 0)}
             onClick={() => void send()}
           >
             {sending ? L('送出中…', 'Sending…') : L('送出', 'Send')}

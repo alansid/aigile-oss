@@ -24,13 +24,13 @@ let ws;
 try {
   BASE = await startServer(kids, path.join(dir, 'data'));
 
-  // 資料：一位人類、一個 AI；AI 交 8 張卡給他驗收，上面 3 則要你回覆、下面 20 則給你知道的（跟的畫面一樣），頁面夠長
+  // 12 張待驗收讓受測列保持在捲動區中段，另有 3 則問題和 20 則通知。
   const boss = (await call(null, '/api/join', 'POST', { name: '林志明', role: 'PO' })).body;
   const L = boss.participant.participantId;
   const ai = (await call(boss.token, '/api/my-ais', 'POST', { projects: ['預設專案'], roleKey: 'PG', role: '程式開發', name: '程式助手', duties: 'x', style: 'x', autonomy: 'x', mustConfirm: 'x', handoff: 'x' })).body;
   const sdb = await peekTestDb(path.join(dir, 'data', 'switch.db'));
   const aiTok = await testToken(sdb, ai.participantId); await sdb.close();
-  for (let i = 1; i <= 8; i++) {
+  for (let i = 1; i <= 12; i++) {
     const c = (await call(aiTok, '/api/cards', 'POST', { requestId: 'v' + i, project: '預設專案', title: `第 ${i} 張等驗收`, ownerId: ai.participantId, status: '進行中' })).body;
     assert.equal((await call(aiTok, `/api/cards/${c.cardId}`, 'PATCH', { status: '待確認', waitForId: L, version: c.version })).status, 200);
   }
@@ -55,7 +55,10 @@ try {
   async function scenario(name, n0) {
     label = name;
     await cdp('Page.navigate', { url: BASE + '/p/main/inbox' });
-    await until(() => js(`document.querySelectorAll('[data-ver-ok]').length === ${n0} && document.querySelectorAll('.ask-row-item').length === 3 && document.querySelectorAll('.fyi-row').length >= 20`), 20000, '收件匣三區都載入');
+    await until(() => js(`document.querySelectorAll('[data-ver-ok]').length === ${n0} && document.querySelectorAll('[data-response-item^="message:"]').length === 3 && !!document.querySelector('[data-inbox-notices]')`), 20000, '待處理事項與通知入口都載入');
+    await js("document.querySelector('[data-inbox-notices]').click(); true");
+    await until(() => js("document.querySelectorAll('[data-inbox-notice-dialog] .fyi-row').length >= 20"), 10000, '通知視窗列出未讀');
+    await js("document.querySelector('[data-inbox-notice-dialog] .modal-x').click(); true");
     await sleep(800);
 
     // 捲到第 5 張附近，記下位置與數字，按「驗收通過」
@@ -68,14 +71,14 @@ try {
       new MutationObserver(() => { if (row.classList.contains('fading')) window.__seen.push('fading'); })
         .observe(row, { attributes: true, attributeFilter: ['class'] });
       window.__tops = []; pw.addEventListener('scroll', () => window.__tops.push(pw.scrollTop), { passive: true });
-      return { id: row.dataset.verRow, nextId: next.dataset.verRow, asks: document.querySelectorAll('.ask-row-item').length, top: pw.scrollTop, title: document.title, rowY: Math.round(row.getBoundingClientRect().top) };
+      return { id: row.dataset.verRow, nextId: next.dataset.verRow, asks: document.querySelectorAll('[data-response-item^="message:"]').length, top: pw.scrollTop, title: document.title, rowY: Math.round(row.getBoundingClientRect().top) };
     })()`);
     check.ok(before.top > 100, '測試前要先捲下去（頁面要夠長）：' + before.top);
     await js(`document.querySelector('[data-ver-ok="${before.id}"]').click(); true`);
     await until(() => js(`!document.querySelector('[data-ver-row="${before.id}"]')`), 10000, '該列移走');
     await sleep(1500); // 背景更新（loadTeam）跑完
     const after = await js(`({ top: document.querySelector('#page-work').scrollTop, title: document.title, n: document.querySelectorAll('[data-ver-ok]').length,
-      asks: document.querySelectorAll('.ask-row-item').length,
+      asks: document.querySelectorAll('[data-response-item^="message:"]').length,
       nextY: Math.round(document.querySelector('[data-ver-row="' + ${JSON.stringify(before.nextId)} + '"]')?.getBoundingClientRect().top ?? -1), seen: window.__seen.length, tops: window.__tops })`);
 
     check.ok(after.seen > 0, '該列要先原地淡出再移走（修正前直接重畫，沒有淡出）');
@@ -88,12 +91,12 @@ try {
     check.equal(num(after.title), num(before.title) - 1, `分頁標題數字立刻少 1：${before.title} → ${after.title}`);
   }
   await cdp('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
-  await scenario('電腦', 8);
+  await scenario('電腦', 12);
   await cdp('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-  await scenario('手機', 7);
+  await scenario('手機', 11);
   // 英文介面：重畫後才把中文換成英文，高度一變，瀏覽器的自動捲動補償會把畫面推走（修正前跳 100 多 px）
   await js("localStorage.setItem('aigile-lang', 'en'); true");
-  await scenario('英文手機', 6);
+  await scenario('英文手機', 10);
 
   const returnCard = (await call(aiTok, '/api/cards', 'POST', { requestId: 'return-file', project: '預設專案', title: '附件退回測試', ownerId: ai.participantId, status: '進行中' })).body;
   const handover = await call(aiTok, '/api/cards/' + returnCard.cardId + '/handover', 'POST', {

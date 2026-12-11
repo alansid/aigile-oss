@@ -1,5 +1,5 @@
 // 卡片抽屜主元件（.drawer-root > .drawer），組合詳情、編輯、決策、流程、審查、關聯、時間軸與行內回覆
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { keys } from '../../../shared/api/keys';
 import { useParticipants, useProjects } from '../../../shared/api/queries';
@@ -8,6 +8,7 @@ import { uploadCardAttachments } from '../../../shared/attachments';
 import { NOTE_TYPE } from '../../../shared/cards';
 import type { InlineSubmitPayload } from '../../../shared/inline-answer';
 import { L, personName, t } from '../../../shared/i18n';
+import { ModalContent, ModalLayer, ModalTitle } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 import { cardDisplayStatus, isClosingSoon, shortTime } from '../logic';
 import { verifyingMe } from '../../../shared/todo';
@@ -18,6 +19,7 @@ import { CardCompose } from './card-compose';
 import { CardDecisionSection } from './card-decision-section';
 import { CardEditForm } from './card-edit-form';
 import { CardFamilySection } from './card-family-section';
+import { CardReleaseSection } from './card-release-section';
 import { CardFilesSection } from './card-files-section';
 import { CardFlowSection } from './card-flow-section';
 import { CardReviewSection, ReviewChangesModal } from './card-review-section';
@@ -33,14 +35,45 @@ export interface CardDrawerProps {
   onSelectCard?: (cardId: string) => void;
 }
 
-// 別的選單／視窗開著時，Esc 先留給它關。抽屜自己是 role="dialog"，「改狀態」選單收起時也在 DOM 裡，
-// 所以只算展開中、看得到、而且不是抽屜自己的層。
-function otherLayerOpen(): boolean {
-  return Array.from(document.querySelectorAll<HTMLElement>('[role="menu"], [role="dialog"], .overlay')).some(
-    el =>
-      !el.classList.contains('drawer') &&
-      !el.closest('details:not([open])') &&
-      el.getClientRects().length > 0,
+function DrawerPanel({
+  children,
+  headingRef,
+}: {
+  children: ReactNode;
+  headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const openerRef = useRef<HTMLElement | null>(null);
+  return (
+    <ModalContent
+      asChild
+      aria-modal="true"
+      aria-describedby={undefined}
+      onInteractOutside={event => event.preventDefault()}
+      onOpenAutoFocus={event => {
+        event.preventDefault();
+        openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        headingRef.current?.focus({ preventScroll: true });
+      }}
+      onCloseAutoFocus={event => {
+        const opener = openerRef.current;
+        if (opener?.isConnected) {
+          event.preventDefault();
+          opener.focus({ preventScroll: true });
+        }
+      }}
+      onEscapeKeyDown={event => {
+        const menu = headingRef.current
+          ?.closest('.drawer')
+          ?.querySelector<HTMLDetailsElement>('.st-menu[open]');
+        if (menu) {
+          event.preventDefault();
+          menu.open = false;
+          menu.querySelector('summary')?.focus();
+        }
+      }}
+    >
+      <aside className="drawer">{children}</aside>
+    </ModalContent>
   );
 }
 
@@ -51,6 +84,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   const projects = useProjects().data?.items ?? [];
   const patchCard = usePatchCard();
   const postMsg = usePostMessage();
+  const headingRef = useRef<HTMLHeadingElement>(null);
 
   const [editingCardId, setEditingCardId] = useState<string | null>(null);
   const [editPreset, setEditPreset] = useState<{ status?: string; focus?: 'blocker' } | null>(null);
@@ -65,24 +99,6 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   const [changesRound, setChangesRound] = useState<string | null | undefined>(undefined);
   const [sideOpen, setSideOpen] = useState(false);
   const [flowStatus, setFlowStatus] = useState<boolean | null>(null);
-
-  useEffect(() => {
-    if (!cardId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (
-        e.key === 'Escape' &&
-        !e.defaultPrevented &&
-        !otherLayerOpen() &&
-        !linkOpen &&
-        !subCardOpen &&
-        changesRound === undefined
-      ) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [cardId, linkOpen, subCardOpen, changesRound, onClose]);
 
   const ro = readOnly || !!(card && me.readOnlyIn?.includes(card.project));
 
@@ -179,17 +195,22 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   }
 
   return (
-    <div id="card-drawer" className="drawer-root" data-testid="card-drawer">
+    <ModalLayer
+      onClose={onClose}
+      containerProps={{ id: 'card-drawer', className: 'drawer-root', 'data-testid': 'card-drawer' }}
+    >
       <div className="drawer-overlay" />
-      <aside className="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <DrawerPanel headingRef={headingRef}>
         <div className="drawer-head">
           <div className="drawer-titles">
             <span className="cid">{cardId}</span>
+            <ModalTitle asChild id="drawer-title">
+              <h2 ref={headingRef} tabIndex={-1} data-nt>
+                <span>{card?.title ?? L('卡片詳情', 'Card details')}</span>
+              </h2>
+            </ModalTitle>
             {card && (
               <>
-                <h2 id="drawer-title" data-nt>
-                  {card.title}
-                </h2>
                 <span className="muted small">
                   {t('建立')} {shortTime(card.createdAt)}
                   {card.createdBy?.name ? ` · ${card.createdBy.name}` : ''}
@@ -552,6 +573,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                         onSelectCard={onSelectCard}
                         onOpenNewSubCard={() => setSubCardOpen(true)}
                       />
+                      <CardReleaseSection card={card} canEdit={canEdit} onSelectCard={onSelectCard} />
                       <CardReviewSection
                         card={card}
                         meId={me.participantId}
@@ -648,7 +670,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
             )}
           </div>
         </div>
-      </aside>
+      </DrawerPanel>
 
       {card && flowStatus !== null && (
         <FlowStatusModal cardId={card.cardId} close={flowStatus} onClose={() => setFlowStatus(null)} />
@@ -673,6 +695,6 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
           onClose={() => setChangesRound(undefined)}
         />
       )}
-    </div>
+    </ModalLayer>
   );
 }

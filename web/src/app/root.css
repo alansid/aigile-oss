@@ -280,6 +280,9 @@ aside,
   flex: none;
   min-height: 36px;
 }
+.repo-order[aria-disabled='true'] {
+  opacity: 0.45;
+}
 .repo-add-row .repo-add {
   width: auto;
   flex: none;
@@ -288,6 +291,9 @@ aside,
   white-space: nowrap;
 }
 @media (max-width: 720px) {
+  .repo-r2 .repo-order {
+    display: none;
+  }
   .repo-r1 {
     grid-template-columns: 1fr;
   }

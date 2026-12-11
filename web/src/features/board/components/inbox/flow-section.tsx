@@ -2,6 +2,8 @@
 import type { Card } from '../../../../shared/cards';
 import { L } from '../../../../shared/i18n';
 import { flowKey, inView, type FlowTodo, type FlowTodoItem } from '../../../../shared/todo';
+import { FlowCondActions } from '../../../card/components/flow-cond-actions';
+import { useCardAction, useCardDetail } from '../../../card/queries';
 
 import { Section } from './section';
 
@@ -14,15 +16,12 @@ const what = (x: FlowTodoItem) =>
         ? L('等你確認收件整理', 'Waiting for you to confirm the intake draft')
         : L('沒人答或輪數用完，請你決定', 'Please decide: no answer or out of rounds');
 
-export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Props) {
+export function FlowSection({ flow, cards = [], view, openCard, openQa, meId }: Props) {
   const mine = (x: FlowTodoItem) => inView(x.project, view);
   const delegated = flow.delegated.filter(mine);
   const qa = flow.qa.filter(mine);
   const late = flow.late.filter(mine);
-  // 同一張卡同一步已經有「收件整理／問答」那一列，就不再列「等你同意」，免得一件事兩列
-  const asked = new Set(qa.filter(x => x.cardId).map(x => `${x.cardId}:${x.stepId || ''}`));
-  const approvalRows = approvals.filter(c => !asked.has(`${c.cardId}:${c.flow?.stepId || ''}`));
-  const count = delegated.length + qa.length + late.length + approvalRows.length;
+  const count = delegated.length + qa.length + late.length + cards.length;
   if (!count) return null;
 
   const openButton = (cardId: string) => (
@@ -34,7 +33,7 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
   return (
     <div data-flow-todo="">
       <Section title={L('流程等你', 'Workflow waiting for you')} count={count}>
-        {approvalRows.map(c => {
+        {cards.map(c => {
           const stepId = c.flow?.stepId || '';
           const stepName = c.flow?.stepName || '';
           return (
@@ -47,13 +46,11 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
                 <b>
                   {c.key || c.cardId} {c.title}
                 </b>
-                {stepName && (
-                  <span className="muted">
-                    {' '}
-                    · {stepName} · {L('等你同意', 'Waiting for your sign-off')}
-                  </span>
-                )}
+                {stepName && <span className="muted"> · {stepName}</span>}
               </span>
+              {stepId && meId && ['choose', 'approve'].includes(c.flow?.kind || '') && (
+                <StepReply cardId={c.cardId} stepId={stepId} meId={meId} />
+              )}
               <button
                 type="button"
                 className="btn small primary"
@@ -116,8 +113,46 @@ export function FlowSection({ flow, approvals = [], view, openCard, openQa }: Pr
 }
 interface Props {
   flow: FlowTodo;
-  approvals?: Card[];
+  cards?: Card[];
+  meId?: string;
   view: string;
   openCard: (cardId: string, step?: string) => void;
   openQa: (id: string) => void;
+}
+
+function StepReply({ cardId, stepId, meId }: { cardId: string; stepId: string; meId: string }) {
+  const { data: card } = useCardDetail(cardId);
+  const action = useCardAction();
+  const step = card?.workflow?.steps?.find(item => item.stepId === stepId);
+  if (!card || !step) return null;
+  const decision = step.decision;
+  const conditions = step.conditions?.filter(
+    cond => cond.canDecide && ['approve', 'approval', 'protect'].includes(cond.type),
+  );
+  return (
+    <div className="row wrap">
+      {decision?.open &&
+        decision.canChoose &&
+        decision.options?.map(option => (
+          <button
+            key={option.id || option.label}
+            className="btn small"
+            type="button"
+            disabled={action.isPending}
+            onClick={() =>
+              action.mutate({
+                cardId,
+                path: `steps/${encodeURIComponent(stepId)}/choose`,
+                body: { optionId: option.id || option.label },
+              })
+            }
+          >
+            {option.label}
+          </button>
+        ))}
+      {conditions?.map(cond => (
+        <FlowCondActions key={cond.id} card={card} step={step} cond={cond} meId={meId} />
+      ))}
+    </div>
+  );
 }

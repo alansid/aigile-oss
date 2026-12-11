@@ -1,6 +1,6 @@
 // 收件匣純函式：「給你知道的」清單、安全通知與角色變更的文字
 import { isClosedStatus } from '../../shared/cards/logic.ts';
-import { cardOfConfirm, cardRefsIn, inView, legacyConfirms, todoContext } from '../../shared/todo/logic.ts';
+import { cardOfConfirm, inView, legacyConfirms, todoContext } from '../../shared/todo/logic.ts';
 import type { AccountNotice, Notice, TodoInput } from '../../shared/todo/types.ts';
 
 /** 「給你知道的」：不是要你回、不是私訊；已經在「要你處理」的 [需確認]、已經決定完的決策卡不列 */
@@ -8,7 +8,7 @@ export function noteList(input: TodoInput, view: string): Notice[] {
   const ctx = todoContext(input);
   const dup = new Set(legacyConfirms(ctx).map(d => d.messageId));
   const decided = (n: Notice) =>
-    cardRefsIn(input.texts.get(n.messageId) || n.preview || '', ctx.cards, ctx.projectCodes).some(id => {
+    (n.cardIds ?? []).some(id => {
       const c = ctx.cards.get(id);
       return c?.type === '決策' && (!!c.decision?.result || isClosedStatus(c.status));
     });
@@ -18,7 +18,7 @@ export function noteList(input: TodoInput, view: string): Notice[] {
       n.ask !== true &&
       inView(n.project, view) &&
       !dup.has(n.messageId) &&
-      !cardOfConfirm(n.messageId, n.preview ?? '', ctx) &&
+      !cardOfConfirm(n.cardIds, ctx) &&
       !decided(n),
   );
 }

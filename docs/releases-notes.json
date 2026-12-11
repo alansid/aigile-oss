@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.13",
+      "at": "2026-12-11T14:00:00.000Z",
+      "title": "「要你處理」分成要回答、要驗收、要同意三類；卡片多一格「上線版本」，跟母卡分開；鍵盤操作改善 · To-dos are grouped into answer, verify and approve; cards get a target release field separate from the parent card; better keyboard support"
+    },
+    {
       "version": "2.0.12",
       "at": "2026-12-11T03:00:00.000Z",
       "title": "安全修正：裝置配對碼不能再用大量同時請求猜中（改為 8 碼）；時程圖版本標籤不重疊、封存卡預設不顯示、可排序 · Security fix: device pairing codes can no longer be guessed with parallel requests (now 8 digits); the timeline no longer overlaps release labels, hides archived cards by default and can be sorted"

@@ -36,6 +36,7 @@ test('mobile batch dismiss acknowledges only the signed-in member after confirma
 
   await page.setViewportSize({ width: 375, height: 812 });
   await openApp(page, server, '/p/main/inbox');
+  await page.getByRole('button', { name: '批次處理', exact: true }).click();
   const rows = page.locator('.ask-row-item');
   const dismiss = page.locator('[data-ask-done]');
   await expect(rows).toHaveCount(2);
@@ -73,6 +74,7 @@ test('batch resolving confirmations records the outcome for the asking AI', asyn
   const messages = () => call<{ items: unknown[] }>(server, token, '/api/messages?limit=50');
   const before = (await messages()).items.length;
   await openApp(page, server, '/p/main/inbox');
+  await page.getByRole('button', { name: '批次處理', exact: true }).click();
   const checks = page.locator('[data-conf-check]');
   const resolve = page.locator('[data-conf-done]');
   await expect(checks).toHaveCount(2);

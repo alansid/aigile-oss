@@ -108,7 +108,10 @@ export function ConfirmSection({ items, texts, me, writes, actions }: Props) {
             </button>
           </div>
           {texts.has(d.messageId) && (
-            <div className="conf-text">{texts.get(d.messageId)!.replace(/^\s*\[需確認\]\s*/, '')}</div>
+            <details className="conf-text">
+              <summary>{L('看原文', 'View original')}</summary>
+              <div>{texts.get(d.messageId)!.replace(/^\s*\[需確認\]\s*/, '')}</div>
+            </details>
           )}
           <ConfirmReply messageId={d.messageId} me={me} writes={writes} />
         </div>

@@ -22,7 +22,7 @@ test('回覆訊息後，收件匣的 [需確認] 立刻消失，選項鈕不會�
 
   // 先開著收件匣，讓「等人決定」清單載入
   await openApp(page, server, '/p/main/inbox');
-  await expect(page.locator(`[data-conf-row="${asked.messageId}"]`)).toBeVisible();
+  await expect(page.locator(`[data-response-item="message:${asked.messageId}"]`)).toBeVisible();
   // 用畫面內導覽（不重新載入）到訊息頁，下面回覆完再回來看
   await page.locator('[data-nav="messages"]:visible').first().click();
   const team = await call(server, s.token, '/api/team-status');
@@ -51,7 +51,7 @@ test('回覆訊息後，收件匣的 [需確認] 立刻消失，選項鈕不會�
 
   // 不重新載入，回收件匣：那則已經不在
   await page.locator('[data-nav="inbox"]:visible').first().click();
-  await expect(page.locator(`[data-conf-row="${asked.messageId}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-response-item="message:${asked.messageId}"]`)).toHaveCount(0);
 
   // 再按選項鈕送出：不會多一則
   await page.goto(`${server.url}/p/main/messages`);
@@ -79,6 +79,7 @@ test('別處已經回過，收件匣還沒更新時按選項鈕：提示一下�
       m => m.replyToMessageId === asked.messageId,
     ).length;
   await openApp(page, server, '/p/main/inbox');
+  await page.locator(`[data-response-item="message:${asked.messageId}"] .attention-question`).click();
   const row = page.locator(`[data-conf-row="${asked.messageId}"]`);
   await expect(row).toBeVisible();
   // 另一個視窗（這裡用 API）先回了

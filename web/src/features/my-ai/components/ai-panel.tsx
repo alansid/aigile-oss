@@ -1,4 +1,5 @@
 // 展開後的「接入／技能／設定」
+import { useId, type KeyboardEvent } from 'react';
 import { L, t } from '../../../shared/i18n';
 import { taipeiDate } from '../../../shared/ui/grant-dates';
 import { CloudPanel } from './cloud-panel';
@@ -86,6 +87,23 @@ export function AiPanel(props: Props) {
       ];
   const tabs = all.filter(([k]) => ai.status === 'active' || k === 'set');
   const current = tabs.some(([k]) => k === tab) ? tab : tabs[0]![0];
+  const id = useId();
+  const tabId = (key: Tab) => `${id}-tab-${key}`;
+  const panelId = (key: Tab) => `${id}-panel-${key}`;
+  function onTabKey(event: KeyboardEvent<HTMLButtonElement>, key: Tab) {
+    const index = tabs.findIndex(([k]) => k === key);
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const nextKey = tabs[next][0];
+    onTab(nextKey);
+    document.getElementById(tabId(nextKey))?.focus();
+  }
   return (
     <div className="ma-panel" data-testid="ai-panel">
       <div className="ma-ptop">
@@ -100,7 +118,7 @@ export function AiPanel(props: Props) {
           ×
         </button>
       </div>
-      <div className="ma-tabs" role="tablist">
+      <div className="ma-tabs" role="tablist" aria-label={ai.name}>
         {tabs.map(([k, label]) => (
           <button
             key={k}
@@ -109,36 +127,51 @@ export function AiPanel(props: Props) {
             data-testid={`ai-tab-${k}`}
             data-act="tab"
             data-tab={k}
+            id={tabId(k)}
+            aria-controls={panelId(k)}
             aria-selected={k === current}
+            tabIndex={k === current ? 0 : -1}
+            onKeyDown={event => onTabKey(event, k)}
             onClick={() => onTab(k)}
           >
             {label}
           </button>
         ))}
       </div>
-      {current === 'conn' && (
-        <ConnectTab ai={ai} tools={tools} off={off} now={now} focus={focus} onAct={onAct} />
-      )}
-      {current === 'skills' && (
-        <SkillsTab
-          ai={ai}
-          projects={projects.mine}
-          projectName={projects.name}
-          onSync={() => onAct('skill-sync')}
-        />
-      )}
-      {current === 'cloud' && (
-        <CloudPanel
-          ai={ai}
-          onAct={onAct}
-          onModels={
-            projects.isAdmin || projects.leads.includes(ai.projects?.[0] ?? '')
-              ? () => onAct('models')
-              : undefined
-          }
-        />
-      )}
-      {current === 'set' && <Settings ai={ai} onAct={onAct} />}
+      {tabs.map(([key]) => (
+        <div
+          key={key}
+          id={panelId(key)}
+          role="tabpanel"
+          aria-labelledby={tabId(key)}
+          tabIndex={key === current ? 0 : -1}
+          hidden={key !== current}
+        >
+          {key === current &&
+            (key === 'conn' ? (
+              <ConnectTab ai={ai} tools={tools} off={off} now={now} focus={focus} onAct={onAct} />
+            ) : key === 'skills' ? (
+              <SkillsTab
+                ai={ai}
+                projects={projects.mine}
+                projectName={projects.name}
+                onSync={() => onAct('skill-sync')}
+              />
+            ) : key === 'cloud' ? (
+              <CloudPanel
+                ai={ai}
+                onAct={onAct}
+                onModels={
+                  projects.isAdmin || projects.leads.includes(ai.projects?.[0] ?? '')
+                    ? () => onAct('models')
+                    : undefined
+                }
+              />
+            ) : (
+              <Settings ai={ai} onAct={onAct} />
+            ))}
+        </div>
+      ))}
     </div>
   );
 }

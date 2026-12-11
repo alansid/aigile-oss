@@ -40,6 +40,16 @@ test('timeline packs close release labels and remembers the card sort', async ({
   ]) {
     const release = await create(`${version} 上版｜功能與修正`, '2026-12-06T11:00:00');
     const child = await create(`${version} 發布驗證`, '2026-12-07T11:00:00', release.id);
+    const releaseDetails = await call(server, token, `/api/cards/${release.id}`);
+    const childDetails = await call(server, token, `/api/cards/${child.id}`);
+    await call(server, token, `/api/cards/${release.id}/release`, 'PUT', {
+      version: releaseDetails.version,
+      isRelease: true,
+    });
+    await call(server, token, `/api/cards/${child.id}/release`, 'PUT', {
+      version: childDetails.version,
+      releaseCardId: release.id,
+    });
     sql(
       server,
       "UPDATE cards SET done_at = ?, status = '已完成' WHERE seq IN (?, ?)",
@@ -68,7 +78,17 @@ test('timeline packs close release labels and remembers the card sort', async ({
   await tokenLogin(page, server, token, '/p/main/work');
   await page.getByTestId('nav-timeline').click();
   const chart = page.getByTestId('timeline-page');
-  await expect(chart.getByRole('button', { name: /進行中母卡/ })).toBeVisible();
+  const openRow = chart
+    .locator('.timeline-row')
+    .filter({ has: page.getByRole('button', { name: /進行中母卡/ }) });
+  await expect(openRow.locator('[data-timeline-unscheduled]')).toHaveText('未排版本');
+  await expect(openRow.locator('[data-timeline-unscheduled]')).toBeInViewport();
+  await expect(
+    chart
+      .locator('.timeline-row')
+      .filter({ has: page.getByRole('button', { name: /2\.0\.11 上版/ }) })
+      .locator('[data-timeline-unscheduled]'),
+  ).toHaveCount(0);
   if (process.env.PLAT834_SHOTS) {
     await page.screenshot({
       path: path.join(process.env.PLAT834_SHOTS, 'after.png'),
@@ -135,6 +155,15 @@ test('timeline shows releases and submission waits, exports PNG, and is desktop-
   const release = await create('2.0.11');
   const child = await create('已提交子卡', release.cardId);
   const open = await create('正在開發的卡');
+  const releaseDetails = await call(server, token, `/api/cards/${release.cardId}`);
+  await call(server, token, `/api/cards/${release.cardId}/release`, 'PUT', {
+    version: releaseDetails.version,
+    isRelease: true,
+  });
+  await call(server, token, `/api/cards/${child.cardId}/release`, 'PUT', {
+    version: child.version,
+    releaseCardId: release.cardId,
+  });
   const seq = (card: { legacyId: string }) => Number(card.legacyId.slice(2)) - 100;
   const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3600_000).toISOString();
   sql(

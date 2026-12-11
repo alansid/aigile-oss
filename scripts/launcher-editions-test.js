@@ -15,7 +15,7 @@ import { HASHED_SCRIPTS } from './script-hashes.mjs';
 const here = fileURLToPath(new URL('..', import.meta.url));
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-editions-')));
 const sha = b => createHash('sha256').update(b).digest('hex');
-const NAMES = ['aigile-start.mjs', 'aigile-setup.mjs', 'watcher.mjs', 'aigile-wait.mjs', 'aigile-codex.mjs', 'aigile-codex-ui.mjs', 'aigile-antigravity.mjs', 'aigile-hook.mjs', 'aigile-opencode.mjs', 'aigile-mcp.mjs', 'poll.mjs', 'aigile-review.mjs', 'aigile-project-rules.mjs', 'aigile-doctor.mjs'];
+const NAMES = ['aigile-start.mjs', 'aigile-setup.mjs', 'watcher.mjs', 'aigile-wait.mjs', 'aigile-codex.mjs', 'aigile-codex-ui.mjs', 'aigile-antigravity.mjs', 'aigile-hook.mjs', 'aigile-opencode.mjs', 'aigile-mcp.mjs', 'poll.mjs', 'aigile-review.mjs', 'aigile-project-rules.mjs', 'aigile-doctor.mjs', 'aigile-tool-approvals.mjs'];
 const SITE = 'https://site.example';
 const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'core.autocrlf=false', ...a], { stdio: 'pipe' }).toString().trim();
 
@@ -37,6 +37,9 @@ const site = repo('site'), oss = repo('oss');
 const pkg = path.join(tmp, 'work', 'packages', 'aigile-launcher');
 fs.cpSync(path.join(here, 'packages', 'aigile-launcher'), pkg, { recursive: true, filter: p => !/[\\/]runtime([\\/]|$)/.test(p) });
 fs.cpSync(path.join(here, 'public'), path.join(tmp, 'work', 'public'), { recursive: true });
+// 打包清單從程式庫的 src/agent-scripts.js 讀
+const scriptList = dir => { fs.mkdirSync(path.join(dir, 'src'), { recursive: true }); fs.copyFileSync(path.join(here, 'src', 'agent-scripts.js'), path.join(dir, 'src', 'agent-scripts.js')); fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}'); };
+scriptList(path.join(tmp, 'work'));
 const pack = (env, ...args) => spawnSync(process.execPath, [path.join(pkg, 'scripts', 'pack-runtime.mjs'), ...args], { encoding: 'utf8', env: { ...process.env, AIGILE_PACK_SITE: '', AIGILE_PACK_SITE_BASE: '', AIGILE_PACK_OSS: '', ...env } });
 const full = { AIGILE_PACK_SITE: site, AIGILE_PACK_SITE_BASE: SITE, AIGILE_PACK_OSS: oss };
 
@@ -77,7 +80,7 @@ for (const edition of ['site', 'oss']) for (const name of HASHED_SCRIPTS) {
 for (const [ed, dir, base] of [['site', site, SITE], ['oss', oss, '']]) {
   const e = JSON.parse(fs.readFileSync(path.join(root, ed, 'edition.json'), 'utf8'));
   assert.equal(e.commit, git(dir, 'rev-parse', 'HEAD')); assert.equal(e.base, base);
-  assert.deepEqual(Object.keys(e.files), NAMES);
+  assert.deepEqual(Object.keys(e.files).sort(), [...NAMES].sort());
   for (const n of NAMES) {
     assert.equal(sha(fs.readFileSync(path.join(root, ed, n))), e.files[n], n);
     assert.equal(e.files[n], sha(execFileSync('git', ['-C', dir, 'show', 'HEAD:public/' + n])), n);
@@ -162,6 +165,7 @@ assert.equal(bundledDir(SITE, root), path.join(root, 'oss'));
 
 // 獨立開源發行從當前程式庫取已進 main 的內容，仍保留 edition.json。
 const standalone = path.join(oss, 'packages', 'aigile-launcher');
+scriptList(oss);
 fs.cpSync(pkg, standalone, { recursive: true, filter: p => !/[\\/]runtime([\\/]|$)/.test(p) });
 const standalonePack = spawnSync(process.execPath, [path.join(standalone, 'scripts', 'pack-runtime.mjs')], {
   encoding: 'utf8', env: { ...process.env, AIGILE_PACK_SITE: '', AIGILE_PACK_SITE_BASE: '', AIGILE_PACK_OSS: '' },

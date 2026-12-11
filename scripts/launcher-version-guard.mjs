@@ -12,11 +12,16 @@ if (!base || /^0+$/.test(base)) {
   base = execFileSync('git', ['rev-parse', 'origin/' + event.repository.default_branch], { encoding: 'utf8' }).trim();
 }
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
+const at = (rev, file) => {
+  if (!rev) return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+  try { return execFileSync('git', ['show', `${rev}:${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return null; }
+};
+// The list lives in src/agent-scripts.js; older revisions kept it inside pack-runtime.mjs.
 const packFiles = rev => {
-  const content = rev ? git('show', `${rev}:packages/aigile-launcher/scripts/pack-runtime.mjs`) : fs.readFileSync('packages/aigile-launcher/scripts/pack-runtime.mjs', 'utf8');
-  const list = /const files = \[([\s\S]*?)\];/.exec(content);
+  const shared = at(rev, 'src/agent-scripts.js');
+  const list = shared ? /AGENT_SCRIPTS = \[([\s\S]*?)\n\];/.exec(shared) : /const files = \[([\s\S]*?)\];/.exec(at(rev, 'packages/aigile-launcher/scripts/pack-runtime.mjs') || '');
   if (!list) throw new Error('Cannot find CLI runtime file list');
-  return [...list[1].matchAll(/["']([^"']+\.mjs)["']/g)].map(m => `public/${m[1]}`);
+  return [...list[1].matchAll(shared ? /file: '([^']+\.mjs)'/g : /["']([^"']+\.mjs)["']/g)].map(m => `public/${m[1]}`);
 };
 const paths = new Set([...packFiles(base), ...packFiles()]);
 const changed = git('diff', '--name-only', base, 'HEAD', '--', 'packages/aigile-launcher', 'public').trim().split('\n').filter(Boolean);

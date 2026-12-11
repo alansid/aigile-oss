@@ -65,9 +65,10 @@ try {
   for (const w of [1280, 375]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 600 });
     await login(boss.token, '/p/%E9%A0%90%E8%A8%AD%E5%B0%88%E6%A1%88/inbox');
-    await until(() => js(`!!document.querySelector('[data-inl-root="c:${one}"], [data-inl-open="c:${one}"]')`), 15000, w + ' 收件匣決策卡');
+    await until(() => js(`!!document.querySelector('[data-response-item="decision:${one}"]')`), 15000, w + ' 收件匣決策卡');
     const L1 = w + 'px ';
     for (const [id, want] of [[one, '先不做'], [none, null], [many, null]]) {
+      await js(`document.querySelector('[data-response-item="decision:${id}"] .attention-question').click(); true`);
       await openInl('c:' + id);
       await until(() => js(`!!document.querySelector('[data-inl-root="c:${id}"]')`), 5000, L1 + '展開 ' + id);
       const b = await ready(() => decBtns(id), 2, L1 + id + ' 兩個選項按鈕畫好');
@@ -80,13 +81,14 @@ try {
         assert.equal(b[0].bg, b[1].bg, L1 + id + ' 沒對到：同一種樣式');
       }
     }
+    for (const id of [qOne, qNone, qHuman]) await js(`document.querySelector('[data-response-item="message:${id}"] .attention-question').click(); true`);
     const q1 = await ready(() => qBtns(qOne), 2, L1 + '[需確認] 建議 B 的選項畫好'), q2 = await ready(() => qBtns(qNone), 2, L1 + '[需確認] 沒寫建議的選項畫好');
     assert.deepEqual(q1.map(x => x.rec), [false, true], L1 + '[需確認] 建議：B → 只有 B 標建議：' + JSON.stringify(q1));
     assert.ok(q1[1].seen && q1[1].bw !== q1[0].bw, L1 + '[需確認] 建議的看得出來');
     assert.ok(q2.length === 2 && q2.every(x => !x.rec && !x.seen) && q2[0].bw === q2[1].bw, L1 + '[需確認] 沒寫建議：同一種樣式');
     assert.deepEqual((await ready(() => qBtns(qHuman), 2, L1 + '同仁發的 [需確認] 有選項按鈕')).map(x => x.rec), [true, false], L1 + '同仁發的 [需確認] 建議 A 有標示');
     if (w === 1280) {
-      assert.ok(await js(`/等你回答的問題/.test(document.body.innerText) && !/AI 等你回答的問題/.test(document.body.innerText)`), L1 + '副標寫「等你回答的問題」');
+      assert.ok(await js(`Array.from(document.querySelectorAll('.attention-group h3')).some(el => el.textContent === '要回答')`), L1 + '問題列在「要回答」');
       await js(`location.href = '/p/%E9%A0%90%E8%A8%AD%E5%B0%88%E6%A1%88/messages'; true`);
       await until(() => js(`!!document.getElementById('msg-${qMine}')`), 10000, L1 + '訊息頁看到自己發的 [需確認]');
       assert.equal(await js(`!!document.querySelector('#msg-${qMine} .q-opt')`), false, L1 + '自己發的 [需確認] 不給自己按鈕');

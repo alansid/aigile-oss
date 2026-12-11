@@ -706,6 +706,10 @@ test('review-changes-ui: 送審、卡片審核狀態與訊息同意 commit', asy
     await expect(commitBtn).toBeVisible({ timeout: 10000 });
   }
   await page.goto(`${server.url}/p/main/inbox`);
+  await page.locator(`[data-response-item="message:${inboxAsk.body.messageId}"] .attention-question`).click();
+  await page
+    .locator(`[data-response-item="message:${mismatched.body.messageId}"] .attention-question`)
+    .click();
   const row = page.locator(`[data-conf-row="${inboxAsk.body.messageId}"]`);
   await expect(row.locator('.rv-box.rv-passed')).toContainText(version.slice(0, 7));
   const mismatch = page.locator(`[data-conf-row="${mismatched.body.messageId}"] .rv-box.rv-void`);

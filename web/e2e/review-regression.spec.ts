@@ -203,11 +203,16 @@ test('review-ui: 審查設定、送審視窗、要改與已審查、請你審查
     expect(t, `C ${tag} 已審查`).toMatch(/審查與程式變更 (?:✅ )?已審查.*示範Codex.*通過 9f8e7d6/);
   }
 
-  expect((await askCommit(K, SHA2)).status).toBe(201);
-  expect((await askCommit(K, SHA3)).status).toBe(201);
+  const goodAsk = await askCommit(K, SHA2);
+  const badAsk = await askCommit(K, SHA3);
+  expect(goodAsk.status).toBe(201);
+  expect(badAsk.status).toBe(201);
   for (const [w, h, tag] of sizes) {
     await page.setViewportSize({ width: w, height: h });
     await tokenLogin(page, server, liu.token, '/p/main/inbox');
+    for (const messageId of [goodAsk.body.messageId, badAsk.body.messageId]) {
+      await page.locator(`[data-response-item="message:${messageId}"] .attention-question`).click();
+    }
     const confRow = page.locator('.conf-row', { hasText: `版本 ${SHA2.slice(0, 7)}，` });
     await expect(confRow.locator('.rv-box')).toBeVisible({ timeout: 15000 });
     await expect(confRow.locator('.rv-box')).toContainText('✅ 已審查');
@@ -230,6 +235,7 @@ test('review-ui: 審查設定、送審視窗、要改與已審查、請你審查
   });
   await page.setViewportSize({ width: 1280, height: 900 });
   await tokenLogin(page, server, liu.token, '/p/main/inbox');
+  await page.locator(`[data-attention-focus="r:${K2}"] .attention-question`).click();
   const rvRow = page.locator(`[data-rv-row="${K2}"]`);
   await expect(rvRow).toBeVisible({ timeout: 15000 });
   await rvRow.locator('[data-rv-changes]').click();
@@ -266,6 +272,7 @@ test('review-ui: 審查設定、送審視窗、要改與已審查、請你審查
     note: '附 diff 檢視',
   });
   await tokenLogin(page, server, liu.token, '/p/main/inbox');
+  await page.locator(`[data-attention-focus="r:${K3}"] .attention-question`).click();
   const diffBtn = page.locator(`[data-rv-row="${K3}"] [data-rv-diff="${diffId}"]`);
   await expect(diffBtn).toBeVisible({ timeout: 15000 });
   await diffBtn.click();

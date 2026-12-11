@@ -6,8 +6,9 @@
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { scriptFiles } from '../src/agent-scripts.js';
 
-export const HASHED_SCRIPTS = ['watcher.mjs', 'aigile-wait.mjs', 'aigile-setup.mjs', 'aigile-opencode.mjs', 'aigile-mcp.mjs', 'aigile-codex.mjs', 'aigile-codex-ui.mjs', 'aigile-antigravity.mjs', 'aigile-start.mjs', 'aigile-hook.mjs', 'aigile-doctor.mjs', 'poll.mjs', 'aigile-review.mjs', 'aigile-project-rules.mjs']; // aigile-mcp：MCP 轉接；codex／codex-ui：Codex 喚醒與同視窗；antigravity：Antigravity CLI 喚醒；start：一行啟動；hook：Claude Code /clear 接回
+export const HASHED_SCRIPTS = scriptFiles(); // 清單在 src/agent-scripts.js
 const pub = new URL('../public/', import.meta.url);
 
 export function scriptHashes() {

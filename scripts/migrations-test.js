@@ -108,6 +108,9 @@ try {
     table => table.split('\n').filter(line => !columns.some(column => line.trim().startsWith(column + ' '))).join('\n').replace(/,\n\);$/, '\n);'));
   let priorSchema = BASE.replaceAll('\r\n', '\n').split('-- 新版流程每張卡的快照、步驟事件與大小紀錄。')[0]
     .replace('  parent_seq INTEGER REFERENCES cards(seq),', '')
+    .replace('  is_release INTEGER NOT NULL DEFAULT 0,', '')
+    .replace('  release_card_seq INTEGER REFERENCES cards(seq) ON DELETE SET NULL,', '')
+    .replace(/^CREATE INDEX IF NOT EXISTS idx_cards_release[^;]+;\n/gm, '')
     .replace('CREATE INDEX IF NOT EXISTS idx_cards_parent ON cards (parent_seq);', '')
     .replaceAll("  workspace_id TEXT NOT NULL DEFAULT 'default',\n", '')
     .replace("  platform_role TEXT NOT NULL DEFAULT 'none',\n", '')
@@ -116,6 +119,7 @@ try {
     .replace(/CREATE INDEX IF NOT EXISTS idx_(?:messages_purge|messages_clear|projects_recovery|projects_purge_due) [^;]+;\n/g, '');
   priorSchema = priorSchema.replace(/^CREATE INDEX IF NOT EXISTS idx_file_audit_workspace_at[^;]+;\n/m, '');
   priorSchema = priorSchema.replace(/^CREATE INDEX IF NOT EXISTS idx_invites_workspace_created[^;]+;\n/m, '');
+  priorSchema = priorSchema.replace(/^CREATE VIEW IF NOT EXISTS pending_response_messages[^;]+;\n/m, '');
   priorSchema = withoutColumns(priorSchema, 'projects', ['visibility', 'board_revision', 'deleted_at', 'deleted_by', 'purge_at', 'paused_ais', 'purged_at']);
   priorSchema = withoutColumns(priorSchema, 'workspaces', ['recovery_days_override']);
   priorSchema = withoutColumns(priorSchema, 'messages', ['deleted_at', 'deleted_by', 'purge_at', 'clear_id', 'purged_at']);
@@ -133,6 +137,10 @@ try {
   try {
     migrateNode(legacy, { schema: priorSchema, dir: previous });
     legacy.exec("INSERT INTO projects (id, name, created_at) VALUES ('fixture', '原本的專案', '2026-01-01')");
+    legacy.prepare('INSERT INTO messages (id, author_id, text, project, reply_from, created_at) VALUES (?,?,?,?,?,?)')
+      .run('migration-msg', 'old-ai', '舊版的待回覆訊息', 'fixture', '["p_one"]', historicalAt);
+    legacy.prepare('INSERT INTO notifications (id, recipient_id, message_id, reasons, created_at) VALUES (?,?,?,?,?)')
+      .run('migration-notif', 'p_one', 'migration-msg', '["mention"]', historicalAt);
     legacy.prepare('INSERT INTO app_settings (key, value) VALUES (?, ?)').run(historicalKey, historicalValue);
     legacy.prepare('INSERT INTO cards (uid, title, project, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)').run(
       'old-board-card', '原本的卡', 'fixture', '進行中', 'fixture-user', '2026-01-01', '2026-01-01');
@@ -144,8 +152,12 @@ try {
         '031_project_statuses.sql', '032_members_access.sql', '033_access_defaults_and_templates.sql',
         '034_audit_log.sql', '035_device_reauth.sql', '036_message_recovery.sql', '037_project_recovery.sql', '038_workspace_delete_policy.sql',
         '039_project_creation_requests.sql', '040_project_identity_claims.sql', '041_directory_identities.sql', '042_account_review_actors.sql',
-        '043_workspace_attachments.sql', '044_workspace_admission.sql', '045_recovery_purge.sql', '046_clear_stale_flow_asks.sql', '047_shared_skills.sql', '048_push_subscriptions.sql']);
+        '043_workspace_attachments.sql', '044_workspace_admission.sql', '045_recovery_purge.sql', '046_clear_stale_flow_asks.sql', '047_shared_skills.sql', '048_push_subscriptions.sql',
+        '049_pending_response_messages.sql', '050_card_releases.sql']);
     assert.equal(parentColumn().name, 'parent_seq');
+    assert.equal(legacy.prepare("SELECT recipient_id FROM pending_response_messages WHERE notification_id = 'migration-notif'").get().recipient_id, 'p_one');
+    legacy.prepare("UPDATE notifications SET status = 'acked' WHERE id = 'migration-notif'").run();
+    assert.equal(legacy.prepare("SELECT 1 FROM pending_response_messages WHERE notification_id = 'migration-notif'").get(), undefined);
     assert.ok(['card_flows', 'card_step_events', 'card_sizes', 'flow_runs', 'flow_deliveries'].every(t => hasTable(legacy, t)));
     assert.equal(legacy.prepare("SELECT name FROM projects WHERE id = 'fixture'").get().name, '原本的專案');
     assert.deepEqual({ ...legacy.prepare("SELECT workspace_id, visibility FROM projects WHERE id = 'fixture'").get() },
@@ -158,6 +170,38 @@ try {
     assert.deepEqual(migrateNode(legacy, { schema: BASE, dir: builtinDir }).applied, []);
   } finally {
     legacy.close();
+  }
+  // Upgrade a deployed version without changing its existing functional hierarchy.
+  const releaseFixture = `
+    INSERT INTO cards (seq, uid, title, project, created_by, created_at, updated_at) VALUES
+      (101, 'release', '2.0.11', 'fixture', 'user', '2026-01-01', '2026-01-01'),
+      (102, 'lookalike', '2.0.11', 'fixture', 'user', '2026-01-01', '2026-01-01'),
+      (103, 'child', 'Existing child', 'fixture', 'user', '2026-01-01', '2026-01-01');
+    UPDATE cards SET parent_seq = 101 WHERE seq = 103;
+    INSERT INTO card_flows (card_seq, flow_id, revision, snapshot, set_by, at)
+      VALUES (101, 'ad36885d-ba6b-4660-90d9-1a9d1f5a1055', 1, '{}', 'user', '2026-01-01');
+  `;
+  const releaseSelection = 'SELECT seq, parent_seq, is_release, release_card_seq FROM cards WHERE seq >= 101 ORDER BY seq';
+  const backfilled = [
+    { seq: 101, parent_seq: null, is_release: 1, release_card_seq: null },
+    { seq: 102, parent_seq: null, is_release: 0, release_card_seq: null },
+    { seq: 103, parent_seq: 101, is_release: 0, release_card_seq: 101 },
+  ];
+  {
+    const beforeReleaseDir = dirOf('before-release', Object.fromEntries(builtin.filter(f => Number(f.name.slice(0, 3)) < 50).map(f => [f.name, f.sql])));
+    const beforeRelease = BASE
+      .replace('  is_release INTEGER NOT NULL DEFAULT 0,', '')
+      .replace('  release_card_seq INTEGER REFERENCES cards(seq) ON DELETE SET NULL,', '')
+      .replace(/^CREATE INDEX IF NOT EXISTS idx_cards_release[^;]+;\n/gm, '');
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      migrateNode(sqlite, { schema: beforeRelease, dir: beforeReleaseDir });
+      sqlite.exec(releaseFixture);
+      assert.deepEqual(migrateNode(sqlite, { schema: BASE, dir: builtinDir }).applied, ['050_card_releases.sql']);
+      assert.deepEqual(sqlite.prepare(releaseSelection).all().map(row => ({ ...row })), backfilled);
+    } finally {
+      sqlite.close();
+    }
   }
   if (process.env.AIGILE_TEST_PG_URL) {
     const { assertTestPgUrl, migratePg, testSchemaFor } = await import('../src/db-pg.js');
@@ -181,7 +225,9 @@ try {
       await pgPool.query('INSERT INTO app_settings (key, value) VALUES ($1, $2)', [historicalKey, historicalValue]);
       const parent = await pgPool.query("INSERT INTO cards (uid, title, project, created_by, created_at, updated_at) VALUES ('parent', 'Parent card', 'fixture', 'fixture-user', '2026-01-01', '2026-01-01') RETURNING seq");
       await pgPool.query("INSERT INTO cards (uid, title, project, parent_seq, status, created_by, created_at, updated_at) VALUES ('child', 'Child card', 'fixture', $1, $2, 'fixture-user', '2026-01-01', '2026-01-01')", [parent.rows[0].seq, '進行中']);
+      await pgPool.query(releaseFixture.replace("'child', 'Existing child'", "'release-child', 'Existing child'"));
       const upgraded = await migratePg(pgPool, { schema: BASE, dir: builtinDir });
+      assert.deepEqual((await pgPool.query(releaseSelection)).rows, backfilled);
       assert.deepEqual(upgraded.applied, builtin.filter(f => Number(f.name.slice(0, 3)) > 30).map(f => f.name));
       assert.deepEqual((await pgPool.query("SELECT name, workspace_id, visibility FROM projects WHERE id = 'fixture'")).rows[0],
         { name: 'Existing project', workspace_id: 'default', visibility: 'review' });

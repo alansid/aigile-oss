@@ -93,6 +93,8 @@ export function ddlToPg(sql) {
       .replace(/\bTEXT\b(?!\s+COLLATE)/g, 'TEXT COLLATE "C"'));
     if (/^\s*CREATE\s+TABLE\b/i.test(stripComments(s))) s = s.replace(/(CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[A-Za-z_]\w*\s*)\(/i, '$1(\n  rowid BIGINT GENERATED ALWAYS AS IDENTITY UNIQUE,');
     if (/^\s*INSERT\s+(?:OR\s+IGNORE\s+)?INTO\b/i.test(stripComments(s))) s = queryToPg(s).text;
+    if (/^CREATE\s+VIEW\s+IF\s+NOT\s+EXISTS\b/i.test(stripComments(s)))
+      s = queryToPg(s.replace(/\bCREATE\s+VIEW\s+IF\s+NOT\s+EXISTS\b/i, 'CREATE OR REPLACE VIEW')).text;
     return s;
   }).map(s => s + ';').join('\n');
 }

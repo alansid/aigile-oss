@@ -42,6 +42,7 @@ export interface InlineAttachmentAdapter {
 export interface InlineAnswerProps {
   itemKey: InlineAnswerKey;
   kind: InlineAnswerKind;
+  undoReply?: boolean;
   meId: string;
   card?: Card;
   suggestion?: Suggestion;

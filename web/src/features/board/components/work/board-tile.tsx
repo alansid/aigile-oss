@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { NOTE_TYPE, cardColumn, type Card } from '../../../../shared/cards';
 import { L, t } from '../../../../shared/i18n';
 import { useWork } from '../../work/context';
@@ -78,6 +79,8 @@ interface Props {
 export function BoardTile({ card, onOpen, draggable }: Props) {
   const { title } = useWork();
   const selectable = useSelectable();
+  const titleButton = useRef<HTMLButtonElement>(null);
+  const cardTitle = title(card);
   const flow = card.flow;
   const flowHint = L(
     draggable ? '拖曳後可選擇流程步驟並填寫原因。' : '唯讀或沒有流程管理權限，無法拖曳此卡。',
@@ -85,18 +88,16 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
       ? 'Drag to choose a workflow step and enter a reason.'
       : 'Read-only users and non-managers cannot drag this workflow card.',
   );
+  const open = () => {
+    titleButton.current?.focus({ preventScroll: true });
+    onOpen(card.cardId);
+  };
   return (
     <div
       className={flow?.urgent ? 'ctile ctile-urgent' : 'ctile'}
-      role="button"
-      tabIndex={0}
       data-card={card.cardId}
       draggable={draggable}
-      aria-describedby={flow ? `flow-hint-${card.cardId}` : undefined}
-      onClick={() => onOpen(card.cardId)}
-      onKeyDown={e => {
-        if (e.key === 'Enter' && e.target === e.currentTarget) onOpen(card.cardId);
-      }}
+      onClick={open}
     >
       <div className="ctile-top">
         {selectable(card) && <BatchCheck card={card} />}
@@ -104,7 +105,19 @@ export function BoardTile({ card, onOpen, draggable }: Props) {
         <TypeTag card={card} />
         <FamilyBadge card={card} />
       </div>
-      <b className="ctile-title">{title(card)}</b>
+      <button
+        ref={titleButton}
+        type="button"
+        className="ctile-title"
+        aria-label={L(`開啟 ${card.cardId}：${cardTitle}`, `Open ${card.cardId}: ${cardTitle}`)}
+        aria-describedby={flow ? `flow-hint-${card.cardId}` : undefined}
+        onClick={event => {
+          event.stopPropagation();
+          open();
+        }}
+      >
+        {cardTitle}
+      </button>
       {flow?.urgent && (
         <div className="small urgency-summary">
           <b>{flow.stepName || flow.urgent.flowName}</b>

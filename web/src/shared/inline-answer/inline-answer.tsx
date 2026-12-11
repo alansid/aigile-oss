@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { addFiles, AttachmentHint, pasteInto, useAttachments, useFileDrop } from '../attachments';
 import { CardPicker } from '../card-pick';
 import { L, t } from '../i18n';
+import { ReplyUndo, useUndoableReply } from '../ui/undo-reply';
 import {
   clearInlineDraft,
   removeInlineRecipient,
@@ -40,6 +41,7 @@ function useNarrowViewport(): boolean {
 export function InlineAnswer({
   itemKey,
   kind,
+  undoReply,
   meId,
   card,
   members = [],
@@ -50,6 +52,7 @@ export function InlineAnswer({
   beforeSubmit,
 }: InlineAnswerProps) {
   const [draft, setDraft] = useInlineDraft(itemKey);
+  const undo = useUndoableReply();
   const removedIds = useRemovedRecipients(itemKey);
   const [openMobile, setOpenMobile] = useOpenMobileInline();
   const narrow = useNarrowViewport();
@@ -106,6 +109,7 @@ export function InlineAnswer({
     setError('');
     setBusyState({ action, result });
     try {
+      if (undoReply && action === 'send' && !(await undo.wait())) return;
       await onSubmit(payload);
       requestIdRef.current = null;
       clearInlineDraft(itemKey);
@@ -159,6 +163,8 @@ export function InlineAnswer({
     }
     onAtClick?.(ta);
   }
+
+  if (undo.pending) return <ReplyUndo cancel={undo.cancel} />;
 
   // 手機窄版收合：非決策只顯示展開按鈕；決策保留選項按鈕＋「其他回覆…」
   if (narrow && openMobile !== itemKey) {

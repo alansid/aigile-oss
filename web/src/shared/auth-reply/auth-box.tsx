@@ -197,6 +197,7 @@ export function AuthBox(props: Props) {
             onOpenCard={onOpenCard}
             onFlowNote={setFlowNote}
             onSent={onSent}
+            undoReply={inbox}
           />
         </>
       )}

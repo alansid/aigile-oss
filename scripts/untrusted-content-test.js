@@ -41,7 +41,8 @@ try {
   // 1) 每種內容的回應都有標記，標的欄位就是有人寫文字的欄位
   const expect = [
     ['/api/messages?brief=1', ['text']], [`/api/messages/${msg.messageId}`, ['text']], [`/api/messages/${msg.messageId}/around`, ['text']],
-    ['/api/notifications?status=pending', ['preview']],
+    ['/api/notifications?status=pending', ['preview', 'question']],
+    ['/api/response-items', ['question']],
     ['/api/cards', ['title', 'reason', 'next', 'question', 'recommendation', 'options', 'impact', 'afterNext']],
     [`/api/cards/${card.cardId}`, ['text', 'title', 'reason', 'next', 'note']], // log[].text 含交接 note； 起上一棒交接 handover.note 也在
     ['/api/suggestions', ['title', 'why']],

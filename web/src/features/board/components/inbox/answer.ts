@@ -51,6 +51,7 @@ export async function answerDecision(
   card: Card,
   meId: string,
   writes: InboxWrites,
+  onDecided?: () => void,
 ) {
   const fileIds = await uploadAttachments(payload.itemKey, card.project);
   const files = fileIds ? { fileIds } : {};
@@ -71,6 +72,7 @@ export async function answerDecision(
       method: 'POST',
       body: { result, note: payload.text, version: card.version, ...files },
     });
+    onDecided?.();
     upsertCardInCache(writes.client, next);
     toast(
       result === '要求補充'

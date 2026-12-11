@@ -145,6 +145,7 @@ export interface CardsCacheState {
 
 export interface Suggestion {
   suggestionId: string;
+  createdAt?: string;
   kind: 'create' | 'status';
   project: string;
   why?: string;

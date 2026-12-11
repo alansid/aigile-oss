@@ -4,6 +4,7 @@
 // differ＝審查者要多不一樣（只管 AI）：any 不限（不是作者就好）／model 不同模型／vendor 不同家（不同家一定也是不同模型）
 export const REVIEW_DEFAULTS = { cards: 'off', who: 'any', roles: [], members: [], need: 1, needHuman: false, differ: 'any', notOwner: false, humanPass: 'separate', localFallback:false, diffUpload: true }; // 開源版預設可以上傳 diff（架在自己的伺服器，diff 不會離開公司；leader 可以關）
 export const DIFF_DECLARATION = '這是本專案自己的程式差異，不含密鑰與客戶個資';
+import { toolDef } from './agent-tools.js';
 import { fetchReviewChanges, testGitHubRepo, localSnapshot } from './review-manifest.js';
 import { markDbFromFiles } from './card-db.js';
 const DIFF_MAX = 2 * 1048576;
@@ -23,7 +24,6 @@ export function readModel(v, invalid) {
   if (!MODEL_RE.test(m)) throw invalid('model 是你目前用的完整模型代號（例：claude-opus-5-5），1～80 個英數字');
   return m;
 }
-const KNOWN_TOOLS = ['claude', 'codex', 'copilot', 'antigravity'];
 export const TOOL_NAME = { claude: 'Claude', codex: 'Codex', copilot: 'Copilot', antigravity: 'Antigravity' };
 export const REVIEW_LOG = '審查'; // card_log.via
 const VERSION_RE = /^(?:[0-9a-f]{40}|[0-9A-Za-z][0-9A-Za-z:._-]{6,79})$/;
@@ -167,7 +167,7 @@ export function registerReviews({ route, db, ApiError, invalid, readJson, readBo
   async function aiInfo(only = null) {
     const where = only ? ' WHERE ai_id IN (SELECT value FROM json_each(?))' : '', args = only ? [JSON.stringify([...only])] : [];
     const [tools, rows] = only && !only.size ? [[], []] : await Promise.all([db.all('SELECT ai_id, tool FROM skill_syncs' + where, ...args).catch(() => []), db.all('SELECT ai_id, model, via, at FROM ai_models' + where, ...args).catch(() => [])]);
-    return { tools: new Map(tools.map(r => [r.ai_id, KNOWN_TOOLS.includes(r.tool) ? r.tool : null])), models: new Map(rows.map(r => [r.ai_id, r.model])), reported: new Map(rows.map(r => [r.ai_id, r])) };
+    return { tools: new Map(tools.map(r => [r.ai_id, r.tool !== 'other' && toolDef(r.tool) ? r.tool : null])), models: new Map(rows.map(r => [r.ai_id, r.model])), reported: new Map(rows.map(r => [r.ai_id, r])) };
   }
   // 比對時作者用送審那一刻的工具與模型（之後換模型不影響已送的審查）；其他人用現在的
   function withAuthors(info, evs, me = null, model = null) {

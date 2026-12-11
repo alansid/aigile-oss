@@ -19,7 +19,18 @@ interface Done extends CodeReviewAsk {
 
 const short = (v = '') => (/^[0-9a-f]{40}$/.test(v) ? v.slice(0, 7) : v);
 
-export function ReviewSection({ items, writes, actions }: Props) {
+export async function approveReviewedCommit(x: CodeReviewAsk, writes: InboxWrites) {
+  if (!x.messageId || !x.sequence) return;
+  await writes.postMessage({
+    project: x.project,
+    replyToMessageId: x.messageId,
+    text: `[回覆] 同意 commit（針對第 ${x.sequence} 則），請附完整 40 碼 SHA`,
+    requestId: `rvcommit:${x.cardId}:${x.version}`,
+  });
+  toast(t('已同意 commit'));
+}
+
+export function ReviewSection({ items, writes, actions, onNeedsCommit }: Props) {
   // 這次開頁回過的審查留一列結果
   const [done, setDone] = useState<Done[]>([]);
   const [changing, setChanging] = useState<CodeReviewAsk | null>(null);
@@ -44,22 +55,16 @@ export function ReviewSection({ items, writes, actions }: Props) {
     );
     const canCommit = out.state === 'passed' && !!x.canApproveCommit;
     setDone(old => [...old, { ...x, result, canCommit, approved: !!out.approvedCommit }]);
+    if (result === 'pass' && canCommit && !out.approvedCommit) onNeedsCommit?.(x);
     if (result === 'changes') toast(t('已退回作者'));
     else if (out.approvedCommit) toast(t('已通過，同時同意 commit'));
     else toast(out.state === 'passed' ? t('已通過') : t('已通過，還要再 1 位'));
     void writes.refresh();
   }
   async function approveCommit(x: Done) {
-    if (!x.messageId || !x.sequence) return;
     try {
-      await writes.postMessage({
-        project: x.project,
-        replyToMessageId: x.messageId,
-        text: `[回覆] 同意 commit（針對第 ${x.sequence} 則），請附完整 40 碼 SHA`,
-        requestId: `rvcommit:${x.cardId}:${x.version}`,
-      });
+      await approveReviewedCommit(x, writes);
       setDone(old => old.map(d => (d.cardId === x.cardId ? { ...d, approved: true } : d)));
-      toast(t('已同意 commit'));
     } catch (err) {
       toast((err as Error).message);
     }
@@ -162,7 +167,7 @@ export function ReviewSection({ items, writes, actions }: Props) {
           </div>
           <div className="sugg-actions">
             {changes(x)}
-            {x.result === 'pass' && x.canCommit && !x.approved && (
+            {!onNeedsCommit && x.result === 'pass' && x.canCommit && !x.approved && (
               <button
                 type="button"
                 className="btn small primary"
@@ -200,4 +205,5 @@ interface Props {
   items: CodeReviewAsk[];
   writes: InboxWrites;
   actions: InboxActions;
+  onNeedsCommit?: (item: CodeReviewAsk) => void;
 }

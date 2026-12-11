@@ -229,7 +229,7 @@ async function syncSkills() {
 if (SKILLS_ONLY) { await syncSkills(); out('完成：技能已同步。'); } else {
 fs.mkdirSync(path.join('.aigile', 'watcher'), { recursive: true });
 let changed = false;
-const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs", "aigile-project-rules.mjs", "aigile-doctor.mjs"];
+const bundleFiles = ["aigile-start.mjs", "watcher.mjs", "aigile-wait.mjs", "aigile-codex.mjs", "aigile-codex-ui.mjs", "aigile-antigravity.mjs", "aigile-hook.mjs", "aigile-opencode.mjs", "aigile-mcp.mjs", "poll.mjs", "aigile-review.mjs", "aigile-project-rules.mjs", "aigile-doctor.mjs", "aigile-tool-approvals.mjs"];
 if (bundled && Object.keys(cfg.files || {}).some(name => !bundleFiles.includes(name))) fail('版本', '站台要求未隨 CLI 發行的檔案', '請更新 Aigile CLI');
 // 寫入前核對站台的雜湊；站台專用版不同時停止，開源通用版不同時明確提醒。
 if (bundled) {

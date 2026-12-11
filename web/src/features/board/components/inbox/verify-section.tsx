@@ -16,7 +16,7 @@ import { BatchBar, RowCheck, Section } from './section';
 
 type VerifyCard = Card & { report?: { messageId: string } | null };
 
-export function VerifySection({ cards, todo, view, writes, actions }: Props) {
+export function VerifySection({ cards, todo, view, writes, actions, onHandled, compact = false }: Props) {
   const selection = useSelection(cards.map(c => c.cardId));
   const [rejecting, setRejecting] = useState<VerifyCard | null>(null);
   const [busy, setBusy] = useState('');
@@ -32,7 +32,7 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
   async function accept(card: VerifyCard, index: number) {
     setBusy(card.cardId);
     setAccepting({ card, index, fading: false });
-    if (await writes.patchCard(card, { status: '已完成' })) {
+    if (await writes.patchCard(card, { status: '已完成' }, onHandled)) {
       toast(t(`${card.cardId} 驗收通過`));
       if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         // Commit the fading class before starting its removal timer.
@@ -71,6 +71,7 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
       `/api/cards/${encodeURIComponent(card.cardId)}/reject`,
       { method: 'POST', body: { reason, version: card.version, ...(fileIds ? { fileIds } : {}) } },
     );
+    onHandled?.();
     upsertCardInCache(writes.client, next);
     const owner = next.owner?.name || 'AI';
     toast(
@@ -149,18 +150,19 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
             </span>
           </div>
           <div className="sugg-actions">
-            {c.report ? (
-              <button
-                type="button"
-                className="btn small"
-                data-ver-report={c.report.messageId}
-                onClick={() => actions.goMessages(c.project)}
-              >
-                {t('看回報')}
-              </button>
-            ) : (
-              <span className="muted small ver-noreport">{t('AI 還沒交回報')}</span>
-            )}
+            {!compact &&
+              (c.report ? (
+                <button
+                  type="button"
+                  className="btn small"
+                  data-ver-report={c.report.messageId}
+                  onClick={() => actions.goMessages(c.project, c.report?.messageId)}
+                >
+                  {t('看回報')}
+                </button>
+              ) : (
+                <span className="muted small ver-noreport">{t('AI 還沒交回報')}</span>
+              ))}
             <button
               type="button"
               className="btn small"
@@ -179,14 +181,16 @@ export function VerifySection({ cards, todo, view, writes, actions }: Props) {
             >
               {t('退回…')}
             </button>
-            <button
-              type="button"
-              className="link small"
-              data-card={c.cardId}
-              onClick={() => actions.openCard(c.cardId)}
-            >
-              {t('查看詳情')}
-            </button>
+            {!compact && (
+              <button
+                type="button"
+                className="link small"
+                data-card={c.cardId}
+                onClick={() => actions.openCard(c.cardId)}
+              >
+                {t('查看詳情')}
+              </button>
+            )}
           </div>
         </div>
       ))}
@@ -220,5 +224,7 @@ interface Props {
   todo: Todo;
   view: string;
   writes: InboxWrites;
+  onHandled?: () => void;
+  compact?: boolean;
   actions: InboxActions;
 }

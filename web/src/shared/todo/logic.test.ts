@@ -45,7 +45,7 @@ test('等我驗收的卡算一件，標題去掉【】前綴', () => {
   assert.equal(verifyingMe(card({ owner: { participantId: 'me', name: '我' } }), 'me', false), false);
 });
 
-test('同一件事只算一次：要你回覆的通知指到等我驗收的卡就不再列', () => {
+test('掛在同一張驗收卡的獨立問題仍分開，流程轉知只算一次', () => {
   const notice = {
     notificationId: 'n1',
     messageId: 'm1',
@@ -57,7 +57,12 @@ test('同一件事只算一次：要你回覆的通知指到等我驗收的卡�
     ask: true,
   };
   const cards = [card({ waitFor: { participantId: 'me', name: '我' } })];
-  assert.equal(todoItems(input({ cards, notices: [notice] }), same).length, 1);
+  assert.equal(todoItems(input({ cards, notices: [{ ...notice, cardIds: ['AA-1'] }] }), same).length, 2);
+  assert.equal(
+    todoItems(input({ cards, notices: [{ ...notice, cardIds: ['AA-1'], flowAction: 'do' }] }), same).length,
+    1,
+  );
+  assert.equal(todoItems(input({ cards, notices: [notice] }), same).length, 2);
   assert.equal(todoItems(input({ notices: [notice] }), same).length, 1);
   assert.equal(todoItems(input({ notices: [notice], answered: new Set(['m1']) }), same).length, 0);
 });

@@ -189,6 +189,8 @@ CREATE TABLE IF NOT EXISTS cards (
   project TEXT NOT NULL DEFAULT '',    -- 所屬專案（寫入時一定帶）
   proj_no INTEGER,                         -- 專案內連號（顯示 MAIN-12）
   parent_seq INTEGER REFERENCES cards(seq),
+  is_release INTEGER NOT NULL DEFAULT 0,
+  release_card_seq INTEGER REFERENCES cards(seq) ON DELETE SET NULL,
   status_id INTEGER,
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
@@ -197,6 +199,8 @@ CREATE TABLE IF NOT EXISTS cards (
 CREATE INDEX IF NOT EXISTS idx_cards_updated ON cards (updated_at);
 CREATE INDEX IF NOT EXISTS idx_cards_status ON cards (status);
 CREATE INDEX IF NOT EXISTS idx_cards_parent ON cards (parent_seq);
+CREATE INDEX IF NOT EXISTS idx_cards_release ON cards (release_card_seq);
+CREATE INDEX IF NOT EXISTS idx_cards_release_project ON cards (project, is_release);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_proj_no ON cards (project, proj_no);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_request ON cards (created_by, request_id);
 CREATE TABLE IF NOT EXISTS card_log (
@@ -1066,3 +1070,20 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_push_subscriptions_person ON push_subscriptions (participant_id);
+
+CREATE VIEW IF NOT EXISTS pending_response_messages AS
+SELECT n.id AS notification_id, n.recipient_id, n.message_id, m.project, m.workspace_id, m.created_at
+FROM notifications n
+JOIN messages m ON m.id = n.message_id
+WHERE n.status = 'pending'
+  AND m.deleted_at IS NULL
+  AND instr(m.reply_from, '"' || n.recipient_id || '"') > 0
+  AND NOT EXISTS (SELECT 1 FROM decision_resolutions r WHERE r.message_id = m.id)
+  AND (LTRIM(m.text) NOT LIKE '[需確認]%' OR NOT EXISTS (
+    SELECT 1 FROM participants recipient WHERE recipient.kind = 'human'
+      AND instr(m.reply_from, '"' || recipient.id || '"') > 0
+  ) OR NOT EXISTS (
+    SELECT 1 FROM messages r JOIN participants p ON p.id = r.author_id
+    WHERE r.reply_to = m.id AND r.deleted_at IS NULL
+      AND (p.kind = 'human' OR (p.kind = 'ai' AND p.role_key = 'PO' AND LTRIM(r.text) LIKE '[決策紀錄%'))
+  ));

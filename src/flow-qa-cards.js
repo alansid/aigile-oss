@@ -129,7 +129,7 @@ export function registerFlowQa({ route, db, approvals, after, v2Projects, ready,
     const items = [];
     for (const c of cards) for (const s of (await approvals.cardWorkflow(c, ctx, null, me))?.steps || []) for (const a of s.actions || []) {
       const r = a.rounds.at(-1), base = { project: c.project, title: c.title, askedBy: r?.by || null, round: r?.round, maxRounds: a.maxRounds, at: r?.at };
-      if (a.canAnswer || a.canConfirm) items.push({ id: a.openId, kind: r.kind, ...base, cardId: key(c), stepId: s.stepId, actionId: a.id, ...(r.questions ? { count: r.questions.length } : {}) });
+      if (a.canAnswer || a.canConfirm) items.push({ id: a.openId, kind: r.kind, ...base, cardId: key(c), stepId: s.stepId, actionId: a.id, ...(r.questions ? { count: r.questions.length, questions: r.questions } : {}) });
       else if (a.canEscalate) items.push({ id: r ? r.id : null, kind: 'escalated', ...base, why: a.escalated, cardId: key(c), stepId: s.stepId, actionId: a.id });
     }
     return { items };

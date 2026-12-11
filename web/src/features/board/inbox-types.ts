@@ -6,7 +6,7 @@ export interface InboxActions {
   /** AI 的建卡建議改一改再採用 */
   editSuggestion: (suggestion: Suggestion) => void;
   goDm: (aiId: string, project?: string | null) => void;
-  goMessages: (project?: string | null) => void;
+  goMessages: (project?: string | null, messageId?: string) => void;
   joinReview: (project: string) => void;
   skills: (project: string) => void;
   projectRequests: (requestId?: string) => void;

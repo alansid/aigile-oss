@@ -53,21 +53,17 @@
         "mins": "3 分鐘",
         "who": "所有人",
         "lead": "讀完這章，你會知道 AI 來找你時是哪一種事、要按哪個鈕，也知道不回會怎樣。",
-        "intro": "AI 需要你的時候，都會出現在「要你處理」，數字變紅。一共四種：",
+        "intro": "打開「要你處理」查看待回覆事項。可以依專案篩選，每筆事項依你需要做的動作分到三類。",
         "steps": [
-          { "t": "AI 問你一個問題，給你選項", "d": "訊息上有「需確認」，底下列出 A、B、C 幾個選項，通常會標出 AI 建議哪一個。直接按選項就回覆了，想補充就再寫一句。",
+          { "t": "要回答", "d": "問題可能來自訊息、決策卡或流程。查看問題和建議，按選項或寫回覆。",
             "fig": "3-1", "figText": "一則「需確認」訊息，有 A／B 選項按鈕" },
-          { "t": "AI 做完了，等你驗收", "d": "就是第 2 章第 4 步：先看回報，再按「驗收通過」或「退回」。",
+          { "t": "要驗收", "d": "驗收就是第 2 章第 4 步：先看回報，再驗收通過或寫明原因退回。程式審查也在這一類。",
             "fig": "2-4", "figText": "要你處理頁「等你驗收」那一列" },
-          { "t": "一件比較大的事，等你決定", "d": "像「要不要做這個功能」這種事，會開一張決策卡（要你拍板的卡片），上面寫建議方案、會影響什麼。你可以：",
-            "list": ["按「決定『某個選項』」", "還想再想，按「只留言，不決定」", "不同意或資料不夠，按「不同意」或「要求補充」，這兩個要寫原因"],
-            "fig": "3-3", "figText": "決策卡：建議方案、影響、底下的按鈕" },
-          { "t": "有人指定要你回覆", "d": "訊息上寫「要你回覆」。回覆了就從清單拿掉；不需要回，就按「不用回」。",
-            "fig": "3-4", "figText": "要你處理頁裡一則「要你回覆」，和「不用回」按鈕" }
+          { "t": "要同意", "d": "查看流程同意、發布請示、加入申請與技能審查等事項。先核對內容，再用該事項的按鈕同意或拒絕。" }
         ],
         "note": { "t": "不回會怎樣", "d": "AI 不會自己猜。它會停在那件事上，先做別的，卡片上寫「等你」。所以「要你處理」的數字，就是有幾件事卡在你這裡。",
           "fig": "3-5", "figText": "工作頁的卡片寫「等你」" },
-        "after": "如果你有自己的 AI，它還會問你另一種事，見第 1 章第 5 步。",
+        "after": "一般回覆有五秒可以按「復原」。可打開事項的來源看完整內容。自己的 AI 會在哪裡等你回覆，見第 1 章第 5 步。",
         "try": { "text": "打開「要你處理」，看看現在有沒有等你的事。", "label": "打開要你處理", "go": "inbox" }
       },
       {
@@ -209,21 +205,17 @@
         "mins": "3 min",
         "who": "Everyone",
         "lead": "By the end of this chapter you'll know what kind of thing an AI needs when it comes to you, which button to press, and what happens if you don't answer.",
-        "intro": "Whenever an AI needs you, it shows up in \"Needs your attention\" and the number turns red. There are four kinds:",
+        "intro": "Open \"Needs your attention\" to see pending items. Filter by project and use the three groups to see what each item needs.",
         "steps": [
-          { "t": "An AI asks a question with options", "d": "The message is marked \"Needs confirmation\" and lists options A, B, C, usually with the one the AI recommends. Click an option to reply; add a sentence if you want to say more.",
+          { "t": "Answer", "d": "Questions can come from messages, decision cards, or workflow steps. Review the question and any recommendation, then select an option or write a reply.",
             "fig": "3-1", "figText": "A \"Needs confirmation\" message with option buttons A and B" },
-          { "t": "An AI is done and waiting for you to verify", "d": "This is step 4 of chapter 2: read the report first, then click \"Verify\" or \"Send back\".",
+          { "t": "Verify", "d": "Verification is step 4 of chapter 2: read the report before verifying the work or sending it back with a reason. Code reviews also appear in this group.",
             "fig": "2-4", "figText": "The \"Awaiting your verification\" row on the Needs your attention page" },
-          { "t": "A bigger matter waits for your decision", "d": "Things like \"should we build this feature\" get a decision card (a card that needs you to decide). It shows the recommendation and what it affects. You can:",
-            "list": ["Click \"Decide 'an option'\"", "If you need more time, click \"Comment only, don't decide\"", "If you disagree or need more information, click \"Disagree\" or \"Ask for more info\"; both need a reason"],
-            "fig": "3-3", "figText": "Decision card: recommendation, impact and the buttons below" },
-          { "t": "Someone asks you to reply", "d": "The message says \"Awaiting your reply\". Reply and it leaves the list; if no reply is needed, click \"No reply needed\".",
-            "fig": "3-4", "figText": "An \"Awaiting your reply\" item on the Needs your attention page with the \"No reply needed\" button" }
+          { "t": "Approve", "d": "Check workflow sign-offs, release approvals, join requests, and skill reviews. Review the details, then use the item's controls to approve or decline." }
         ],
         "note": { "t": "If you don't answer", "d": "The AI won't guess. It pauses that task, works on something else, and the card says \"Waiting on you\". So the number in \"Needs your attention\" is how many things are stuck with you.",
           "fig": "3-5", "figText": "A card on the Work page saying \"Waiting on you\"" },
-        "after": "If you have your own AI, it also asks you another kind of thing; see step 5 of chapter 1.",
+        "after": "You have five seconds to undo an ordinary reply. Open the source to see the full context. For where your own AI waits for a reply, see step 5 of chapter 1.",
         "try": { "text": "Open \"Needs your attention\" and see if anything is waiting for you.", "label": "Open Needs your attention", "go": "inbox" }
       },
       {

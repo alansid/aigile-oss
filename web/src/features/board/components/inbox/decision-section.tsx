@@ -1,11 +1,74 @@
 // 等你決定：決策卡直接在清單回答
 import { inlineAttachments } from '../../../../shared/attachments';
 import type { Card } from '../../../../shared/cards';
-import { t, personName } from '../../../../shared/i18n';
+import { useState } from 'react';
+import { L, t, personName } from '../../../../shared/i18n';
+import { decisionOptionsOf, recommendedOptionIndex } from '../../../../shared/inline-answer/logic';
 import { InlineAnswer } from '../../../../shared/inline-answer';
+import { toast } from '../../../../shared/ui/toast';
 import type { InboxWrites } from '../../inbox-queries';
 import type { InboxActions } from '../../inbox-types';
 import { answerDecision } from './answer';
+
+export function DecisionShortActions({
+  card,
+  meId,
+  writes,
+  openDetail,
+  onHandled,
+}: {
+  card: Card;
+  meId: string;
+  writes: InboxWrites;
+  openDetail: () => void;
+  onHandled: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const options = decisionOptionsOf(card);
+  const recommendation = recommendedOptionIndex(card.decision?.recommendation, options);
+  async function choose(result: string) {
+    setBusy(true);
+    try {
+      await answerDecision(
+        {
+          itemKey: `c:${card.cardId}`,
+          kind: 'decision',
+          action: 'decide',
+          text: '',
+          result,
+          recipients: [],
+          requestId: `req_${crypto.randomUUID()}`,
+        },
+        card,
+        meId,
+        writes,
+        onHandled,
+      );
+    } catch (error) {
+      toast((error as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      {options.map((value, index) => (
+        <button
+          key={value}
+          type="button"
+          className={`btn small${recommendation === index ? ' primary' : ''}`}
+          disabled={busy}
+          onClick={() => void choose(value)}
+        >
+          {value}
+        </button>
+      ))}
+      <button type="button" className="btn small" onClick={openDetail}>
+        {L('看內容', 'View details')}
+      </button>
+    </>
+  );
+}
 
 export function DecisionSection({ cards, meId, writes, actions }: Props) {
   if (!cards.length) return null;

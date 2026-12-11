@@ -287,8 +287,9 @@ test('report-open-ui: 收件匣等你驗收與卡片詳情皆可打開 AI 的 [�
 
   await page.setViewportSize({ width: 375, height: 800 });
   await tokenLogin(page, server, boss.token, '/p/main/inbox');
-  const row = page.locator(`[data-ver-row="${card.cardId}"]`);
+  const row = page.locator(`[data-response-item="verification:${card.cardId}"]`);
   await expect(row).toBeVisible({ timeout: 15000 });
+  await row.locator('.attention-question').click();
   await expect(row.locator('.ver-noreport')).toHaveText('AI 還沒交回報');
   await expect(row.locator('[data-ver-report]')).toHaveCount(0);
 
@@ -307,6 +308,7 @@ test('report-open-ui: 收件匣等你驗收與卡片詳情皆可打開 AI 的 [�
   });
 
   await page.reload();
+  await row.locator('.attention-question').click();
   await expect(row.locator('[data-ver-report]')).toBeVisible({ timeout: 15000 });
   await expect(row.locator('[data-ver-report]')).toHaveAttribute('data-ver-report', done.messageId);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1);
@@ -317,7 +319,7 @@ test('report-open-ui: 收件匣等你驗收與卡片詳情皆可打開 AI 的 [�
 
   await page.goto(`${server.url}/p/main/inbox`);
   await expect(row).toBeVisible({ timeout: 15000 });
-  await row.locator(`[data-card="${card.cardId}"]`).click();
+  await row.locator('.attention-source').click();
   await expect(page.locator('#card-drawer [data-ver-report]')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('#card-drawer [data-ver-report]')).toHaveText('看回報');
 });

@@ -966,11 +966,14 @@ hr { border: 0; border-top: 1px solid var(--border); width: 100%; margin: 4px 0;
 .ctile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; cursor: pointer; overflow-wrap: anywhere; }
 .ctile:has(.ctile-flow-hint) { position: relative; }
 .ctile-flow-hint { display: none; position: absolute; z-index: 4; top: 100%; left: 0; width: min(260px, 100%); padding: 8px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 3px 12px #0003; font-size: 12px; font-weight: normal; pointer-events: none; }
-.ctile:hover .ctile-flow-hint, .ctile:focus-visible .ctile-flow-hint { display: block; }
+.ctile:hover .ctile-flow-hint, .ctile:focus-visible .ctile-flow-hint, .ctile:has(button.ctile-title:focus-visible) .ctile-flow-hint { display: block; }
 .ctile.dragging { opacity: .45; }
 .ctile:focus-visible { outline: 2px solid var(--primary); }
 .ctile-top { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ctile-title { font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
+button.ctile-title { justify-self: start; max-width: 100%; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font-weight: 700; text-align: start; cursor: pointer; }
+.ctile :is(button.ctile-title, .ctile-status-check):focus-visible, #drawer-title:focus-visible > span { outline: 2px solid var(--primary); outline-offset: 2px; }
+#drawer-title:focus-visible { outline: none; }
 .cwait { font-size: 12.5px; padding: 2px 8px; border-radius: 6px; background: #f1f4f9; justify-self: start; overflow-wrap: anywhere; }
 .cwait.me { background: #ffedd5; } .cwait.bad { background: #fee2e2; }
 .ctile-foot { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-top: 2px; }
@@ -1068,6 +1071,56 @@ hr { border: 0; border-top: 1px solid var(--border); width: 100%; margin: 4px 0;
 .wsugg { background: var(--surface); border: 1px solid #e9d5ff; border-radius: 12px; overflow: hidden; }
 .wsugg-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; }
 .wsugg-head h3 { margin: 0; font-size: 16px; }
+.attention-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.attention-filters button[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); }
+.attention-filters select { width: auto; max-width: 100%; padding: 4px 8px; }
+.attention-filters select:first-of-type { margin-inline-start: auto; }
+.wsugg.attention-group { padding: 0 12px 12px; }
+.attention-group > .wsugg-head { padding-inline: 4px; }
+.wdot.attention-answer { background: var(--primary); }
+.wdot.attention-verify { background: #16a34a; }
+.wdot.attention-approve { background: #d97706; }
+.attention-item, .attention-closed { margin-bottom: 7px; border: 1px solid var(--border); border-radius: 10px; }
+.attention-item.flash { animation: flash 1.2s ease; }
+.attention-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.attention-row { display: flex; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 10px 12px; }
+.attention-summary { flex: 1 1 auto; min-width: 0; }
+.attention-question { display: block; text-align: start; border: 0; padding: 0; background: transparent; color: var(--text); font: inherit; font-weight: 700; overflow-wrap: anywhere; cursor: pointer; }
+.attention-question:hover { text-decoration: underline; }
+.attention-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; color: var(--muted); font-size: .8rem; margin-top: 3px; }
+.attention-source { border: 0; border-radius: 5px; padding: 2px 5px; background: var(--surface-2); color: inherit; font: inherit; overflow-wrap: anywhere; }
+button.attention-source { color: var(--primary); cursor: pointer; }
+button.attention-source:hover { text-decoration: underline; }
+.attention-meta .attention-overdue { color: #a34e07; font-weight: 700; }
+[data-theme="dark"] .attention-meta .attention-overdue { color: #fdba74; }
+.attention-actions { display: flex; flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; }
+.attention-actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.attention-actions .attention-reject { color: var(--danger, #b91c1c); }
+.attention-actions [data-ver-ok] { background: #166534; color: #fff; border-color: #166534; }
+.attention-actions [data-ver-no] { color: var(--danger, #b91c1c); }
+.attention-detail { border-top: 1px solid var(--border); background: var(--surface-2); padding: 10px 12px; border-radius: 0 0 9px 9px; }
+.attention-detail .wsugg, .attention-detail .dcard { border: 0; background: transparent; }
+.attention-detail .sugg-row { border: 0; padding: 0; }
+.attention-detail :is(.conf-row > .sugg-main, .dcard h4) { display: none; }
+.attention-context p { margin: 0 0 8px; }
+.attention-direct .wsugg, .attention-direct .sugg-row { padding: 0; margin: 0; border: 0; background: transparent; }
+.attention-direct .sugg-row { gap: 6px; justify-content: end; }
+.attention-direct .wsugg { overflow: visible; }
+.attention-direct .sugg-row > :is(.sugg-main, .lead-ic, .grow, .flow-late),
+.attention-direct :is(.ver-noreport, [data-ver-report], .ver-row .sugg-actions [data-card]) { display: none; }
+.attention-closed { background: var(--surface-2); color: var(--muted); border-style: dashed; padding: 10px 12px; overflow-wrap: anywhere; }
+.attention-undo { background: #dcfce7; color: #166534; border-radius: 8px; padding: 5px 9px; font-size: .85rem; }
+.attention-project-tools { margin-top: 5px; }
+@media (max-width: 750px) {
+  .attention-row { flex-wrap: wrap; gap: 8px; }
+  .attention-actions { justify-content: flex-start; }
+  .attention-summary { flex-basis: 100%; }
+}
+.attention-item .wsugg-head,
+.attention-item .wdec-head,
+.attention-item .wlead-note,
+.attention-item .batch-bar,
+.attention-item .sugg-check { display: none; }
 .wdot.sg { background: #a855f7; }
 .wcount.pur { background: #f3e8ff; color: #7e22ce; }
 .sugg-row { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; padding: 12px 16px; border-top: 1px solid var(--border); }

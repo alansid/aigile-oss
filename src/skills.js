@@ -3,6 +3,7 @@
 //   - 只有說明文件的直接上架；含腳本的：leader／管理員上傳的直接上架，其他成員上傳的要 leader／管理員核准（看全文與差異）
 //   - 每個 AI 的主人允許「這一版」才安裝含腳本的包；同步全手動（主人按「同步」或重跑 aigile-setup），AI 不自己查、不加輪詢
 //   - 執行照工具權限，不另外問；技能只發給該專案、指定的 AI（所有 AI／指定角色／指定 AI，MAIN-249）；新版或下架由平台私訊主人（每位主人一則）
+import { toolKeys } from './agent-tools.js';
 import { ROLES } from './roles.js';
 import { SKILL_TEMPLATES, TEMPLATE_CATEGORIES, templateByName, templateIn, templateMarkOf, TEMPLATE_MARK } from './skill-templates.js';
 export const SKILL_MAX_BYTES = 1024 * 1024;
@@ -584,7 +585,7 @@ export function registerSkills({ route, db, ApiError, invalid, readJson, randId,
     return { name: r.name, sha256: r.sha256, kind: it.kind, files: await filesOf(r) };
   });
   // ---------- 同步進度與狀態 ----------
-  const TOOLS = ['claude', 'codex', 'antigravity', 'copilot', 'other'];
+  const TOOLS = toolKeys();
   const toolOf = b => (TOOLS.includes(b?.tool) ? b.tool : null);
   const shaOf = b => (/^[0-9a-f]{64}$/.test(b?.setupSha || '') ? b.setupSha : null);
   const NO_REPLY_MS = 10 * 60_000, STANDBY_MS = 20 * 60_000; // 待命心跳 20 分鐘內＝在線（同「待命中」）

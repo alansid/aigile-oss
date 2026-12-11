@@ -1,0 +1,51 @@
+.inbox-fetch-notice {
+  --inbox-notice-color: var(--mine-border);
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--inbox-notice-color);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--inbox-notice-color) 10%, var(--surface));
+}
+
+.inbox-fetch-failed {
+  --inbox-notice-color: var(--danger, #b91c1c);
+}
+
+.inbox-fetch-notice p {
+  margin: 3px 0 0;
+}
+
+.inbox-fetch-notice ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inbox-fetch-notice li,
+.inbox-fetch-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.inbox-fetch-skeleton {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+}
+
+.inbox-fetch-skeleton > div {
+  min-height: 48px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.inbox-confirmed-empty {
+  text-align: center;
+}

@@ -61,7 +61,7 @@ const app = createApp({
 });
 
 const server = http.createServer(async (req, res) => {
-  const m = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-start|aigile-hook|aigile-doctor)\.mjs$/.exec(req.url);
+  const m = /^\/(watcher|aigile-wait|aigile-setup|aigile-opencode|aigile-mcp|aigile-codex|aigile-codex-ui|aigile-antigravity|aigile-tool-approvals|aigile-start|aigile-hook|aigile-doctor)\.mjs$/.exec(req.url);
   if (m && fs.existsSync(PUB(m[0].slice(1)))) {
     res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
     return res.end(fs.readFileSync(PUB(m[0].slice(1))));

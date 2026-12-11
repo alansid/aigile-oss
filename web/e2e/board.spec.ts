@@ -124,7 +124,7 @@ test('五欄、每張卡落在哪一欄與「等誰」那一行；打開卡片�
   await expect(page.locator('.board .ctype')).toHaveText(['決策']);
   await expect(page.locator('.work-title [data-work-open-cnt]')).toHaveText('8 張未完成');
 
-  await tile('等我回').focus();
+  await tile('等我回').locator('button.ctile-title').focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('#card-drawer')).toContainText('等我回');
 

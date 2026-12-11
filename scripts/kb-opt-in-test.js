@@ -68,8 +68,22 @@ try {
   assert.ok((await req(kbAi.token, '/api/mcp', 'POST', { jsonrpc: '2.0', id: ++rpc, method: 'tools/list' })).body.result.tools.find(x => x.name === 'aigile_doc_upload').inputSchema.properties.kb, 'aigile_doc_upload 有 kb 選項');
 
   // ---------- 3) 上傳到知識庫：抽字、搜得到、自動排整理卡 ----------
-  r = await up(lead.token, '員工手冊.md', '# 休假\n## 特別休假\n到職滿一年給 7 日。', true);
-  assert.deepEqual([r.status, r.body.doc.kb.inKb, r.body.doc.kb.status], [201, true, 'pending'], 'kb=1：放進知識庫、抽字中');
+  const get = db.get;
+  db.get = async (sql, ...args) => {
+    if (sql === 'SELECT * FROM docs WHERE id = ?') {
+      db.get = get;
+      await flush(); // 模擬背景抽字比上傳回覆快的時序
+    }
+    return get.call(db, sql, ...args);
+  };
+  try {
+    r = await up(lead.token, '員工手冊.md', '# 休假\n## 特別休假\n到職滿一年給 7 日。', true);
+  } finally {
+    db.get = get;
+  }
+  assert.equal(r.status, 201, 'kb=1：上傳成功');
+  assert.equal(r.body.doc.kb.inKb, true, 'kb=1：放進知識庫');
+  assert.equal(r.body.doc.kb.status, 'pending', '上傳回覆保留初始的抽字中狀態');
   const hb = r.body.doc.docId;
   await flush();
   assert.deepEqual(await hits('特別休假'), ['員工手冊.md'], '知識庫文件搜得到');

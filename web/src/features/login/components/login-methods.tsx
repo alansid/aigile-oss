@@ -90,7 +90,7 @@ export function LoginMethods({ health, tokenError, code, onRegister }: Props) {
           aria-expanded="false"
           onClick={() => {
             setMore(true);
-            requestAnimationFrame(() => document.getElementById('lt-pair')?.focus());
+            requestAnimationFrame(() => document.getElementById(TABS.find(x => x.key === tab)!.id)?.focus());
           }}
         >
           {t('其他登入方式（配對裝置、登入碼）')}

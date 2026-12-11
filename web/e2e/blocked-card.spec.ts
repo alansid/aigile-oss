@@ -25,9 +25,9 @@ test('a decision waiting on AI stays out of the project inbox on mobile', async 
 
   await page.setViewportSize({ width: 375, height: 812 });
   await openApp(page, server, '/p/main/inbox');
-  await expect(page.locator(`[data-dcard="${pending.cardId}"]`)).toBeVisible();
-  await expect(page.locator(`[data-dcard="${other.cardId}"]`)).toHaveCount(0);
-  await expect(page.locator(`[data-dcard="${returned.cardId}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-response-item="decision:${pending.cardId}"]`)).toBeVisible();
+  await expect(page.locator(`[data-response-item="decision:${other.cardId}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-response-item="decision:${returned.cardId}"]`)).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
 });
 

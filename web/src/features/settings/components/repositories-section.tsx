@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api } from '../../../shared/api/api';
 import { keys } from '../../../shared/api/keys';
@@ -46,13 +46,20 @@ export function SettingsRepositoriesSection({
   const initial = (
     project.repositories || (project.repo ? [{ ...project.repo, name: '', primary: true }] : [])
   ).map(item => ({ ...item }));
+  const [orderMessage, setOrderMessage] = useState('');
   const [items, setItems] = useState(() => initial.map((item, id) => ({ ...item, id })));
   const nextId = useRef(initial.length);
   const dragId = useRef<number | null>(null);
+  const reorderTrigger = useRef<HTMLButtonElement | null>(null);
   const requestIds = useRef(new Map<number, symbol>());
   const [tests, setTests] = useState<Record<number, TestState>>({});
   const [savedItems, setSavedItems] = useState(items);
   const dirty = JSON.stringify(items) !== JSON.stringify(savedItems);
+  useLayoutEffect(() => {
+    const trigger = reorderTrigger.current;
+    reorderTrigger.current = null;
+    trigger?.focus({ preventScroll: true });
+  }, [items]);
   useEffect(() => {
     onDirtyChange(dirty);
     return () => onDirtyChange(false);
@@ -95,14 +102,21 @@ export function SettingsRepositoriesSection({
     setItems(prev => prev.map((it, i) => ({ ...it, primary: i === idx })));
   }
 
-  function moveRow(id: number, to: number) {
-    setItems(prev => {
-      const from = prev.findIndex(item => item.id === id);
-      if (from < 0 || to < 0 || to >= prev.length || from === to) return prev;
-      const next = [...prev];
-      next.splice(to, 0, next.splice(from, 1)[0]);
-      return next;
-    });
+  function moveRow(id: number, to: number, trigger?: HTMLButtonElement) {
+    const from = items.findIndex(item => item.id === id);
+    if (from < 0 || to < 0 || to >= items.length || from === to) return;
+    const next = [...items];
+    const [item] = next.splice(from, 1);
+    next.splice(to, 0, item);
+    reorderTrigger.current = trigger ?? null;
+    setItems(next);
+    const name = item.name || item.url || L('程式庫', 'Repository');
+    setOrderMessage(
+      L(
+        `${name} 已移到第 ${to + 1} 個，共 ${next.length} 個`,
+        `${name} moved to position ${to + 1} of ${next.length}`,
+      ),
+    );
   }
 
   async function testRepo(item: (typeof items)[number]) {
@@ -184,6 +198,9 @@ export function SettingsRepositoriesSection({
 
   return (
     <form className="stack" id="repo-form" onSubmit={e => void save(e)}>
+      <div className="sr-only" role="status" aria-atomic="true">
+        {orderMessage}
+      </div>
       <div className="repo-list">
         {items.length === 0 && <span className="muted">{L('尚無程式庫', 'No repositories yet')}</span>}
         {items.map((item, i) => {
@@ -198,7 +215,7 @@ export function SettingsRepositoriesSection({
                   onKeyDown={event => {
                     if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                     event.preventDefault();
-                    moveRow(item.id, i + (event.key === 'ArrowUp' ? -1 : 1));
+                    moveRow(item.id, i + (event.key === 'ArrowUp' ? -1 : 1), event.currentTarget);
                   }}
                   onPointerDown={event => {
                     if (event.button !== 0) return;
@@ -299,6 +316,23 @@ export function SettingsRepositoriesSection({
                   </label>
                 )}
                 <div className="repo-actions">
+                  {[-1, 1].map(direction => {
+                    const label = direction < 0 ? L('上移', 'Move up') : L('下移', 'Move down');
+                    const target = i + direction;
+                    return (
+                      <button
+                        key={direction}
+                        type="button"
+                        className="btn icon repo-order"
+                        title={label}
+                        aria-label={label}
+                        aria-disabled={target < 0 || target >= items.length}
+                        onClick={event => moveRow(item.id, target, event.currentTarget)}
+                      >
+                        <span aria-hidden="true">{direction < 0 ? '↑' : '↓'}</span>
+                      </button>
+                    );
+                  })}
                   <button
                     type="button"
                     className="btn small"

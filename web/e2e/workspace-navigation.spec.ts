@@ -97,8 +97,8 @@ test('switching workspaces replaces the project, board and message content', asy
       .click();
     await expect(page).toHaveURL(url => url.pathname === `/p/${current.slug}/inbox`);
     if (react) {
-      await expect(page.locator(`[data-conf-row="${current.messageId}"]`)).toBeVisible();
-      await expect(page.locator(`[data-conf-row="${outside.messageId}"]`)).toHaveCount(0);
+      await expect(page.locator(`[data-response-item="message:${current.messageId}"]`)).toBeVisible();
+      await expect(page.locator(`[data-response-item="message:${outside.messageId}"]`)).toHaveCount(0);
     } else {
       const inbox = page.locator('#page-work');
       await expect(inbox).toContainText(current.decisionTitle);
@@ -119,6 +119,7 @@ test('switching workspaces replaces the project, board and message content', asy
     await expect(page.locator('[data-switch-workspace]:visible')).toHaveCount(0);
   }
   await verify(first, other);
+  if (react) await page.getByRole('button', { name: /^通知 \d+/ }).click();
   await page.evaluate(() => {
     const fetchOriginal = window.fetch.bind(window);
     window.fetch = (input, init) => {
@@ -132,17 +133,19 @@ test('switching workspaces replaces the project, board and message content', asy
   });
   await ack.click({ timeout: 8000 });
   await expect(page.locator('html')).toHaveAttribute('data-ack-in-flight', 'true');
+  if (react) await page.getByRole('dialog').getByRole('button', { name: '關閉', exact: true }).click();
   await switchTo(other.workspace);
   await verify(other, first);
   if (react) {
     // Reload the secondary inbox while the initial workspace ACK never completed.
     await page.reload();
-    await expect(page.locator(`[data-conf-row="${other.messageId}"]`)).toBeVisible();
-    await expect(page.locator(`[data-conf-row="${first.messageId}"]`)).toHaveCount(0);
+    await expect(page.locator(`[data-response-item="message:${other.messageId}"]`)).toBeVisible();
+    await expect(page.locator(`[data-response-item="message:${first.messageId}"]`)).toHaveCount(0);
   }
   await expect(ack).toHaveCount(0);
   await switchTo(first.workspace);
   await verify(first, other);
+  if (react) await page.getByRole('button', { name: /^通知 \d+/ }).click();
   await expect(ack).toBeVisible();
   await ack.click();
   await expect

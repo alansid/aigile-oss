@@ -1,11 +1,27 @@
 // 收件匣的寫入。成功後重讀受影響的資料（舊版 loadTeam／loadNotes／syncCards）
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../shared/api/api';
 import { keys } from '../../shared/api/keys';
 import { syncCardsIncremental, upsertCardInCache, type Card } from '../../shared/cards';
 import { L, t } from '../../shared/i18n';
-import type { NotesBundle } from '../../shared/todo';
+import type { AccountNotice, NotesBundle } from '../../shared/todo';
 import { toast } from '../../shared/ui/toast';
+
+interface ResponseItem {
+  id: string;
+  category: 'answer' | 'verify' | 'approve';
+  createdAt?: string;
+  question?: string;
+  source: { type: string; id: string; cardIds: string[]; stepId?: string };
+}
+
+export function useResponseItems() {
+  return useQuery({
+    queryKey: [...keys.team(), 'response-items'],
+    queryFn: () => api<{ items: ResponseItem[] }>('/api/response-items'),
+    staleTime: 30_000,
+  });
+}
 
 export function useInboxWrites() {
   const client = useQueryClient();
@@ -43,23 +59,24 @@ export function useInboxWrites() {
   }
 
   async function readAccountNotice(id: string) {
-    client.setQueryData<NotesBundle>(keys.notifications(), old =>
-      old ? { ...old, account: old.account.filter(n => n.id !== id) } : old,
+    client.setQueryData<AccountNotice[]>(keys.accountNotices(), old =>
+      old?.filter(notice => notice.id !== id),
     );
     try {
       await api('/api/me/notices/read', { method: 'POST', body: { ids: [id] } });
     } catch (err) {
       toast((err as Error).message);
-      await client.invalidateQueries({ queryKey: keys.notifications() });
+      await client.invalidateQueries({ queryKey: keys.accountNotices() });
     }
   }
 
-  async function patchCard(card: Card, body: Record<string, unknown>) {
+  async function patchCard(card: Card, body: Record<string, unknown>, onPatched?: () => void) {
     try {
       const next = await api<Card>(`/api/cards/${encodeURIComponent(card.cardId)}`, {
         method: 'PATCH',
         body: { ...body, version: card.version },
       });
+      onPatched?.();
       upsertCardInCache(client, next, { keepLinks: true });
       return true;
     } catch (err) {

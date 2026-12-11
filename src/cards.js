@@ -5,6 +5,7 @@
 // 決策卡片（第二階段）：只有指定決策者（人類）能決定；要求補充會把球丟回提案人，補充後自動回到決策者。AI 建議在後續階段。
 import { isBrief, slimCard, slimCardList } from './slim.js';
 import { createCardParents } from './card-parents.js';
+import { createCardReleases, versionTitle } from './card-releases.js';
 import { typoWarnings } from './post-format.js';
 export const CARD_STATUSES = ['待整理', '待處理', '進行中', '待確認', '受阻', '已完成', '已封存'];
 export const CARD_TYPES = ['工作', '阻塞', '決策', '人類紀錄'];
@@ -137,6 +138,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     done: mark(people, c.done_by, c.done_at), verified: mark(people, c.verified_by, c.verified_at),
     ...(c.type === '決策' ? { decision: decisionView(c, people) } : {}),
     ...(c.merged_into ? { mergedInto: c.merged_into } : {}),
+    ...(c.is_release ? { isRelease: true } : {}),
   });
   // 「已整理到 PLAT-xxx」（人類紀錄卡被 AI 整理後留下的紀錄）與「整理自」；舊紀錄寫 C-xxx，回傳時換成專案卡號
   async function attachMerged(rows) {
@@ -166,6 +168,8 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       throw new ApiError(403, 'NOT_CARD_OWNER', '這張卡片不是你負責的。AI 只能修改自己負責的卡片（未指派、待整理或待處理的非決策卡可用 PATCH ownerId=自己 認領）；要改別人的卡片，請提建議或在群組留言。');
     }
   };
+
+  const releases = createCardReleases({ db, nowIso, ApiError, invalid, load, pub, projectsOf, assertWritable, requireEdit });
 
   // 指派（負責人、等誰）只能選同專案成員；跨專案擋下並說明
   function sameProject(people, id, project, label) {
@@ -462,15 +466,15 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     const from = Date.parse(url.searchParams.get('from')), to = Date.parse(url.searchParams.get('to'));
     if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw invalid('時程的起訖時間無效');
     const rows = await db.all(`SELECT c.seq, c.project, c.proj_no, c.parent_seq, c.title, c.owner_id,
-      c.status, c.created_at, c.done_at
+      c.status, c.created_at, c.done_at, c.is_release, c.release_card_seq, c.type
       FROM cards c JOIN projects p ON p.id = c.project
       WHERE c.project = ? AND p.workspace_id = ? AND p.deleted_at IS NULL
         AND c.type IN ('工作', '阻塞', '決策')
       ORDER BY c.created_at, c.seq`, project, workspaceOf(me));
     const ids = new Set(rows.map(row => row.seq));
     const parents = new Set(rows.filter(row => ids.has(row.parent_seq)).map(row => row.parent_seq));
-    const inRange = row => Date.parse(row.created_at) < to &&
-      (!row.done_at || Date.parse(row.done_at) >= from || parents.has(row.seq) || ids.has(row.parent_seq));
+    const inRange = row => row.is_release || (Date.parse(row.created_at) < to &&
+      (!row.done_at || Date.parse(row.done_at) >= from || parents.has(row.seq) || ids.has(row.parent_seq)));
     const drawn = JSON.stringify(rows.filter(inRange).map(row => row.seq));
     const [logs, marks, flows, people] = await Promise.all([
       db.all("SELECT card_seq, at, text FROM card_log WHERE card_seq IN (SELECT value FROM json_each(?)) AND via IN ('系統', '網頁', 'API') AND text LIKE '狀態 % → %' ORDER BY id", drawn),
@@ -497,10 +501,16 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       const completed = (marksByCard.get(row.seq) || []).filter(step => step.flow_id === flow?.flow_id);
       const submitted = completed.findLast(step => actions.get(step.step_id) === 'commit');
       const developer = completed.findLast(step => actions.get(step.step_id) === 'develop');
+      const deployed = row.is_release ? completed.findLast(step => actions.get(step.step_id) === 'deploy') : null;
       const parent = cardById.get(row.parent_seq);
+      const release = cardById.get(row.release_card_seq);
       return {
         id: pub(row), parentId: parent ? pub(parent) : null, title: row.title,
         createdAt: row.created_at, doneAt: row.done_at,
+        isRelease: row.is_release === 1, releaseVersion: row.is_release ? versionTitle.exec(row.title)?.[1] || row.title : null,
+        releaseCardId: release ? pub(release) : null,
+        releaseAt: row.is_release && row.status !== '已取消' ? deployed?.at || row.done_at : null,
+        canScheduleRelease: row.type === '工作' || row.type === '阻塞',
         status: row.status === '已封存' ? row.status : state.column || row.status,
         submittedAt: submitted?.at || null,
         owner: ref(people, row.owner_id)?.name || null, developer: ref(people, developer?.by_id)?.name || null,
@@ -555,6 +565,11 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
   }
 
   route('GET', '/api/cards/:id', async args => (isBrief(args.url) ? slimCard(await getCard(args)) : getCard(args)));
+  route('GET', '/api/cards/:id/release-options', async ({ me, params }) => releases.options(me, await load(params.id, me)));
+  route('PUT', '/api/cards/:id/release', async ({ me, params, req }) =>
+    releases.update(me, await load(params.id, me), await readJson(req)));
+  route('POST', '/api/cards/:id/release-group', async ({ me, params, req }) =>
+    releases.scheduleGroup(me, await load(params.id, me), (await readJson(req)).version, parents.lock));
   route('PUT', '/api/cards/:id/board-status', async ({ me, params, req }) => {
     const card = await load(params.id, me);
     if (!projectsOf(me).includes(card.project)) throw notFound();
@@ -597,7 +612,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       c.type !== '決策' ? notesOf(c.seq) : [],
       uploadsOf(c, ctx),
     ]);
-    const [log, msgs, msgTimes, cl, hints, boardFields, lk, parentDetail, reports, review] = await Promise.all([
+    const [log, msgs, msgTimes, cl, hints, boardFields, lk, parentDetail, releaseDetail, reports, review] = await Promise.all([
       db.all('SELECT at, by_id, via, text FROM card_log WHERE card_seq = ? ORDER BY id DESC LIMIT 200', c.seq),
       db.all('SELECT message_id FROM card_msgs WHERE card_seq = ? ORDER BY rowid', c.seq),
       latestMsgTimes([c.seq]),
@@ -606,6 +621,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       projectBoard.cardFields([c]),
       c.type === NOTE ? null : linksOf(c, me, people),
       projectMember ? parents.detail(c, people) : {},
+      projectMember ? releases.detail(c) : {},
       reportsOf([c]),
       reviewOf(c, ctx),
     ]);
@@ -619,7 +635,7 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       ...(tplName ? { template: tplName } : {}),
       ...(cl ? { claim: mark(people, cl.by, cl.at) } : {}), ...(ho ? { handover: handoverView(people, ho) } : {}),
       ...(wh ? { waitingHint: wh } : {}), ...(lk ? { links: lk } : {}),
-      ...parentDetail,
+      ...parentDetail, ...releaseDetail,
       // 讀取成本：CROSS JOIN（條件寫在 WHERE，PG 也能跑）讓 SQLite 先用 idx_card_attachments_card 找這張卡的附件，不先掃整個專案的文件
       attachments: attachments.map(d => ({
         docId: d.id, name: d.name, ext: d.ext, size: d.size, createdAt: d.created_at,
@@ -871,10 +887,14 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     let moved = null;
     for (const key of ['title', 'reason', 'next', 'blocker', 'criteria']) {
       const v = text(body, key, { required: key === 'title' });
-      if (v !== undefined && v !== c[key]) { sets[key] = v; logs.push(`${FIELD_LABEL[key]}已修改`); }
+      if (v !== undefined && v !== c[key]) {
+        if (key === 'title' && c.is_release && !versionTitle.test(v)) throw invalid('版本卡需要以版本號開頭');
+        sets[key] = v; logs.push(`${FIELD_LABEL[key]}已修改`);
+      }
     }
     if (body.project !== undefined && body.project !== c.project) {
       await parents.rejectProjectMove(c);
+      releases.assertCanMove(c);
       if (!PROJECTS.includes(body.project)) throw invalid(`project 需為：${PROJECTS.join('、')}`);
       if (me.kind === 'ai' && !projectsOf(me).includes(body.project)) throw new ApiError(403, 'PROJECT_FORBIDDEN', '你不屬於這個專案，不能把卡片改到那個專案。');
       sets.project = body.project; logs.push(`專案改為 ${body.project}（原卡號 ${pub(c)}）`);
@@ -884,7 +904,10 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     if (body.type !== undefined && checkType(body.type) !== c.type) {
       if (body.type === '決策' || c.type === '決策') throw new ApiError(400, 'TYPE_LOCKED', '決策卡片的類型不能改，工作或阻塞卡片也不能改成決策。請另外建立一張。');
       if (body.type === NOTE && me.kind !== 'human') throw new ApiError(403, 'HUMAN_ONLY', '只有人類能把卡片改成人類紀錄。');
-      if (!parents.accepted(body.type)) await parents.rejectProjectMove(c);
+      if (!parents.accepted(body.type)) {
+        await parents.rejectProjectMove(c);
+        releases.assertCanMove(c);
+      }
       sets.type = body.type; logs.push(`類型改為 ${body.type}`);
       // 人類紀錄 → 工作／阻塞：紀錄一起公開（預設）或刪掉
       if (c.type === NOTE && body.publishNotes === false) { sets.__dropNotes = true; logs.push('改類型時刪掉卡上的紀錄'); }

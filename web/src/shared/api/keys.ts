@@ -21,6 +21,7 @@ export const keys = {
   // 訊息、通知、私訊、團隊、申請（由 shared/live 增量寫入或失效）
   messages: () => [ws, 'messages'] as const,
   notifications: () => [ws, 'notifications'] as const,
+  accountNotices: () => [ws, 'notifications', 'account'] as const,
   dmSummary: () => [ws, 'dm-summary'] as const,
   team: () => [ws, 'team'] as const,
   projectCreationPolicy: () => [ws, 'projects', 'policy'] as const,

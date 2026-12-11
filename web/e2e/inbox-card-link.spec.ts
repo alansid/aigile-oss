@@ -26,6 +26,7 @@ async function seed(server: Server) {
 test('通知預覽的卡號可以點，點了開卡、不展開預覽', async ({ page, server }) => {
   const card = await seed(server);
   await openApp(page, server, '/p/main/inbox');
+  await page.locator('[data-response-item^="message:"] .attention-question').click();
   const preview = page.locator('[data-ask-pv]');
   await expect(preview).toHaveAttribute('aria-expanded', 'false');
   await preview.locator(`[data-cap="${card.cardId}"]`).click();
@@ -33,10 +34,13 @@ test('通知預覽的卡號可以點，點了開卡、不展開預覽', async ({
   await expect(preview).toHaveAttribute('aria-expanded', 'false');
 });
 
-test('只掛一張卡的訊息，右邊是「開 卡號 ›」', async ({ page, server }) => {
+test('按緊湊列的卡片來源標籤直接開卡', async ({ page, server }) => {
   const card = await seed(server);
   await openApp(page, server, '/p/main/inbox');
-  await page.locator(`[data-card-goto="${card.cardId}"]`).click();
+  await page
+    .locator('[data-response-item^="message:"] .attention-source')
+    .filter({ hasText: card.cardId })
+    .click();
   await expect(page.locator('#card-drawer')).toBeVisible();
 });
 

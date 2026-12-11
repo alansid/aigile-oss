@@ -46,5 +46,6 @@ test('多個程式庫：專案清單全部列出，卡片與收件匣各給比�
   await expectBothComparisons(page.locator('#card-drawer [data-rv-card]'));
 
   await page.goto(`${server.url}/p/main/inbox`);
+  await page.locator(`[data-attention-focus="r:${card.cardId}"] .attention-question`).click();
   await expectBothComparisons(page.locator(`[data-rv-row="${card.cardId}"]`));
 });

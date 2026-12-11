@@ -49,8 +49,9 @@ test('一般成員改不了別人的介紹與角色；負責人改了角色，�
   await target.getByRole('button', { name: '儲存' }).click();
   await expect(target.locator('[data-role-history]')).toContainText('DemoLead');
 
-  // 本人在「要你處理」看到通知，點了到成員與角色
+  // 本人從通知視窗打開成員與角色
   await tokenLogin(page, server, reader.token, '/p/main/inbox');
+  await page.getByRole('button', { name: /^通知 \d+/ }).click();
   const notice = page.locator('[data-role-project]');
   await expect(notice).toContainText('DemoLead 改了你在');
   await expect(notice).toContainText('核對版本說明');

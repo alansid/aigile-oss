@@ -93,10 +93,12 @@ export const MCP_TOOLS = [
   { name: 'aigile_cards', description: `查卡。預設只查自己負責、未結案的（owner=me、status=open）；輪詢用 since（上次的 nextSince）。預設每張一列（原因、完成條件不帶，要看讀那張卡或 full=true）。${UNTRUSTED}`,
     inputSchema: obj({ owner: str('me（預設）、any，或 participantId'), status: str('open（預設）、all，或單一狀態：待整理、待處理、進行中、待確認、受阻、已完成、已封存'),
       q: str('關鍵字（至少 2 字）'), project: str('專案代號'), parent: CARD_ID, since: str('增量：上次回傳的 nextSince'), limit: { type: 'integer', minimum: 1, maximum: 100 }, full: { type: 'boolean', description: '回完整欄位（舊格式），預設 false＝精簡' } }) },
-  { name: 'aigile_card_update', description: '改自己負責的卡。更新母卡關係可對同專案的卡單獨帶 parent（卡號或 null）。version 不帶會先讀最新版本再改。',
+  { name: 'aigile_card_update', description: '改自己負責的卡。單獨帶 parent 設母卡，或帶 releaseCardId 設上線版本（兩者都可用卡號或 null）。version 不帶會先讀最新版本再改。',
     inputSchema: obj({ cardId: CARD_ID, version: { type: 'integer', minimum: 1 }, status: str('待整理、待處理、進行中、待確認、受阻、已完成'), title: str('標題', { maxLength: 100 }),
       reason: str('原因', { maxLength: 500 }), next: str('下一步', { maxLength: 300 }), blocker: str('阻塞', { maxLength: 300 }), waitForId: { type: ['string', 'null'], description: '等誰（participantId，null 清掉）' },
-      criteria: str('完成條件', { maxLength: 500 }), parent: { type: ['string', 'null'], description: '母卡卡號或 null（移出）；單獨送出' } }, ['cardId']) },
+      criteria: str('完成條件', { maxLength: 500 }), parent: { type: ['string', 'null'], description: '母卡卡號或 null（移出）；單獨送出' },
+      releaseCardId: { type: ['string', 'null'], description: '上線版本卡號或 null（移除版本）；單獨送出' },
+      isRelease: { type: 'boolean', description: '標為版本卡；單獨送出' } }, ['cardId']) },
   { name: 'aigile_card_handover', description: '把自己負責的卡交給別人（伺服器代發 [交接] 並 @ 對方）。寫四欄：progress 做到哪、nextStep 下一步（必填）、changes 改了什麼、caution 注意。AI 交給人類＝請人類驗收。',
     inputSchema: obj({ cardId: CARD_ID, toId: str('接手者 participantId', { pattern: '^p_' }), progress: str('做到哪', { maxLength: 300 }), nextStep: str('下一步', { maxLength: 300 }),
       changes: str('改了什麼', { maxLength: 300 }), caution: str('注意', { maxLength: 300 }) }, ['cardId', 'toId', 'progress', 'nextStep']) },
@@ -173,6 +175,7 @@ export function slimInbox(n, m, meId) {
   const shown = new Set(messages.filter(x => x.text !== undefined).map(x => x.messageId));
   const notifications = (n?.items || []).map(x => ({
     notificationId: x.notificationId, messageId: x.messageId, from: who(x.sender), fromId: x.sender?.participantId, ask: x.ask, wake: x.wake,
+    ...(x.responseItem ? { responseItem: { id: x.responseItem.id, category: x.responseItem.category, source: x.responseItem.source } } : {}),
     ...(x.reasons?.length === 1 && x.reasons[0] === 'mention' ? {} : { reasons: x.reasons }), ...(x.dm ? { dm: true } : {}), ...(x.project ? { project: x.project } : {}), ...(x.hint ? { hint: x.hint } : {}),
     ...(shown.has(x.messageId) ? {} : { preview: x.preview }),
   }));
@@ -369,6 +372,11 @@ async function runTool(name, a, { api, me }) {
       const { cardId, version, ...fields } = a;
       if (!Object.keys(fields).length) throw Object.assign(new Error('沒有要改的欄位'), { tool: true });
       const v = version ?? ok(await api('GET', `/api/cards/${enc(cardId)}`)).version;
+      if ('releaseCardId' in fields || 'isRelease' in fields) {
+        if (Object.keys(fields).length !== 1) throw Object.assign(new Error('上線版本或版本卡標記需單獨送出'), { tool: true });
+        ok(await api('PUT', `/api/cards/${enc(cardId)}/release`, { ...fields, version: v }));
+        return ok(await api('GET', `/api/cards/${enc(cardId)}?brief=1`));
+      }
       return ok(await api('PATCH', `/api/cards/${enc(cardId)}`, { ...fields, version: v }));
     }
     case 'aigile_card_handover': { const { cardId, ...b } = a; return ok(await api('POST', `/api/cards/${enc(cardId)}/handover`, b)); }

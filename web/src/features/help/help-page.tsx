@@ -125,9 +125,11 @@ export function HelpPage({
 
   // 右側「本章段落」：捲到哪一段就標哪一段（舊版 help-rail）
   const [activeSection, setActiveSection] = useState(0);
+  const requestedSection = useRef<number | null>(null);
   const articleRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!chapter) return;
+    requestedSection.current = null;
     const targets = () => [
       ...(articleRef.current?.querySelectorAll('.help-step, .help-note, .help-try') ?? []),
     ];
@@ -141,7 +143,14 @@ export function HelpPage({
       list.forEach((el, i) => {
         if (el.getBoundingClientRect().top <= 80) idx = i;
       });
-      if (atEnd) idx = list.length - 1;
+      if (atEnd) {
+        const requested = requestedSection.current;
+        const top = requested === null ? undefined : list[requested]?.getBoundingClientRect().top;
+        idx =
+          requested !== null && top !== undefined && top >= 0 && top < window.innerHeight
+            ? requested
+            : list.length - 1;
+      }
       setActiveSection(Math.max(0, idx));
     };
     update();
@@ -272,10 +281,13 @@ export function HelpPage({
     );
   if (chapter.try) sectionItems.push(L('試試看', 'Try it'));
   const scrollToTop = () => {
+    requestedSection.current = null;
     articleRef.current?.closest('.page-work')?.scrollTo({ top: 0, behavior: smooth() });
     window.scrollTo({ top: 0, behavior: smooth() });
   };
   const scrollToSection = (i: number) => {
+    requestedSection.current = i;
+    setActiveSection(i);
     const targets = articleRef.current?.querySelectorAll('.help-step, .help-note, .help-try');
     targets?.[i]?.scrollIntoView({ block: 'start', behavior: smooth() });
   };

@@ -1,3 +1,4 @@
+import { toolLabel } from './agent-tools.js';
 import crypto from 'node:crypto';
 
 // 只收白名單 CSS 變數，避免 AI 回任意 CSS
@@ -37,14 +38,6 @@ const CONTRAST_RULE = '--text 對 --bg/--surface、--muted 對 --surface、--pri
 export const CLOUD_AI_ID = '__cloud__';
 const STANDBY_MS = 20 * 60_000; // 待命心跳 20 分鐘內＝在線（與 flow-ai 一致）
 const JOB_TTL_MS = 30 * 60_000; // 超過 30 分鐘的舊待機任務不再擋住新請求
-const TOOL_LABELS = {
-  claude: 'Claude Code',
-  codex: 'Codex',
-  antigravity: 'Antigravity CLI',
-  copilot: 'Copilot CLI',
-  other: '其他',
-};
-
 const DEFAULT_LIGHT = {
   '--bg': '#f5f7fb', '--surface': '#ffffff', '--surface-2': '#f1f4f9', '--border': '#dde3ec',
   '--text': '#111827', '--muted': '#5b6475', '--primary': '#2563eb', '--primary-text': '#ffffff',
@@ -395,7 +388,7 @@ export function registerThemeAi({
           name: p.name,
           role: p.role || p.role_key || '',
           tool: toolKey,
-          toolLabel: (toolKey && TOOL_LABELS[toolKey]) || '',
+          toolLabel: toolLabel(toolKey),
           shortCode: p.short_code || '',
           online: isAiOnline(p, now),
           lastSeenAt,

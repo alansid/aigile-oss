@@ -6,7 +6,7 @@ import { keys } from '../api/keys';
 import { useProjects } from '../api/queries';
 import type { Me } from '../api/types';
 import { useCardsCache, useSuggestions } from '../cards';
-import { t } from '../i18n';
+import { L, t } from '../i18n';
 import { useLiveStatus } from '../live';
 import { useMyProjects } from '../permissions/projects';
 import { dueForMe, legacyConfirms, todoByView, todoContext, todoItems } from './logic';
@@ -27,70 +27,65 @@ import { isAdminOf } from '../permissions/members';
 export const useTeamStatus = () =>
   useQuery({ queryKey: keys.team(), queryFn: () => api<TeamStatus>('/api/team-status'), staleTime: 30_000 });
 
-/** 舊版 loadNotes：待處理通知、帳號通知，加上申請／技能／審查（一起抓，畫面不會先少一件） */
 export interface NotesBundle {
   notices: NoticesResponse['items'];
   more: number;
-  account: AccountNotice[];
-  joins: JoinRequest[];
-  skillReviews: SkillReview[];
-  reviews: CodeReviewAsk[];
-}
-async function loadNotes(reviewer: boolean, human: boolean): Promise<NotesBundle> {
-  const none = { items: [] };
-  const [a, b, j, k, r] = await Promise.all([
-    api<NoticesResponse>('/api/notifications?status=pending&limit=50&order=desc'),
-    api<{ items: AccountNotice[] }>('/api/me/notices').catch(() => none),
-    reviewer ? api<{ items: JoinRequest[] }>('/api/join-requests').catch(() => none) : none,
-    reviewer ? api<{ items: SkillReview[] }>('/api/skills').catch(() => none) : none,
-    human ? api<{ items: CodeReviewAsk[] }>('/api/reviews/mine').catch(() => none) : none,
-  ]);
-  // 加入申請在「你負責的專案」處理，這則通知不再列、直接標已讀
-  const joinNotes = (b.items as AccountNotice[]).filter(n => n.kind === 'join_request');
-  if (joinNotes.length)
-    api('/api/me/notices/read', { method: 'POST', body: { ids: joinNotes.map(n => n.id) } }).catch(() => {});
-  return {
-    notices: a.items,
-    more: a.hasMore ? Math.max(0, (a.total || 0) - a.items.length) : 0,
-    account: (b.items as AccountNotice[]).filter(n => n.kind !== 'join_request'),
-    joins: j.items,
-    skillReviews: (k.items as SkillReview[]).filter(x => x.canReview),
-    reviews: r.items,
-  };
 }
 
-export function useNotes(me: Me) {
-  const projects = useProjects().data;
-  const isAdmin = isAdminOf(projects, me.participantId);
-  const reviewer = isAdmin || Object.values(projects?.leaders ?? {}).some(l => l.includes(me.participantId));
+export function useNotes() {
+  const { data: projects } = useProjects();
   return useQuery({
     queryKey: keys.notifications(),
-    queryFn: () => loadNotes(reviewer, me.memberType === 'human'),
+    queryFn: async (): Promise<NotesBundle> => {
+      const result = await api<NoticesResponse>('/api/notifications?status=pending&limit=50&order=desc');
+      return {
+        notices: result.items,
+        more: result.hasMore ? Math.max(0, (result.total || 0) - result.items.length) : 0,
+      };
+    },
     enabled: !!projects,
     staleTime: 30_000,
   });
 }
 
-const NO_FLOW: FlowTodo = { qa: [], late: [], delegated: [] };
-const FLOW_URLS = ['/api/flow-qa', '/api/flow-v2/overdue', '/api/flow-v2/delegated'];
-/** 流程新版要我處理的：打開「要你處理」才讀（enabled），其他地方只讀快取；最多每 30 秒一次 */
-export function useFlowTodo(enabled: boolean) {
-  const q = useQuery({
-    queryKey: [...keys.team(), 'flow-todo'] as const,
-    queryFn: async (): Promise<FlowTodo> => {
-      const [a, b, d] = await Promise.all(
-        FLOW_URLS.map(path => api<{ items?: FlowTodoItem[] }>(path).catch(() => ({ items: [] }))),
-      );
-      return {
-        qa: a!.items ?? [],
-        late: b!.items ?? [],
-        delegated: d!.items ?? [],
-      };
+function useTodoNotes(enabled: boolean, reviewer: boolean, human: boolean) {
+  const account = useQuery({
+    queryKey: keys.accountNotices(),
+    queryFn: async () => {
+      const { items } = await api<{ items: AccountNotice[] }>('/api/me/notices');
+      // 加入申請在「你負責的專案」處理，這則通知不再列、直接標已讀。
+      const joinNotes = items.filter(n => n.kind === 'join_request');
+      if (joinNotes.length)
+        api('/api/me/notices/read', { method: 'POST', body: { ids: joinNotes.map(n => n.id) } }).catch(
+          () => {},
+        );
+      return items.filter(n => n.kind !== 'join_request');
     },
     enabled,
     staleTime: 30_000,
   });
-  return q.data ?? NO_FLOW;
+  const joins = useTodoList<JoinRequest>(keys.notifications(), '/api/join-requests', enabled && reviewer);
+  const skills = useTodoList<SkillReview>(keys.notifications(), '/api/skills', enabled && reviewer);
+  const reviews = useTodoList<CodeReviewAsk>(keys.notifications(), '/api/reviews/mine', enabled && human);
+  return { account, joins, skills, reviews };
+}
+
+function useTodoList<T>(prefix: readonly string[], path: string, enabled: boolean) {
+  return useQuery({
+    queryKey: [...prefix, path],
+    queryFn: async () => (await api<{ items?: T[] }>(path)).items ?? [],
+    enabled,
+    staleTime: 30_000,
+  });
+}
+
+/** 流程新版待辦只有在「要你處理」發查詢，其他畫面沿用快取。 */
+function useFlowTodo(enabled: boolean) {
+  const qa = useTodoList<FlowTodoItem>(keys.team(), '/api/flow-qa', enabled);
+  const late = useTodoList<FlowTodoItem>(keys.team(), '/api/flow-v2/overdue', enabled);
+  const delegated = useTodoList<FlowTodoItem>(keys.team(), '/api/flow-v2/delegated', enabled);
+  const data: FlowTodo = { qa: qa.data ?? [], late: late.data ?? [], delegated: delegated.data ?? [] };
+  return { data, qa, late, delegated };
 }
 
 export interface CreationPolicy {
@@ -116,7 +111,19 @@ export interface CreationRequest {
   id: string;
   name: string;
   reason?: string;
+  createdAt: string;
 }
+interface SourceQuery {
+  data: unknown;
+  isError: boolean;
+  isPending: boolean;
+  refetch: () => Promise<unknown>;
+}
+
+function todoSource(label: string, query: SourceQuery, available = query.data !== undefined) {
+  return { label, failed: query.isError, pending: query.isPending, available, retry: query.refetch };
+}
+
 interface RequestPage {
   items?: CreationRequest[];
   pendingTotal?: number;
@@ -163,6 +170,7 @@ export function usePendingRequests(enabled: boolean) {
     total,
     hasMore: hasNextPage,
     loadingMore: isFetchingNextPage,
+    source: todoSource(L('建案申請', 'Project requests'), q),
     loadMore: () => {
       wantedPages.current = loadedPages + 1;
       if (!isFetching) void fetchNextPage();
@@ -194,35 +202,80 @@ export function useConfirmTexts(ids: string[]) {
 const NO_TEXTS: ReadonlyMap<string, string> = new Map();
 
 /** 「要你處理」全部資料與件數 */
-export function useTodo(me: Me) {
+export function useTodo(me: Me, loadFlow = false) {
   const projects = useMyProjects(me);
-  const list = useProjects().data;
+  const projectsQuery = useProjects();
+  const list = projectsQuery.data;
+  const reviewer =
+    isAdminOf(list, me.participantId) ||
+    Object.values(list?.leaders ?? {}).some(leaders => leaders.includes(me.participantId));
+  const human = me.memberType === 'human';
   const cards = useCardsCache(me.boardLimit || 200);
   const suggestions = useSuggestions();
   const team = useTeamStatus();
-  const notes = useNotes(me);
-  const flow = useFlowTodo(false);
+  const noticeQuery = useNotes();
+  const { account, joins, skills, reviews } = useTodoNotes(!!list, reviewer, human);
+  const flow = useFlowTodo(loadFlow);
   const answered = useAnswered();
-  const policy = useCreationPolicy().data;
-  const requests = usePendingRequests(!!policy?.canManage);
+  const policy = useCreationPolicy();
+  const requests = usePendingRequests(!!policy.data?.canManage);
   const texts = useConfirmTexts(
     (team.data?.decisions ?? []).filter(d => !d.cardId && d.messageId).map(d => d.messageId),
   );
   const cardList = useMemo(() => Object.values(cards.data?.byId ?? {}), [cards.data?.byId]);
-  const now = Math.max(cards.dataUpdatedAt, notes.dataUpdatedAt);
+  const now = Math.max(
+    cards.dataUpdatedAt,
+    noticeQuery.dataUpdatedAt,
+    account.dataUpdatedAt,
+    joins.dataUpdatedAt,
+    skills.dataUpdatedAt,
+    reviews.dataUpdatedAt,
+  );
+  const notes = {
+    notices: noticeQuery.data?.notices ?? [],
+    more: noticeQuery.data?.more ?? 0,
+    account: account.data ?? [],
+    joins: reviewer ? (joins.data ?? []) : [],
+    skillReviews: reviewer ? (skills.data ?? []).filter(x => x.canReview) : [],
+    reviews: human ? (reviews.data ?? []) : [],
+  };
+  const sources = [
+    todoSource(L('專案清單', 'Projects'), projectsQuery, false),
+    todoSource(L('卡片與驗收清單', 'Cards and acceptance reviews'), cards, !!cards.data?.loaded),
+    todoSource(L('收件建議', 'Intake suggestions'), suggestions),
+    todoSource(L('團隊待確認', 'Team decisions'), team),
+    ...(list ? [todoSource(L('待回覆通知', 'Pending notifications'), noticeQuery)] : []),
+    ...(list ? [todoSource(L('帳號通知', 'Account notifications'), account)] : []),
+    ...(reviewer
+      ? [
+          todoSource(L('加入申請', 'Join requests'), joins),
+          todoSource(L('技能審查', 'Skill reviews'), skills),
+        ]
+      : []),
+    ...(list && human ? [todoSource(L('程式碼審查', 'Code reviews'), reviews)] : []),
+    ...(loadFlow
+      ? [
+          todoSource(L('流程問答', 'Workflow questions'), flow.qa),
+          todoSource(L('逾期待辦', 'Overdue workflows'), flow.late),
+          todoSource(L('代理待辦', 'Delegated workflows'), flow.delegated),
+        ]
+      : []),
+    todoSource(L('建案權限', 'Project creation policy'), policy, false),
+    ...(policy.data?.canManage ? [requests.source] : []),
+  ];
   const input: TodoInput = {
     meId: me.participantId,
-    isHuman: me.memberType === 'human',
+    isHuman: human,
     mine: projects.mine,
     cards: cardList,
     cardsLoaded: !!cards.data?.loaded,
     suggestions: suggestions.data ?? [],
     team: team.data ?? null,
-    notices: notes.data?.notices ?? [],
-    joins: notes.data?.joins ?? [],
-    skillReviews: notes.data?.skillReviews ?? [],
-    reviews: notes.data?.reviews ?? [],
-    flow,
+    notices: notes.notices,
+    joins: notes.joins,
+    skillReviews: notes.skillReviews,
+    reviews: notes.reviews,
+    flow: flow.data,
     projectCodes: projects.all.map(p => p.code).filter((c): c is string => !!c),
     projects: projects.all,
     answered,
@@ -236,11 +289,13 @@ export function useTodo(me: Me) {
     items,
     counts: todoByView(items, projects.mine, requests.total),
     confirms: legacyConfirms(todoContext(input)),
-    notes: notes.data,
+    notes,
     requests,
     projects,
     cards,
-    ready: !!cards.data?.loaded && !!team.data && !!notes.data,
+    ready:
+      !!cards.data?.loaded && !!team.data && !!noticeQuery.data && !sources.some(source => source.pending),
+    sources,
   };
 }
 export type Todo = ReturnType<typeof useTodo>;

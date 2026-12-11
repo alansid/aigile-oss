@@ -1,5 +1,5 @@
 // 模型設定表單（舊版 openModelForm）：在設定內容區裡編輯；存好後立刻測試一次
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { api } from '../../../shared/api/api';
 import { L, t } from '../../../shared/i18n';
 import { confirmDialog } from '../../../shared/ui/confirm';
@@ -111,6 +111,14 @@ export function ModelForm({
   const [result, setResult] = useState<Result | null>(null);
   const [saving, setSaving] = useState(false);
   const check = useUrlCheck(base, kind, url);
+  const fieldId = useId();
+  const keyId = `${fieldId}-key`;
+  const keyHint =
+    conn?.hasKey && url.trim() !== conn.url
+      ? t('換了網址要重貼金鑰')
+      : kind === 'ollama' || kind === 'custom'
+        ? t('不需要金鑰可以留空')
+        : t('貼上 API 金鑰');
   const list = found ?? initial?.models ?? [];
   const useChecks = list.length > 0;
   const path = conn ? `${base}/${encodeURIComponent(conn.id)}` : '';
@@ -259,6 +267,7 @@ export function ModelForm({
                 spellCheck={false}
                 readOnly={data.customUrl === false}
                 aria-invalid={check ? !check.ok : undefined}
+                aria-describedby={`${fieldId}-url-note`}
                 onChange={e => changeUrl(e.target.value)}
               />
               <span className="mc-urltag">
@@ -272,7 +281,7 @@ export function ModelForm({
                 )}
               </span>
             </div>
-            <div className="mc-urlnote">
+            <div className="mc-urlnote" id={`${fieldId}-url-note`}>
               <UrlNote
                 check={check}
                 data={data}
@@ -282,13 +291,26 @@ export function ModelForm({
             </div>
           </div>
           <div className="field">
-            <span className="field-label">{t('API 金鑰')}</span>
+            <label htmlFor={keyId} className="field-label">
+              {t('API 金鑰')}
+            </label>
             <div className="mc-key">
               {data.masterKey !== 'ok' ? (
-                <input type="password" disabled placeholder={t('設好主密鑰才能貼')} />
+                <input
+                  id={keyId}
+                  aria-describedby={`${fieldId}-key-note`}
+                  type="password"
+                  disabled
+                  placeholder={t('設好主密鑰才能貼')}
+                />
               ) : !replacing && conn ? (
                 <div className="mc-keyrow">
-                  <input value={`••••${conn.keyLast4 ?? ''}`} disabled />
+                  <input
+                    id={keyId}
+                    aria-describedby={`${fieldId}-key-note`}
+                    value={`••••${conn.keyLast4 ?? ''}`}
+                    disabled
+                  />
                   <button type="button" className="btn small" onClick={() => setReplacing(true)}>
                     {t('換金鑰')}
                   </button>
@@ -298,22 +320,21 @@ export function ModelForm({
                 </div>
               ) : (
                 <input
+                  id={keyId}
+                  aria-describedby={`${fieldId}-key-note ${fieldId}-key-format`}
                   type="password"
                   name="key"
                   autoComplete="new-password"
                   value={key}
                   onChange={e => setKey(e.target.value)}
-                  placeholder={
-                    conn?.hasKey && url.trim() !== conn.url
-                      ? t('換了網址要重貼金鑰')
-                      : kind === 'ollama' || kind === 'custom'
-                        ? t('不需要金鑰可以留空')
-                        : t('貼上 API 金鑰')
-                  }
+                  placeholder={keyHint}
                 />
               )}
             </div>
-            <span className="field-hint">
+            <span id={`${fieldId}-key-format`} className="sr-only">
+              {keyHint}
+            </span>
+            <span id={`${fieldId}-key-note`} className="field-hint">
               {t(
                 '只有專案負責人和管理員能貼。會加密後存在伺服器，之後只顯示末 4 碼，看不到也拿不回完整金鑰。費用算在這把金鑰上。',
               )}

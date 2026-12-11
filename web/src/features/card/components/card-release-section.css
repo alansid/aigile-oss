@@ -1,0 +1,39 @@
+.card-release-section {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border, #e1e6ee);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.card-release-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.card-release-heading select {
+  max-width: 100%;
+}
+.card-release-heading progress {
+  width: 132px;
+  accent-color: #8264cc;
+}
+.card-release-search {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.card-release-group {
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #e1e6ee);
+}
+.card-release-group ul {
+  margin: 5px 0 2px;
+  padding-left: 20px;
+}
+.card-release-section > .link,
+.release-group-action {
+  justify-self: start;
+}

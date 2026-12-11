@@ -112,7 +112,7 @@ test('專案負責人：後端權限、管理入口、專案設定、要你處�
   const requests = async () => (await ok(server, wang.token, '/api/join-requests')).items;
   expect((await requests()).map((j: { project: string }) => j.project)).toEqual(['預設專案']);
 
-  const lead = page.locator('.wlead');
+  const lead = page.locator('[data-response-item^="join:"], [data-response-item^="skill:"]');
   for (const [width, height] of [
     [1280, 900],
     [375, 760],
@@ -158,13 +158,12 @@ test('專案負責人：後端權限、管理入口、專案設定、要你處�
 
     // E 負責人的要你處理
     await tokenLogin(page, server, wang.token, '/p/main/inbox');
-    await expect(lead.locator('.lead-row')).toHaveCount(2);
-    await expect(lead).toContainText(/👑 你負責的專案\s*2/);
-    await expect(lead).toContainText(
-      '你是「預設專案」的 leader，這些由你處理；超過 1 天沒處理，會提醒管理員。',
-    );
-    await expect(lead).toContainText(/加入申請：李小華[\s\S]*想加入「預設專案」[\s\S]*想幫忙測試搜尋功能/);
-    await expect(lead).toContainText(/技能待核准：deploy-check[\s\S]*預設專案 · 含腳本 1 個 · 陳大文上傳/);
+    await expect(lead).toHaveCount(2);
+    const joinRow = lead.filter({ hasText: '李小華' });
+    await expect(joinRow).toContainText('預設專案');
+    await joinRow.locator('.attention-question').click();
+    await expect(joinRow).toContainText('想幫忙測試搜尋功能');
+    await expect(lead.filter({ hasText: '技能審查' })).toContainText('deploy-check');
     expect(await noHScroll(page), `${width} 要你處理`).toBe(true);
 
     // 管理員：有同一個設定入口；沒有負責人的專案，申請直接給管理員
@@ -174,7 +173,8 @@ test('專案負責人：後端權限、管理入口、專案設定、要你處�
     await tokenLogin(page, server, liu, '/p/main/settings');
     await checkSettings(page, true);
     await tokenLogin(page, server, liu, '/p/second/inbox');
-    await expect(lead).toContainText(/🛡 專案待處理\s*1[\s\S]*加入申請：李小華[\s\S]*想加入「第二專案」/);
+    await expect(lead).toHaveCount(1);
+    await expect(lead).toContainText(/李小華.*第二專案/);
 
     // 一般成員
     await tokenLogin(page, server, chen.token, '/p/main/messages');
@@ -193,12 +193,13 @@ test('專案負責人：後端權限、管理入口、專案設定、要你處�
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.evaluate(() => localStorage.setItem('aigile-lang', 'en'));
   await tokenLogin(page, server, wang.token, '/p/main/inbox');
-  await expect(lead.locator('.lead-row')).toHaveCount(2);
-  await expect(lead).toContainText(
-    /👑 Projects you lead\s*2[\s\S]*You're the project lead of "Default project"[\s\S]*Join request: 李小華\s*wants to join "Default project" · (?:Just now|\d+ minutes? ago)[\s\S]*Reject\s*Approve[\s\S]*Skill awaiting approval: deploy-check\s*Default project · 1 script · uploaded by 陳大文 · (?:Just now|\d+ minutes? ago)\s*View\s*Approve/,
-    { useInnerText: true },
-  );
-  expect(chineseLeft(await lead.innerText())).toEqual([]);
+  await expect(lead).toHaveCount(2);
+  const englishJoin = lead.filter({ hasText: 'Join request' });
+  const englishSkill = lead.filter({ hasText: 'Skill review' });
+  await expect(englishJoin.getByRole('button', { name: 'Reject' })).toBeVisible();
+  await expect(englishSkill).toContainText('deploy-check');
+  await expect(englishSkill.getByRole('button', { name: 'Approve' })).toBeVisible();
+  expect(chineseLeft((await lead.allInnerTexts()).join('\n'))).toEqual([]);
 
   // 負責人在要你處理直接核准技能、拒絕申請
   await page.evaluate(() => localStorage.setItem('aigile-lang', 'zh'));

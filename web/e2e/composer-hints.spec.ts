@@ -33,11 +33,11 @@ test('誰要回覆可切換、我的所有 AI 說明叫不叫得醒、篩選沒�
   await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'false');
   await page.locator('#ask-row [data-ask-all]').click();
   await expect(chips.nth(1)).toHaveAttribute('aria-pressed', 'true');
-  const sent = page.waitForResponse(
-    r => r.url().endsWith('/api/messages') && r.request().method() === 'POST',
-  );
-  await input.press('Enter');
-  const message = await (await sent).json();
+  const [sent] = await Promise.all([
+    page.waitForResponse(r => r.url().endsWith('/api/messages') && r.request().method() === 'POST'),
+    page.locator('#send').click(),
+  ]);
+  const message = await sent.json();
   expect(message.recipients.map((r: { participantId: string }) => r.participantId)).toEqual(
     expect.arrayContaining([s.aiId, secondId]),
   );

@@ -46,6 +46,7 @@ test('two overlapping DM reads remain acknowledged after both responses', async 
     await call(server, sender, '/api/dm', 'POST', { requestId: requestId(), text });
   }
   await openApp(page, server, '/p/main/inbox');
+  if (react) await page.locator('[data-inbox-notices]').click();
   const unread = page.locator('.dm-note');
   await expect(unread).toHaveCount(2);
   const read = (id: string) =>
@@ -92,6 +93,7 @@ test('a failed DM acknowledgement stays unread and can be retried', async ({ pag
       await call<{ items: { dm?: boolean }[] }>(server, token, '/api/notifications?status=pending')
     ).items.filter(item => item.dm).length;
   await openApp(page, server, '/p/main/inbox');
+  if (react) await page.locator('[data-inbox-notices]').click();
   const row = page.locator('.dm-note').filter({ has: page.locator(`[data-dm-open="${aiId}"]`) });
   const acknowledge = row.locator('[data-dm-read]');
   await expect(acknowledge).toBeVisible();
@@ -116,6 +118,7 @@ test('a failed DM acknowledgement stays unread and can be retried', async ({ pag
   await expect(row).toHaveCount(0);
   await call(server, ai, '/api/dm', 'POST', { requestId: requestId(), text: '已讀後的新私訊' });
   await page.reload();
+  if (react) await page.locator('[data-inbox-notices]').click();
   await expect(row).toHaveCount(1);
   await expect.poll(pending).toBe(1);
 });
@@ -141,6 +144,7 @@ test('an old notifications response cannot resurrect a DM marked read', async ({
     await call(server, sender, '/api/dm', 'POST', { requestId: requestId(), text });
   }
   await openApp(page, server, '/p/main/inbox');
+  if (react) await page.locator('[data-inbox-notices]').click();
   const rows = page.locator('.dm-note');
   await expect(rows).toHaveCount(2);
   const captured = Promise.withResolvers<void>();
@@ -238,6 +242,7 @@ test('DM rows group by sender and open the correct conversation from the overvie
   for (const text of ['Return to inbox', 'Another update', 'Latest inbox update']) await send(ai, text);
   await expect.poll(pending).toBe(4);
   await page.goto(server.url + '/p/main/inbox');
+  if (react) await page.locator('[data-inbox-notices]').click();
   const rows = page.locator('.dm-note');
   await expect(rows).toHaveCount(2);
   const first = rows.filter({ has: page.locator(`[data-dm-open="${aiId}"]`) });

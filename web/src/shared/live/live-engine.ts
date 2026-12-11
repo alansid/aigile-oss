@@ -398,6 +398,12 @@ export class LiveEngine {
   private handleSseEvent(kind: string, raw: string) {
     this.setStatus({ lastEventAt: new Date().toISOString() });
 
+    if (kind === 'response-items') {
+      void this.queryClient.invalidateQueries({ queryKey: keys.team() });
+      void this.queryClient.invalidateQueries({ queryKey: keys.notifications() });
+      return;
+    }
+
     if (kind === 'project-creation-requests') {
       const queryKey = keys.projectRequests();
       void this.queryClient
@@ -451,6 +457,7 @@ export class LiveEngine {
           void this.queryClient.invalidateQueries({ queryKey: keys.cardDetail(this.openCardId) });
         void this.catchUp();
         void this.queryClient.invalidateQueries({ queryKey: keys.notifications() });
+        if (this.page === 'inbox') void this.queryClient.invalidateQueries({ queryKey: keys.team() });
       }
       if (kinds.has('dm')) {
         void this.queryClient.invalidateQueries({ queryKey: keys.notifications() });

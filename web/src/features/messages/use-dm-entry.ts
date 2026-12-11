@@ -11,7 +11,7 @@ export function useDmEntry(me: Me, view: string) {
   const list = useProjects().data;
   const participants = useParticipants().data as DmParticipant[] | undefined;
   const people = participants ?? [];
-  const notices = useNotes(me).data?.notices;
+  const notices = useNotes().data?.notices;
 
   const human = me.memberType === 'human';
   const inProject = projects.mine.includes(view);

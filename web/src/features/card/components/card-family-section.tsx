@@ -75,7 +75,7 @@ export function CardFamilySection({
   }
 
   // 沒有子卡也沒有母卡：先收成一行小字，點了才展開
-  const fold = totalCount === 0 && !card.parentId;
+  const fold = totalCount === 0 && !parentId;
   const familySection = (
     <section className="card-family" data-card-family="" data-testid="card-family-section">
       <header>

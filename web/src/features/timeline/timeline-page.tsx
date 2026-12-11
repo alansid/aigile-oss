@@ -460,15 +460,20 @@ export function TimelinePage({ project, meId, openCard, projectControl }: Props)
               const y = headerHeight + index * rowHeight;
               const last = row.spans.at(-1);
               const event = row.waiting ?? last;
+              const unscheduled =
+                row.card.canScheduleRelease && !row.card.isRelease && !row.card.releaseCardId;
               const details = [
                 `${row.card.id} ${row.card.title}`,
                 `${L('開卡', 'Created')} ${formatDate(Date.parse(row.card.createdAt), true)}`,
                 ...(row.finished && last ? [`${L('完成', 'Completed')} ${formatDate(last.end, true)}`] : []),
                 `${L('負責人', 'Assignee')} ${row.owner ?? '—'}`,
+                ...(unscheduled ? [L('未排版本', 'Unscheduled')] : []),
                 ...[...row.spans, ...(row.waiting ? [row.waiting] : [])].map(
                   span => `${label(span.status)}: ${duration(span.end - span.start)}`,
                 ),
               ].join('\n');
+              const unscheduledX = event ? pos(Math.min(event.end, range.to)) + 8 : labelWidth;
+              const unscheduledWidth = lang() === 'zh' ? 60 : 93;
               const tail =
                 event && within(event.end) && (!row.finished || (row.waiting && row.waiting.end === now))
                   ? `${label(event.status)} · ${duration(event.end - event.start)}`
@@ -582,7 +587,31 @@ export function TimelinePage({ project, meId, openCard, projectControl }: Props)
                           ✓
                         </text>
                       )}
-                      {tail && event && (
+                      {unscheduled && event && (
+                        <g data-timeline-unscheduled>
+                          <rect
+                            x={unscheduledX}
+                            y={y + 8}
+                            width={unscheduledWidth}
+                            height={20}
+                            rx={5}
+                            fill="#fff2df"
+                            stroke="#bf751d"
+                            strokeDasharray="3 2"
+                          />
+                          <text
+                            x={unscheduledX + unscheduledWidth / 2}
+                            y={y + 22}
+                            fill="#854608"
+                            textAnchor="middle"
+                            fontSize="12"
+                            fontWeight="600"
+                          >
+                            {L('未排版本', 'Unscheduled')}
+                          </text>
+                        </g>
+                      )}
+                      {!unscheduled && tail && event && (
                         <text
                           x={pos(event.end) + 8}
                           y={y + 23}

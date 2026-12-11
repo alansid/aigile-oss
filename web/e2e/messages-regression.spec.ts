@@ -825,6 +825,7 @@ test('resolved-reopen-ui: 已處理 [需確認] 顯示 .tag.resolved 並可按�
   await passwordLogin(page, admin.username, admin.password);
   await expect(page.getByTestId('app')).toBeVisible();
   await page.goto(`${server.url}/p/main/inbox`);
+  await page.locator(`[data-response-item="message:${ask.messageId}"] .attention-question`).click();
   await expect(page.locator(`[data-todo-resolve="${ask.messageId}"]`)).toBeVisible({ timeout: 15000 });
   await page.locator(`[data-todo-resolve="${ask.messageId}"]`).click();
   await expect(page.locator(`[data-todo-resolve="${ask.messageId}"]`)).toHaveCount(0, { timeout: 10000 });

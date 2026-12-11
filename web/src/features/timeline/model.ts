@@ -6,6 +6,11 @@ export type SortOrder = 'newest' | 'oldest';
 export interface Card {
   id: string;
   parentId: string | null;
+  isRelease: boolean;
+  releaseVersion: string | null;
+  releaseAt: string | null;
+  releaseCardId: string | null;
+  canScheduleRelease: boolean;
   title: string;
   createdAt: string;
   doneAt: string | null;
@@ -74,12 +79,10 @@ export function timeline(
   sort: SortOrder,
 ) {
   const byId = new Map(cards.map(card => [card.id, card]));
-  const hasChildren = new Set(cards.map(card => card.parentId));
   const releases = cards.flatMap(card => {
-    const version = card.title.match(/\bv?(\d+\.\d+\.\d+(?:-[a-z\d]+(?:[.-][a-z\d]+)*)?)\b/i)?.[1];
-    const at = time(card.doneAt);
-    return version && hasChildren.has(card.id) && closed(card) && at >= from && at < to
-      ? [{ id: card.id, version, title: card.title, at }]
+    const at = time(card.releaseAt);
+    return card.isRelease && card.releaseVersion && at >= from && at < to
+      ? [{ id: card.id, version: card.releaseVersion, title: card.title, at }]
       : [];
   });
   const visibleCards = cards
@@ -100,9 +103,12 @@ export function timeline(
     children.set(parent, group);
   }
   const parents = visibleCards.filter(card => children.has(card.id));
-  const hasSubmission = (card: Card) => !!card.parentId && Number.isFinite(time(card.submittedAt));
-  const endOf = (card: Card): number =>
-    hasSubmission(card) && !closed(card) ? finish(byId.get(card.parentId!) ?? card, now) : finish(card, now);
+  const hasSubmission = (card: Card) => !card.isRelease && Number.isFinite(time(card.submittedAt));
+  const releaseEnd = (card: Card) => time(byId.get(card.releaseCardId ?? '')?.releaseAt ?? null);
+  const endOf = (card: Card) =>
+    hasSubmission(card) && !closed(card)
+      ? Math.max(time(card.submittedAt), releaseEnd(card) || now)
+      : finish(card, now);
   const result: Row[] = [];
   const visited = new Set<string>();
   function add(card: Card, depth: number) {
@@ -111,8 +117,7 @@ export function timeline(
     const group = children.get(card.id) ?? [];
     const start = time(card.createdAt);
     const submitted = hasSubmission(card) ? time(card.submittedAt) : NaN;
-    const parent = card.parentId ? byId.get(card.parentId) : undefined;
-    const waitingUntil = parent && Number.isFinite(submitted) ? finish(parent, now) : NaN;
+    const waitingUntil = Number.isFinite(submitted) ? releaseEnd(card) || (closed(card) ? NaN : now) : NaN;
     const finished = closed(card) || Number.isFinite(submitted);
     const ownEnd = Number.isFinite(submitted) ? submitted : finish(card, now);
     const solidEnd = group.reduce((end, child) => Math.max(end, endOf(child)), ownEnd);

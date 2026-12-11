@@ -16,6 +16,8 @@ export interface MsgFile {
   name: string;
   size?: number;
   ext?: string;
+  available?: boolean;
+  downloadUrl?: string;
 }
 
 export interface MsgDoc {

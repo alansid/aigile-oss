@@ -74,14 +74,20 @@ function replaceText(textarea: HTMLTextAreaElement, menu: CardRefTrigger, insert
 
 export function CardPicker({ id, ...scope }: CardRefScope & { id?: string }) {
   const listRef = useRef<HTMLUListElement>(null);
-  const cards = useCardsCache().data?.byId;
+  const cardQuery = useCardsCache();
+  const cards = cardQuery.data?.byId;
   const projects = useProjects().data?.items;
   const [menu, setMenu] = useState<Menu | null>(null);
+  const { project, allProjects, mine, selfId } = scope;
   const data = useRef({ cards, projects, scope });
-  useEffect(() => {
-    data.current = { cards, projects, scope };
+  const api = useRef<{ pick: (index: number) => void; refresh: () => void }>({
+    pick: () => {},
+    refresh: () => {},
   });
-  const api = useRef<{ pick: (index: number) => void }>({ pick: () => {} });
+  useLayoutEffect(() => {
+    data.current = { cards, projects, scope: { project, allProjects, mine, selfId } };
+    api.current.refresh();
+  }, [cards, projects, project, allProjects, mine, selfId]);
 
   useEffect(() => {
     let current: Menu | null = null;
@@ -94,7 +100,7 @@ export function CardPicker({ id, ...scope }: CardRefScope & { id?: string }) {
       current = next;
       setMenu(next);
     };
-    const update = (textarea: HTMLTextAreaElement) => {
+    const update = (textarea: HTMLTextAreaElement, selectedId?: string) => {
       // 送出中欄位暫停用會觸發 focusout；回來繼續打字就不要被延後的關閉蓋掉
       window.clearTimeout(closing);
       const found = findCardRefTrigger(textarea.value.slice(0, textarea.selectionStart));
@@ -107,7 +113,8 @@ export function CardPicker({ id, ...scope }: CardRefScope & { id?: string }) {
         card => cardTitle(card, projects ?? []),
         scope,
       );
-      show({ ...found, items, index: items.length ? 0 : -1 });
+      const index = items.findIndex(card => card.cardId === selectedId);
+      show({ ...found, items, index: items.length ? Math.max(0, index) : -1 });
     };
     const pick = (index: number) => {
       const textarea = field();
@@ -118,7 +125,15 @@ export function CardPicker({ id, ...scope }: CardRefScope & { id?: string }) {
       show(null);
       replaceText(textarea, at, card.cardId + ' ');
     };
-    api.current.pick = pick;
+    api.current = {
+      pick,
+      refresh: () => {
+        const textarea = field();
+        if (current && textarea && textarea === document.activeElement && !composing) {
+          update(textarea, current.items[current.index]?.cardId);
+        }
+      },
+    };
 
     const mine = (e: Event) => (e.target === field() ? (e.target as HTMLTextAreaElement) : null);
     const onInput = (e: Event) => {
@@ -243,6 +258,10 @@ export function CardPicker({ id, ...scope }: CardRefScope & { id?: string }) {
                 </li>
               ))}
             </>
+          ) : !cardQuery.data?.loaded && (cardQuery.isPending || cardQuery.isFetching) ? (
+            <li className="card-pick-empty" role="status">
+              {t('載入中…')}
+            </li>
           ) : (
             <li className="card-pick-empty" role="status">
               <b>{L(`找不到符合「${menu.query}」的卡。`, `No cards match “${menu.query}”.`)}</b>

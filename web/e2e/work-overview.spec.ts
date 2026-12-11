@@ -225,6 +225,7 @@ test('AI 建議「編輯後採用」：帶入內容，改過的存到伺服器�
 
   const second = await suggest('建議乙');
   await page.goto(`${server.url}/p/main/inbox`);
+  await page.locator(`[data-response-item="suggestion:${second}"] .attention-question`).click();
   await page.locator(`[data-sugg-edit="${second}"]`).click();
   await expect(form.locator('[name="title"]')).toHaveValue('建議乙');
   await page.locator('button[type="submit"][form="card-new-form"]').click();

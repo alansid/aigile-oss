@@ -1,10 +1,10 @@
+import { toolDef } from './agent-tools.js';
 // AI 啟動器：配對碼、已配對電腦、本機白名單同步（唯讀展示）與遠端啟動紀錄／派工
 // 安全設計：
 //   - 資料夾與 AI 白名單只能在該電腦本機登記（launcher_regs 僅供網頁顯示；啟動器永遠只信任本機白名單）
 //   - 只有 AI 所屬的人類本人能按「啟動」（管理員也不得代按）
 //   - 一次性碼由網頁發給登入的人、8 碼、10 分鐘有效、單次使用、不含 AI Token；一次性碼與裝置金鑰都只存 SHA-256
 
-const ALLOWED_TOOLS = ['claude', 'codex', 'antigravity'];
 const PAIR_TTL_MS = 10 * 60_000;
 const ONLINE_WINDOW_MS = 90_000;
 const JOB_TIMEOUT_MS = 30_000;
@@ -475,7 +475,7 @@ export function registerLauncher({ assertToolOn, launchTransport, localLauncherP
     const caps = await db.get('SELECT value FROM app_settings WHERE key = ?', 'launcher-caps:' + reg.l_id);
     const localCapMissing = !(caps?.value || '').split(',').includes('local-consent-v1');
     if (explicit) { reg.tool = target.tool; reg.agent = agentDir(ai); }
-    if (!ALLOWED_TOOLS.includes(reg.tool)) throw invalid('請選擇支援的工具');
+    if (!toolDef(reg.tool)?.launcher) throw invalid('請選擇支援的工具');
     await assertToolOn(reg.tool);
     const now = Date.now();
     const jobId = randId('ljob');

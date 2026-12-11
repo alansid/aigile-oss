@@ -6,26 +6,13 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const output = fileURLToPath(new URL('../runtime/', import.meta.url));
-const files = [
-  "aigile-start.mjs",
-  "aigile-setup.mjs",
-  "watcher.mjs",
-  "aigile-wait.mjs",
-  "aigile-codex.mjs",
-  "aigile-codex-ui.mjs",
-  "aigile-antigravity.mjs",
-  "aigile-hook.mjs",
-  "aigile-opencode.mjs",
-  "aigile-mcp.mjs",
-  "poll.mjs",
-  "aigile-review.mjs",
-  "aigile-project-rules.mjs",
-  "aigile-doctor.mjs"
-];
+// 清單在程式庫的 src/agent-scripts.js（打包時讀，不會放進 npm 包）
+const { scriptFiles } = await import(pathToFileURL(path.join(root, 'src', 'agent-scripts.js')).href);
+const files = scriptFiles();
 const stop = message => { console.error('打包停止：' + message); process.exit(1); };
 const git = (dir, ...args) => execFileSync('git', ['-C', dir, ...args], { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
 
