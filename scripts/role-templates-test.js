@@ -24,11 +24,11 @@ for (const r of ROLES) {
   }
 }
 
-// 人類確認關卡：會碰到驗收或確認步驟的角色，範本要寫明不替其他 AI 的成果標「已驗證」、不代人類按同意
+// 人類確認關卡：AI 可以互相驗收，但 PO、PG、QA 的範本要寫明最後確認由人類做
 for (const key of ['PO', 'PG', 'QA']) {
   const r = ROLES.find(x => x.key === key);
-  assert.match(r.mustConfirm, /已驗證/, `${key} 中文要寫明「已驗證」由誰標`);
-  assert.match(r.en.mustConfirm, /verified/, `${key} 英文要寫明 verified 由誰標`);
+  assert.match(r.mustConfirm, /最後確認/, `${key} 中文要寫明最後確認由人類做`);
+  assert.match(r.en.mustConfirm, /final confirmation/, `${key} 英文要寫明 final confirmation 由人類做`);
 }
 // 常駐角色要人拍板時都走 [需確認]；試用者不常駐、不發 [需確認]
 for (const r of builtin.filter(x => x.resident !== false)) {
