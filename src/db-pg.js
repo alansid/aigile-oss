@@ -34,7 +34,9 @@ export function assertTestPgUrl(url) {
   return url;
 }
 // 測試用：同一個資料夾＝同一個 schema（伺服器重開資料還在），不同資料夾互不影響
-export const testSchemaFor = dir => 't_' + createHash('sha256').update(path.resolve(dir)).digest('hex').slice(0, 20);
+const testHash = value => createHash('sha256').update(value).digest('hex').slice(0, 20);
+export const testSchemaPrefix = (runId = process.env.AIGILE_TEST_PG_RUN_ID) => runId ? `t_${testHash(runId)}_` : 't_';
+export const testSchemaFor = dir => testSchemaPrefix() + testHash(path.resolve(dir));
 
 // 依環境變數決定用不用 Postgres：DATABASE_URL（正式）＞ AIGILE_TEST_PG_URL（測試，只准本機，每個資料夾一個 schema）＞ 不用（SQLite）
 export function pgTarget(env, dataDir) {

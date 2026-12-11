@@ -18,7 +18,8 @@ test('技能發給誰：三選一、改發給誰、我的 AI 看得到', async (
   const sa = await makeAi(server, boss, '系統分析助手', 'SA');
   await makeAi(server, boss, '產品助手', 'PO');
   const skillId = await publish(server, boss, '預設專案', 'pg-only', { aiIds: [pg] });
-  await tokenLogin(page, server, boss);
+  await tokenLogin(page, server, boss, '/my-ai');
+  await expect(page.getByTestId('ai-new')).toBeVisible();
   const card = skillCard(page, 'pg-only');
 
   for (const width of [1280, 375]) {
@@ -84,4 +85,16 @@ test('技能發給誰：三選一、改發給誰、我的 AI 看得到', async (
   const skills = await openAiSkills(page, pg);
   await expect(skills.locator('.sk-row')).toContainText('pg-only');
   await expect(skills.locator('.sk-row')).toContainText('發給 PG、SA');
+});
+
+test('技能庫保留登入碼，裝置登入回應未讀完時仍可開啟', async ({ page, server }) => {
+  const { token } = await join(server, '林志明');
+  await page.route(
+    '**/api/auth/code',
+    route => route.fulfill({ status: 200, contentType: 'application/json', body: '' }),
+    { times: 1 },
+  );
+  await tokenLogin(page, server, token, '/my-ai');
+  await expect(page.getByTestId('ai-new')).toBeVisible();
+  await openLibrary(page, server);
 });

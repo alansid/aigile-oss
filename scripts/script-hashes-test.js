@@ -60,9 +60,11 @@ try {
   assert.equal(scripts['cf:db:migrate'], 'node scripts/migrate.js', 'npm run cf:db:migrate -- <檔>');
   assert.equal(scripts.test, 'node scripts/test-all.js', 'npm test'); // 串舊全套、單元、畫面測試
   assert.doesNotMatch(read('README.md'), /cf:db:migrate-/, 'README 不再提舊指令');
+  const messages = await db.all('SELECT id FROM messages ORDER BY id');
   const one = node('scripts/run-all.js', 'bell-test');
   assert.equal(one.status, 0, 'run-all 帶篩選只跑那個：' + one.stdout.slice(-300));
   assert.match(one.stdout, /✓ bell-test\.js/); assert.match(one.stdout, /1\/1 通過/);
+  assert.deepEqual(await db.all('SELECT id FROM messages ORDER BY id'), messages, '子測試的 runner 不清掉外層測試的資料庫');
   const none = node('scripts/run-all.js', 'no-such-test-xyz');
   assert.equal(none.status, 1, '篩不到測試算失敗（不會默默說全過）');
 

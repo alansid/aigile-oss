@@ -64,6 +64,7 @@ async function fetchMe() {
 async function toDeviceLogin() {
   try {
     const result = await api<DeviceToken>('/api/auth/code', { method: 'POST', body: { code: getToken() } });
+    if (typeof result?.token !== 'string' || !result.token) return false;
     rememberDevice(result.token);
     return true;
   } catch {

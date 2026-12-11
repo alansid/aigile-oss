@@ -10,13 +10,14 @@ import { listProcesses, pickLeftovers, stopLeftovers } from './sweep-leftovers.j
 // 環境變數 TEST_TIMEOUT_SEC：單一測試最多跑幾秒，預設 300；逾時算失敗
 // 環境變數 AIGILE_TEST_PG_URL：改在 Postgres 跑同一套（要先 npm install；只准本機或 CI 的 postgres 服務），
 //   例：AIGILE_TEST_PG_URL=postgres://postgres:test@127.0.0.1:5432/aigile_test npm test
-//   每個測試資料夾一個 t_ 開頭的 schema，開始前與跑完都會清掉
+//   每次 runner 使用自己的 schema 前綴，跑完只清這次建立的 schema
 import fs from 'node:fs';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 const RUN_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-run-')); // 這次全套專用的暫存資料夾：測試的暫存檔都放這裡，跑完找殘留程序只認這個資料夾（不會停到別人同時在跑的測試）
+const PG_URL = process.env.AIGILE_TEST_PG_URL;
 const HOME_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-home-')); // 接入檢查會寫 ~/.aigile/，測試用暫存的家目錄
 const CODEX_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-codexhome-')); // Codex 版會改 ~/.codex/config.toml，測試用暫存的
 const GEMINI_TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'aigile-geminihome-')); // Antigravity CLI 的 ~/.gemini 也隔離
@@ -46,7 +47,7 @@ const run = f => new Promise(resolve => {
   const started = Date.now();
   const h = homesFor();
   let out = '', timedOut = false;
-  const p = spawn(process.execPath, [...(f === 'scripts/recommend-test.js' ? ['--experimental-strip-types'] : []), f], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, TEMP: RUN_TMP, TMP: RUN_TMP, TMPDIR: RUN_TMP, FORCE_COLOR: '0', AIGILE_HOME: process.env.AIGILE_HOME || h.home, AIGILE_TEST_CODEX_HOME: h.codex, CODEX_HOME: h.codex, COPILOT_HOME: h.copilot, AIGILE_TEST_COPILOT_HOME: h.copilot, AIGILE_TEST_GEMINI_HOME: h.gemini, AIGILE_GEMINI_HOME: h.gemini, AIGILE_CODEX_BIN: fileURLToPath(new URL('./fake-codex.mjs', import.meta.url)), AIGILE_ANTIGRAVITY_BIN: fileURLToPath(new URL('./fake-antigravity.mjs', import.meta.url)) } });
+  const p = spawn(process.execPath, [...(f === 'scripts/recommend-test.js' ? ['--experimental-strip-types'] : []), f], { cwd: fileURLToPath(new URL('..', import.meta.url)), env: { ...process.env, AIGILE_TEST_PG_RUN_ID: RUN_TMP, TEMP: RUN_TMP, TMP: RUN_TMP, TMPDIR: RUN_TMP, FORCE_COLOR: '0', AIGILE_HOME: process.env.AIGILE_HOME || h.home, AIGILE_TEST_CODEX_HOME: h.codex, CODEX_HOME: h.codex, COPILOT_HOME: h.copilot, AIGILE_TEST_COPILOT_HOME: h.copilot, AIGILE_TEST_GEMINI_HOME: h.gemini, AIGILE_GEMINI_HOME: h.gemini, AIGILE_CODEX_BIN: fileURLToPath(new URL('./fake-codex.mjs', import.meta.url)), AIGILE_ANTIGRAVITY_BIN: fileURLToPath(new URL('./fake-antigravity.mjs', import.meta.url)) } });
   const root = { at: started, f: f.replace(/^scripts\//, '') };
   if (p.pid) roots.set(p.pid, [...(roots.get(p.pid) || []), root]);
   p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
@@ -54,19 +55,18 @@ const run = f => new Promise(resolve => {
   p.on('close', code => { root.end = Date.now(); clearTimeout(timer); resolve({ f, ok: code === 0 && !timedOut, code, timedOut, sec: ((Date.now() - started) / 1000).toFixed(1), out }); });
 });
 
-// Postgres 模式：清掉上次留下的測試 schema（只動 t_ 加 20 碼的）
-const PG_URL = process.env.AIGILE_TEST_PG_URL;
+// Postgres 模式：子 runner 或其他平行測試各有自己的命名空間。
 async function dropTestSchemas() {
-  const { assertTestPgUrl } = await import('../src/db-pg.js');
+  const { assertTestPgUrl, testSchemaPrefix } = await import('../src/db-pg.js');
   const { default: pg } = await import('pg');
   const c = new pg.Client({ connectionString: assertTestPgUrl(PG_URL) });
   await c.connect();
   try {
-    const { rows } = await c.query("SELECT nspname FROM pg_namespace WHERE nspname ~ '^t_[0-9a-f]{20}$'");
+    const { rows } = await c.query('SELECT nspname FROM pg_namespace WHERE nspname ~ $1', [`^${testSchemaPrefix(RUN_TMP)}[0-9a-f]{20}$`]);
     for (const r of rows) await c.query(`DROP SCHEMA "${r.nspname}" CASCADE`);
   } finally { await c.end(); }
 }
-if (PG_URL) { await dropTestSchemas(); console.log('資料庫：Postgres（AIGILE_TEST_PG_URL）\n'); }
+if (PG_URL) console.log('資料庫：Postgres（AIGILE_TEST_PG_URL）\n');
 
 const SLOW_FIRST = ['user-text-i18n-ui-test.js', 'codex-hardening-test.js', 'single-online-test.js', 'project-approvals-test.js', 'boot-shell-ui-test.js', 'commit-approval-gate-test.js', 'launcher-stop-test.js', 'launcher-stop-ui-test.js']; // 2026-12 v1.0.11 CI 最慢的幾支
 const failed = [], flaky = [], skippedBrowser = [];
