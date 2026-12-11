@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { buildIssueUrl, issueEnvironment } from '../public/issue-feedback.js';
+import { buildIssueUrl, issueEnvironment } from '../web/src/features/help/issue-feedback.ts';
 import { findBrowser, startKit, until } from './browser-kit.js';
 
 const repo = 'alansid/aigile-oss';

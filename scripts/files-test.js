@@ -121,7 +121,7 @@ const docxMacro = zip([['[Content_Types].xml', '<Types/>'], ['word/document.xml'
     assert.equal(code(await upload(boss.token, '偽裝.png', pdf)), 'FILE_SIGNATURE_MISMATCH', 'AC2 pdf 偽裝 png');
     assert.equal(code(await upload(boss.token, '巨集.docx', docxMacro)), 'OFFICE_MACRO_NOT_ALLOWED', 'AC2 含巨集');
     assert.equal(code(await upload(boss.token, '假的.xlsx', docx)), 'FILE_SIGNATURE_MISMATCH', 'AC2 docx 改名 xlsx');
-    assert.equal(code(await upload(boss.token, 'app.js', enc('console.log(1)'))), 'FILE_TYPE_NOT_ALLOWED', '白名單外');
+    assert.equal(code(await upload(boss.token, 'sample.js', enc('console.log(1)'))), 'FILE_TYPE_NOT_ALLOWED', '白名單外');
     assert.equal(code(await upload(boss.token, 'a.zip', docx)), 'FILE_TYPE_NOT_ALLOWED', 'zip 不允許');
 
     // AC3：超過大小、總容量已滿 → 拒絕並顯示明確原因（沒聲明不再擋）

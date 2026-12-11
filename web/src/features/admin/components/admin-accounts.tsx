@@ -27,9 +27,14 @@ export function AdminAccountsSection({
   const qc = useQueryClient();
   const projQ = useProjects();
   const partQ = useParticipants();
+  const { data: canManageAccounts } = useQuery({
+    queryKey: keys.accountPermissions(),
+    queryFn: async () => (await api<{ can: { manageAccounts: boolean } }>('/api/roster')).can.manageAccounts,
+  });
   const disabledQ = useQuery({
     queryKey: ['admin', 'disabled-participants'],
     queryFn: () => api<{ items: DisabledParticipant[] }>('/api/participants/disabled'),
+    enabled: canManageAccounts === true,
   });
 
   const adminIds = adminIdsOf(projQ.data);
@@ -233,13 +238,15 @@ export function AdminAccountsSection({
                     <button type="button" className="btn small danger-outline" onClick={() => void reset(p)}>
                       {L('重設登入…', 'Reset sign-in…')}
                     </button>
-                    <button
-                      type="button"
-                      className="btn small danger-outline"
-                      onClick={() => void disablePerson(p)}
-                    >
-                      {L('停用…', 'Disable…')}
-                    </button>
+                    {canManageAccounts && (
+                      <button
+                        type="button"
+                        className="btn small danger-outline"
+                        onClick={() => void disablePerson(p)}
+                      >
+                        {L('停用…', 'Disable…')}
+                      </button>
+                    )}
                   </>
                 )}
                 {isAdm ? (
@@ -338,7 +345,7 @@ export function AdminAccountsSection({
         </div>
       )}
 
-      {(disabledQ.data?.items?.length ?? 0) > 0 && (
+      {canManageAccounts && (disabledQ.data?.items?.length ?? 0) > 0 && (
         <div className="pm-card pm-pad stack">
           <strong>{L('已停用的帳號', 'Disabled accounts')}</strong>
           {disabledQ.data!.items.map(d => (

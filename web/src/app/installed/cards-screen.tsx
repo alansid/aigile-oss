@@ -5,6 +5,8 @@ import { useParticipants, useProjects } from '../../shared/api/queries';
 import type { Me } from '../../shared/api/types';
 import { L } from '../../shared/i18n';
 import { store } from '../../shared/auth/store';
+import { TimelinePage } from '../../features/timeline/timeline-page';
+import { useWide } from '../../features/board/work/use-wide';
 import { MyCardsScreen } from '../mobile/my-cards-screen';
 
 const VIEW_KEY = 'aigile-app-cards-view';
@@ -23,8 +25,14 @@ export function CardsScreen({
   const people = useParticipants().data ?? [];
   const projects = useProjects().data?.items ?? [];
   const mine = projects.filter(p => me.projects?.includes(p.id) && !p.archived);
+  const wide = useWide();
+  const [timeline, setTimeline] = useState(false);
+  const [selectedProject, setSelectedProject] = useState('');
+  const project = mine.find(p => p.id === selectedProject)?.id ?? mine[0]?.id;
+  const showTimeline = wide && timeline && !!project;
   const [creating, setCreating] = useState(false);
   const choose = (next: boolean) => {
+    setTimeline(false);
     store.set(VIEW_KEY, next ? 'board' : 'list');
     onBoard(next);
   };
@@ -35,7 +43,7 @@ export function CardsScreen({
         <div className="ax-toggle" role="group" aria-label={L('顯示方式', 'View')}>
           <button
             type="button"
-            aria-pressed={!board}
+            aria-pressed={!showTimeline && !board}
             aria-label={L('清單', 'List')}
             onClick={() => choose(false)}
           >
@@ -43,12 +51,22 @@ export function CardsScreen({
           </button>
           <button
             type="button"
-            aria-pressed={board}
+            aria-pressed={!showTimeline && board}
             aria-label={L('看板', 'Board')}
             onClick={() => choose(true)}
           >
             ▥
           </button>
+          {wide && project && (
+            <button
+              className="ax-toggle-label"
+              type="button"
+              aria-pressed={showTimeline}
+              onClick={() => setTimeline(true)}
+            >
+              {L('時程', 'Timeline')}
+            </button>
+          )}
         </div>
         <button
           type="button"
@@ -59,7 +77,28 @@ export function CardsScreen({
           ＋
         </button>
       </header>
-      <MyCardsScreen me={me} openCard={openCard} board={board} />
+      {showTimeline && project ? (
+        <TimelinePage
+          key={project}
+          project={project}
+          openCard={openCard}
+          projectControl={
+            <select
+              aria-label={L('專案', 'Project')}
+              value={project}
+              onChange={event => setSelectedProject(event.target.value)}
+            >
+              {mine.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          }
+        />
+      ) : (
+        <MyCardsScreen me={me} openCard={openCard} board={board} />
+      )}
       {creating && (
         <NewCardModal
           meId={me.participantId}

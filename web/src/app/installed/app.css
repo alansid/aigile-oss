@@ -155,6 +155,12 @@
   background: var(--text);
   color: var(--surface);
 }
+.ax-toggle .ax-toggle-label {
+  flex: none;
+  width: auto;
+  padding-inline: 12px;
+  white-space: nowrap;
+}
 .ax-empty {
   margin: auto;
   padding: 24px;

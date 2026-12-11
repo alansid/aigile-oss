@@ -1756,6 +1756,9 @@ span.pm-star.on-true { display: inline-flex; width: 32px; justify-content: cente
 .pm-pick-row input { width: 20px; height: 20px; flex: none; }
 .pm-pick-row.indent { padding-left: 40px; }
 .pm-pick-row.off { color: var(--muted); cursor: not-allowed; }
+.pm-pick-self { cursor: default; }
+.pm-pick-self label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; min-height: 44px; cursor: pointer; }
+.pm-pick-self .ui-sel { width: 150px; flex: none; }
 .pm-pick-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
 .pm-mem-body { padding: 4px 14px 16px; display: grid; gap: 10px; }
 .pm-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -2664,7 +2667,7 @@ html:not(.gn-ready) [data-group-name] { visibility: hidden; }
 .pm-ro-btn { margin-left: 6px; min-height: 28px; padding: 0 8px; border: 1px dashed var(--border); border-radius: 12px; background: transparent; color: var(--muted); font: inherit; font-size: .75rem; cursor: pointer; }
 .pm-ro-btn.on { border-style: solid; background: var(--surface-2); color: var(--text); font-weight: 600; }
 .ro-tag { margin-left: 6px; }
-.pm-pick-ro { margin: 8px 0 0; font-size: .85rem; }
+.pm-pick-ro { margin: 8px 0 0; padding: 0 14px; font-size: .85rem; white-space: normal; }
 .inv-ro { margin: 0 8px; font-size: .8rem; }
 
 /* 第一批：總覽側欄列專案、選單分組、專案卡清爽化 */

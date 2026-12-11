@@ -6,9 +6,8 @@ import { validateActions, computeActions, lockedVersions } from './flow-qa.js';
 import { computeJudge, readLines, validateJudge } from './flow-judge.js';
 import { backCounts } from './flow-status.js';
 import { approvalActors, approvalEvent, approvalSeats } from './flow-delegation.js';
-import '../public/flow-rules.js'; // 退回目標、退回上限、審核單、體檢，跟畫面同一份
+import RULES from './flow-rules.js';
 
-const RULES = globalThis.AigileFlowRules;
 export const { ancestors, descendants, backTarget, backOf, limitOf, sheetOf, isDecision, pathState, routeTo } = RULES;
 export const runsFor = RULES.runs;
 

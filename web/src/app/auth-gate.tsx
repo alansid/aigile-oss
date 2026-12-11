@@ -43,6 +43,7 @@ import { loginCode, switchCode } from './qr';
 import { Shell } from './shell/shell';
 import { TeamTodoLink } from './shell/team-todo-link';
 import { routePath } from './shell/logic';
+import { TimelinePage } from '../features/timeline/timeline-page';
 import { WorkScreen } from './work-screen';
 
 const BOOT_RETRY = 'aigile-boot-retry'; // 啟動失敗自動重試的次數（這個分頁）
@@ -192,6 +193,9 @@ function AuthenticatedApp({ me }: { me: Me }) {
                 goMessages={project => route.goTo({ view: project || route.view, page: 'messages' })}
               />
             );
+          }
+          if (route.page === 'timeline' && route.view !== 'hub' && route.view !== 'cross') {
+            return <TimelinePage key={route.view} project={route.view} openCard={id => openCard(id)} />;
           }
           if (route.page === 'overview' && route.view !== 'hub' && route.view !== 'cross') {
             return <OverviewScreen me={me} route={route} openCard={id => openCard(id)} />;

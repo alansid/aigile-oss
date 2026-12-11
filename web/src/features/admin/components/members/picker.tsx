@@ -1,21 +1,26 @@
 // 「＋ 加入成員」挑選面板（照舊版 permPickerHtml）：勾人時名下的 AI 列在下面；主人不在的 AI 鎖住
+// 管理員自己還不是這個專案的成員時列在最上面，勾了要選角色才能加入
 import { useState } from 'react';
 import { L, t, personName } from '../../../../shared/i18n';
 import { SearchInput } from '../../../../shared/ui/search-input';
+import { Select, type SelectOption } from '../../../../shared/ui/select';
 import type { AdminParticipant } from '../../types';
 import type { Perm } from './model';
 
 interface Props {
   perm: Perm;
   project: string;
+  /** 角色選項（跟成員表格同一套） */
+  choices: SelectOption[];
   onCancel: () => void;
-  onAdd: (ids: string[], readOnly: boolean) => void;
+  onAdd: (ids: string[], readOnly: boolean, myRole: string) => void;
 }
 
-export function MemberPicker({ perm, project: pj, onCancel, onAdd }: Props) {
+export function MemberPicker({ perm, project: pj, choices, onCancel, onAdd }: Props) {
   const [query, setQuery] = useState('');
   const [sel, setSel] = useState<string[]>([]);
   const [ro, setRo] = useState(false);
+  const [myRole, setMyRole] = useState('');
   const { env } = perm;
   const name = env.projName(pj);
   const q = query.trim().toLowerCase();
@@ -27,7 +32,11 @@ export function MemberPicker({ perm, project: pj, onCancel, onAdd }: Props) {
     const projects = [...perm.base(p).projects];
     return env.isAdmin || (!projects.length && !perm.cross(p)) || projects.some(x => mine.includes(x));
   };
-  const humans = out.filter(p => p.memberType === 'human' && humanOk(p));
+  const me = perm.byId(env.meId);
+  const self = env.isAdmin && me?.memberType === 'human' && !perm.member(me, pj) ? me : null;
+  const needRole = !!self && sel.includes(self.participantId) && !myRole;
+  const people = out.filter(p => p.memberType === 'human' && p !== self && humanOk(p));
+  const humans = self ? [self, ...people] : people;
   const ownerIn = (a: AdminParticipant) => {
     const o = perm.owner(a);
     return !!o && (perm.inProj(o, pj) || sel.includes(o.participantId));
@@ -67,6 +76,39 @@ export function MemberPicker({ perm, project: pj, onCancel, onAdd }: Props) {
     );
   };
 
+  const selfRow = (p: AdminParticipant) => {
+    const on = sel.includes(p.participantId);
+    return (
+      <div key={p.participantId} className="pm-row pm-pick-row pm-pick-self">
+        <label>
+          <input
+            type="checkbox"
+            data-pm-picksel={p.participantId}
+            checked={on}
+            onChange={e => toggle(p.participantId, e.target.checked)}
+          />
+          <span className="pm-name">
+            <b data-nt="name">{personName(p.name)}</b>
+          </span>
+          <span className="muted small">{L('你', 'You')}</span>
+        </label>
+        {on && (
+          <Select
+            label={L(`你在${name}的角色`, `Your role in ${name}`)}
+            className={myRole ? undefined : 'pm-role-empty'}
+            testId="pm-pick-myrole"
+            value={myRole}
+            options={[
+              { value: '', label: L('選擇角色', 'Choose a role'), keep: true },
+              ...choices.filter(o => o.value),
+            ]}
+            onChange={setMyRole}
+          />
+        )}
+      </div>
+    );
+  };
+
   const rows = [];
   for (const h of humans) {
     // 勾了人類，名下的 AI 才列在下面
@@ -74,7 +116,7 @@ export function MemberPicker({ perm, project: pj, onCancel, onAdd }: Props) {
       ? out.filter(a => a.memberType === 'ai' && a.ownerParticipantId === h.participantId)
       : [];
     if (!match(h) && !kids.some(match)) continue;
-    rows.push(row(h, false), ...kids.map(a => row(a, true)));
+    rows.push(h === self ? selfRow(h) : row(h, false), ...kids.map(a => row(a, true)));
   }
   const listed = new Set(humans.filter(h => sel.includes(h.participantId)).map(h => h.participantId));
   const loose = out.filter(a => a.memberType === 'ai' && !listed.has(a.ownerParticipantId ?? ''));
@@ -140,8 +182,8 @@ export function MemberPicker({ perm, project: pj, onCancel, onAdd }: Props) {
           type="button"
           className="btn primary"
           data-pm-pick-ok=""
-          disabled={!sel.length}
-          onClick={() => onAdd(sel, ro)}
+          disabled={!sel.length || needRole}
+          onClick={() => onAdd(sel, ro, self && sel.includes(self.participantId) ? myRole : '')}
         >
           {pending
             ? L(

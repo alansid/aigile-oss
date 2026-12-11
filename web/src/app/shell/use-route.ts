@@ -4,7 +4,7 @@ import { store } from '../../shared/auth/store';
 import { parseRoute, routePath, type Page, type Route } from './logic';
 
 const lastPageKey = (meId: string, view: string) => `aigile-project-page:${meId}:${view}`;
-const REMEMBERED: Page[] = ['overview', 'messages', 'work', 'inbox', 'team', 'files'];
+const REMEMBERED: Page[] = ['overview', 'messages', 'work', 'timeline', 'inbox', 'team', 'files'];
 const lastPage = (meId: string, view: string): Page => {
   const saved = store.get(lastPageKey(meId, view)) as Page | null;
   return saved && REMEMBERED.includes(saved) ? saved : 'messages';

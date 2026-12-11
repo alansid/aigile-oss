@@ -455,6 +455,62 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
   // brief=1 回給 AI 的精簡版（跟 MCP 同一份）；網頁不帶，照舊
   route('GET', '/api/cards', async args => (isBrief(args.url) ? slimCardList(await listCards(args)) : listCards(args)));
 
+  async function projectTimeline({ ctx, me, params, url }) {
+    const project = params.id;
+    if (!projectsOf(me).includes(project)) throw notFound();
+    projectFilter(project, me);
+    const from = Date.parse(url.searchParams.get('from')), to = Date.parse(url.searchParams.get('to'));
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) throw invalid('時程的起訖時間無效');
+    const rows = await db.all(`SELECT c.seq, c.project, c.proj_no, c.parent_seq, c.title, c.owner_id,
+      c.status, c.created_at, c.done_at
+      FROM cards c JOIN projects p ON p.id = c.project
+      WHERE c.project = ? AND p.workspace_id = ? AND p.deleted_at IS NULL
+        AND c.type IN ('工作', '阻塞', '決策')
+      ORDER BY c.created_at, c.seq`, project, workspaceOf(me));
+    const ids = new Set(rows.map(row => row.seq));
+    const parents = new Set(rows.filter(row => ids.has(row.parent_seq)).map(row => row.parent_seq));
+    const inRange = row => Date.parse(row.created_at) < to &&
+      (!row.done_at || Date.parse(row.done_at) >= from || parents.has(row.seq) || ids.has(row.parent_seq));
+    const drawn = JSON.stringify(rows.filter(inRange).map(row => row.seq));
+    const [logs, marks, flows, people] = await Promise.all([
+      db.all("SELECT card_seq, at, text FROM card_log WHERE card_seq IN (SELECT value FROM json_each(?)) AND via IN ('系統', '網頁', 'API') AND text LIKE '狀態 % → %' ORDER BY id", drawn),
+      db.all("SELECT card_seq, flow_id, step_id, by_id, at FROM card_steps WHERE card_seq IN (SELECT value FROM json_each(?)) AND status = 'done' ORDER BY at", drawn),
+      db.all('SELECT card_seq, flow_id, snapshot, state FROM card_flows WHERE card_seq IN (SELECT value FROM json_each(?))', drawn),
+      peopleMap(ctx),
+    ]);
+    const byCard = list => {
+      const map = new Map();
+      for (const row of list) {
+        if (!map.has(row.card_seq)) map.set(row.card_seq, []);
+        map.get(row.card_seq).push(row);
+      }
+      return map;
+    };
+    const flowJson = raw => { try { return JSON.parse(raw) || {}; } catch { return {}; } };
+    const cardById = new Map(rows.map(row => [row.seq, row]));
+    const logByCard = byCard(logs), marksByCard = byCard(marks);
+    const flowByCard = new Map(flows.map(flow => [flow.card_seq, flow]));
+    return { items: rows.map(row => {
+      const flow = flowByCard.get(row.seq);
+      const snapshot = flowJson(flow?.snapshot), state = flowJson(flow?.state);
+      const actions = new Map((Array.isArray(snapshot.steps) ? snapshot.steps : []).map(step => [step.id, step.action]));
+      const completed = (marksByCard.get(row.seq) || []).filter(step => step.flow_id === flow?.flow_id);
+      const submitted = completed.findLast(step => actions.get(step.step_id) === 'commit');
+      const developer = completed.findLast(step => actions.get(step.step_id) === 'develop');
+      const parent = cardById.get(row.parent_seq);
+      return {
+        id: pub(row), parentId: parent ? pub(parent) : null, title: row.title,
+        createdAt: row.created_at, doneAt: row.done_at, status: state.column || row.status,
+        submittedAt: submitted?.at || null,
+        owner: ref(people, row.owner_id)?.name || null, developer: ref(people, developer?.by_id)?.name || null,
+        changes: (logByCard.get(row.seq) || []).flatMap(log => {
+          const match = /^狀態 (待整理|待處理|進行中|待確認|受阻|已完成|已封存) → (待整理|待處理|進行中|待確認|受阻|已完成|已封存)(?:$|[（，])/.exec(log.text);
+          return match ? [{ at: log.at, from: match[1], to: match[2] }] : [];
+        }),
+      };
+    }) };
+  }
+
   // 概觀的數字由伺服器算，不受看板一次載入幾張的上限影響。days＝瀏覽器那邊每天 0 點的時間（由舊到新，1～31 個），最後一天算到現在
   // 讀取量：完成、新建的卡 updated_at 一定不早於那天，走 idx_cards_updated 只讀這段時間動過的；待確認、受阻、已完成走 idx_cards_status（已完成驗收滿 7 天會封存，不會一直長）；project || '' 是不讓它改走專案索引把整個專案的卡都讀一遍
   route('GET', '/api/projects/:id/card-stats', async ({ ctx, me, params, url }) => {
@@ -1587,5 +1643,5 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
     return { ...c, key: pub(c) };
   }
   const cardLog = (seq, me, text) => db.batch(logStmt(seq, me, [text], nowIso()));
-  return { listCards, createCardBy, cardLog, waitingOf, afterClosedChange, closeSelection: parents.closeSelection, closedOn: parents.closedOn, resolveParentPrompt: parents.resolvePrompt };
+  return { listCards, projectTimeline, createCardBy, cardLog, waitingOf, afterClosedChange, closeSelection: parents.closeSelection, closedOn: parents.closedOn, resolveParentPrompt: parents.resolvePrompt };
 }

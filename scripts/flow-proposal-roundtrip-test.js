@@ -1,8 +1,6 @@
 import { mcpDispatch } from '../src/mcp.js';
 import assert from 'node:assert/strict';
 import { buildProposal, flowBrief, resolveNext } from '../src/flow-ai.js';
-import '../public/flow-tree.js';
-import '../public/flow-rules.js';
 
 const people = [{ id: 'u', name: '成員', kind: 'human' }, { id: 'bot', name: '小程', kind: 'ai' }];
 const ctx = { people, humans: new Set(['u']), roles: ['PG'], roleNamesIn: () => ['PG'], newId: () => crypto.randomUUID() };

@@ -1,7 +1,7 @@
 // 檢查項目條件（type: judge）與流程文字對照
 // 純函式，不碰資料庫。判定記在 card_step_events（ev: judge），退回、換版的作廢沿用 resetsOf。
 // 打的字、AI 的理由、人的原因只當資料。「人最後勾」「同意」只算人；做的 AI 不能判自己做的。
-import '../public/flow-text.js';
+import flowText from './flow-text.js';
 export const JUDGE_MODES = ['human', 'ai', 'aiThenHuman', 'self'];
 export const TEXT_MAX = { lines: 40, text: 200 };
 export const JUDGE_ONLINE_MS = 10 * 60_000;
@@ -35,8 +35,8 @@ export function readLines(text, check) {
   });
 }
 
-// 解析結果 → 步驟欄位：跟畫面同一份（public/flow-text.js 的 compile）
-export const compileText = globalThis.AigileFlowText.compile;
+// 解析結果 → 步驟欄位：沿用流程文字解析器的編譯結果
+export const compileText = flowText.compile;
 
 // 驗證一個 judge 條件：人最後勾只能選人（或有人的角色、專案負責人）；AI 判只能選 AI 或角色
 export function validateJudge(x, { check, members, humans, roles }) {

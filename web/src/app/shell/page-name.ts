@@ -7,6 +7,7 @@ const NAMES: Record<Exclude<Page, 'help' | 'perm'>, string> = {
   messages: '訊息',
   inbox: '要你處理',
   work: '看板',
+  timeline: '時程',
   team: '團隊',
   files: '文件',
   myai: '我的 AI',
@@ -18,4 +19,10 @@ const NAMES: Record<Exclude<Page, 'help' | 'perm'>, string> = {
   me: '我',
 };
 export const pageName = (page: Page) =>
-  page === 'help' ? L('說明', 'Help') : page === 'perm' ? L('管理員設定', 'Admin settings') : t(NAMES[page]);
+  page === 'timeline'
+    ? L('時程', 'Timeline')
+    : page === 'help'
+      ? L('說明', 'Help')
+      : page === 'perm'
+        ? L('管理員設定', 'Admin settings')
+        : t(NAMES[page]);

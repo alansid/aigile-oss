@@ -5,7 +5,7 @@ import { compileText, readLines } from './flow-judge.js';
 import { parentFlow } from './card-parents.js';
 import { FLOW_TEMPLATE_IDS, buildSet, buildTemplate, copyFlows, templateName } from './flow-templates.js';
 import { flowSkillCatalog, resolveFlowSkills } from './flow-skills.js';
-import '../public/flow-text.js'; // 解析：畫面與伺服器同一支（globalThis.AigileFlowText）
+import flowText from './flow-text.js';
 const ACTIONS = ['develop', 'commit', 'pushBranch', 'review', 'ux', 'integrate', 'pushMain', 'migrate', 'deploy', 'close', 'custom'];
 const BATCH = new Set(['integrate', 'pushMain', 'migrate', 'deploy']);
 const PROTECTED = new Set(['pushMain', 'migrate', 'deploy']);
@@ -116,7 +116,7 @@ export function compileFlowText(input, { people, roles, skills }, { check, fail 
     return { ...flow, steps: flow.steps.map(s => {
       if (s?.version !== 2 || !s.text) return s;
       const lines = readLines(s.text, check);
-      const parsed = globalThis.AigileFlowText.parse(lines, { people, roles, skills, steps: names, stepId: s.id, action: s.action });
+      const parsed = flowText.parse(lines, { people, roles, skills, steps: names, stepId: s.id, action: s.action });
       problems.push(...parsed.problems.map(p => ({ flowId: flow.id, stepId: s.id, ...p })));
       warnings.push(...parsed.warnings.map(w => ({ flowId: flow.id, stepId: s.id, ...w })));
       const c = compileText(parsed);
@@ -473,7 +473,7 @@ export function registerWorkflow({ route, db, getJson, projectsOf, isManager, as
     const flow = definition.flows.find(f => f.id === body?.flowId);
     if (!flow) throw invalid('flowId 不在這個專案的流程裡');
     const t = await textContext(params.id, ctx);
-    return copyToV2(flow, definition.flows.map(f => f.id), step => globalThis.AigileFlowText.toText(step, { ...t, steps: flow.steps.map(s => ({ id: s.id, name: s.name })), stepId: step.id, action: step.action }));
+    return copyToV2(flow, definition.flows.map(f => f.id), step => flowText.toText(step, { ...t, steps: flow.steps.map(s => ({ id: s.id, name: s.name })), stepId: step.id, action: step.action }));
   });
   // 解析用的名單（GET 也回同一份，畫面和伺服器認的才會一樣）
   async function textContext(project, ctx, viewer = null) {

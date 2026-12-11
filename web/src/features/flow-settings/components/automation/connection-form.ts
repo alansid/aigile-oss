@@ -1,4 +1,4 @@
-// 新增／修改連線的表單狀態與檢查（照舊版 flow-automation.js 的 dialog）
+// 新增／修改連線的表單狀態與檢查
 import type { ApiError } from '../../../../shared/api/api';
 import { L } from '../../../../shared/i18n';
 import { DEF_FIELDS, FIELDS, eventName, hostOf, stepName } from './labels';

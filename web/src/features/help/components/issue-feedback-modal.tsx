@@ -4,15 +4,6 @@ import { L } from '../../../shared/i18n';
 import { Modal } from '../../../shared/ui/modal';
 import { toast } from '../../../shared/ui/toast';
 
-interface IssueFeedbackModule {
-  buildIssueUrl: (
-    repo: string,
-    type: 'bug' | 'feature',
-    fields: Record<string, string>,
-  ) => { href: string; truncated: boolean };
-  issueEnvironment: (ua: string, width: number) => { browser?: string; system?: string; width: number };
-}
-
 export function IssueFeedbackModal({
   type,
   repo,
@@ -36,8 +27,7 @@ export function IssueFeedbackModal({
     e.preventDefault();
     if (!title.trim() || !field1.trim() || !field2.trim()) return;
     try {
-      const url = '/issue-feedback.js';
-      const mod = (await import(/* @vite-ignore */ url)) as IssueFeedbackModule;
+      const mod = await import('../issue-feedback');
       const env = mod.issueEnvironment(navigator.userAgent, Math.round(window.innerWidth));
       const extra = [
         ...(bug ? [] : [`${L('版本', 'Version')}: ${appVersion}`]),

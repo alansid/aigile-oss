@@ -1,4 +1,4 @@
-// 連線範本分頁（對照 flow-automation.js 的 templateTable／editTemplate）
+// 連線範本分頁
 import { useState, type FormEvent } from 'react';
 import { api } from '../../../shared/api/api';
 import { L, t } from '../../../shared/i18n';

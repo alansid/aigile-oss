@@ -1,4 +1,4 @@
-// 流程編輯器流程圖佈局（對應舊版 public/flow-tree.js）：平行、決策點分支、退回連線與 AI 提案草稿轉換
+// 流程編輯器流程圖佈局：平行、決策點分支、退回連線與 AI 提案草稿轉換
 import type { WorkflowStepConfig } from './types.ts';
 
 export interface DiagramEdge {

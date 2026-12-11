@@ -70,7 +70,7 @@ const app = env => {
 const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    // 長快取：app.js 等幾個檔也經過 Worker，帶目前版本的才快取一年；其他 .js、.css 照原樣送（保留 304）。安全標頭照加
+    // 長快取：early.js 等幾個檔也經過 Worker，帶目前版本的才快取一年；其他 .js、.css 照原樣送（保留 304）。安全標頭照加
     if (ASSET_FILES.includes(url.pathname)) return assetResponse(env.ASSETS, request, await assetVersions(env.ASSETS, url.origin), PAGE_HEADERS);
     if (isHashedAsset(url.pathname)) return hashedAssetResponse(env.ASSETS, request, PAGE_HEADERS);
     if (/[.](js|css)$/.test(url.pathname)) { const r = await env.ASSETS.fetch(request), h = new Headers(r.headers); for (const [k, v] of Object.entries(PAGE_HEADERS)) h.set(k, v); return new Response(r.body, { status: r.status, statusText: r.statusText, headers: h }); }

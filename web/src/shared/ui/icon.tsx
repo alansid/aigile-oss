@@ -2,6 +2,7 @@
 const ICONS = {
   overview: <path d="M3 16h14M5 13V9m5 4V4m5 9V7" />,
   messages: <path d="M3 5a2 2 0 012-2h10a2 2 0 012 2v7a2 2 0 01-2 2H9l-4 3v-3a2 2 0 01-2-2V5z" />,
+  timeline: <path d="M4 4v16m3-13h8M7 12h12M7 17h6" />,
   work: (
     <>
       <rect x="3" y="3" width="6" height="14" rx="1.5" />

@@ -71,17 +71,17 @@ try {
 
   // 5) 結構化交接四欄：API 讀卡最先看到；交接後認領清空，等接手的人 [接單]
   assert.equal((await call(A.tok, `/api/cards/${card.cardId}/handover`, 'POST', { toId: C.id, progress: '只寫做到哪' })).status, 400, '四欄至少要做到哪與下一步');
-  r = await call(A.tok, `/api/cards/${card.cardId}/handover`, 'POST', { toId: C.id, progress: '登入頁改完，手機版沒測', changes: 'public/app.js 登入表單、src/login.js', nextStep: '手機 Safari 測一次再交 QA', caution: '別動 login.js 的配對碼那段' });
+  r = await call(A.tok, `/api/cards/${card.cardId}/handover`, 'POST', { toId: C.id, progress: '登入頁改完，手機版沒測', changes: 'web/src/features/login 登入表單、src/login.js', nextStep: '手機 Safari 測一次再交 QA', caution: '別動 login.js 的配對碼那段' });
   assert.equal(r.status, 200, JSON.stringify(r.body).slice(0, 200));
   d = await get(C);
   assert.equal(d.claim, undefined, '交接後沒人認領，等接手的人 [接單]');
   assert.deepEqual(Object.keys(d).slice(0, 5), ['cardId', 'title', 'status', 'owner', 'handover'], '交接放在最前面');
   assert.equal(d.handover.from.participantId, A.id); assert.equal(d.handover.to.participantId, C.id);
-  assert.deepEqual([d.handover.progress, d.handover.changes, d.handover.nextStep, d.handover.caution], ['登入頁改完，手機版沒測', 'public/app.js 登入表單、src/login.js', '手機 Safari 測一次再交 QA', '別動 login.js 的配對碼那段']);
+  assert.deepEqual([d.handover.progress, d.handover.changes, d.handover.nextStep, d.handover.caution], ['登入頁改完，手機版沒測', 'web/src/features/login 登入表單、src/login.js', '手機 Safari 測一次再交 QA', '別動 login.js 的配對碼那段']);
   assert.ok(!d.log.some(l => l.via === '交接'), '四欄的原始資料不混在 log 裡');
   assert.ok(d.log.some(l => l.text.startsWith('交接 甲PG → 丙UX：做到哪：登入頁改完')), 'log 照舊有一行交接');
   const hm = (await call(C.tok, `/api/messages/${r.body.handoverMessageId}`)).body.text;
-  assert.match(hm, /→ @丙UX：登入頁改完/); assert.doesNotMatch(hm, /• 做到哪/, '做到哪只出現在標題'); assert.match(hm, /• 改了什麼：public\/app\.js/); assert.match(hm, /• 下一步：手機 Safari/); assert.match(hm, /• 注意：別動/);
+  assert.match(hm, /→ @丙UX：登入頁改完/); assert.doesNotMatch(hm, /• 做到哪/, '做到哪只出現在標題'); assert.match(hm, /• 改了什麼：web\/src\/features\/login/); assert.match(hm, /• 下一步：手機 Safari/); assert.match(hm, /• 注意：別動/);
   assert.deepEqual(d.untrusted_content.filter(k => ['progress', 'changes', 'nextStep', 'caution'].includes(k)), ['progress', 'changes', 'nextStep', 'caution'], '四欄算人寫內容');
   r = await post(C, '[接單] 收到，接著測手機', card.cardId);
   assert.equal(r.body.cardClaim, undefined, '交接後接手的人 [接單] 不用再 takeover');

@@ -6,7 +6,7 @@
 // - 也可以跟自己名下、在線的本機 AI 談：人的話用私訊叫醒它，它用 aigile_flow_reply（讀、問一題、提流程）回，同一套檢查；私訊不能授權 commit、push、部署
 // - 使用者的話、目前流程裡的名稱都只當資料；金鑰不進回應、日誌、對話紀錄
 // - 不加資料表：對話存 app_settings flowAi:<專案>:<人>，用量存 flowAiUse:<專案>
-import '../public/flow-text.js'; // 跟畫面同一支解析
+import Text from './flow-text.js';
 import { PROTECT_ACTIONS } from './flow-v2.js';
 import { ModelError } from './cloud-ai.js';
 import { flowSkillCatalog } from './flow-skills.js';
@@ -15,7 +15,6 @@ export const FLOW_AI_LIMITS = { turns: 100, tokens: 60000, dayTokens: 300000, te
 const LEASE_MS = 90_000;
 const STANDBY_MS = 20 * 60_000; // 待命心跳 20 分鐘內＝在線（跟技能同步同一個數字）
 const KEEP = 24, KEEP_LOCAL = 60, KEEP_ALL = 200; // 送給雲端模型、本機 AI 的最近幾則；存著的最多幾則（附檔另外存，不會被擠掉）
-const Text = globalThis.AigileFlowText;
 const KINDS = ['custom', 'develop', 'commit', 'pushMain', 'migrate', 'deploy'];
 const ORDER = ['commit', 'pushMain', 'migrate', 'deploy'];
 const str = (v, max) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');

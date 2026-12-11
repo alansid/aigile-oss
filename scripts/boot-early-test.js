@@ -44,7 +44,7 @@ import { startKit, findBrowser, until } from './browser-kit.js';
 {
   const toml = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const rwf = JSON.parse(toml.match(/^run_worker_first = (\[.*\])\r?$/m)[1]);
-  assert.ok(rwf.includes('/*') && !rwf.includes('!/*.js') && !rwf.includes('!/*.css'), 'app.js 等 .js、.css 經過 Worker：' + JSON.stringify(rwf));
+  assert.ok(rwf.includes('/*') && !rwf.includes('!/*.js') && !rwf.includes('!/*.css'), 'early.js 等 .js、.css 經過 Worker：' + JSON.stringify(rwf));
   assert.ok(rwf.includes('!/*.mjs'), 'AI 下載的 .mjs 腳本照舊直接送');
 }
 const kit = await startKit('boot-early');

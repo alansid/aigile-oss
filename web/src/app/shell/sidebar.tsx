@@ -17,6 +17,7 @@ export const PROJECT_NAV = [
   { page: 'overview', label: '專案首頁', cross: false },
   { page: 'messages', label: '訊息', cross: true },
   { page: 'work', label: '看板', cross: false },
+  { page: 'timeline', label: '時程', cross: false },
   { page: 'inbox', label: '要你處理', cross: true },
   { page: 'team', label: '團隊', cross: true },
   { page: 'files', label: '文件', cross: true },
@@ -199,7 +200,7 @@ export function Sidebar({ projects, route, people, counts, adminDirectoryRef }: 
               onClick={() => route.setPage(n.page)}
             >
               <NavIcon name={n.page} />
-              {t(n.label)}
+              {n.page === 'timeline' ? L('時程', 'Timeline') : t(n.label)}
               {n.page === 'inbox' && !!counts[route.view] && (
                 <>
                   {' '}

@@ -2463,6 +2463,27 @@ ${ending}`;
     if (!Array.isArray(body.changes)) throw invalid('changes 需為陣列');
     const person = id => { const p = people.get(String(id)); if (!p || p.status !== 'active' || p.kind === 'system') throw new ApiError(404, 'NOT_FOUND', `找不到成員 ${id}`); return p; };
     const forbid = msg => new ApiError(403, 'NOT_PROJECT_LEADER', msg);
+    if (body.project !== undefined) {
+      const project = body.project;
+      if (typeof project !== 'string' || !project) throw invalid('project 需為專案 ID');
+      await manageProjectMembers(ctx, me, project);
+      if (!isAdmin && !myLead.includes(project)) throw forbid('只能更改自己負責的專案成員。');
+      const readOnly = await loadReadOnly(true);
+      // 單一專案設定只送變更；其他專案的成員資格和唯讀狀態由伺服器保留。
+      const changes = body.changes.map(ch => {
+        const p = person(ch?.id);
+        const next = { id: p.id };
+        if (typeof ch.included === 'boolean') {
+          const current = listOf(p);
+          next.projects = PROJECTS.filter(pj => pj === project ? ch.included : current.includes(pj));
+        }
+        if (typeof ch.readOnly === 'boolean') {
+          next.readOnlyIn = PROJECTS.filter(pj => pj === project ? ch.readOnly : roHuman(p.id, pj, readOnly));
+        }
+        return next;
+      });
+      body = { changes, dryRun: body.dryRun };
+    }
     const ov = { add: new Set(crossOv.add), remove: new Set(crossOv.remove), frozen: crossOv.frozen };
     const crossChanges = [];
     for (const ch of body.changes) {
@@ -5266,6 +5287,7 @@ ${ending}`;
   themeAi = registerThemeAi({ db, route, readJson, cloud: () => cloudApi, projectsOf, isAdmin: async (ctx, me) => adminOf.is(await peopleMap(ctx), me), rawPrefs, getJson, setJson, prefsOf, onboardOf, peopleMap, isOnline, writeDm, randId, nowIso, ApiError, ModelError });
   handle.cloudDrain = opts => cloudApi.drain({ maxSteps: 100, ...opts }); // 測試用：把排好的雲端 AI 跑完
   const cardsApi = registerCards({ projectBoard, workspaceOf, flowWarning: p => workflow.warningText(p), route: cardRoute, searchQuota, cardKey, cardSeqByKey, createMessage, readCardReturn, storeCardReturnFile, checkFiles, filesText: (note, files) => filesText(note, files).slice(0, MAX_TEXT), isolatedFrom, canSeeMessage, reviewOf: (c, ctx) => reviewsApi.reviewOf(c, ctx), uploadsOf: (c, ctx) => reviewsApi.uploadsOf(c, ctx), workflowOf: (c, ctx, me) => approvalsApi.cardWorkflow(c, ctx, null, me), flowViews: approvalsApi.flowViews, flowSeqs: approvalsApi.flowSeqs, flowManaged: approvalsApi.flowManaged, syncFlow: approvalsApi.syncFlow, createFlowLock: flowV2Api.createFlowLock, manualFlowStatus: flowV2Api.manualFlowStatus, assertWritable, cardTemplates: cardTemplatesApi, archiveEveryMs: config.archiveEveryMs !== undefined && config.archiveEveryMs !== '' ? Number(config.archiveEveryMs) : 10 * 60_000, archivedCountMs: config.archivedCountMs !== undefined && config.archivedCountMs !== '' ? Number(config.archivedCountMs) : 5 * 60_000, projectName: id => nameOf(id), PROJECTS, projectsOf, projectFilter, db, ApiError, invalid, readJson, peopleMap, randId, nowIso, parseLimit, invalidatePeople: invalidateTeam, cardStaleHours: config.cardStaleHours, boardLimit: BOARD_LIMIT });
+  route('GET', '/api/projects/:id/timeline', cardsApi.projectTimeline);
   // 審查者：設定能改的人跟知識庫一樣（管理員或這個專案的 leader）
   pushApi = registerPush({ route, db, config, readJson, invalid, requireHuman, ApiError, randId, nowIso, fetchImpl: config.pushFetch });
   const introSummaries = registerHumanIntros({ route, db, readJson, invalid, requireHuman, assertWritable, projectsOf, nowIso, peopleMap, adminOf, loadLeaders, randId, ApiError, readRole, loadProjectRoles, projEvent, invalidatePeople });
@@ -5454,8 +5476,8 @@ ${ending}`;
   // 網頁（index.html）送出前：把寫死的預設群組名換成真正的，並加上連結預覽（LINE／Messenger 抓 <title> 與 og:*）
   const escHtml = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   let pageName = { at: 0, name: null };
-  // 長快取：網頁裡的 app.js、tour.js、style.css、early.js 網址帶內容版本（?v=），內容沒變就一直用瀏覽器快取，部署後版本變了自然換新。
-  // versions：{ '/app.js': 'xxxx', … }，正式站用靜態檔的 ETag、本機用檔案雜湊；沒給的照原網址（不加 ?v）
+  // 長快取：網頁裡的 tour.js、style.css、early.js 網址帶內容版本（?v=），內容沒變就一直用瀏覽器快取，部署後版本變了自然換新。
+  // versions：{ '/early.js': 'xxxx', … }，正式站用靜態檔的 ETag、本機用檔案雜湊；沒給的照原網址（不加 ?v）
   handle.pageHtml = async (html, origin = '', versions = {}) => {
     for (const [file, v] of Object.entries(versions)) if (v && /^[\w-]{4,64}$/.test(v)) html = html.split(`"${file}"`).join(`"${file}?v=${v}"`);
     if (Date.now() - pageName.at > 60_000) pageName = { at: Date.now(), name: await groupName().catch(() => DEFAULT_GROUP_NAME) };

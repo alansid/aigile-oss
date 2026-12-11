@@ -1,6 +1,11 @@
 {
   "releases": [
     {
+      "version": "2.0.11",
+      "at": "2026-12-11T00:00:00.000Z",
+      "title": "新增專案時程圖、管理員加成員時可以勾自己、停用帳號與專案成員的按鈕照實際權限顯示、清掉舊畫面的程式 · A new project timeline, admins can add themselves from the member picker, account and member controls now match what you are allowed to do, old interface code removed"
+    },
+    {
       "version": "2.0.10",
       "at": "2026-12-10T13:30:00.000Z",
       "title": "修好存檔後偶爾還看到舊資料（頭像、名稱、AI 設定、專案封存與還原） · Fixes saved changes sometimes showing old data (avatars, names, AI settings, archiving and restoring projects)"

@@ -1,6 +1,24 @@
-import '../public/project-approval-rules.js';
-
-const { operations, methods, defaultMethod, isLooser } = globalThis.AigileProjectApprovalRules;
+const operations = [
+  ['commit', '提交', 'Commit'],
+  ['pushMain', '推主分支', 'Push to main'],
+  ['deploy', '部署', 'Deploy'],
+  ['migrate', '正式資料庫遷移', 'Production database migration'],
+  ['deleteData', '刪資料', 'Delete data'],
+  ['publishOrPay', '對外發布與付費', 'Publish externally or pay'],
+  ['personalData', '上傳個資', 'Upload personal data'],
+  ['otherCards', '改別人的卡', 'Change another member’s card'],
+];
+const methods = [
+  ['existing', '照目前規則', 'Keep existing rules'],
+  ['card', '在卡片流程按', 'Approve in the card workflow'],
+  ['group', '在群組請示按', 'Approve in the group request'],
+  ['agent', '在 AI 視窗問', 'Ask in the AI session'],
+  ['announce', '先公告', 'Announce first'],
+  ['notify', '不用先問，做完通知', 'Notify afterward'],
+];
+const defaultMethod = (id, flowV2) => id === 'commit' && flowV2 ? 'card' : 'existing';
+const strictness = { existing: 4, card: 4, group: 4, agent: 3, announce: 2, notify: 1 };
+const isLooser = (before, after) => strictness[after] < strictness[before];
 const builtinIds = operations.map(([id]) => id);
 const methodIds = new Set(methods.map(([id]) => id));
 const canUseCard = id => builtinIds.indexOf(id) >= 0 && builtinIds.indexOf(id) < 4;

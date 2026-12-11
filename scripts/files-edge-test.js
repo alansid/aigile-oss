@@ -190,7 +190,7 @@ test('損壞的中央目錄指標或 signature 異常回傳 null', () => {
 // === 3. inspectFile - 基本驗證與限制測試 ===
 
 test('副檔名白名單檢查 - 不在白名單內被拒絕 (415 FILE_TYPE_NOT_ALLOWED)', () => {
-  const disallowed = ['script.exe', 'test.sh', 'app.js', 'auto.bat', 'index.php', 'archive.zip', 'audio.mp3', 'clip.mp4'];
+  const disallowed = ['script.exe', 'test.sh', 'sample.js', 'auto.bat', 'index.php', 'archive.zip', 'audio.mp3', 'clip.mp4'];
   for (const name of disallowed) {
     assert.throws(
       () => inspectFile(name, enc('data')),

@@ -1,5 +1,5 @@
 // 流程設定（流程編輯器、自動化、連線與腳本、程式庫編輯）專用型別
-import type { FlowTextLine } from './flow-globals';
+import type { FlowTextLine } from './flow-text-line';
 
 export interface FlowOwnerRef {
   kind: 'role' | 'person' | 'lead' | 'requester';

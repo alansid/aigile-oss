@@ -1,0 +1,110 @@
+.timeline-page {
+  min-width: 0;
+  padding: 22px 20px;
+}
+.timeline-page h1 {
+  margin: 0 0 14px;
+  font-size: 24px;
+}
+.timeline-controls,
+.timeline-legend,
+.timeline-group,
+.timeline-dates {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.timeline-controls button,
+.timeline-controls summary,
+.timeline-controls select,
+.timeline-check,
+.timeline-dates input {
+  border: 1px solid var(--line, #d6deea);
+  border-radius: 8px;
+  padding: 7px 9px;
+  color: inherit;
+  background: var(--panel, #fff);
+}
+.timeline-controls button[aria-pressed='true'] {
+  color: #2563eb;
+  background: #e7efff;
+}
+.timeline-controls .timeline-export {
+  background: #2563eb;
+  color: #fff;
+  margin-inline-start: auto;
+}
+.timeline-controls .timeline-export:disabled {
+  opacity: 0.6;
+}
+.timeline-parent {
+  position: relative;
+}
+.timeline-parent > div {
+  position: absolute;
+  z-index: 5;
+  min-width: 230px;
+  max-width: min(350px, 80vw);
+  max-height: 280px;
+  overflow: auto;
+  display: grid;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--line, #d6deea);
+  border-radius: 8px;
+  background: var(--panel, #fff);
+}
+.timeline-parent > div button {
+  text-align: left;
+}
+.timeline-legend {
+  margin: 12px 0;
+  font-size: 13px;
+  color: var(--muted, #475569);
+}
+.timeline-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.timeline-legend i {
+  width: 16px;
+  height: 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+}
+.timeline-scroll {
+  overflow: auto;
+  max-height: min(690px, 72vh);
+  border: 1px solid var(--line, #d6deea);
+  border-radius: 10px;
+}
+.timeline-scroll svg {
+  display: block;
+  max-width: none;
+}
+.timeline-row [role='button'] {
+  cursor: pointer;
+}
+.timeline-row [role='button']:focus-visible {
+  outline: 2px solid #377cf3;
+  outline-offset: -2px;
+}
+.timeline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.timeline-check input {
+  width: auto;
+  margin: 0;
+}
+@media (min-width: 900px) {
+  .ax[data-section='cards']:not([data-detail]):has(.timeline-page) .ax-list {
+    grid-column: 2 / -1;
+  }
+  .ax[data-section='cards']:not([data-detail]):has(.timeline-page) .ax-main {
+    display: none;
+  }
+}

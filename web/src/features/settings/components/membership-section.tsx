@@ -108,18 +108,19 @@ export function SettingsMembershipSection({
     try {
       const changes = entries.map(([id, next]) => {
         const p = people.find(x => x.participantId === id)!;
-        const projects = allProjects.filter(x => (x === projectId ? next.included : memberIn(p, x)));
-        const readOnlyIn = projects.filter(x => (x === projectId ? next.readOnly : roOf(p, x)));
         return {
           id,
-          ...(next.included !== memberIn(p, projectId) ? { projects } : {}),
-          ...(p.memberType === 'human' ? { readOnlyIn } : {}),
+          ...(next.included !== memberIn(p, projectId) ? { included: next.included } : {}),
+          ...(p.memberType === 'human' && next.included && next.readOnly !== roOf(p, projectId)
+            ? { readOnly: next.readOnly }
+            : {}),
         };
       });
+      const body = { project: projectId, changes };
       const dry = await api<{
         impact?: { returnedCards?: string[] }[];
         roChanges?: { returnedCards?: string[] }[];
-      }>('/api/members/matrix', { method: 'PUT', body: { changes, dryRun: true } });
+      }>('/api/members/matrix', { method: 'PUT', body: { ...body, dryRun: true } });
       const returned = [
         ...new Set([...(dry.impact ?? []), ...(dry.roChanges ?? [])].flatMap(x => x.returnedCards ?? [])),
       ];
@@ -138,7 +139,7 @@ export function SettingsMembershipSection({
           return;
         }
       }
-      await api('/api/members/matrix', { method: 'PUT', body: { changes } });
+      await api('/api/members/matrix', { method: 'PUT', body });
       setDraft({});
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.participants() }),

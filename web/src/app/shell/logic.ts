@@ -5,6 +5,7 @@ export type Page =
   | 'messages'
   | 'inbox'
   | 'work'
+  | 'timeline'
   | 'team'
   | 'files'
   | 'myai'
@@ -26,7 +27,7 @@ interface ProjectRef {
   name: string;
   slug?: string;
 }
-const PROJECT_PAGES = ['overview', 'messages', 'inbox', 'work', 'team', 'files'] as const;
+const PROJECT_PAGES = ['overview', 'messages', 'inbox', 'work', 'timeline', 'team', 'files'] as const;
 const projectPage = (x: string | undefined): Page | null =>
   x === 'my-ai' ? 'myai' : (PROJECT_PAGES.find(p => p === x) ?? null);
 

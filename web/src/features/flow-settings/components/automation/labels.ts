@@ -1,4 +1,4 @@
-// 連線與腳本的固定字詞與清單上的推算（照舊版 flow-automation.js）
+// 連線與腳本的固定字詞與清單上的推算
 import { L, t } from '../../../../shared/i18n';
 import type { ConnKind, FlowConnection, SendEvent, UsageFlow } from './types';
 

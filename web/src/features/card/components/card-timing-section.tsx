@@ -1,4 +1,4 @@
-// 卡片時間統計區塊（對照 public/card-timing-view.js）與專案時間統計報表
+// 卡片時間統計區塊與專案時間統計報表
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import '../../../../../public/card-timing.js';

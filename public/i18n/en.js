@@ -88,6 +88,8 @@ window.AIGILE_EN = {
       "異動紀錄": "change log"
   },
   dict: {
+    '時程': 'Timeline',
+    '時程的起訖時間無效': 'Invalid timeline date range',
     "備忘": "Note",
     "流程清單": "Flows",
     "選擇 AI 自己判斷時，AI 依卡片需求決定如何處理。": "When AI decides, it chooses how to handle each card based on its requirements.",
@@ -3297,6 +3299,7 @@ window.AIGILE_EN = {
     "名稱不可包含空白或 @": "Name can't contain spaces or @",
     "名稱需為 1～40 字": "Name must be 1-40 characters",
     "project 需為專案代號": "project must be a project code",
+    "project 需為專案 ID": "project must be a project ID",
     "有 AI 不在這個專案": "Some of these AIs aren't in this project",
     "你已經不在這個專案，這次同步的結果沒有記下；請主人重新按同步": "You're no longer in this project, so this sync result wasn't recorded. Ask your owner to sync again.",
     "{0} 正在同步另一個專案的技能，等它結束再同步這個專案": "{0} is syncing another project's skills; sync this project once it finishes",

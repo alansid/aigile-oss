@@ -1,10 +1,9 @@
 import './test-home.mjs';
 import assert from 'node:assert/strict';
 import { startKit } from './browser-kit.js';
-import '../public/flow-rules.js';
-import '../public/flow-text.js';
+import rules from '../src/flow-rules.js';
+import text from '../src/flow-text.js';
 
-const text = globalThis.AigileFlowText, rules = globalThis.AigileFlowRules;
 const lines = [
   { id: 'approve', text: '@昱志 同意' },
   { id: 'back', text: '不同意就退回 前一步' },

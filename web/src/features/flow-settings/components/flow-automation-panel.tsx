@@ -1,4 +1,4 @@
-// 專案設定「連線與腳本」（照舊版 flow-automation.js）
+// 專案設定「連線與腳本」
 // 秘密存了就看不到；一般成員只看名稱、類型、什麼時候用、狀態；腳本只能在本機登記
 import { useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
@@ -10,6 +10,7 @@ import { adminIdsOf, memberIn } from '../../../shared/permissions/members';
 import { confirmDialog } from '../../../shared/ui/confirm';
 import { toast } from '../../../shared/ui/toast';
 import { useWorkflowConfig } from '../queries';
+import automationStyles from './automation/flow-automation.css?url&no-inline';
 import { ConnectionDialog, type DialogRequest } from './automation/connection-dialog';
 import { ConnectionDrawer, type DrawerTab } from './automation/connection-drawer';
 import { ConnectionList } from './automation/connection-list';
@@ -137,7 +138,7 @@ export function FlowAutomationPanel({ project }: { project: string }) {
 
   return (
     <div className="fa" data-testid="flow-automation-panel">
-      <link rel="stylesheet" href="/flow-automation.css" precedence="default" />
+      <link rel="stylesheet" href={automationStyles} precedence="default" />
       <div className="fa-top">
         <div className="fa-tabs" role="tablist">
           {tabs.map(([k, name, count]) => (

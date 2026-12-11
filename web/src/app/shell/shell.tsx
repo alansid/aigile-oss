@@ -283,7 +283,8 @@ export function Shell({
                             setMobileMenu(false);
                           }}
                         >
-                          <NavIcon name={item.page} /> {t(item.label)}
+                          <NavIcon name={item.page} />{' '}
+                          {item.page === 'timeline' ? L('時程', 'Timeline') : t(item.label)}
                           {item.page === 'inbox' && !!counts[route.view] && (
                             <span className="badge">{badgeText(counts[route.view]!)}</span>
                           )}

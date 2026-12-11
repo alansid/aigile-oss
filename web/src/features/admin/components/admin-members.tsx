@@ -164,11 +164,18 @@ export function AdminMembersSection(props: Props) {
     pj: string,
     next: Drafts,
     ro: { project: string; ids: string[] } | null,
+    myRole: string,
   ) {
-    const before = ids.map(id => ({ id, projects: [...perm.base(perm.byId(id)!).projects] }));
-    const changes = ids
-      .map(id => ({ id, projects: projectIds.filter(x => next[id]?.projects.has(x)) }))
-      .filter(c => c.projects.length);
+    const before = ids.map(id => {
+      const p = perm.byId(id)!;
+      return {
+        id,
+        ...(perm.cross(p) ? {} : { projects: [...perm.base(p).projects] }),
+        // 本來就在專案、只是沒角色的管理員：復原要把角色清掉（移出專案的人，角色伺服器會一起清）
+        ...(id === meId && myRole && perm.wasIn(p, pj) ? { projectRoles: { [pj]: '' } } : {}),
+      };
+    });
+    const changes = createPerm(env, next).changes(); // 直接加入時草稿裡只有這次勾的人
     const names = ids
       .map(id => perm.byId(id)?.name)
       .filter(Boolean)
@@ -197,7 +204,7 @@ export function AdminMembersSection(props: Props) {
     }
   }
 
-  function pickDone(selected: string[], asReadOnly: boolean) {
+  function pickDone(selected: string[], asReadOnly: boolean, myRole: string) {
     const ids = [...selected].sort(
       (a, b) => Number(perm.byId(a)?.memberType === 'ai') - Number(perm.byId(b)?.memberType === 'ai'),
     );
@@ -205,11 +212,15 @@ export function AdminMembersSection(props: Props) {
     const next = { ...drafts };
     const draft = createPerm(env, next);
     for (const id of ids) draft.add(draft.byId(id)!, project);
-    const ro = asReadOnly ? { project, ids: ids.filter(id => perm.byId(id)?.memberType === 'human') } : null;
+    if (myRole) draft.setRole(draft.byId(meId)!, project, myRole);
+    // 管理員不能設唯讀
+    const ro = asReadOnly
+      ? { project, ids: ids.filter(id => perm.byId(id)?.memberType === 'human' && !(myRole && id === meId)) }
+      : null;
     setPicker(false);
     setDrafts(next);
     if (direct)
-      void addNow(ids, project, next, ro); // 加入沒有破壞性，直接儲存，10 秒內可復原
+      void addNow(ids, project, next, ro, myRole); // 加入沒有破壞性，直接儲存，10 秒內可復原
     else if (ro) setPendingRo(ro);
   }
 
@@ -489,6 +500,7 @@ export function AdminMembersSection(props: Props) {
             key={project}
             perm={perm}
             project={project}
+            choices={choicesFor(project)}
             onCancel={() => setPicker(false)}
             onAdd={pickDone}
           />

@@ -7,6 +7,7 @@ export const keys = {
   me: (token: string | null) => [ws, 'me', token] as const,
   projects: () => [ws, 'projects'] as const,
   participants: () => [ws, 'participants'] as const,
+  accountPermissions: () => [ws, 'account-permissions'] as const,
   myAis: () => [ws, 'my-ais'] as const,
   launcher: () => [ws, 'launcher'] as const,
   roles: () => [ws, 'roles'] as const,

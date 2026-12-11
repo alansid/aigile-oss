@@ -158,7 +158,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const loadStatic = createStaticCache(); // gzip＋ETag／304＋Cache-Control
 const sendStatic = (res, r) => { res.writeHead(r.status, r.headers); res.end(r.body || undefined); };
 
-// 長快取（跟正式站一樣）：網頁裡的 app.js、tour.js、style.css、early.js、i18n.js 網址帶內容版本（靜態檔快取算好的 ETag，檔案改了就變）；
+// 長快取（跟正式站一樣）：網頁裡的 tour.js、style.css、early.js、i18n.js 網址帶內容版本（靜態檔快取算好的 ETag，檔案改了就變）；
 // ?v= 等於目前版本的請求快取一年，沒帶或舊版本的照舊每次問（沒變回 304）
 const ASSET_FILES = ['/tour.js', '/style.css', '/early.js', '/i18n/i18n.js'];
 const assetVersions = () => Object.fromEntries(ASSET_FILES.map(f => { try { return [f, loadStatic(path.join(PUBLIC_DIR, f)).etag.replace(/[^\w-]/g, '').slice(0, 20)]; } catch { return [f, '']; } }));
