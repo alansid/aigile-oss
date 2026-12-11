@@ -1,6 +1,7 @@
 export const hour = 60 * 60 * 1000;
 export const day = 24 * hour;
 export type Scale = 'hour' | 'day' | 'week';
+export type SortOrder = 'newest' | 'oldest';
 
 export interface Card {
   id: string;
@@ -69,16 +70,36 @@ export function timeline(
   parentId: string,
   parentsOnly: boolean,
   folded: Record<string, boolean>,
+  showArchived: boolean,
+  sort: SortOrder,
 ) {
   const byId = new Map(cards.map(card => [card.id, card]));
+  const hasChildren = new Set(cards.map(card => card.parentId));
+  const releases = cards.flatMap(card => {
+    const version = card.title.match(/\bv?(\d+\.\d+\.\d+(?:-[a-z\d]+(?:[.-][a-z\d]+)*)?)\b/i)?.[1];
+    const at = time(card.doneAt);
+    return version && hasChildren.has(card.id) && closed(card) && at >= from && at < to
+      ? [{ id: card.id, version, title: card.title, at }]
+      : [];
+  });
+  const visibleCards = cards
+    .filter(card => showArchived || card.status !== '已封存')
+    .sort((a, b) => (sort === 'newest' ? -1 : 1) * (time(a.createdAt) - time(b.createdAt)));
+  const visibleById = new Map(visibleCards.map(card => [card.id, card]));
   const children = new Map<string, Card[]>();
-  for (const card of cards) {
-    if (!card.parentId || !byId.has(card.parentId)) continue;
-    const group = children.get(card.parentId) ?? [];
+  const roots: Card[] = [];
+  for (const card of visibleCards) {
+    let parent = card.parentId;
+    while (parent && !visibleById.has(parent)) parent = byId.get(parent)?.parentId ?? null;
+    if (!parent) {
+      roots.push(card);
+      continue;
+    }
+    const group = children.get(parent) ?? [];
     group.push(card);
-    children.set(card.parentId, group);
+    children.set(parent, group);
   }
-  const parents = cards.filter(card => children.has(card.id)).reverse();
+  const parents = visibleCards.filter(card => children.has(card.id));
   const hasSubmission = (card: Card) => !!card.parentId && Number.isFinite(time(card.submittedAt));
   const endOf = (card: Card): number =>
     hasSubmission(card) && !closed(card) ? finish(byId.get(card.parentId!) ?? card, now) : finish(card, now);
@@ -114,13 +135,62 @@ export function timeline(
     }
     if (!collapsed) for (const child of group) add(child, depth + 1);
   }
-  const selected = byId.get(parentId);
+  const selected = visibleById.get(parentId);
   if (selected) add(selected, 0);
-  else for (const card of cards) if (!card.parentId || !byId.has(card.parentId)) add(card, 0);
-  const releases = parents.filter(
-    card => closed(card) && time(card.doneAt) >= from && time(card.doneAt) < to,
-  );
+  else for (const card of roots) add(card, 0);
   return { rows: result, parents, releases };
+}
+
+interface Release {
+  id: string;
+  version: string;
+  title: string;
+  at: number;
+}
+
+interface ReleaseLabel {
+  x: number;
+  lane: number;
+  width: number;
+  releases: Release[];
+}
+
+const maxReleaseLabelWidth = 86;
+export function layoutReleases(
+  releases: Release[],
+  pos: (at: number) => number,
+  left: number,
+  right: number,
+) {
+  const labels: ReleaseLabel[] = [];
+  const lanes: ReleaseLabel[][] = [[], [], []];
+  for (const release of [...releases].sort((a, b) => a.at - b.at)) {
+    const x = Math.max(left, Math.min(pos(release.at) + 3, right - maxReleaseLabelWidth));
+    const nearby = lanes.flatMap(lane => {
+      const last = lane.at(-1);
+      return last && x < last.x + last.width + 4 ? [last] : [];
+    });
+    const cluster = nearby.find(label => label.releases.length > 1);
+    if (cluster) {
+      cluster.releases.push(release);
+    } else if (nearby.length === lanes.length) {
+      nearby.sort((a, b) => a.x - b.x || a.lane - b.lane);
+      const [first, ...rest] = nearby;
+      first.width = maxReleaseLabelWidth;
+      first.releases.push(...rest.flatMap(label => label.releases), release);
+      for (const label of rest) {
+        lanes[label.lane].pop();
+        labels.splice(labels.indexOf(label), 1);
+      }
+    } else {
+      const lane = lanes.findIndex((_, index) => !nearby.some(label => label.lane === index));
+      const width = Math.min(maxReleaseLabelWidth, 10 + release.version.length * 8);
+      const label = { x, lane, width, releases: [release] };
+      lanes[lane].push(label);
+      labels.push(label);
+    }
+  }
+  return labels;
 }
 
 export function localDay(value: number, offset = 0) {

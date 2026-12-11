@@ -1,4 +1,4 @@
-// 人類登入：邀請連結、裝置、6 位數配對碼、登入碼。
+// 人類登入：邀請連結、裝置、8 位數配對碼、登入碼。
 // 「怎麼證明你是誰」是可替換的一層：PROVIDERS 每一種方式只負責把憑證換成「是哪位成員」，
 // 成功後一律由 issueDevice 發這台裝置的登入（dv_ 開頭，資料庫只存雜湊）。之後要接公司 SSO（OIDC／SAML），
 // 加一個 provider（例如 sso: { verify }）就好，裝置清單、登出、重設登入都不用改。
@@ -41,7 +41,7 @@ export function registerLogin(d) {
     groupName, humanTtlMs, directoryEnabled, directoryVerify, directoryAdmission, workspaceOf, inviteBatch, inviteProjectSettings, withWorkspaceWrite, restoreSession,
     failLimit = 10, captcha = { on: false } } = d;
 
-  // ---------- 嘗試失敗的限流（配對碼只有 6 位數，要擋猜測） ----------
+  // ---------- 嘗試失敗的限流（配對碼是短數字，要擋猜測） ----------
   const fails = new Map();
   const WINDOW = 10 * 60_000;
   const ipOf = req => req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
@@ -154,14 +154,26 @@ export function registerLogin(d) {
   // 猜錯的請求對不到哪一組碼，所以全站 5 分鐘內錯 5 次就把還沒用的配對碼全部作廢，要配對的人重新產生即可。
   // 鍵用 #pair：帳號只能有英數 . _ -，不會撞到真的帳號。
   const PAIR_FAIL_KEY = '#pair', PAIR_FAIL_MAX = 5;
-  async function pairFailed(now) {
-    const r = await db.get('SELECT count, last_at FROM login_fails WHERE username = ?', PAIR_FAIL_KEY);
-    const count = r && now - r.last_at < PAIR_TTL_MS ? r.count + 1 : 1;
-    if (count >= PAIR_FAIL_MAX) {
-      await db.run('UPDATE pair_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?', now, now);
-      await clearFails(PAIR_FAIL_KEY);
-    } else await db.run('INSERT INTO login_fails (username, count, last_at, locked_until) VALUES (?,?,?,0) ON CONFLICT(username) DO UPDATE SET count = excluded.count, last_at = excluded.last_at', PAIR_FAIL_KEY, count, now);
+  // 查碼之前先佔用一次嘗試（一條 SQL 完成，同時送來的請求各拿到不同的次數），超過上限的連查都不查
+  async function reservePairAttempt() {
+    const now = Date.now();
+    const r = await db.get(`INSERT INTO login_fails (username, count, last_at, locked_until) VALUES (?, 1, ?, 0)
+      ON CONFLICT(username) DO UPDATE SET
+        count = CASE WHEN login_fails.last_at > ? THEN login_fails.count + 1 ELSE 1 END,
+        last_at = excluded.last_at
+      RETURNING count`, PAIR_FAIL_KEY, now, now - PAIR_TTL_MS);
+    return r.count;
   }
+  // 猜滿了：作廢和歸零要一起做，歸零後進來的請求才不會對到舊的碼
+  function voidPairCodes() {
+    const now = Date.now();
+    return db.batch([
+      ['UPDATE pair_codes SET expires_at = ? WHERE used_at IS NULL AND expires_at > ?', [now, now]],
+      ['DELETE FROM login_fails WHERE username = ?', [PAIR_FAIL_KEY]],
+    ]);
+  }
+  // 配對成功的那一次不算猜錯，還回去（不整個歸零：不然拿自己的碼配一次就能重新開始猜）
+  const releasePairAttempt = () => db.run('UPDATE login_fails SET count = count - 1 WHERE username = ? AND count > 0', PAIR_FAIL_KEY);
   let dummyHash = null; // 帳號不存在時也算一次雜湊，花的時間一樣
   const dummy = async () => (dummyHash ||= await hashPassword(newToken()));
 
@@ -512,8 +524,8 @@ export function registerLogin(d) {
     const now = Date.now();
     await db.run('DELETE FROM pair_codes WHERE participant_id = ? OR expires_at < ?', me.id, now - 86_400_000);
     for (;;) {
-      const n = new DataView(randomBytes(4).buffer).getUint32(0) % 1_000_000;
-      const code = String(n).padStart(6, '0');
+      const n = new DataView(randomBytes(4).buffer).getUint32(0) % 100_000_000;
+      const code = String(n).padStart(8, '0');
       if (await db.get('SELECT 1 AS x FROM pair_codes WHERE code = ? AND used_at IS NULL AND expires_at > ?', code, now)) continue;
       await db.run('INSERT INTO pair_codes (code, participant_id, created_at, expires_at) VALUES (?,?,?,?) ON CONFLICT(code) DO UPDATE SET participant_id = excluded.participant_id, created_at = excluded.created_at, expires_at = excluded.expires_at, used_at = NULL', code, me.id, now, now + PAIR_TTL_MS);
       return { code, expiresAt: iso(now + PAIR_TTL_MS) };
@@ -711,17 +723,25 @@ export function registerLogin(d) {
         return p;
       },
     },
-    // 6 位數配對碼：已登入的裝置產生，5 分鐘、一次性
+    // 8 位數配對碼：已登入的裝置產生，5 分鐘、一次性
     pair: {
       label: '裝置配對',
       async verify(body) {
         const code = String(body.code ?? '').replace(/\D/g, '');
-        if (code.length !== 6) return null;
+        if (code.length !== 8) return null;
+        const attempt = await reservePairAttempt();
+        if (attempt > PAIR_FAIL_MAX) { await voidPairCodes(); return null; }
         const now = Date.now();
         const row = await db.get('SELECT * FROM pair_codes WHERE code = ? AND used_at IS NULL AND expires_at > ?', code, now);
-        if (!row) { await pairFailed(now); return null; }
-        const r = await db.run('UPDATE pair_codes SET used_at = ? WHERE code = ? AND used_at IS NULL', now, code);
+        if (!row) {
+          if (attempt >= PAIR_FAIL_MAX) await voidPairCodes();
+          return null;
+        }
+        // 查到之後、用掉之前可能剛好被作廢，用掉的時候再看一次期限
+        const used = Date.now();
+        const r = await db.run('UPDATE pair_codes SET used_at = ? WHERE code = ? AND used_at IS NULL AND expires_at > ?', used, code, used);
         if (!r.changes) return null;
+        await releasePairAttempt();
         return db.get("SELECT * FROM participants WHERE id = ? AND kind = 'human' AND status = 'active'", row.participant_id);
       },
     },

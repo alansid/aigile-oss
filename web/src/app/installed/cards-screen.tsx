@@ -81,6 +81,7 @@ export function CardsScreen({
         <TimelinePage
           key={project}
           project={project}
+          meId={me.participantId}
           openCard={openCard}
           projectControl={
             <select

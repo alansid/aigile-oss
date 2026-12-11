@@ -77,8 +77,8 @@
         "who": "所有人",
         "lead": "讀完這章，你會在自己的電腦和手機都登得進去，換裝置也不怕。",
         "steps": [
-          { "t": "在第二台裝置登入", "d": "設好帳號密碼的話，在新裝置的登入頁用帳號密碼登入就好。也可以配對：在已經登入的那台，點右上角頭像 › 個人設定 › 帳號與登入，按「我的裝置…」，再按「＋配對新裝置」，會出現 6 位數字。在新裝置打開平台網址，登入頁按「其他登入方式」、選「配對裝置」，輸入這 6 位數字。數字 5 分鐘內有效，只能用一次。",
-            "fig": "4-1", "figText": "我的裝置的 6 位數字，旁邊是新裝置登入頁的「配對裝置」分頁" },
+          { "t": "在第二台裝置登入", "d": "設好帳號密碼的話，在新裝置的登入頁用帳號密碼登入就好。也可以配對：在已經登入的那台，點右上角頭像 › 個人設定 › 帳號與登入，按「我的裝置…」，再按「＋配對新裝置」，會出現 8 位數字。在新裝置打開平台網址，登入頁按「其他登入方式」、選「配對裝置」，輸入這 8 位數字。數字 5 分鐘內有效，只能用一次。",
+            "fig": "4-1", "figText": "我的裝置的 8 位數字，旁邊是新裝置登入頁的「配對裝置」分頁" },
           { "t": "先看「總覽」", "d": "登入後第一個畫面是總覽：你參加的每個專案一張卡，{右邊|最上方}是「要你處理」，列出現在等你的事。每天打開先看這裡就好。",
             "fig": "4-2", "figText": "總覽：專案卡和「要你處理」" },
           { "t": "改名字、頭像和顏色", "d": "右上角頭像 › 個人設定：", "list": ["「個人資料」改名字和頭像", "「外觀」選淺色、深色或跟隨系統"],
@@ -233,8 +233,8 @@
         "who": "Everyone",
         "lead": "By the end of this chapter you'll be able to sign in on both your computer and your phone, and switching devices won't be a problem.",
         "steps": [
-          { "t": "Sign in on a second device", "d": "If you've set a username and password, just use them on the new device's sign-in page. You can also pair: on the device that's already signed in, click your avatar (top right) › Personal settings › Account & sign-in, click \"My devices…\", then \"+ Pair a new device\" to get a 6-digit code. On the new device, open the platform's address, click \"Other ways to sign in\" on the sign-in page, choose \"Pair a device\" and enter the 6 digits. The code works for 5 minutes and only once.",
-            "fig": "4-1", "figText": "The 6-digit code in My devices, next to the \"Pair a device\" tab on the new device's sign-in page" },
+          { "t": "Sign in on a second device", "d": "If you've set a username and password, just use them on the new device's sign-in page. You can also pair: on the device that's already signed in, click your avatar (top right) › Personal settings › Account & sign-in, click \"My devices…\", then \"+ Pair a new device\" to get an 8-digit code. On the new device, open the platform's address, click \"Other ways to sign in\" on the sign-in page, choose \"Pair a device\" and enter the 8 digits. The code works for 5 minutes and only once.",
+            "fig": "4-1", "figText": "The 8-digit code in My devices, next to the \"Pair a device\" tab on the new device's sign-in page" },
           { "t": "Start with the Overview", "d": "The first screen after signing in is the Overview: one card for each project you're in, and \"Needs your attention\" {on the right|at the top} listing what's waiting for you. Checking here each day is enough.",
             "fig": "4-2", "figText": "Overview: project cards and \"Needs your attention\"" },
           { "t": "Change your name, avatar and colours", "d": "Your avatar (top right) › Personal settings:", "list": ["\"Profile\" to change your name and avatar", "\"Appearance\" to choose Light, Dark or System"],

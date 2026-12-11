@@ -7,12 +7,24 @@ import { L, lang } from '../../shared/i18n';
 import { statusName } from '../board/work/context';
 import { DatePicker } from '../../shared/ui/date-picker';
 import { toast } from '../../shared/ui/toast';
-import { closed, day, hour, localDay, rangeTicks, timeline, type Card, type Scale } from './model';
+import {
+  closed,
+  day,
+  hour,
+  layoutReleases,
+  localDay,
+  rangeTicks,
+  timeline,
+  type Card,
+  type Scale,
+  type SortOrder,
+} from './model';
 import './timeline.css';
 
 const labelWidth = 350;
 const tailWidth = 158;
-const headerHeight = 78;
+const dateHeight = 46;
+const releaseRowHeight = 16;
 const rowHeight = 36;
 const colors: Record<string, string> = {
   進行中: '#377cf3',
@@ -115,11 +127,12 @@ function png(svg: SVGSVGElement, title: string, from: number, to: number, now: n
 
 interface Props {
   project: string;
+  meId: string;
   openCard: (id: string) => void;
   projectControl?: React.ReactNode;
 }
 
-export function TimelinePage({ project, openCard, projectControl }: Props) {
+export function TimelinePage({ project, meId, openCard, projectControl }: Props) {
   const name = useProjects().data?.items.find(item => item.id === project)?.name || project;
   const [now] = useState(Date.now);
   const [range, setRange] = useState(() => ({ from: localDay(now, -13), to: localDay(now, 1) }));
@@ -129,6 +142,9 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
   const [parent, setParent] = useState('');
   const [parentSearch, setParentSearch] = useState('');
   const [parentsOnly, setParentsOnly] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const sortKey = `aigile-timeline-sort:${meId}`;
+  const [sort, setSort] = useState<SortOrder>(() => (store.get(sortKey) === 'oldest' ? 'oldest' : 'newest'));
   const storageKey = `aigile-timeline-folded:${project}`;
   const [folded, setFolded] = useState<Record<string, boolean>>(() => {
     try {
@@ -155,12 +171,17 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
     parent,
     parentsOnly,
     folded,
+    showArchived,
+    sort,
   );
   const ticks = rangeTicks(range.from, range.to, scale);
   const density = scale === 'hour' ? 28 / hour : scale === 'day' ? 96 / day : 20 / day;
   const width = Math.max(510, Math.round((range.to - range.from) * density));
-  const height = headerHeight + Math.max(rows.length, 1) * rowHeight;
   const pos = (at: number) => labelWidth + ((at - range.from) / (range.to - range.from)) * width;
+  const releaseLabels = layoutReleases(releases, pos, labelWidth, labelWidth + width + tailWidth);
+  const releaseLanes = Math.max(2, ...releaseLabels.map(label => label.lane + 1));
+  const headerHeight = dateHeight + releaseLanes * releaseRowHeight;
+  const height = headerHeight + Math.max(rows.length, 1) * rowHeight;
   const within = (at: number) => at >= range.from && at < range.to;
   const todayX = pos(now);
   useEffect(() => {
@@ -265,6 +286,32 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
           <input type="checkbox" checked={parentsOnly} onChange={e => setParentsOnly(e.target.checked)} />
           {L('只看母卡', 'Parents only')}
         </label>
+        <label className="timeline-check">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={e => {
+              const show = e.target.checked;
+              setShowArchived(show);
+              if (!show && query.data?.items.find(card => card.id === parent)?.status === '已封存') {
+                chooseParent(undefined);
+              }
+            }}
+          />
+          {L('顯示封存', 'Show archived')}
+        </label>
+        <select
+          aria-label={L('排序', 'Sort')}
+          value={sort}
+          onChange={e => {
+            const next = e.target.value === 'oldest' ? 'oldest' : 'newest';
+            setSort(next);
+            store.set(sortKey, next);
+          }}
+        >
+          <option value="newest">{L('新的在上', 'Newest first')}</option>
+          <option value="oldest">{L('舊的在上', 'Oldest first')}</option>
+        </select>
         <div className="timeline-group">
           {(['hour', 'day', 'week'] as const).map(mode => (
             <button type="button" key={mode} aria-pressed={mode === scale} onClick={() => setScale(mode)}>
@@ -287,7 +334,7 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
         <button
           type="button"
           className="btn primary timeline-export"
-          disabled={!rows.length}
+          disabled={!rows.length && !releases.length}
           onClick={() => {
             if (chart.current)
               png(chart.current, `${name} · ${L('時程', 'Timeline')}`, range.from, range.to, now);
@@ -319,7 +366,7 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
             {L('重試', 'Retry')}
           </button>
         </p>
-      ) : !rows.length ? (
+      ) : !rows.length && !releases.length ? (
         <p>{L('這段期間沒有卡片', 'No cards in this range')}</p>
       ) : (
         <div className="timeline-scroll" ref={scroll} onScroll={e => setPan(e.currentTarget.scrollLeft)}>
@@ -345,10 +392,15 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
               </clipPath>
             </defs>
             <rect width="100%" height="100%" fill="var(--surface, #ffffff)" />
-            <rect width="100%" height={46} fill="var(--surface-2, #eef2f8)" />
+            <rect width="100%" height={dateHeight} fill="var(--surface-2, #eef2f8)" />
             <g data-timeline-label transform={`translate(${pan} 0)`}>
-              <rect width={labelWidth} height={46} fill="var(--surface-2, #eef2f8)" />
-              <rect y={46} width={labelWidth} height={headerHeight - 46} fill="var(--surface, #ffffff)" />
+              <rect width={labelWidth} height={dateHeight} fill="var(--surface-2, #eef2f8)" />
+              <rect
+                y={dateHeight}
+                width={labelWidth}
+                height={headerHeight - dateHeight}
+                fill="var(--surface, #ffffff)"
+              />
               <text x={16} y={27} fontWeight="600">
                 {L('卡片', 'Card')}
               </text>
@@ -560,22 +612,18 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
               opacity=".48"
             />
             <g clipPath={`url(#${id})`} pointerEvents="none">
-              {releases.map((card, index) => {
-                const x = pos(Date.parse(card.doneAt!));
+              {releases.map(release => {
+                const x = pos(release.at);
                 return (
-                  <g key={card.id}>
-                    <line
-                      x1={x}
-                      x2={x}
-                      y1={headerHeight}
-                      y2={height}
-                      stroke="#377cf3"
-                      strokeDasharray="4 3"
-                    />
-                    <text x={x + 3} y={57 + (index % 2) * 16} fill="#255ee8" fontWeight="700">
-                      {card.title}
-                    </text>
-                  </g>
+                  <line
+                    key={release.id}
+                    x1={x}
+                    x2={x}
+                    y1={headerHeight}
+                    y2={height}
+                    stroke="#377cf3"
+                    strokeDasharray="4 3"
+                  />
                 );
               })}
               {within(now) && (
@@ -598,6 +646,41 @@ export function TimelinePage({ project, openCard, projectControl }: Props) {
                   </text>
                 </g>
               )}
+            </g>
+            <g clipPath={`url(#${id})`}>
+              {releaseLabels.map(({ x, lane, width, releases: group }) => {
+                const y = dateHeight + lane * releaseRowHeight;
+                const caption =
+                  group.length === 1
+                    ? group[0].version
+                    : L(`${group.length} 個版本`, `${group.length} releases`);
+                const details = group
+                  .map(release => `${release.title} · ${formatDate(release.at, true)}`)
+                  .join('\n');
+                return (
+                  <g
+                    key={group[0].id}
+                    data-timeline-release-label
+                    role="img"
+                    aria-label={details}
+                    tabIndex={0}
+                  >
+                    <title>{details}</title>
+                    <rect x={x} y={y + 1} width={width} height={15} rx={4} fill="var(--surface-2, #eef2f8)" />
+                    <text
+                      x={x + 5}
+                      y={y + 12}
+                      fill="var(--primary, #255ee8)"
+                      fontSize="12"
+                      fontWeight="700"
+                      textLength={caption.length > 12 ? width - 10 : undefined}
+                      lengthAdjust="spacingAndGlyphs"
+                    >
+                      {caption}
+                    </text>
+                  </g>
+                );
+              })}
             </g>
           </svg>
         </div>

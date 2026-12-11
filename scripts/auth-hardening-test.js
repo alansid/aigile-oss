@@ -1,5 +1,5 @@
 // 驗收測試：登入憑證收緊
-//   - 不收網址 ?token=；S2 讀登入碼留安全通知；S3 配對碼猜錯 5 次全部作廢（記在 DB，多份程式共用）
+//   - 不收網址 ?token=；S2 讀登入碼留安全通知；S3 配對碼猜錯 5 次全部作廢（記在 DB，多份程式共用，同時送也擋得住）
 //   - 公開端點不回管理員姓名
 // 用法：node scripts/auth-hardening-test.js
 import fs from 'node:fs';
@@ -20,7 +20,7 @@ const call = async (token, p, method = 'GET', body, app = A) => {
   const r = await app(new Request('http://localhost' + p, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined }), 'http://localhost');
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
-const wrongOf = code => (code === '000000' ? '000001' : '000000');
+const wrongOf = code => (code === '00000000' ? '00000001' : '00000000');
 
 try {
   const boss = (await call(null, '/api/join', 'POST', { name: '林志明', role: 'PO' })).body;
@@ -58,7 +58,7 @@ try {
 
   // S3：配對碼猜錯 5 次（跨程式累計）→ 還沒用的配對碼全部作廢
   const pa = (await call(dev, '/api/devices/pair-code', 'POST')).body.code;
-  assert.match(pa, /^\d{6}$/);
+  assert.match(pa, /^\d{8}$/);
   for (let i = 0; i < 2; i++) assert.equal((await call(null, '/api/auth/pair', 'POST', { code: wrongOf(pa) }, A)).status, 400);
   for (let i = 0; i < 2; i++) assert.equal((await call(null, '/api/auth/pair', 'POST', { code: wrongOf(pa) }, B)).status, 400);
   const ok4 = await call(null, '/api/auth/pair', 'POST', { code: pa }, B);
@@ -71,6 +71,20 @@ try {
   const pc = (await call(dev, '/api/devices/pair-code', 'POST')).body.code;
   assert.equal((await call(null, '/api/auth/pair', 'POST', { code: pc })).status, 200, 'S3：重新產生的配對碼可以用');
   assert.ok(!(await db.get("SELECT 1 AS x FROM login_fails WHERE username = '#pair' AND count >= 5")), 'S3：作廢後計數歸零');
+
+  // S3：同時送 300 個錯的再加 1 個對的 → 對的排在後面，一樣被擋
+  const pd = (await call(dev, '/api/devices/pair-code', 'POST')).body.code;
+  const devices = async () => Number((await db.get('SELECT COUNT(*) AS n FROM devices')).n);
+  const before = await devices();
+  const burst = await Promise.all([
+    ...Array.from({ length: 300 }, (_, i) => call(null, '/api/auth/pair', 'POST', { code: wrongOf(pd) }, i % 2 ? A : B)),
+    call(null, '/api/auth/pair', 'POST', { code: pd }),
+  ]);
+  assert.deepEqual([...new Set(burst.map(r => r.status))], [400], 'S3：同時送的請求全部被拒，包含正確的那一個');
+  assert.equal(await devices(), before, 'S3：沒有發出任何裝置登入');
+  const pe = (await call(dev, '/api/devices/pair-code', 'POST')).body.code;
+  const single = await call(null, '/api/auth/pair', 'POST', { code: pe });
+  assert.equal(single.status, 200, 'S3：之後重新產生、單一請求照常可以配對：' + JSON.stringify(single.body));
 
   console.log('c335: all checks passed');
 } catch (e) {

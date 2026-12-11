@@ -5,6 +5,124 @@ import { call, sql } from './board-helpers';
 import { noHScroll, request, tokenLogin } from './settings-helpers';
 import { test } from './server';
 
+test.use({ timezoneId: 'Asia/Taipei' });
+
+test('timeline packs close release labels and remembers the card sort', async ({ page, server }) => {
+  const token = await server.createAdmin();
+  const me = await call(server, token, '/api/me');
+  const project = '預設專案';
+  const create = async (title: string, start: string, parent?: string, archived = false) => {
+    const card = await call(server, token, '/api/cards', 'POST', {
+      title,
+      project,
+      parent,
+      type: '工作',
+      requestId: title,
+    });
+    sql(
+      server,
+      'UPDATE cards SET created_at = ?, done_at = ?, status = ? WHERE seq = ?',
+      new Date(`${start}+08:00`).toISOString(),
+      null,
+      archived ? '已封存' : '進行中',
+      Number(card.legacyId.slice(2)) - 100,
+    );
+    return { id: card.cardId as string, seq: Number(card.legacyId.slice(2)) - 100 };
+  };
+  for (const [version, end] of [
+    ['2.0.5', '2026-12-07T08:00:00'],
+    ['2.0.6', '2026-12-08T22:00:00'],
+    ['2.0.7', '2026-12-09T00:00:00'],
+    ['2.0.8', '2026-12-09T02:00:00'],
+    ['2.0.9', '2026-12-09T04:00:00'],
+    ['2.0.10', '2026-12-10T10:00:00'],
+    ['2.0.11', '2026-12-10T19:00:00'],
+  ]) {
+    const release = await create(`${version} 上版｜功能與修正`, '2026-12-06T11:00:00');
+    const child = await create(`${version} 發布驗證`, '2026-12-07T11:00:00', release.id);
+    sql(
+      server,
+      "UPDATE cards SET done_at = ?, status = '已完成' WHERE seq IN (?, ?)",
+      new Date(`${end}+08:00`).toISOString(),
+      release.seq,
+      child.seq,
+    );
+  }
+  const open = await create('進行中母卡', '2026-12-09T10:00:00');
+  const older = await create('較早的子卡', '2026-12-09T12:00:00', open.id);
+  const newer = await create('較新的子卡', '2026-12-10T08:00:00', open.id);
+  const archived = await create('已封存的卡', '2026-12-08T08:00:00', undefined, true);
+  sql(
+    server,
+    'INSERT INTO card_flows (card_seq, flow_id, revision, snapshot, state, set_by, at) VALUES (?, ?, 1, ?, ?, ?, ?)',
+    archived.seq,
+    'test',
+    '{}',
+    JSON.stringify({ column: '進行中' }),
+    me.participantId,
+    '2026-12-08T00:00:00.000Z',
+  );
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.clock.setFixedTime(new Date('2026-12-11T10:30:00+08:00'));
+  await page.addInitScript(() => localStorage.setItem('aigile-lang', 'zh'));
+  await tokenLogin(page, server, token, '/p/main/work');
+  await page.getByTestId('nav-timeline').click();
+  const chart = page.getByTestId('timeline-page');
+  await expect(chart.getByRole('button', { name: /進行中母卡/ })).toBeVisible();
+  if (process.env.PLAT834_SHOTS) {
+    await page.screenshot({
+      path: path.join(process.env.PLAT834_SHOTS, 'after.png'),
+      animations: 'disabled',
+    });
+  }
+  const labels = chart.locator('[data-timeline-release-label]');
+  await expect(labels.filter({ hasText: '4 個版本' })).toHaveCount(1);
+  await expect(labels.filter({ hasText: '4 個版本' }).locator('title')).toContainText(
+    '2.0.9 上版｜功能與修正',
+  );
+  await expect(labels.getByText('2.0.10', { exact: true })).toHaveCount(1);
+  const bounds = await labels.locator('rect').evaluateAll(nodes =>
+    nodes.map(node => {
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      return { left, right, top, bottom };
+    }),
+  );
+  expect(new Set(bounds.map(box => box.top)).size).toBeGreaterThan(1);
+  for (const [i, a] of bounds.entries()) {
+    expect(
+      bounds
+        .slice(i + 1)
+        .some(b => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom),
+    ).toBe(false);
+  }
+  expect(await noHScroll(page)).toBe(true);
+  const archiveToggle = chart.getByRole('checkbox', { name: '顯示封存' });
+  const sort = chart.getByRole('combobox', { name: '排序' });
+  expect(Math.abs((await sort.boundingBox())!.y - (await archiveToggle.boundingBox())!.y)).toBeLessThan(16);
+  const rowIds = () =>
+    chart
+      .locator('.timeline-row [role="button"][aria-label]')
+      .evaluateAll(nodes =>
+        nodes
+          .filter(node => !node.hasAttribute('aria-expanded'))
+          .map(node => node.getAttribute('aria-label')?.split(' ')[0]),
+      );
+  await expect(chart.getByRole('button', { name: /已封存的卡/ })).toHaveCount(0);
+  expect((await rowIds()).slice(0, 3)).toEqual([open.id, newer.id, older.id]);
+  await archiveToggle.check();
+  expect(await rowIds()).toContain(archived.id);
+  await sort.selectOption('oldest');
+  const ordered = await rowIds();
+  expect(ordered.slice(ordered.indexOf(open.id), ordered.indexOf(open.id) + 3)).toEqual([
+    open.id,
+    older.id,
+    newer.id,
+  ]);
+  await page.reload();
+  await expect(sort).toHaveValue('oldest');
+  await expect(archiveToggle).not.toBeChecked();
+});
+
 test('timeline shows releases and submission waits, exports PNG, and is desktop-only in the installed app', async ({
   page,
   server,
@@ -124,6 +242,9 @@ test('timeline shows releases and submission waits, exports PNG, and is desktop-
       animations: 'disabled',
     });
   }
+  // Keep the layout independent of the icon and label font metrics on each OS.
+  await page.addStyleTag({ content: '.ax-toggle-label { font-size: 22px; }' });
+  expect(await tabLayout()).toEqual(inlineTab);
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('button', { name: '時程', exact: true })).toHaveCount(0);
 });

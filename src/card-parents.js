@@ -1,4 +1,6 @@
 const CLOSED = "('已完成', '已封存', '已取消')";
+// 已完成的卡還是要能掛到版本母卡上（做完才決定上哪一版）；封存、取消的不再掛
+const NO_ATTACH = "('已封存', '已取消')";
 const MANAGED_TYPES = "('決策', '人類紀錄')";
 const LOG = 'INSERT INTO card_log (card_seq, at, by_id, via, text)';
 const PARENT_OK = `seq = ? AND project = ? AND status NOT IN ${CLOSED} AND type NOT IN ${MANAGED_TYPES}`;
@@ -43,7 +45,9 @@ export function createCardParents({ db, nowIso, ApiError, invalid, load, pub, pr
   function canAttach(row, parent) {
     if (!accepted(row.type)) throw invalid('決策和人類紀錄不能設為子卡');
     if (!parent || !accepted(parent.type) || parent.project !== row.project) throw invalid('請選同專案的一般卡片當母卡');
-    if (closed(row.status) || closed(parent.status)) throw conflict('請選尚未結案的卡片');
+    if (row.status === '已封存') throw conflict(`${pub(row)} 已封存，不能設母卡`);
+    if (row.status === '已取消') throw conflict(`${pub(row)} 已取消，不能設母卡`);
+    if (closed(parent.status)) throw conflict(`母卡 ${pub(parent)} 已經結案，請選還沒結案的母卡`);
     if (row.seq === parent.seq) throw conflict('不能把自己或自己的下層卡設為母卡');
   }
   async function writable(me, project) {
@@ -85,7 +89,7 @@ export function createCardParents({ db, nowIso, ApiError, invalid, load, pub, pr
       if (cycle) throw conflict('不能把自己或自己的下層卡設為母卡');
     }
     const at = nowIso();
-    const guard = `seq = ? AND version = ? AND project = ?${parent ? ` AND status NOT IN ${CLOSED} AND type NOT IN ${MANAGED_TYPES}
+    const guard = `seq = ? AND version = ? AND project = ?${parent ? ` AND status NOT IN ${NO_ATTACH} AND type NOT IN ${MANAGED_TYPES}
       AND EXISTS (SELECT 1 FROM cards WHERE ${PARENT_OK})
       AND NOT EXISTS (${ANCESTORS} SELECT 1 FROM family WHERE seq = ?)` : ''}`;
     const args = [row.seq, row.version, row.project, ...(parent ? [parent.seq, row.project, parent.seq, row.project, row.project, row.seq] : [])];

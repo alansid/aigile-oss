@@ -357,7 +357,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 INSERT OR IGNORE INTO app_settings (key, value) VALUES ('isolation_since', '1970-01-01T00:00:00.000Z');
 
--- 新登入：邀請連結、裝置、6 位數配對碼
+-- 新登入：邀請連結、裝置、8 位數配對碼
 CREATE TABLE IF NOT EXISTS devices (
   reauth_at INTEGER,
   login_provider TEXT NOT NULL DEFAULT 'local',
@@ -390,7 +390,7 @@ CREATE TABLE IF NOT EXISTS invites (
 CREATE INDEX IF NOT EXISTS idx_invites_created ON invites (created_at);
 CREATE INDEX IF NOT EXISTS idx_invites_workspace_created ON invites (workspace_id, created_at);
 CREATE TABLE IF NOT EXISTS pair_codes (
-  code TEXT PRIMARY KEY,                   -- 6 位數字，5 分鐘、一次性
+  code TEXT PRIMARY KEY,                   -- 8 位數字，5 分鐘、一次性
   participant_id TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,

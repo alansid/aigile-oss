@@ -30,6 +30,10 @@
   color: #2563eb;
   background: #e7efff;
 }
+.timeline-controls select {
+  width: auto;
+  max-width: 100%;
+}
 .timeline-controls .timeline-export {
   background: #2563eb;
   color: #fff;
@@ -90,6 +94,9 @@
 .timeline-row [role='button']:focus-visible {
   outline: 2px solid #377cf3;
   outline-offset: -2px;
+}
+[data-timeline-release-label]:focus-visible rect {
+  stroke: var(--primary, #255ee8);
 }
 .timeline-check {
   display: inline-flex;

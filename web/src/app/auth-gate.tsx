@@ -195,7 +195,14 @@ function AuthenticatedApp({ me }: { me: Me }) {
             );
           }
           if (route.page === 'timeline' && route.view !== 'hub' && route.view !== 'cross') {
-            return <TimelinePage key={route.view} project={route.view} openCard={id => openCard(id)} />;
+            return (
+              <TimelinePage
+                key={route.view}
+                project={route.view}
+                meId={me.participantId}
+                openCard={id => openCard(id)}
+              />
+            );
           }
           if (route.page === 'overview' && route.view !== 'hub' && route.view !== 'cross') {
             return <OverviewScreen me={me} route={route} openCard={id => openCard(id)} />;

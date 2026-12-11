@@ -121,14 +121,14 @@ export function DevicesModal({
                     `Pairing code ${pair.code.split('').join(' ')}`,
                   )}
                 >
-                  {pair.code.slice(0, 3)}
+                  {pair.code.slice(0, 4)}
                   <span> </span>
-                  {pair.code.slice(3)}
+                  {pair.code.slice(4)}
                 </div>
                 <p className="small">
                   {L(
-                    `在新裝置打開 ${location.host}，登入頁選「配對裝置」，輸入這 6 位數字。`,
-                    `Open ${location.host} on the new device, choose "Pair device" on the sign-in page and enter these 6 digits. `,
+                    `在新裝置打開 ${location.host}，登入頁選「配對裝置」，輸入這 8 位數字。`,
+                    `Open ${location.host} on the new device, choose "Pair device" on the sign-in page and enter these 8 digits. `,
                   )}
                   <span className="pair-left">
                     {leftMs > 0
@@ -160,8 +160,8 @@ export function DevicesModal({
                 </button>
                 <span className="muted small">
                   {L(
-                    '在新裝置的登入頁選「配對裝置」，輸入這裡出現的 6 位數字。',
-                    'On the new device choose "Pair device" on the sign-in page and enter the 6 digits shown here.',
+                    '在新裝置的登入頁選「配對裝置」，輸入這裡出現的 8 位數字。',
+                    'On the new device choose "Pair device" on the sign-in page and enter the 8 digits shown here.',
                   )}
                 </span>
               </>

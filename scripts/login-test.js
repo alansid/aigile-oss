@@ -1,4 +1,4 @@
-// 新登入驗收測試：邀請連結、被邀請頁資料、裝置與 6 位數配對、登入碼長期保留／換一組、重設登入、AI Token 不變。
+// 新登入驗收測試：邀請連結、被邀請頁資料、裝置與 8 位數配對、登入碼長期保留／換一組、重設登入、AI Token 不變。
 // 用法：node scripts/login-test.js
 import { stopChild } from './test-process.js';
 import { spawn } from 'node:child_process';
@@ -125,16 +125,16 @@ const tokenOf = url => url.split('/invite/')[1];
     assert.equal(chen.participant.name, '陳小華', '被邀請的人可以改名字');
     assert.deepEqual(chen.participant.projects, [], '沒選專案＝還沒有專案');
 
-    // 7. 我的裝置：列每台，可登出這台；配對碼 6 位數、5 分鐘、一次性
+    // 7. 我的裝置：列每台，可登出這台；配對碼 8 位數、5 分鐘、一次性
     let devs = (await call(wangDev, '/api/devices')).body.items;
     assert.equal(devs.length, 1);
     assert.equal(devs[0].label, 'Safari · iPhone', '列出瀏覽器');
     assert.equal(devs[0].current, true);
     const pc = (await call(wangDev, '/api/devices/pair-code', 'POST')).body;
-    assert.match(pc.code, /^\d{6}$/);
+    assert.match(pc.code, /^\d{8}$/);
     const pl = Date.parse(pc.expiresAt) - Date.now();
     assert.ok(pl > 4 * 60_000 && pl <= 5 * 60_000 + 1000, '5 分鐘（電腦校時會往回撥幾毫秒，上限多留 1 秒）');
-    // 8. 登入頁輸入 6 位數字即登入
+    // 8. 登入頁輸入 8 位數字即登入
     const paired = await call(null, '/api/auth/pair', 'POST', { code: pc.code }, { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36 Edg/130.0' });
     assert.equal(paired.status, 200);
     const wangDev2 = paired.body.token;
@@ -194,7 +194,7 @@ const tokenOf = url => url.split('/invite/')[1];
 
     // 猜配對碼：失敗太多次會被擋
     let last;
-    for (let i = 0; i < 16; i++) last = await call(null, '/api/auth/pair', 'POST', { code: '000000' });
+    for (let i = 0; i < 16; i++) last = await call(null, '/api/auth/pair', 'POST', { code: '00000000' });
     assert.equal(last.status, 429, '失敗太多次被擋');
     assert.equal(last.body.error.code, 'TOO_MANY_ATTEMPTS');
 

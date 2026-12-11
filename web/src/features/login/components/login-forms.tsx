@@ -115,13 +115,13 @@ export function PairForm({ login, hidden }: { login: Login; hidden: boolean }) {
   const form = useSubmit();
   const [code, setCode] = useState('');
   function send(value: string) {
-    if (value.length !== 6) return form.setError(t('請輸入 6 位數字'));
+    if (value.length !== 8) return form.setError(t('請輸入 8 位數字'));
     form.run(() => login('pair', { code: value }, 'pair'));
   }
   function change(raw: string) {
-    const value = raw.replace(/\D/g, '').slice(0, 6);
+    const value = raw.replace(/\D/g, '').slice(0, 8);
     setCode(value);
-    if (value.length === 6 && value !== code) send(value); // 打到 6 碼自動送出
+    if (value.length === 8 && value !== code) send(value); // 打到 8 碼自動送出
   }
   return (
     <form
@@ -136,18 +136,18 @@ export function PairForm({ login, hidden }: { login: Login; hidden: boolean }) {
       }}
     >
       <p className="muted small">
-        {t('在已登入的裝置點右上頭像 ▸「我的裝置」▸「＋配對新裝置」，把 6 位數字輸入這裡。')}
+        {t('在已登入的裝置點右上頭像 ▸「我的裝置」▸「＋配對新裝置」，把 8 位數字輸入這裡。')}
       </p>
       <label>
-        {t('6 位數字')}
+        {t('8 位數字')}
         <input
           name="code"
           className="pair-input"
           required
           inputMode="numeric"
           autoComplete="one-time-code"
-          maxLength={7}
-          placeholder="000000"
+          maxLength={9}
+          placeholder="00000000"
           spellCheck={false}
           value={code}
           data-testid="login-pair-code"

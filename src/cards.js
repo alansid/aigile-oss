@@ -500,7 +500,8 @@ export function registerCards({ projectBoard, workspaceOf, route, flowWarning = 
       const parent = cardById.get(row.parent_seq);
       return {
         id: pub(row), parentId: parent ? pub(parent) : null, title: row.title,
-        createdAt: row.created_at, doneAt: row.done_at, status: state.column || row.status,
+        createdAt: row.created_at, doneAt: row.done_at,
+        status: row.status === '已封存' ? row.status : state.column || row.status,
         submittedAt: submitted?.at || null,
         owner: ref(people, row.owner_id)?.name || null, developer: ref(people, developer?.by_id)?.name || null,
         changes: (logByCard.get(row.seq) || []).flatMap(log => {

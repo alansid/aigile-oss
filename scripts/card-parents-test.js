@@ -99,7 +99,34 @@ try {
   assert.equal((await get(nested)).status, '已完成');
   assert.notEqual((await get(keep)).status, '已完成');
   assert.notEqual((await get(excluded)).status, '已完成');
-  assert.equal((await patch(spare, { parent: parent.cardId })).status, 409);
+  const refused = await patch(spare, { parent: parent.cardId });
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.message, `母卡 ${parent.cardId} 已經結案，請選還沒結案的母卡`);
+
+  // 做完的卡才決定上哪一版：已完成的卡能放進、換到還沒結案的母卡，狀態和完成紀錄不變
+  const release = ok(await make('Open release'));
+  const nextRelease = ok(await make('Next release'));
+  const shipped = ok(await make('Finished feature'));
+  ok(await patch(shipped, { status: '已完成', statusReason: 'Done before picking a release' }));
+  const doneBefore = await get(shipped);
+  assert.equal(ok(await patch(shipped, { parent: release.cardId })).parent.cardId, release.cardId);
+  assert.equal(ok(await patch(shipped, { parent: nextRelease.cardId })).previousParent.cardId, release.cardId);
+  assert.equal((await get(shipped)).status, '已完成');
+  assert.deepEqual((await get(shipped)).done, doneBefore.done);
+  assert.equal((await get(nextRelease)).doneChildCount, 1);
+  const batched = ok(await kit.call(token, '/api/cards/batch-parent', 'POST', { parent: release.cardId, cards: [{ id: shipped.cardId }] }));
+  assert.equal(batched.results[0].ok, true, JSON.stringify(batched));
+  // 原母卡已經結案，也能換到還沒結案的
+  const oldRelease = ok(await make('Shipped release'));
+  const late = ok(await make('Left behind', oldRelease.cardId));
+  ok(await patch(oldRelease, { status: '已完成', statusReason: 'Released', closeChildren: [late.cardId], detachUnchecked: false }));
+  assert.equal(ok(await patch(late, { parent: nextRelease.cardId })).parent.cardId, nextRelease.cardId);
+  // 封存的卡還是不行，訊息要講是哪一張
+  ok(await patch(shipped, { parent: null }));
+  ok(await patch(shipped, { status: '已封存', statusReason: 'Not needed' }));
+  const archived = await patch(shipped, { parent: release.cardId });
+  assert.equal(archived.status, 409);
+  assert.equal(archived.body.error.message, `${shipped.cardId} 已封存，不能設母卡`);
 
   const retain = ok(await make('Retain branch parent'));
   const branch = ok(await make('Retain branch', retain.cardId));
