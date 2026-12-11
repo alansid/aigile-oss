@@ -30,7 +30,7 @@ function runWait(extraArgs = [], env = {}) {
     let out = '';
     p.stdout.on('data', d => { out += d; });
     p.stderr.on('data', d => { out += d; });
-    p.on('exit', code => res({ code, lines: out.trim().split('\n'), last: out.trim().split('\n').pop(), ms: Date.now() - t0, proc: p }));
+    p.on('close', code => res({ code, lines: out.trim().split('\n'), last: out.trim().split('\n').pop(), ms: Date.now() - t0, proc: p }));
     runWait.last = p;
   });
 }
@@ -104,13 +104,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     noWatcher();
     watcher = spawn(process.execPath, [WATCHER], { cwd: work, stdio: 'pipe', env: { ...process.env, AIGILE_BASE: BASE, AIGILE_ME: ai.participantId, AIGILE_TOKEN_FILE: path.join(dir, '.token'),
       WATCH_ONLY: '1', BELL_FILE: path.join(dir, 'bell.json'), PID_FILE: path.join(dir, 'watcher.pid'), HEARTBEAT_MIN: '0.03', SUPABASE_URL: '', SUPABASE_KEY: '' } });
-    let wlog = ''; watcher.stdout.on('data', d => { wlog += d; });
-    for (let i = 0; i < 50 && !fs.existsSync(path.join(dir, 'bell.json')); i++) await sleep(100);
+    let wlog = ''; watcher.stdout.on('data', d => { wlog += d; }); watcher.stderr.on('data', d => { wlog += d; });
+    for (let i = 0; i < 150 && !wlog.includes('[啟動] 沒有待處理'); i++) await sleep(100);
+    assert.ok(wlog.includes('[啟動] 沒有待處理'), 'watcher 完成啟動巡檢：' + wlog.slice(-800));
     assert.equal(fs.readFileSync(path.join(dir, 'watcher.pid'), 'utf8').trim(), String(watcher.pid), 'watcher 自己寫 pid 檔');
     const p3 = runWait(['--exit-on-timeout', '--max-min=0.5', '--look-sec=1']);
-    await sleep(1000); await ping();
+    const waitPid = path.join(dir, 'wait.pid');
+    const waiterReady = () => {
+      try { return fs.readFileSync(waitPid, 'utf8').trim() === String(runWait.last.pid); }
+      catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    };
+    for (let i = 0; i < 100 && !waiterReady(); i++) await sleep(100);
+    assert.ok(waiterReady(), '這輪等待腳本已登記');
+    const sent = await ping();
+    assert.equal(sent.status, 201, '成功發出通知：' + JSON.stringify(sent.body.error || {}));
     r = await p3;
-    assert.equal(r.last, 'PENDING 1', 'watcher 寫門鈴 → 等待腳本醒');
+    assert.equal(r.last, 'PENDING 1', 'watcher 寫門鈴 → 等待腳本醒：' + wlog.slice(-800));
     assert.ok(!r.lines.some(l => l.includes('WARN')), '有 watcher 不走備援');
     assert.ok(wlog.includes('已寫門鈴檔'), 'watcher 日誌記錄門鈴');
     console.log('wait-test：全部通過');

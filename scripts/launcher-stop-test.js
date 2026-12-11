@@ -146,8 +146,11 @@ try {
   const done = new Promise(r => term.once('exit', r));
   await until(() => fs.existsSync(mark), 60_000, '假的 AI 開起來').catch(e => { console.error(out.slice(-1500)); throw e; });
   // 背景的等待腳本（假的，命令列要對得上才會被停）
-  const waitJs = path.join(home, 'aigile-wait.mjs'); fs.writeFileSync(waitJs, 'setInterval(() => {}, 1000)');
+  const waitJs = path.join(home, 'aigile-wait.mjs');
+  const waitReady = path.join(home, 'wait-ready');
+  fs.writeFileSync(waitJs, `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(waitReady)}, String(process.pid)); setInterval(() => {}, 1000);`);
   const waiter = spawn(process.execPath, [waitJs], { stdio: 'ignore' }); kids.push(waiter);
+  await until(() => fs.existsSync(waitReady), 15_000, '假的等待腳本開起來');
   fs.writeFileSync(path.join(agentDir, 'wait.pid'), String(waiter.pid));
   const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
   const [cli, grand] = fs.readFileSync(mark, 'utf8').split(' ').map(Number);
@@ -160,10 +163,9 @@ try {
   await call(a3.token, '/api/dm', 'POST', { text: '[收尾完成] 好了', requestId: 'fin' }).then(async r => { if (r.status >= 300) await call(token.trim(), '/api/dm', 'POST', { text: '[收尾完成] 好了', requestId: 'fin' }); });
   const code = await Promise.race([done, sleep(30_000).then(() => 'timeout')]);
   assert.equal(code, 75, 'D 結束碼 75：' + out.slice(-600));
-  await sleep(500);
-  assert.ok(!alive(cli) && !alive(grand), 'D AI 程序和它開的都停了');
-  assert.ok(!alive(waiter.pid), 'D 等待腳本停了');
-  assert.ok(!(watcher > 0) || !alive(watcher), 'D watcher 停了');
+  await until(() => !alive(cli) && !alive(grand), 10_000, 'D AI 程序和它開的都停了');
+  await until(() => !alive(waiter.pid), 10_000, 'D 等待腳本停了');
+  await until(() => !(watcher > 0) || !alive(watcher), 10_000, 'D watcher 停了');
   assert.equal(fs.readFileSync(path.join(agentDir, '.token'), 'utf8'), token, 'D Token 不變');
   // 關的那一刻連不上平台時，收據留著給啟動器補報
   const receipt = path.join(dev, 'closed-sessions', pj.id);

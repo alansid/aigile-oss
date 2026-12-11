@@ -61,7 +61,7 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
   };
   const [linkOpen, setLinkOpen] = useState(false);
   const [subCardOpen, setSubCardOpen] = useState(false);
-  const [pickPromptOpen, setPickPromptOpen] = useState(false);
+  const [pickPromptCardId, setPickPromptCardId] = useState<string | null>(null);
   const [changesRound, setChangesRound] = useState<string | null | undefined>(undefined);
   const [sideOpen, setSideOpen] = useState(false);
   const [flowStatus, setFlowStatus] = useState<boolean | null>(null);
@@ -541,14 +541,14 @@ export function CardDrawer({ cardId, me, readOnly = false, onClose, onSelectCard
                         meId={me.participantId}
                         canEdit={canEdit}
                         onOpenChanges={roundId => setChangesRound(roundId ?? null)}
-                        onPickParent={() => setPickPromptOpen(true)}
+                        onPickParent={() => setPickPromptCardId(card.cardId)}
                       />
                       <CardFamilySection
                         card={card}
                         canEdit={canEdit}
-                        promptOpen={pickPromptOpen}
-                        onOpenPrompt={() => setPickPromptOpen(true)}
-                        onClosePrompt={() => setPickPromptOpen(false)}
+                        promptOpen={pickPromptCardId === card.cardId}
+                        onOpenPrompt={() => setPickPromptCardId(card.cardId)}
+                        onClosePrompt={() => setPickPromptCardId(null)}
                         onSelectCard={onSelectCard}
                         onOpenNewSubCard={() => setSubCardOpen(true)}
                       />

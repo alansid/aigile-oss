@@ -186,10 +186,11 @@ export function FlowStepBox({
       ? (!!step.canMark && (meta.canApproveNow || step.phase === 'doing')) || !!step.canAssign
       : !!step.canMark || !!step.canAssign);
 
-  const markStepDone = () => {
+  const markStepDone = async () => {
     const pSha = step.conditions?.find(cond => cond.type === 'protect')?.sha;
-    action.mutate(
-      {
+    try {
+      // 即時重讀可能先移除這個步驟；等待結果才能繼續執行抽屜的選母卡動作。
+      const res = await action.mutateAsync({
         cardId: card.cardId,
         path: 'steps',
         body: {
@@ -197,20 +198,13 @@ export function FlowStepBox({
           status: 'done',
           ...(pSha ? { sha: pSha } : {}),
         },
-      },
-      {
-        onSuccess: res => {
-          toast(t('步驟已標完成'));
-          const r = res as unknown as {
-            flowV2?: { state?: { pickParent?: boolean } };
-            workflow?: CardDetail['workflow'];
-          };
-          if (r?.flowV2?.state?.pickParent || r?.workflow?.flowV2?.state?.pickParent) {
-            onPickParent?.();
-          }
-        },
-      },
-    );
+      });
+      toast(t('步驟已標完成'));
+      const result = res as CardDetail & { flowV2?: { state?: { pickParent?: boolean } } };
+      if (result.flowV2?.state?.pickParent || result.workflow?.flowV2?.state?.pickParent) onPickParent?.();
+    } catch {
+      // useCardAction 會顯示錯誤。
+    }
   };
 
   const renderApproveHint = (hasTarget: boolean) => (

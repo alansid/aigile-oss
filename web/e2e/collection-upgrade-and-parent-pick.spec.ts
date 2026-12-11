@@ -168,7 +168,30 @@ test('collection upgrade & manual parent picking workflow', async ({ page, serve
         .locator('[data-testid="card-flow-section"] [data-flow-stepbox="work"]')
         .getByRole('button', { name: /標完成|Mark done/ })
     : page.locator('#card-drawer [data-act="flow-done"][data-step="work"]');
-  await childDoneBtn.click();
+  // Let the SSE refresh finish before delivering the successful step response.
+  // The refresh removes the step component, but the drawer still has to open the picker.
+  const releaseResponse = Promise.withResolvers<void>();
+  const stepSaved = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/cards/${child1.cardId}/steps`,
+    async route => {
+      const response = await route.fetch();
+      stepSaved.resolve();
+      await releaseResponse.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  try {
+    await childDoneBtn.click();
+    await stepSaved.promise;
+    await expect(
+      page.locator('#card-drawer').getByRole('button', { name: /選母卡|Pick parent/ }),
+    ).toBeVisible();
+    await expect(childDoneBtn).toHaveCount(0);
+  } finally {
+    releaseResponse.resolve();
+  }
 
   const modal = react
     ? page.locator('[data-testid="choose-family-modal"]')
